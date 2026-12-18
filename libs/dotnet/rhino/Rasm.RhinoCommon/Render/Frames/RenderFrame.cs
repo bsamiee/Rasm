@@ -3,12 +3,10 @@ using System.Globalization;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Data.Files;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
@@ -37,7 +35,6 @@ public interface IRenderedFrame {
     public IO<Size> Size { get; }
     public IO<FrameChannels> Channels { get; }
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default);
-    public IO<PixelFrame> Rendered(StackRun run);
     public IO<Unit> Write(FrameSave save, FilePath path);
 }
 
@@ -127,30 +124,23 @@ public sealed class RenderFrame : IRenderedFrame {
                 .Bind(found => IO.lift(found.Bind(static held => held.Document).ToFin(Fault.Of(RhinoReason.Unavailable, row.SessionId))))));
 
     public IO<FrameAdjustment> Adjustment
-        => Document.Bind(static doc => RenderSettingsSource.Read(doc, static scope =>
-            from workflow in use(() => scope.Settings.LinearWorkflow)
-            from dithering in use(() => scope.Settings.Dithering)
+        => Document.Bind(static doc => RenderSettingsSource.Read(doc, static settings =>
+            from workflow in use(() => settings.LinearWorkflow)
+            from dithering in use(() => settings.Dithering)
             select Current(workflow, dithering))).OnMainThread;
 
-    public IO<Unit> Adjust(params Seq<Step<FrameAdjustment>> steps) {
-        return Document.Bind(doc => RenderSettingsSource.Edit(doc, Step.Write<RenderSettings>(Apply))).OnMainThread;
+    public IO<Unit> Adjust(params Seq<Step<FrameAdjustment>> steps)
+        => Document.Bind(doc => RenderSettingsSource.Edit(doc, Step.Write<RenderSettings>(settings => Adjusted(settings, steps)))).OnMainThread;
 
-        IO<Unit> Apply(RenderSettings settings)
-            => (from workflow in use(() => settings.LinearWorkflow)
-                from dithering in use(() => settings.Dithering)
-                from next in EditStage.InPlace<FrameAdjustment>().Apply(Current(workflow, dithering), steps)
-                from valid in IO.lift(Fault.Unless(next.Gamma is > 0f and < float.PositiveInfinity && Enum.IsDefined(next.Dither), RhinoReason.OutOfRange, next))
-                from written in IO.lift(() => {
-                    if (workflow.PostProcessGamma != next.Gamma) {
-                        workflow.PostProcessGamma = next.Gamma;
-                        workflow.PostProcessGammaOn = true;
-                    }
-
-                    dithering.Enabled = next.Dither is not Dithering.Methods.None;
-                    if (dithering.Enabled) dithering.Method = next.Dither;
-                })
-                select unit).Bracket();
-    }
+    private static IO<Unit> Adjusted(RenderSettings settings, Seq<Step<FrameAdjustment>> steps)
+        => (from workflow in use(() => settings.LinearWorkflow)
+            from dithering in use(() => settings.Dithering)
+            from next in EditStage.InPlace<FrameAdjustment>().Apply(Current(workflow, dithering), steps)
+            from valid in IO.lift(Fault.Unless(next.Gamma is > 0f and < float.PositiveInfinity && Enum.IsDefined(next.Dither), RhinoReason.OutOfRange, next))
+            from gamma in when(workflow.PostProcessGamma != next.Gamma, IO.lift(() => ignore((workflow.PostProcessGamma, workflow.PostProcessGammaOn) = (next.Gamma, true)))).As()
+            from dithered in IO.lift(() => dithering.Enabled = next.Dither is not Dithering.Methods.None)
+            from method in when(dithered, IO.lift(() => ignore(dithering.Method = next.Dither))).As()
+            select unit).Bracket();
 
     private static FrameAdjustment Current(LinearWorkflow workflow, Dithering dithering)
         => new(workflow.PostProcessGamma, dithering.Enabled ? dithering.Method : Dithering.Methods.None);
@@ -166,9 +156,9 @@ public sealed class RenderFrame : IRenderedFrame {
     public IO<Unit> Add(params Seq<RenderChannel> channels)
         => Use((window, owner) =>
             from missing in Fin.Succ(channels.Filter(channel => !window.IsChannelAvailable(channel.Id)).Distinct().Strict())
-            let wired = owner.Filter(_ => missing.Exists(IsWire))
+            let wired = owner.Filter(_ => missing.Exists(static channel => channel.Wireframe))
             from wires in wired.Traverse(held => Wired(window, held.Document, held.Camera)).As()
-            from added in Calls.Each(missing.Filter(channel => wired.IsNone || !IsWire(channel)), (channel, index) => Added(window, channel, index))
+            from added in Calls.Each(missing.Filter(channel => wired.IsNone || !channel.Wireframe), (channel, index) => Added(window, channel, index))
             select unit).OnMainThread;
 
     public IO<Unit> Show(RenderChannel channel)
@@ -193,8 +183,6 @@ public sealed class RenderFrame : IRenderedFrame {
 
     public unsafe IO<Memory2D<byte>> Run(EffectRun run)
         => Use((window, _) => RenderChannel.Block(run, run.Region, run.Output.PixelBytes, None, pixels => Ran(window, run, pixels), window)).OnMainThread;
-
-    public IO<PixelFrame> Rendered(StackRun run) => run.Rendered(this);
 
     // --- [FILES]
 
@@ -258,12 +246,6 @@ public sealed class RenderFrame : IRenderedFrame {
             RenderChannel.Custom custom => Fault.Unless(custom.PixelSize > 0, RhinoReason.OutOfRange, custom, index)
                 .Bind(_ => Native.Value<byte>(custom, _ => HostNative.rhino_render_window_channel_add(window.SessionId, custom.Id, (uint)custom.PixelSize), window))
                 .Map(static _ => unit),
-        };
-
-    private static bool IsWire(RenderChannel channel)
-        => channel is RenderChannel.Standard {
-            Channel: RenderWindow.StandardChannels.WireframePointsRGBA or RenderWindow.StandardChannels.WireframeIsocurvesRGBA
-                or RenderWindow.StandardChannels.WireframeCurvesRGBA or RenderWindow.StandardChannels.WireframeAnnotationsRGBA,
         };
 
     private static Fin<Unit> Wired(RenderWindow window, RhinoDoc doc, CameraView camera)

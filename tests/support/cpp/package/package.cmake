@@ -77,7 +77,13 @@ function(test_package target)
     file(CONFIGURE OUTPUT "${initial_cache}" CONTENT "${settings}" @ONLY)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/consumer.cmake" "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake")
 
-    set(remove "${CMAKE_COMMAND}" -E rm -rf "${root}")
+    set(remove
+        "${CMAKE_COMMAND}"
+        -E
+        rm
+        -rf
+        "${root}"
+    )
     add_custom_target(${name}-package ALL)
     add_dependencies(${name}-package ${target})
 

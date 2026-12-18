@@ -155,7 +155,8 @@ public static class OpenToolbars {
 
     public static Preference<bool> Sidebar { get; } = Hosted(static () => ToolbarFileCollection.SidebarIsVisible, static shown => ToolbarFileCollection.SidebarIsVisible = shown);
 
-    public static Preference<bool> RecentSidebar { get; } = Hosted(static () => ToolbarFileCollection.MruSidebarIsVisible, static shown => ToolbarFileCollection.MruSidebarIsVisible = shown);
+    public static Preference<bool> RecentSidebar { get; } =
+        Hosted(static () => ToolbarFileCollection.MruSidebarIsVisible, static shown => ToolbarFileCollection.MruSidebarIsVisible = shown);
 
     public static Preference<System.Drawing.Size> ButtonSize { get; } = Hosted(static () => Toolbar.BitmapSize, static size => Toolbar.BitmapSize = size);
 
@@ -169,7 +170,8 @@ public static class OpenToolbars {
         })).OnMainThread,
         static action => IO.lift(() => action switch {
             MiddleMouseAction.Menu => ignore(GeneralSettings.MiddleMouseMode = MiddleMouseMode.PopupMenu),
-            MiddleMouseAction.Toolbar { Name: var name } => ignore((GeneralSettings.MiddleMousePopupToolbar, GeneralSettings.MiddleMouseMode) = (name, MiddleMouseMode.PopupToolbar)),
+            MiddleMouseAction.Toolbar { Name: var name }
+                => ignore((GeneralSettings.MiddleMousePopupToolbar, GeneralSettings.MiddleMouseMode) = (name, MiddleMouseMode.PopupToolbar)),
             MiddleMouseAction.Script { Text: var text } => ignore((GeneralSettings.MiddleMouseMacro, GeneralSettings.MiddleMouseMode) = (text, MiddleMouseMode.RunMacro)),
         }).OnMainThread);
 

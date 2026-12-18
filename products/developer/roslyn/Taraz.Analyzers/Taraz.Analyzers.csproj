@@ -5,7 +5,6 @@
         <Version>0.1.0</Version>
         <Description>Roslyn analyzers, suppressors, and code fixes that keep C# functional over LanguageExt, Thinktecture, and Mapperly</Description>
         <PackageTags>roslyn;analyzers;codefixes;functional;languageext;thinktecture;mapperly</PackageTags>
-        <IsPackable>true</IsPackable>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

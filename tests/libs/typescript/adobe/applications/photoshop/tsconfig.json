@@ -1,6 +1,6 @@
 {
-    "extends": ["../../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"],
-    "compilerOptions": { "noEmit": true, "types": ["node", "@adobe-uxp-types/uxp/with-protocol", "@rasm/photoshop/protocol"] },
+    "extends": ["../../../../../tsconfig.base.json", "@rasm/uxp/tsconfig.base.json"],
+    "compilerOptions": { "types": ["node", "@adobe-uxp-types/uxp/with-protocol", "@rasm/photoshop/protocol"] },
     "references": [
         { "path": "../../../../../../libs/typescript/adobe/platform/uxp" },
         { "path": "../../../../../support/typescript/testing" },

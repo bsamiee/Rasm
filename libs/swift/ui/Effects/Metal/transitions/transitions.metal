@@ -15,8 +15,6 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-// --- [PAIRS]
-
 struct Cleared_image {
     metal::texture2d<half> mask;
 
@@ -26,6 +24,13 @@ struct Cleared_image {
 
     auto sample(const metal::sampler, const float2) const -> half4 { return half4(0.0H); }
 };
+
+static inline auto mask_of(const Cleared_image image) -> metal::texture2d<half> { return image.mask; }
+
+template <typename Image>
+static inline auto mask_of(const Image) -> metal::texture2d<half> {
+    return {};
+}
 
 struct Value_grid {
     const device float* values;
@@ -54,12 +59,7 @@ struct Layer_sources {
 
     auto coverage(const shader_coverage mask, const float2 uv) const -> float {
         const float2 position = bounds.xy + uv * bounds.zw;
-        const auto read = [&](const metal::texture2d<half> image) { return covered(mask, {bounds, position, 1.0F, pixels.encoding, image}, [&] { return layer.sample(position); }); };
-        if constexpr (metal::is_same<Image, Cleared_image>::value) {
-            return read(destination.mask);
-        } else {
-            return read({});
-        }
+        return covered(mask, {bounds, position, 1.0F, pixels.encoding, mask_of(destination)}, [&] { return layer.sample(position); });
     }
 
     auto arriving(const float2 uv) const -> float4 {
@@ -84,8 +84,6 @@ static inline auto paired_layer(const float2 position, const Transition transiti
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-// --- [PAIRS]
 
 template <typename Transition, typename Target = Cleared_image, typename... Image>
 [[stitchable]] half4 layer_transition(const float2 position,

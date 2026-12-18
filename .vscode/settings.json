@@ -27,6 +27,10 @@
     "dotnet.server.sourceGeneratorExecution": "Automatic",
     "dotnet.server.useServerGC": false,
 
+    // --- [DPRINT] ----------------------------------------------------------------------
+
+    "[css][html]": { "editor.defaultFormatter": "dprint.dprint" },
+
     // --- [EXPLORER] --------------------------------------------------------------------
 
     "explorer.fileNesting.patterns": {
@@ -35,18 +39,20 @@
         "*.props": "${capture}.targets",
         "*.py": "${capture}.py.lock",
         ".gitignore": ".git*",
-        "Cargo.toml": "Cargo.lock, rust-toolchain.toml",
+        "Cargo.toml": ".rustfmt.toml, Cargo.lock, rust-toolchain.toml",
         "ClangSharp.targets": "ClangSharp.*",
         "CLAUDE.md": "AGENTS.md",
         "clippy.toml": "nextest.toml",
         "CMakeLists.txt": "*.cmake, .clang*, CMake*.json, vcpkg*.json",
         "Directory.Build.props": "*.csproj, *.slnx, Directory.*, global.json, NuGet.config",
-        "hk.pkl": "*.config.ts, jscpd.json, metal.cfg, pmd.xml, pnpmfile.mjs, PSScriptAnalyzerSettings.psd1, ryl.toml, swift*",
+        "hk.pkl": "pmd.xml, PSScriptAnalyzerSettings.psd1, ryl.toml",
         "nx.json": ".editorconfig, sgconfig.yml",
         "package.json": "*-lock.json, *-lock.yaml, *.config.ts, .oxfmtrc.json, executors.json, generators.json, manifest.json, pnpm-workspace.yaml, tsconfig*.json",
-        "Package.swift": "Package.resolved",
+        "Package.swift": ".swift-format, Package.resolved",
+        "pnpmfile.mjs": "*.config.ts, dprint.json, jscpd.json",
         "pyproject.toml": "hatch_build.py, uv.lock",
         "README.md": "LICENSE",
+        "swiftlint.yml": "metal.cfg",
         "xcode.xcconfig": "*.entitlements, *.plist, *.sh, *.xcconfig, *.xctestplan"
     },
 
@@ -132,7 +138,7 @@
 
     // --- [OXC] -------------------------------------------------------------------------
 
-    "[css][html][javascript][javascriptreact][json][jsonc][typescript][typescriptreact][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
+    "[javascript][javascriptreact][json][jsonc][typescript][typescriptreact][yaml]": { "editor.defaultFormatter": "oxc.oxc-vscode" },
 
     // --- [RUFF] ------------------------------------------------------------------------
 

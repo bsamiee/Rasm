@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using CsCheck;
 using Darkroom.Output;
 using Darkroom.Queue;
@@ -25,15 +26,15 @@ public sealed class QueueTests {
                 Clay = Some(new Clay()),
             };
             QueuedRender first = QueuedRender.Of(new RenderView.Active());
-            Seq<QueuedRender> reserved = toSeq(Enumerable.Range(1, occupied)).Map(index =>
-                QueuedRender.Of(new RenderView.Named(FormattableString.Invariant($"Terrace {index}"))) with { Active = false }).Strict();
+            Seq<QueuedRender> reserved = toSeq(Enumerable.Range(1, occupied)).Map(static index =>
+                QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"Terrace {index}"))) with { Active = false }).Strict();
             RenderQueue queue = new([first, source, .. reserved], OutputCapture.Default);
             RenderQueue after = queue.Duplicated(source.Id);
             QueuedRender copy = after.Entries[2];
 
             Assert.Distinct(after.Entries.Map(static shot => shot.Id));
             Assert.Equal(7, copy.Id.Version);
-            Assert.Equal(source with { Id = copy.Id, Name = Some(FormattableString.Invariant($"Terrace {occupied + 1}")) }, copy);
+            Assert.Equal(source with { Id = copy.Id, Name = Some(string.Create(CultureInfo.InvariantCulture, $"Terrace {occupied + 1}")) }, copy);
             Assert.Equal(queue.Entries, after.Removed(copy.Id).Entries);
         });
 
@@ -54,7 +55,7 @@ public sealed class QueueTests {
             job with { Model = None },
             reopened with { Model = None },
         ];
-        Assert.Distinct(unrelated.Select(static other => other.Partition.ThrowIfFail()));
+        Assert.Distinct(unrelated.Select(static other => other.Partition.ThrowIfFail()), StringComparer.Ordinal);
     }
 
     public static TheoryData<WorkStatus, bool, bool, bool, bool, bool> Recovery
@@ -77,7 +78,7 @@ public sealed class QueueTests {
         WorkStatus status, bool alive, bool checkpoint, bool paused, bool running, bool interrupted) {
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         QueueProgress saved = new(Instant.FromUnixTimeSeconds(0), new BatchProgress([new TakeProgress(None, [], None)]));
-        RunReading reading = new(Some(Studio.Work(status, [shot], checkpoint ? Some(saved) : None)), alive, None, new RenderFindings([])) { Paused = paused };
+        RunReading reading = new(Some(Studio.Work(status, [shot], checkpoint ? Some(saved) : None)), alive, None, new RenderFindings([]), []) { Paused = paused };
 
         Assert.Equal((running, interrupted), (reading.Running, reading.Interrupted));
     }
@@ -95,7 +96,7 @@ public sealed class QueueTests {
             TakeProgress done = new(Some(SequenceNumber.MinValue), [Some(timing)], None);
             TakeProgress skipped = new(None, [], None) { PriorFailure = Some("Renderer refused the roof"), SkippedAt = Some(now) };
             QueueProgress progress = new(now - NodaTime.Duration.FromHours(2), new BatchProgress([done, skipped, new TakeProgress(None, [], None)]));
-            NodaTime.Duration left = NodaTime.Duration.FromSeconds((setup + render + save) * count);
+            NodaTime.Duration left = NodaTime.Duration.FromSeconds((long)(setup + render + save) * count);
 
             QueueEstimate estimate = QueueEstimate.Of(job, progress, now, sampled: false);
 

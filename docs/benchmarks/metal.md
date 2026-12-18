@@ -45,14 +45,14 @@ Rejected:
 
 Metal cases sit in the suite of the host language encoding the work, at the path its spec gives, and reach shaders through the dispatching library:
 
-| [INDEX] | [HOST] | [SUITE]                                            | [GPU_SUPPORT]                                                    |
-| :-----: | :----- | :------------------------------------------------- | :--------------------------------------------------------------- |
-|  [01]   | C++    | `tests/benchmarks/cpp/graphics/<suite>/`           | `tests/support/cpp/metal/` harness, `rasm::bench::measure_gpu`   |
-|  [02]   | Swift  | Targets `RenderingBenchmarks`, `EffectsBenchmarks` | `tests/support/swift/BenchmarkSupport/`, `BenchmarkMetric.gpuNs` |
-|  [03]   | .NET   | `Rasm.Metal` benchmark project                     | `tests/support/dotnet/Rasm.Benchmarking/MetalGpuDiagnoser.cs`    |
+| [INDEX] | [HOST] | [SUITE]                                           | [GPU_SUPPORT]                                                    |
+| :-----: | :----- | :------------------------------------------------ | :--------------------------------------------------------------- |
+|  [01]   | C++    | `tests/benchmarks/cpp/graphics/<suite>/`          | `tests/support/cpp/metal/` harness, `bench::measure_gpu`         |
+|  [02]   | Swift  | `tests/benchmarks/swift/metal/` `MetalBenchmarks` | `tests/support/swift/BenchmarkSupport/`, `BenchmarkMetric.gpuNs` |
+|  [03]   | .NET   | `Rasm.Metal` benchmark project                    | `tests/support/dotnet/Rasm.Benchmarking/MetalGpuDiagnoser.cs`    |
 
 Layout rules:
-- Swift GPU suites take one target per library
+- Swift GPU suites share one executable target, which warms one renderer, and each suite file holds one area of the libraries
 - C++ suites name the library area (`imaging`, `denoising`), and each `.mm` file holds the cases of one kernel family
 - .NET files take the name of the type under test, and categories hold `Metal` with the subject
 - C++ kernel cases encode on the queue type their production caller uses, `MTL4CommandQueue` or `MTLCommandQueue`
@@ -62,7 +62,7 @@ Case names state the subject and its variant, parameters stay parameters:
 | [INDEX] | [HOST] | [NAME]                                 | [PARAMETERS]                             |
 | :-----: | :----- | :------------------------------------- | :--------------------------------------- |
 |  [01]   | C++    | `imaging/optics/convolution_tiled/5x5` | `ArgNames({"width", "height"})`          |
-|  [02]   | Swift  | `ComputeEffect.encode`                 | Tags `effect`, `resolution`              |
+|  [02]   | Swift  | `GlassEffect.encode`                   | Tags `variant`, `resolution`             |
 |  [03]   | .NET   | `DenoiserBenchmarks.DenoiseGuidedHdr`  | `[ParamsAllValues]` over a workload enum |
 
 Metal metrics take `docs/benchmarks/gate.md` names and classes in every host:
@@ -117,6 +117,8 @@ Dead work and correctness:
 - .NET local tone checks alpha exactly and each RGB channel with `abs(actual - expected) <= 1e-5 * max(1, abs(expected))`
 - Parallel sums in the tone grid can round differently
 - Command buffer status `Completed` or a nil feedback `error`, a nonzero start, and an end at or past the start hold for every sample
+- Folds whose self call stays a recursion in AIR take a GPU stack frame per element, so a case passes at small sizes
+- Their largest size fails within a second with `MTL4CommandQueueErrorDomain` 1 (timeout), and `MTL_SHADER_VALIDATION=1` names the function
 
 Samples come from per-iteration GPU intervals:
 - C++ cases record one iteration-mean GPU time per repetition, and each invocation's median is one round
@@ -198,6 +200,8 @@ Occupancy and register pressure come from the compiled pipeline and the GPU tool
 - Code size shows a merged algorithm or a precise math routine, never iteration counts, reads per pixel, formats, or work per thread
 - Faster kernels can grow (sorts over SIMD-groups, tiled reads), so a size finding asks for a timing before its baseline update
 - `graphics-compiler-spill-events` rows name kernels the compiler spilled, and `xcrun metal-tt` with `metal-objdump` shows the lowered code
+- C++ cases report `max_threads_per_threadgroup` and `occupancy_ratio` as the lowest over the pipelines of their graph
+- Kernels declaring `required_threads_per_threadgroup(32, 1, 1)` (vector tile bins) set both for every case encoding them
 
 Hardware counters exist in Instruments and Xcode alone, outside the Metal API on Apple GPUs:
 
@@ -258,24 +262,17 @@ Runners per configuration:
 
 ## [06]-[PATTERNS]
 
-C++ cases register with `UseManualTime()` and pass prebuilt frames to `Gpu_case::open`. The harness checks bindings against pipeline reflection before encoding. `Gpu_case::measure` warms until consecutive GPU timing windows agree and groups short frames into submissions. Each submission advances one frame in the rotation and contributes GPU seconds per frame. The last readback must match its frame's complete output digest, and copy cases derive that digest from the source buffer.
+C++ cases register through `sized`, which names width, height, and each parameter axis, and sets `UseManualTime()` and `Complexity(oN)`. Each case hands `run_workload` a `Gpu_workload` of alternating frames. `measure_frames` compiles every frame, checks bindings against pipeline reflection, and commits each command alone for a reference digest per frame, and frames must differ. `Gpu_session` then warms until consecutive GPU timing windows agree, groups short frames into submissions with 2 commits in flight, and records GPU seconds per frame. The last readback must match its frame's reference digest.
 
-Swift cases record `gpu_ns` from the commit feedback of each iteration in the `timed` mode of `docs/benchmarks/swift.md`, keep 2 commits in flight, and warm in setup:
+Swift cases register through `registerEffect` or `registerMetalWorkload` and record `gpu_ns` from the commit feedback of each iteration in the `timed` mode of `docs/benchmarks/swift.md`:
 
 ```swift
-Benchmark("ComputeEffect.encode", configuration: mode.configuration(tags: ["effect": label, "resolution": resolution], timing: [.gpuNs])) { benchmark, surface in
-    let metrics = await trapping { try await surface.render(effect, frame: surface.next()) }
-    benchmark.measureGPU(from: metrics.gpuStartTime, to: metrics.gpuEndTime)
-} setup: {
-    await trapping { try await Surface.warmed(effect, width: width, height: height) }
-} teardown: { surface in
-    trapping { try surface.verify() }
-}
+registerEffect("GlassEffect.encode", tags: variantTags(of: effect), resolutions: Resolution.sweep) { _ throws(RenderingError) in effect }
 ```
 
-`Surface.warmed` compiles pipelines, requests residency, builds alternating source frames, and submits until `gpu_ns` windows agree; `render` submits through `FrameRing` and awaits the `GPUCommitMetrics` of the commit before it, and `next` alternates frames. `measureGPU(from:to:)` is the `BenchmarkSupport` extension recording `(to - from) * 1e9` rounded as `gpu_ns`, so it takes host seconds and neither support package depends on `Rendering`. `mode`, `effect`, `label`, `resolution`, `width`, and `height` come from the enclosing registration.
+`PipelinedSession` opens a triple `FrameRing` on the shared renderer, requests residency of the case's allocations, and digests both frames, which must differ. It warms until medians of 8 samples agree within 5%, and each iteration submits the next frame before it awaits the commit before it. Iterations record `gpu_ns`, `encode_ns`, `gpu_allocated_bytes`, `gpu_bytes`, and `gpu_passes`, and teardown requires the last frame to match its warmup digest unless the case `evolves`. `prepareOnGPU` runs setup passes (pyramids, lookup tables, sorts) once outside the measured loop.
 
-.NET cases prepare their inputs in `FramePassBenchmarks.Start`. The [frame ring](../../tests/benchmarks/dotnet/graphics/Rasm.Metal/MetalFixtures.cs) primes the cache before recording each frame's output and command buffer segments. `Submit` advances the ring inside the benchmark body so BenchmarkDotNet can run consecutive invocations. `Verify` waits for the last submission and checks each output before releasing the textures.
+.NET cases prepare their inputs in `FramePassBenchmarks.Start`. The [frame ring](../../tests/benchmarks/dotnet/graphics/Rasm.Metal/FramePassBenchmarks.cs) primes the cache before recording each frame's output and command buffer segments. `Submit` advances the ring inside the benchmark body so BenchmarkDotNet can run consecutive invocations. `Verify` waits for the last submission and checks each output before releasing the textures.
 
 Anti-patterns:
 

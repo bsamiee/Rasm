@@ -1,53 +1,19 @@
 @layer reset {
-    *,
-    ::before,
-    ::after,
-    ::backdrop,
-    ::file-selector-button {
-        box-sizing: border-box;
-        padding: 0;
-        margin: 0;
-        border: 0 solid;
-    }
+    *, ::before, ::after, ::backdrop, ::file-selector-button { box-sizing: border-box; padding: 0; margin: 0; border: 0 solid; }
 
-    :where(ol, ul, menu) {
-        list-style-type: '';
-    }
+    :where(ol, ul, menu) { list-style-type: ''; }
 
-    :where(img, svg, video, canvas, audio, iframe, embed, object) {
-        display: block;
-    }
+    :where(img, svg, video, canvas, audio, iframe, embed, object) { display: block; }
 
-    :where(img, video) {
-        max-inline-size: 100%;
-        block-size: auto;
-    }
+    :where(img, video) { max-inline-size: 100%; block-size: auto; }
 
-    :where(a, h1, h2, h3, h4, h5, h6, button, input, select, optgroup, textarea, dialog, [popover]),
-    ::file-selector-button {
-        font: inherit;
-        color: inherit;
-        text-decoration: inherit;
-        touch-action: manipulation;
-        background: transparent;
-    }
+    :where(a, h1, h2, h3, h4, h5, h6, button, input, select, optgroup, textarea, dialog, [popover]), ::file-selector-button { font: inherit; color: inherit; text-decoration: inherit; touch-action: manipulation; background: transparent; }
 
-    :where(button:enabled:not([aria-disabled='true']), summary) {
-        cursor: pointer;
-    }
+    :where(button:enabled:not([aria-disabled='true']), summary) { cursor: pointer; }
 
-    textarea {
-        max-inline-size: 100%;
-        field-sizing: content;
-        resize: block;
-    }
+    textarea { max-inline-size: 100%; field-sizing: content; resize: block; }
 
-    :where(dialog, [popover]) {
-        max-inline-size: none;
-        max-block-size: none;
-    }
+    :where(dialog, [popover]) { max-inline-size: none; max-block-size: none; }
 
-    :is([hidden]:not([hidden='until-found']), [popover]:not(:popover-open)) {
-        display: none;
-    }
+    :is([hidden]:not([hidden='until-found']), [popover]:not(:popover-open)) { display: none; }
 }

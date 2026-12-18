@@ -2,7 +2,6 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Windows.Interop;
 using System.Windows.Threading;
-using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -19,7 +18,8 @@ internal static partial class RhinoPlatform {
             _ => throw new InvalidOperationException($"Rhino core DLL has no parent folder: {application}."),
         });
         ImmutableArray<string> runtimes = [.. Directory.EnumerateDirectories(
-            Path.GetFullPath(Path.Join(Resolver.RhinoSystemDirectory, "..", "Plug-ins")), "net*.*", new EnumerationOptions { RecurseSubdirectories = true, MatchType = MatchType.Simple })];
+            Path.GetFullPath(Path.Join(Resolver.RhinoSystemDirectory, "..", "Plug-ins")), "net*.*",
+            new EnumerationOptions { RecurseSubdirectories = true, MatchType = MatchType.Simple })];
         AssemblyLoadContext.Default.Resolving += (context, name) =>
             runtimes
                 .Select(folder => Path.Combine(folder, $"{name.Name}.dll"))
@@ -46,7 +46,8 @@ internal static partial class RhinoPlatform {
         }, static idle => IO.lift(() => ComponentDispatcher.ThreadIdle -= idle))
             .Bind(_ => IO.lift(() => Dispatcher.PushFrame(frame)))
             .Bracket()
-            .Bind(_ => when(!work.IsCompleted, IO.fail<Unit>(Error.New(new InvalidOperationException($"The Rhino dispatcher shut down before the {hostKind} run completed.")))).As())
+            .Bind(_ => when(!work.IsCompleted,
+                IO.fail<Unit>(Error.New(new InvalidOperationException($"The Rhino dispatcher shut down before the {hostKind} run completed.")))).As())
             .Run();
     }
 
@@ -64,7 +65,7 @@ internal static partial class RhinoPlatform {
 
     internal static partial void Close(RhinoDoc doc, string hostKind) {
         uint serial = doc.RuntimeSerialNumber;
-        using RhinoDoc replacement = Conversions.Required(RhinoDoc.Create(modelTemplateFileName: null)).ThrowIfFail();
+        using RhinoDoc replacement = Untitled() ?? throw new InvalidOperationException($"Rhino did not open a replacement for the viewed {hostKind} document.");
         _ = RhinoDoc.OpenDocuments().Any(open => open.RuntimeSerialNumber == serial)
             ? throw new InvalidOperationException($"Rhino did not close the replaced viewed {hostKind} document.")
             : unit;

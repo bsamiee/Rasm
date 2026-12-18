@@ -155,6 +155,8 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
                         .scroll = {},
                         .secondary = {},
                         .click = {},
+                        .negative_y = 0U,
+                        .positive_y = 0U,
                         .group = index,
                         .style = 0U,
                         .readout_style = 0U,
@@ -199,11 +201,11 @@ inline auto with_list(benchmark::State& state, const Display_list& fixture, auto
         registered
             ? session->interactive->scene->lists.find(handle).transform([](const std::shared_ptr<rhino::interactive::scene::List>& found) static noexcept { return found.get(); }).value_or(nullptr)
             : nullptr;
-    const auto ready = held != nullptr ? std::optional{handle} : std::nullopt;
+    const auto ready = held != nullptr ? std::optional<std::reference_wrapper<rhino::interactive::scene::List>>{*held} : std::nullopt;
     verify_oracle(state, ready.has_value(), "Rhino refused the display list");
-    std::ranges::for_each(ready, [&](rhino_handle list) {
-        work(*session, list, *held);
-        verify_oracle(state, rhino_release(session.get(), list) == rhino_status_done && releases == 1U, "display-list callback ownership was not released exactly once");
+    std::ranges::for_each(ready, [&](rhino::interactive::scene::List& list) {
+        work(*session, handle, list);
+        verify_oracle(state, rhino_release(session.get(), handle) == rhino_status_done && releases == 1U, "display-list callback ownership was not released exactly once");
     });
 }
 

@@ -1,4 +1,3 @@
-internal import CoreGraphics
 internal import Effects
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
@@ -9,15 +8,19 @@ internal import simd
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-internal enum BenchScales {
-    internal static let legacyResolutions: [(width: Int, height: Int)] = [(1_920, 1_080), (3_840, 2_160)]
-    internal static let standardResolutions: [(width: Int, height: Int)] = [(512, 512), (1_920, 1_080), (3_840, 2_160)]
-    internal static let mediumResolutions: [(width: Int, height: Int)] = [(512, 512), (1_920, 1_080)]
-    internal static let singleHD: [(width: Int, height: Int)] = [(1_920, 1_080)]
-    internal static let seedBase: UInt32 = 0x5F1F_2026
-}
+internal let workloadSeed: UInt32 = 0x5F1F_2026
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+internal struct Resolution: Sendable {
+    internal let width: Int
+    internal let height: Int
+
+    internal static let hdOnly: [Self] = [Self(width: 1_920, height: 1_080)]
+    internal static let sweep: [Self] = [Self(width: 512, height: 512), Self(width: 1_920, height: 1_080), Self(width: 3_840, height: 2_160)]
+
+    internal var label: String { "\(width)x\(height)" }
+}
 
 internal struct DeterministicLCG: Sendable {
     private var state: UInt64
@@ -59,21 +62,6 @@ internal func makeTexture(
     }
 }
 
-internal func makeTexture3D(device: any MTLDevice, size: Int, pixelFormat: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = .shaderRead) throws(RenderingError) -> any MTLTexture {
-    let descriptor = MTLTextureDescriptor()
-    descriptor.textureType = .type3D
-    descriptor.pixelFormat = pixelFormat
-    descriptor.width = size
-    descriptor.height = size
-    descriptor.depth = size
-    descriptor.usage = usage
-    descriptor.storageMode = .shared
-    return switch device.makeTexture(descriptor: descriptor) {
-    case let texture?: texture
-    case nil: throw RenderingError(.unavailable(.texture(width: size, height: size)))
-    }
-}
-
 internal func makeBuffer<Value: BitwiseCopyable>(_ values: [Value], device: any MTLDevice) throws(RenderingError) -> any MTLBuffer {
     let made: (any MTLBuffer)? = values.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { base in unsafe device.makeBuffer(bytes: base, length: bytes.count, options: .storageModeShared) }
     }
@@ -97,7 +85,7 @@ internal func naturalTexture(
 ) throws(RenderingError) -> any MTLTexture {
     let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: pixelFormat, usage: usage)
     let count = width * height
-    var lcg = DeterministicLCG(seed: BenchScales.seedBase ^ (frame &* 0x9E37_79B9) ^ UInt32(width &* 31 &+ height))
+    var lcg = DeterministicLCG(seed: workloadSeed ^ (frame &* 0x9E37_79B9) ^ UInt32(width &* 31 &+ height))
     switch pixelFormat {
     case .rgba32Float:
         let pixels = (0..<count).map { index -> SIMD4<Float> in
@@ -123,6 +111,10 @@ internal func naturalTexture(
         upload(pixels, to: texture, rowBytes: width * MemoryLayout<SIMD4<Float16>>.stride)
     }
     return texture
+}
+
+internal func sharedSurfaces(_ resolution: Resolution, pixelFormat: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> SharedSurfaces {
+    try sharedSurfaces(width: resolution.width, height: resolution.height, pixelFormat: pixelFormat)
 }
 
 internal func sharedSurfaces(width: Int, height: Int, pixelFormat: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> SharedSurfaces {
@@ -152,24 +144,24 @@ internal func nativeDepthTexture(device: any MTLDevice, width: Int, height: Int,
         case let made?: made
         case nil: throw RenderingError(.unavailable(.commandBuffer(0)))
         }
-    let cmd =
+    let command =
         switch queue.makeCommandBuffer() {
         case let made?: made
         case nil: throw RenderingError(.unavailable(.commandBuffer(0)))
         }
-    let desc = MTLRenderPassDescriptor()
-    desc.depthAttachment.texture = texture
-    desc.depthAttachment.loadAction = .clear
-    desc.depthAttachment.storeAction = .store
-    desc.depthAttachment.clearDepth = frame == 0 ? 0.42 : 0.64
+    let descriptor = MTLRenderPassDescriptor()
+    descriptor.depthAttachment.texture = texture
+    descriptor.depthAttachment.loadAction = .clear
+    descriptor.depthAttachment.storeAction = .store
+    descriptor.depthAttachment.clearDepth = frame == 0 ? 0.42 : 0.64
     let encoder =
-        switch cmd.makeRenderCommandEncoder(descriptor: desc) {
+        switch command.makeRenderCommandEncoder(descriptor: descriptor) {
         case let made?: made
         case nil: throw RenderingError(.unavailable(.commandBuffer(0)))
         }
     encoder.endEncoding()
-    cmd.commit()
-    cmd.waitUntilCompleted()
+    command.commit()
+    command.waitUntilCompleted()
     return texture
 }
 
@@ -192,8 +184,8 @@ internal func worldNormalTexture(device: any MTLDevice, width: Int, height: Int,
     let values = (0..<(width * height)).map { index -> SIMD4<Float> in
         let across = (Float(index % width) / Float(max(1, width))) * 2 - 1
         let down = (Float(index / width) / Float(max(1, height))) * 2 - 1
-        let n = simd_normalize(SIMD3<Float>(0.35 * sin(across * 3 + shift), 0.35 * cos(down * 3), 1))
-        return SIMD4(n, 1)
+        let normal = simd_normalize(SIMD3<Float>(0.35 * sin(across * 3 + shift), 0.35 * cos(down * 3), 1))
+        return SIMD4(normal, 1)
     }
     upload(values, to: texture, rowBytes: width * MemoryLayout<SIMD4<Float>>.stride)
     return texture
@@ -209,11 +201,11 @@ internal func objectIDTexture(device: any MTLDevice, width: Int, height: Int, fr
 
 internal func motionTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
     let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rg16Float, usage: [.shaderRead, .shaderWrite])
-    let dir: Float = frame == 0 ? 1 : -1
+    let direction: Float = frame == 0 ? 1 : -1
     let values = (0..<(width * height)).map { index -> SIMD2<Float16> in
-        let u = (Float(index % width) / Float(max(1, width)) - 0.5) * dir
-        let v = (Float(index / width) / Float(max(1, height)) - 0.5) * dir
-        return SIMD2(Float16(u * 0.02), Float16(v * 0.02))
+        let across = (Float(index % width) / Float(max(1, width)) - 0.5) * direction
+        let down = (Float(index / width) / Float(max(1, height)) - 0.5) * direction
+        return SIMD2(Float16(across * 0.02), Float16(down * 0.02))
     }
     upload(values, to: texture, rowBytes: width * MemoryLayout<SIMD2<Float16>>.stride)
     return texture
@@ -234,14 +226,14 @@ internal func scalarR16Texture(device: any MTLDevice, width: Int, height: Int, f
 internal func signedDistanceMaskTexture(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
     let texture = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba16Float, usage: [.shaderRead, .shaderWrite])
     let radius = Float(min(width, height)) * (frame == 0 ? 0.3 : 0.36)
-    let cx = Float(width) * 0.5
-    let cy = Float(height) * 0.5
+    let centerX = Float(width) * 0.5
+    let centerY = Float(height) * 0.5
     let values = (0..<(width * height)).map { index -> SIMD4<Float16> in
-        let dx = Float(index % width) - cx
-        let dy = Float(index / width) - cy
-        let dist = hypot(dx, dy) - radius
-        let alpha: Float = dist < 0 ? 1 : 0
-        return SIMD4(Float16(dist), Float16(max(0, dist)), Float16(max(0, -dist)), Float16(alpha))
+        let dx = Float(index % width) - centerX
+        let dy = Float(index / width) - centerY
+        let distance = hypot(dx, dy) - radius
+        let alpha: Float = distance < 0 ? 1 : 0
+        return SIMD4(Float16(distance), Float16(max(0, distance)), Float16(max(0, -distance)), Float16(alpha))
     }
     upload(values, to: texture, rowBytes: width * MemoryLayout<SIMD4<Float16>>.stride)
     return texture
@@ -259,8 +251,120 @@ internal func velocity2DTexture(device: any MTLDevice, width: Int, height: Int, 
     return texture
 }
 
+internal func rayTextures(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> (origins: any MTLTexture, directions: any MTLTexture) {
+    let origins = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: .shaderRead)
+    let directions = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: .shaderRead)
+    let shift: Float = frame == 0 ? 0 : 0.12
+    let originRows = Array(repeating: SIMD4<Float>(shift, 0, 4, 1), count: width * height)
+    let directionRows = (0..<(width * height)).map { index -> SIMD4<Float> in
+        let u = (Float(index % width) / Float(max(1, width))) * 2 - 1
+        let v = (Float(index / width) / Float(max(1, height))) * 2 - 1
+        return SIMD4(simd_normalize(SIMD3(u * 0.8, v * 0.5, -1)), 0)
+    }
+    upload(originRows, to: origins, rowBytes: width * MemoryLayout<SIMD4<Float>>.stride)
+    upload(directionRows, to: directions, rowBytes: width * MemoryLayout<SIMD4<Float>>.stride)
+    return (origins, directions)
+}
+
+internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) throws(RenderingError) -> ViewportCamera {
+    let aspect = Float(width) / Float(max(1, height))
+    let focal: Float = 1.732_050_8
+    let near: Float = 0.1
+    let far: Float = 100
+    let projection = simd_float4x4(columns: (SIMD4(focal / aspect, 0, 0, 0), SIMD4(0, focal, 0, 0), SIMD4(0, 0, far / (near - far), -1), SIMD4(shift, 0, (far * near) / (near - far), 0)))
+    return switch ViewportCamera(clipFromWorld: projection) {
+    case let camera?: camera
+    case nil: throw RenderingError(.unmet(.parameters))
+    }
+}
+
+internal func defaultViewportPlane() throws(RenderingError) -> ViewportPlane {
+    switch ViewportPlane(origin: SIMD3(0, 0, -4), normal: SIMD3(0, 1, 0), xAxis: SIMD3(1, 0, 0)) {
+    case let plane?: plane
+    case nil: throw RenderingError(.unmet(.parameters))
+    }
+}
+
+internal func makeViewportAcceleration(renderer: Renderer) async throws(RenderingError) -> ViewportAcceleration {
+    let device = renderer.device
+    let vertices: [SIMD3<Float>] = [SIMD3(-2, -1, -4), SIMD3(2, -1, -4), SIMD3(0, 2, -4), SIMD3(-1.5, -0.5, -2.5), SIMD3(1.5, -0.5, -2.5), SIMD3(0, 1.5, -2.5)]
+    let vertexBuffer = try makeBuffer(vertices, device: device)
+    let triangle = MTL4AccelerationStructureTriangleGeometryDescriptor()
+    triangle.vertexBuffer = MTL4BufferRange(bufferAddress: vertexBuffer.gpuAddress, length: UInt64(vertexBuffer.length))
+    triangle.vertexFormat = .float3
+    triangle.vertexStride = MemoryLayout<SIMD3<Float>>.stride
+    triangle.triangleCount = vertices.count / 3
+    let primitiveDescriptor = MTL4PrimitiveAccelerationStructureDescriptor()
+    primitiveDescriptor.geometryDescriptors = [triangle]
+    let blas = try await renderer.buildAccelerationStructure(primitiveDescriptor, reading: [vertexBuffer])
+
+    let instance = MTLIndirectAccelerationStructureInstanceDescriptor(
+        transformationMatrix: MTLPackedFloat4x3(columns: (MTLPackedFloat3Make(1, 0, 0), MTLPackedFloat3Make(0, 1, 0), MTLPackedFloat3Make(0, 0, 1), MTLPackedFloat3Make(0, 0, 0))), options: .opaque,
+        mask: 0xFF, intersectionFunctionTableOffset: 0, userID: 0, accelerationStructureID: blas.gpuResourceID)
+    let instanceBuffer = try makeBuffer(withUnsafeBytes(of: instance) { bytes in unsafe Array(bytes) }, device: device)
+    let instanceDescriptor = MTL4InstanceAccelerationStructureDescriptor()
+    instanceDescriptor.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: instanceBuffer.gpuAddress, length: UInt64(instanceBuffer.length))
+    instanceDescriptor.instanceCount = 1
+    instanceDescriptor.instanceDescriptorStride = MemoryLayout<MTLIndirectAccelerationStructureInstanceDescriptor>.stride
+    let tlas = try await renderer.buildAccelerationStructure(instanceDescriptor, reading: [instanceBuffer, blas])
+    return ViewportAcceleration(instance: tlas, dependencies: [blas, vertexBuffer, instanceBuffer])
+}
+
+internal func makeLineSegments(count: Int, device: any MTLDevice) throws(RenderingError) -> ViewportGeometryBuffer<ViewportLineSegment> {
+    var lcg = DeterministicLCG(seed: workloadSeed ^ 0x1111)
+    let segments = (0..<count).map { index in
+        let start = SIMD3<Float>(lcg.nextSigned() * 2, lcg.nextSigned() * 1.5, -3 - lcg.nextUnit() * 2)
+        let end = start + SIMD3<Float>(lcg.nextSigned() * 0.6, lcg.nextSigned() * 0.6, lcg.nextSigned() * 0.3)
+        return ViewportLineSegment(start: start, end: end, arc: 0...1, projectedArc: false, edgeID: UInt32(index))
+    }
+    return try ViewportGeometryBuffer(segments, device: device)
+}
+
+internal func makeMeshVertices(triangles: Int, device: any MTLDevice) throws(RenderingError) -> ViewportGeometryBuffer<ViewportMeshVertex> {
+    var lcg = DeterministicLCG(seed: workloadSeed ^ 0x2222)
+    let vertices = (0..<triangles).flatMap { index -> [ViewportMeshVertex] in
+        let center = SIMD3<Float>(lcg.nextSigned() * 1.5, lcg.nextSigned() * 1.0, -3.5 - lcg.nextUnit() * 1.5)
+        let color = SIMD4<Float>(0.3 + 0.6 * lcg.nextUnit(), 0.3 + 0.6 * lcg.nextUnit(), 0.3 + 0.6 * lcg.nextUnit(), 0.55)
+        let id = UInt32(index % 8 + 1)
+        return [
+            ViewportMeshVertex(position: center + SIMD3(-0.3, -0.25, 0), normal: SIMD3(0, 0, 1), color: color, objectID: id),
+            ViewportMeshVertex(position: center + SIMD3(0.3, -0.25, 0.05), normal: SIMD3(0, 0, 1), color: color, objectID: id),
+            ViewportMeshVertex(position: center + SIMD3(0, 0.3, -0.05), normal: SIMD3(0, 0, 1), color: color, objectID: id)
+        ]
+    }
+    return try ViewportGeometryBuffer(vertices, device: device)
+}
+
+internal func makeGaussians(
+    count: Int, degree: ViewportSplats.Harmonics, device: any MTLDevice
+) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>) {
+    var lcg = DeterministicLCG(seed: workloadSeed ^ 0x3333 ^ UInt32(count))
+    let axes = simd_float3x3(columns: (SIMD3(0.08, 0, 0), SIMD3(0, 0.08, 0), SIMD3(0, 0, 0.08)))
+    let splats = (0..<count).map { _ in ViewportGaussian(center: SIMD3(lcg.nextSigned() * 1.8, lcg.nextSigned() * 1.2, -3.5 - lcg.nextUnit() * 2), opacity: 0.75, covarianceAxes: axes) }
+    let coeffCount = Int((degree.rawValue + 1) * (degree.rawValue + 1))
+    let coefficients = (0..<(count * coeffCount)).map { index in
+        index.isMultiple(of: coeffCount) ? SIMD4<Float>(0.5 + 0.4 * lcg.nextUnit(), 0.4 + 0.4 * lcg.nextUnit(), 0.3 + 0.5 * lcg.nextUnit(), 1) : SIMD4<Float>(0.05, -0.04, 0.03, 0)
+    }
+    return (try ViewportGeometryBuffer(splats, device: device), try ViewportGeometryBuffer(coefficients, device: device))
+}
+
+internal func makeTexture3D(device: any MTLDevice, size: Int, pixelFormat: MTLPixelFormat = .rgba16Float, usage: MTLTextureUsage = .shaderRead) throws(RenderingError) -> any MTLTexture {
+    let descriptor = MTLTextureDescriptor()
+    descriptor.textureType = .type3D
+    descriptor.pixelFormat = pixelFormat
+    descriptor.width = size
+    descriptor.height = size
+    descriptor.depth = size
+    descriptor.usage = usage
+    descriptor.storageMode = .shared
+    return switch device.makeTexture(descriptor: descriptor) {
+    case let texture?: texture
+    case nil: throw RenderingError(.unavailable(.texture(width: size, height: size)))
+    }
+}
+
 internal func velocity3DTexture(device: any MTLDevice, size: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
-    let texture = try makeTexture3D(device: device, size: size, pixelFormat: .rgba16Float, usage: .shaderRead)
+    let texture = try makeTexture3D(device: device, size: size)
     let spin: Float = frame == 0 ? 1 : -1
     let values = (0..<(size * size * size)).map { index -> SIMD4<Float16> in
         let x = Float(index % size) / Float(max(1, size)) - 0.5
@@ -280,113 +384,19 @@ internal func velocity3DTexture(device: any MTLDevice, size: Int, frame: UInt32)
     return texture
 }
 
-internal func rayTextures(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> (origins: any MTLTexture, directions: any MTLTexture) {
-    let origins = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: .shaderRead)
-    let directions = try makeTexture(device: device, width: width, height: height, pixelFormat: .rgba32Float, usage: .shaderRead)
-    let shift: Float = frame == 0 ? 0 : 0.12
-    let orig = Array(repeating: SIMD4<Float>(shift, 0, 4, 1), count: width * height)
-    let dirs = (0..<(width * height)).map { index -> SIMD4<Float> in
-        let u = (Float(index % width) / Float(max(1, width))) * 2 - 1
-        let v = (Float(index / width) / Float(max(1, height))) * 2 - 1
-        return SIMD4(simd_normalize(SIMD3(u * 0.8, v * 0.5, -1)), 0)
-    }
-    upload(orig, to: origins, rowBytes: width * MemoryLayout<SIMD4<Float>>.stride)
-    upload(dirs, to: directions, rowBytes: width * MemoryLayout<SIMD4<Float>>.stride)
-    return (origins, directions)
-}
-
-internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) throws(RenderingError) -> ViewportCamera {
-    let aspect = Float(width) / Float(max(1, height))
-    let f: Float = 1.732_050_8
-    let near: Float = 0.1
-    let far: Float = 100
-    let proj = simd_float4x4(columns: (SIMD4(f / aspect, 0, 0, 0), SIMD4(0, f, 0, 0), SIMD4(0, 0, far / (near - far), -1), SIMD4(shift, 0, (far * near) / (near - far), 0)))
-    return switch ViewportCamera(clipFromWorld: proj) {
-    case let camera?: camera
-    case nil: throw RenderingError(.unmet(.parameters))
-    }
-}
-
-internal func defaultViewportPlane() throws(RenderingError) -> ViewportPlane {
-    switch ViewportPlane(origin: SIMD3(0, 0, -4), normal: SIMD3(0, 1, 0), xAxis: SIMD3(1, 0, 0)) {
-    case let plane?: plane
-    case nil: throw RenderingError(.unmet(.parameters))
-    }
-}
-
-internal func makeViewportAcceleration(renderer: Renderer) async throws(RenderingError) -> ViewportAcceleration {
-    let device = renderer.device
-    let vertices: [SIMD3<Float>] = [SIMD3(-2, -1, -4), SIMD3(2, -1, -4), SIMD3(0, 2, -4), SIMD3(-1.5, -0.5, -2.5), SIMD3(1.5, -0.5, -2.5), SIMD3(0, 1.5, -2.5)]
-    let vertexBuffer = try makeBuffer(vertices, device: device)
-    let tri = MTL4AccelerationStructureTriangleGeometryDescriptor()
-    tri.vertexBuffer = MTL4BufferRange(bufferAddress: vertexBuffer.gpuAddress, length: UInt64(vertexBuffer.length))
-    tri.vertexFormat = .float3
-    tri.vertexStride = MemoryLayout<SIMD3<Float>>.stride
-    tri.triangleCount = vertices.count / 3
-    let primDesc = MTL4PrimitiveAccelerationStructureDescriptor()
-    primDesc.geometryDescriptors = [tri]
-    let blas = try await renderer.buildAccelerationStructure(primDesc, reading: [vertexBuffer])
-
-    let instance = MTLAccelerationStructureInstanceDescriptor(
-        transformationMatrix: MTLPackedFloat4x3(columns: (MTLPackedFloat3Make(1, 0, 0), MTLPackedFloat3Make(0, 1, 0), MTLPackedFloat3Make(0, 0, 1), MTLPackedFloat3Make(0, 0, 0))), options: .opaque,
-        mask: 0xFF, intersectionFunctionTableOffset: 0, accelerationStructureIndex: 0)
-    let instanceBuffer = try makeBuffer(withUnsafeBytes(of: instance) { bytes in unsafe Array(bytes) }, device: device)
-    let instDesc = MTL4InstanceAccelerationStructureDescriptor()
-    instDesc.instanceDescriptorBuffer = MTL4BufferRange(bufferAddress: instanceBuffer.gpuAddress, length: UInt64(instanceBuffer.length))
-    instDesc.instanceCount = 1
-    instDesc.instanceDescriptorType = .default
-    instDesc.instanceDescriptorStride = MemoryLayout<MTLAccelerationStructureInstanceDescriptor>.stride
-    let tlas = try await renderer.buildAccelerationStructure(instDesc, reading: [instanceBuffer, blas])
-    return ViewportAcceleration(instance: tlas, dependencies: [blas, vertexBuffer, instanceBuffer])
-}
-
-internal func makeLineSegments(count: Int, device: any MTLDevice) throws(RenderingError) -> ViewportGeometryBuffer<ViewportLineSegment> {
-    var lcg = DeterministicLCG(seed: BenchScales.seedBase ^ 0x1111)
-    let segments = (0..<count).map { index in
-        let start = SIMD3<Float>(lcg.nextSigned() * 2, lcg.nextSigned() * 1.5, -3 - lcg.nextUnit() * 2)
-        let end = start + SIMD3<Float>(lcg.nextSigned() * 0.6, lcg.nextSigned() * 0.6, lcg.nextSigned() * 0.3)
-        return ViewportLineSegment(start: start, end: end, arc: 0...1, projectedArc: false, edgeID: UInt32(index))
-    }
-    return try ViewportGeometryBuffer(segments, device: device)
-}
-
-internal func makeMeshVertices(triangles: Int, device: any MTLDevice) throws(RenderingError) -> ViewportGeometryBuffer<ViewportMeshVertex> {
-    var lcg = DeterministicLCG(seed: BenchScales.seedBase ^ 0x2222)
-    let vertices = (0..<triangles).flatMap { index -> [ViewportMeshVertex] in
-        let center = SIMD3<Float>(lcg.nextSigned() * 1.5, lcg.nextSigned() * 1.0, -3.5 - lcg.nextUnit() * 1.5)
-        let color = SIMD4<Float>(0.3 + 0.6 * lcg.nextUnit(), 0.3 + 0.6 * lcg.nextUnit(), 0.3 + 0.6 * lcg.nextUnit(), 0.55)
-        let id = UInt32(index % 8 + 1)
-        return [
-            ViewportMeshVertex(position: center + SIMD3(-0.3, -0.25, 0), normal: SIMD3(0, 0, 1), color: color, objectID: id),
-            ViewportMeshVertex(position: center + SIMD3(0.3, -0.25, 0.05), normal: SIMD3(0, 0, 1), color: color, objectID: id),
-            ViewportMeshVertex(position: center + SIMD3(0, 0.3, -0.05), normal: SIMD3(0, 0, 1), color: color, objectID: id)
-        ]
-    }
-    return try ViewportGeometryBuffer(vertices, device: device)
-}
-
-internal func makeGaussians(
-    count: Int, degree: ViewportSplats.Harmonics, device: any MTLDevice
-) throws(RenderingError) -> (splats: ViewportGeometryBuffer<ViewportGaussian>, harmonics: ViewportGeometryBuffer<SIMD4<Float>>) {
-    var lcg = DeterministicLCG(seed: BenchScales.seedBase ^ 0x3333 ^ UInt32(count))
-    let axes = simd_float3x3(columns: (SIMD3(0.08, 0, 0), SIMD3(0, 0.08, 0), SIMD3(0, 0, 0.08)))
-    let splats = (0..<count).map { _ in ViewportGaussian(center: SIMD3(lcg.nextSigned() * 1.8, lcg.nextSigned() * 1.2, -3.5 - lcg.nextUnit() * 2), opacity: 0.75, covarianceAxes: axes) }
-    let coeffCount = Int((degree.rawValue + 1) * (degree.rawValue + 1))
-    let sh = (0..<(count * coeffCount)).map { index in
-        index.isMultiple(of: coeffCount) ? SIMD4<Float>(0.5 + 0.4 * lcg.nextUnit(), 0.4 + 0.4 * lcg.nextUnit(), 0.3 + 0.5 * lcg.nextUnit(), 1) : SIMD4<Float>(0.05, -0.04, 0.03, 0)
-    }
-    return (try ViewportGeometryBuffer(splats, device: device), try ViewportGeometryBuffer(sh, device: device))
-}
-
 internal func makeRampTexture(device: any MTLDevice, count: Int = 64) throws(RenderingError) -> any MTLTexture {
     let texture = try makeTexture(device: device, width: count, height: 1, pixelFormat: .rgba32Float, usage: .shaderRead)
     let entries = (0..<count).map { index -> SIMD4<Float> in
-        let t = Float(index) / Float(max(1, count - 1))
-        return SIMD4(0.1 + 0.85 * t, 0.2 + 0.65 * sin(t * .pi), 0.9 - 0.75 * t, 1)
+        let position = Float(index) / Float(max(1, count - 1))
+        return SIMD4(0.1 + 0.85 * position, 0.2 + 0.65 * sin(position * .pi), 0.9 - 0.75 * position, 1)
     }
     upload(entries, to: texture, rowBytes: count * MemoryLayout<SIMD4<Float>>.stride)
     return texture
 }
+
+internal func caseName(of value: some Any) -> String { String(String(describing: value).prefix { character in character != "(" }) }
+
+internal func variantTags(of value: some Any, adding work: [String: String] = [:]) -> [String: String] { ["variant": caseName(of: value)].merging(work) { _, newest in newest } }
 
 internal func defaultVisualizationRamp() -> VisualizationRamp { VisualizationRamp([SIMD4(0.08, 0.14, 0.36, 1), SIMD4(0.18, 0.62, 0.72, 1), SIMD4(0.95, 0.84, 0.32, 1), SIMD4(0.94, 0.26, 0.18, 1)]) }
 
@@ -406,21 +416,7 @@ internal func vectorPaths(_ count: Int, width: Int, height: Int, phase: Float = 
     }
 }
 
-internal func vectorScene(_ count: Int, width: Int, height: Int, phase: Float = 0) -> VectorSceneData {
-    VectorGeometry.buildScene(paths: vectorPaths(count, width: width, height: height, phase: phase), viewportWidth: UInt32(width), viewportHeight: UInt32(height))
-}
-
-internal func sampleCGImage(width: Int = 64, height: Int = 64) throws(RenderingError) -> CGImage {
-    let space = CGColorSpaceCreateDeviceRGB()
-    let pixels = (0..<(width * height * 4)).map { index -> UInt8 in UInt8((index * 37 + 19) & 0xFF) }
-    let provider = CGDataProvider(data: Data(pixels) as CFData)
-    let made = provider.flatMap { source in
-        unsafe CGImage(
-            width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-            provider: source, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-    }
-    return switch made {
-    case let image?: image
-    case nil: throw RenderingError(.unavailable(.texture(width: width, height: height)))
-    }
+internal func vectorScene(_ count: Int, resolution: Resolution, phase: Float = 0) -> VectorSceneData {
+    VectorGeometry.buildScene(
+        paths: vectorPaths(count, width: resolution.width, height: resolution.height, phase: phase), viewportWidth: UInt32(resolution.width), viewportHeight: UInt32(resolution.height))
 }

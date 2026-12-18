@@ -158,7 +158,7 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseli
 
 | [INDEX] | [CONFIGURATION]              | [RUNS]                                                        | [RECORDS]                      |
 | :-----: | :--------------------------- | :------------------------------------------------------------ | :----------------------------- |
-|  [01]   | Default, `alloc`             | Allocation profile binary with `RASM_BENCH_OUTPUT` set        | Ledger rows against a baseline |
+|  [01]   | Default, `alloc`             | Allocation profile binary with `BENCH_OUTPUT` set        | Ledger rows against a baseline |
 |  [02]   | `counters`                   | Counter profile binary, one fresh process per round           | Ledger rows against a baseline |
 |  [03]   | `instructions`               | `gungraun` binary with `--save-summary=json`                  | Ledger rows against a baseline |
 |  [04]   | `paired`                     | Base and head builds of the timing and counter roots in pairs | Ledger rows                    |
@@ -167,7 +167,7 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, thresholds, baseli
 
 Raw samples reach the gate through one reader per tool, and each run becomes a `Suite` (`ecosystem: rust`, `suite: <project>-<target>`) written as `suite.json` beside its raw files:
 - Criterion reader divides each `new/sample.json` `times` entry by its `iters` entry, named by `benchmark.json` `full_id`
-- Native reader decodes the JSON rows (`name`, `digest`, `threads`, one array per metric) a native profile writes to `RASM_BENCH_OUTPUT`
+- Native reader decodes the JSON rows (`name`, `digest`, `threads`, one array per metric) a native profile writes to `BENCH_OUTPUT`
 - Callgrind reader takes `Ir` from each `gungraun` summary and names row `<id>_<index>` by its index in `timing -- --list`
 - Paired reader splits each Tango CSV row into base and head nanoseconds per iteration
 

@@ -75,7 +75,7 @@ const Budgets = {
             yield* Effect.addFinalizer(() => Effect.ignoreCause(Effect.promise(() => monitor.evaluate(({ disconnect }) => disconnect()))));
             yield* Effect.promise(action);
             yield* waitFrames(page);
-            expect(yield* Effect.promise(() => monitor.evaluate(({ supported, total }) => ({ supported, score: total() }))), 'host page layout shift during the action').toEqual({ supported: true, score: 0 });
+            expect(yield* Effect.promise(() => monitor.evaluate(({ supported, total }) => ({ supported, score: total() }))), 'host page layout shift during the action').toStrictEqual({ supported: true, score: 0 });
         }).pipe(Effect.scoped, Effect.runPromise),
 
     assertCompositorOnly: (target: Page | Frame, action: () => Promise<unknown>) =>

@@ -13,8 +13,8 @@ namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$kind")]
-[JsonDerivedType(typeof(Exposure.Manual), "manual")]
-[JsonDerivedType(typeof(Exposure.Automatic), "auto")]
+[JsonDerivedType(typeof(Manual), "manual")]
+[JsonDerivedType(typeof(Automatic), "auto")]
 internal abstract record Exposure {
     internal sealed record Manual(int Gain, int Bias) : Exposure;
 

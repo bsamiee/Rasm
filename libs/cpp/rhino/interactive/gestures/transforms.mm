@@ -157,16 +157,16 @@ auto Defined_drag::run(Subject& subject, std::uint32_t document, std::optional<c
     });
 }
 
-constinit thread_local const Defined_drag* Defined_drag::active_{};
+constinit thread_local const Defined_drag* Defined_drag::active{};
 
 auto Defined_drag::elevator_of(const CRhinoGetPoint& getter) -> std::optional<ON_Line> {
     ON_Line line;
-    return active_ == &getter && active_->InElevatorMode(line) && line.IsValid() ? std::optional{line} : std::nullopt;
+    return active == &getter && active->InElevatorMode(line) && line.IsValid() ? std::optional{line} : std::nullopt;
 }
 
 auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
     const values::Protected_region region;
-    const boost::scope::scope_exit restore{[prior = std::exchange(active_, this)] noexcept { active_ = prior; }};
+    const boost::scope::scope_exit restore{[prior = std::exchange(active, this)] noexcept { active = prior; }};
     const bool feedback = ObjectList().DisplayFeedbackEnabled();
     show_feedback(true);
     const boost::scope::scope_exit stopped{[this, feedback] noexcept {

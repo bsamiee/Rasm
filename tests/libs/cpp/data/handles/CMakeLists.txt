@@ -11,6 +11,7 @@ find_package(compiler-rt REQUIRED COMPONENTS fuzzer)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(rasm-handles-model OBJECT slot_map_fuzzer.cpp)
+target_sources(rasm-handles-model PRIVATE FILE_SET HEADERS FILES slot_map_fuzzer.hpp)
 target_link_libraries(rasm-handles-model PRIVATE rasm-handles magic_enum::magic_enum compiler-rt::fuzzer)
 
 set(seed_corpus "${CMAKE_CURRENT_SOURCE_DIR}/slot_map_fuzzer_seed_corpus")

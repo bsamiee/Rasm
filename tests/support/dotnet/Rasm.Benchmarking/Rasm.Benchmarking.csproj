@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>BenchmarkDotNet entry point, profiles, diagnosers, deterministic PRNG, and digest validation</Description>
+        <Description>BenchmarkDotNet entry point, profiles, diagnosers, deterministic random numbers, and digest validation</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">
@@ -10,20 +10,6 @@
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Fixtures">
-        <Compile Include="../Rasm.Testing/TemporaryFolder.cs" Link="TemporaryFolder.cs" />
-    </ItemGroup>
-
-    <ItemGroup Label="Benchmarking">
-        <PackageReference Include="BenchmarkDotNet" />
-        <PackageReference Include="BenchmarkDotNet.Annotations" />
-    </ItemGroup>
-
-    <ItemGroup Label="Runtime Diagnostics">
-        <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
-        <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" />
-    </ItemGroup>
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
@@ -33,7 +19,19 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
-    <ItemGroup Label="Hashing">
+    <ItemGroup Label="Identifiers and Hashing">
         <PackageReference Include="System.IO.Hashing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Runtime Diagnostics">
+        <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
+        <PackageReference Include="BenchmarkDotNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Fixtures">
+        <Compile Include="../Rasm.Testing/TemporaryFolder.cs" Link="TemporaryFolder.cs" />
     </ItemGroup>
 </Project>

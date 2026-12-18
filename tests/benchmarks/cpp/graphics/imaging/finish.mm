@@ -65,17 +65,16 @@ auto threshold_tile_of(const Compute_harness& harness) -> std::expected<id<MTLTe
 
 auto wavefront_of(const Compute_harness& harness, Extent extent, std::string entry, id<MTLBuffer> _Nonnull settings, id<MTLTexture> _Nonnull weights, std::vector<Texture_binding> reads)
     -> std::expected<Gpu_workload, Compute_error> {
-    const metal_step_window window{.start = 0U, .end = static_cast<std::uint32_t>(extent.width + (weights.width * (extent.height - 1U)))};
-    return harness.upload(std::views::single(window)).and_then([&](id<MTLBuffer> steps) {
-        return filter_of(harness,
-            extent,
-            {.entry = std::move(entry),
-                .buffers = {{.index = 0, .buffer = settings}, {.index = 1, .buffer = steps}},
-                .textures = std::move(reads),
-                .threadgroup = MTLSizeMake(32U, 4U, 1U),
-                .indirect_resources = {weights},
-                .threadgroups = MTLSizeMake(1U, 1U, 1U)});
-    });
+    const std::size_t tiles_x = (extent.width + dither_tile_width - 1U) / dither_tile_width;
+    const std::size_t tiles_y = (extent.height + dither_tile_height - 1U) / dither_tile_height;
+    return filter_of(harness,
+        extent,
+        {.entry = std::move(entry),
+            .buffers = {{.index = 0, .buffer = settings}},
+            .textures = std::move(reads),
+            .threadgroup = MTLSizeMake(32U, 1U, 1U),
+            .indirect_resources = {weights},
+            .threadgroups = MTLSizeMake(tiles_x, tiles_y, 1U)});
 }
 
 auto scaled(std::size_t factor) {
@@ -89,7 +88,7 @@ auto scaled(std::size_t factor) {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
         return floyd_steinberg_weights(harness).and_then([&](id<MTLTexture> weights) {
-            const Uniform_parameters settings{.max_code = 15.0F, .amount = 1.0F, .dither = {.thresholds = {}, .weights = table_handle(weights), .offset = 1}};
+            const Uniform_parameters settings{.max_code = 15.0F, .amount = 1.0F, .dither = {.thresholds = {}, .weights = table_handle(weights), .offset = 1, .period = 0U}};
             return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) { return wavefront_of(harness, extent, "uniform_diffusion_kernel", record, weights, {}); });
         });
     });
@@ -101,7 +100,7 @@ auto scaled(std::size_t factor) {
     run_workload(state, context, [&](const Compute_harness& harness) {
         return lift(
             [&](id<MTLTexture> weights, id<MTLTexture> entries) {
-                const Palette_parameters settings{.strength = 1.0F, .dither = {.thresholds = {}, .weights = table_handle(weights), .offset = 1}};
+                const Palette_parameters settings{.strength = 1.0F, .dither = {.thresholds = {}, .weights = table_handle(weights), .offset = 1, .period = 0U}};
                 return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
                     return wavefront_of(harness, extent, "palette_diffusion_kernel", record, weights, {{.index = 2, .texture = entries}}).transform(scaled(colors));
                 });
@@ -117,7 +116,7 @@ auto scaled(std::size_t factor) {
     run_workload(state, context, [&](const Compute_harness& harness) {
         return lift(
             [&](id<MTLTexture> thresholds, id<MTLTexture> entries, id<MTLBuffer> origin) {
-                const Palette_parameters settings{.strength = 0.85F, .dither = {.thresholds = table_handle(thresholds), .weights = {}, .offset = 0}};
+                const Palette_parameters settings{.strength = 0.85F, .dither = {.thresholds = table_handle(thresholds), .weights = {}, .offset = 0, .period = 0U}};
                 return harness.upload(std::views::single(settings)).and_then([&](id<MTLBuffer> record) {
                     return filter_of(harness,
                         extent,
@@ -169,15 +168,16 @@ auto scaled(std::size_t factor) {
         .scratch_width = 1.5F,
         .scratch_drift = 0.2F,
         .hairs = {.likelihood = 1.0F, .white = 0.2F, .seed = default_seed(2U)},
-        .hair_share = hairs * hair_length * hair_length / static_cast<float>(extent.pixels()),
+        .hair_count = hairs,
         .hair_width = 1.2F,
         .hair_length = hair_length,
         .hair_curl = 0.35F,
         .hair_drift = 0.1F,
         .strand_octaves = {.detail = 3.0F, .roughness = 0.5F, .lacunarity = 2.0F},
-        .site_octaves = {.detail = 2.0F, .roughness = 0.5F, .lacunarity = 2.0F},
-        .site_exponent = 2.0F,
-        .site_randomness = 0.85F
+        .wander = 0.002F * static_cast<float>(std::min(extent.width, extent.height)),
+        .scratch_run = 0.5F,
+        .opacity = 0.22F,
+        .gate = 0.0F
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
         return harness.upload(std::views::single(marks)).and_then([&](id<MTLBuffer> record) {
@@ -212,7 +212,10 @@ auto scaled(std::size_t factor) {
                     extent,
                     std::array{
                         step("unpremultiply"),
-                        step("photon_noise", Photon_noise_parameters{.shot = 0.015F, .read = 0.002F, .mix = {0.5F, 0.5F, 0.5F, 0.5F}, .luminance = rec709_luminance, .seed = default_seed(0U)}),
+                        step("photon_noise",
+                            Photon_noise_parameters{
+                                .hot = {}, .size = 0.001F, .row = 0.001F, .shot = 0.015F, .read = 0.002F, .mix = {0.5F, 0.5F, 0.5F, 0.5F}, .luminance = rec709_luminance, .seed = default_seed(0U)
+                            }),
                         step("grain",
                             Grain_parameters{
                                 .draws = table_handle(draws),
@@ -223,7 +226,9 @@ auto scaled(std::size_t factor) {
                                 .midtones = 1.0F,
                                 .highlights = 0.4F,
                                 .slopes = {2.5F, 2.5F},
-                                .onset = 0.5F
+                                .onset = 0.5F,
+                                .sizes = {.x = 0.0007F, .y = 0.0008F, .z = 0.001F},
+                                .seed = default_seed(0U)
                             },
                             {draws}),
                         step("raster",
@@ -235,7 +240,10 @@ auto scaled(std::size_t factor) {
                                 .mask = {.gap = 0.15F, .period = {3.0F, 3.0F}},
                                 .pitch = 3.0F,
                                 .strength = 0.55F,
-                                .depth = 0.45F
+                                .depth = 0.45F,
+                                .misalignment = {},
+                                .fade = 0.0F,
+                                .sweep = 0.0F
                             }),
                         step("snow",
                             Snow_parameters{
@@ -247,7 +255,7 @@ auto scaled(std::size_t factor) {
                                 .hum_phase = 0.2F,
                                 .luma = rec709_luminance,
                                 .seed = default_seed(1U),
-                                .pad = 0U
+                                .start = 1.0F
                             }),
                         step("cross_color",
                             Cross_color_parameters{

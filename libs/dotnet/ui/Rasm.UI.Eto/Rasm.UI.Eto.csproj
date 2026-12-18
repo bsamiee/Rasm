@@ -10,7 +10,7 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
-    <PropertyGroup Label="Platform References">
+    <PropertyGroup Label="Apple Deployment">
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
     </PropertyGroup>
 
@@ -18,6 +18,11 @@
 
     <ItemGroup Label="Compiler">
         <PackageReference Include="PolySharp" PrivateAssets="all" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino SDK"> <!-- Rhino loads its signed Eto and NuGet's Eto is unsigned, so compiling against NuGet's leaves a Rhino project two Eto assemblies -->
+        <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
+        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" />
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
@@ -45,12 +50,6 @@
 
     <ItemGroup Label="User Interface">
         <PackageReference Include="SkiaSharp" />
-    </ItemGroup>
-
-    <!-- A host brings its own Eto. Rhino signs the one this compiles against, and the package on NuGet is unsigned, which the compiler reads as two libraries and the runtime as one -->
-    <ItemGroup Label="Rhino SDK">
-        <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
-        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

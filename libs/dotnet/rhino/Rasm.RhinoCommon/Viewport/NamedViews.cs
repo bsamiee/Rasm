@@ -52,11 +52,9 @@ public closed record RestorePacing {
                ? new Size(int.CreateChecked(double.Round(port.Height * aspect, MidpointRounding.ToEven)), port.Height)
                : new Size(port.Width, int.CreateChecked(double.Round(port.Width / aspect, MidpointRounding.ToEven)))
            from usable in Fault.Unless(fitted is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, fitted)
-           from restored in !OperatingSystem.IsMacOS()
-               ? Fault.Unless(table.RestoreWithAspectRatio(index, viewport), RhinoReason.Declined, index)
-               : Fault.Unless(table.Restore(index, viewport), RhinoReason.Declined, index)
-                   .Bind(_ => Try.lift(fun(() => { view.Size -= port - fitted; })).Run())
-           select restored;
+           from restored in Fault.Unless(table.Restore(index, viewport), RhinoReason.Declined, index)
+           from sized in Try.lift(fun(() => { view.Size -= port - fitted; })).Run()
+           select sized;
 }
 
 public sealed record NamedViewState(StateName Name, ViewportTarget Source) : NamedState(NamedViews.Table, Name) {

@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
@@ -29,6 +30,7 @@ public sealed record Accessible : Monoid<Accessible> {
     public required Option<PhysicalAxis> Orientation { get; init; }
     public required AccessLive Live { get; init; } = AccessLive.Inherited;
     public required Option<ChartDescription> Chart { get; init; }
+    public required Option<Key> LabelledBy { get; init; }
 
     public Accessible Combine(Accessible rhs)
         => new(unit) {
@@ -41,6 +43,7 @@ public sealed record Accessible : Monoid<Accessible> {
             Orientation = Orientation | rhs.Orientation,
             Live = Live | rhs.Live,
             Chart = Chart | rhs.Chart,
+            LabelledBy = LabelledBy | rhs.LabelledBy,
         };
 
     internal Option<string> Spoken(QuantityFormat format) => Joined(Seq(Label, Value.Map(value => value.Spoken(format))).Somes());

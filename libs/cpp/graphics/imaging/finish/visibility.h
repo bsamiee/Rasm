@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -65,8 +65,10 @@ public static class Layouts {
                         : Seq(
                             Step.Set<RhinoPageView, double>(static view => view.PageWidth, static (view, width) => view.PageWidth = width, extent.Width),
                             Step.Set<RhinoPageView, double>(static view => view.PageHeight, static (view, height) => view.PageHeight = height, extent.Height)))
-                    + sheet.Description.Map(static text => Step.Set<RhinoPageView, string>(static view => view.Description, static (view, value) => view.Description = value, text)).ToSeq()
-                    + sheet.Printer.Map(static name => Step.Set<RhinoPageView, string>(static view => view.PrinterName, static (view, value) => view.PrinterName = value, name)).ToSeq())
+                    + sheet.Description.Map(static text => Step.Set<RhinoPageView, string>(static view => view.Description,
+                        static (view, value) => view.Description = value, text)).ToSeq()
+                    + sheet.Printer.Map(static name => Step.Set<RhinoPageView, string>(static view => view.PrinterName,
+                        static (view, value) => view.PrinterName = value, name)).ToSeq())
                 from framed in sheet.Frame.Traverse(style => Frame(doc, written, sheet.Sheet, style)).As()
                 select written,
             LayoutSource.Copy { Page: var page, Name: var name, Geometry: var geometry } => Found(doc, name,
@@ -102,7 +104,8 @@ public static class Layouts {
            from local in IO.lift(Fault.Unless(ordered.Map(static page => page.Document.RuntimeSerialNumber).Distinct().Count <= 1, RhinoReason.Invalid, pages))
            let start = ordered.Map(static page => page.PageNumber).Min(int.MaxValue)
            from moved in ordered.Map((page, offset) => (Page: page, Number: start + offset)).MapM(static row =>
-               EditStage.InPlace<RhinoPageView>().Apply(row.Page, [Step.Set<RhinoPageView, int>(static view => view.PageNumber, static (view, number) => view.PageNumber = number, row.Number)]))
+               EditStage.InPlace<RhinoPageView>().Apply(row.Page,
+                   [Step.Set<RhinoPageView, int>(static view => view.PageNumber, static (view, number) => view.PageNumber = number, row.Number)]))
            select unit;
 
     private static IO<RhinoPageView> Found(RhinoDoc doc, LayoutName name, IO<RhinoPageView> made)
@@ -119,7 +122,8 @@ public static class Layouts {
                    layout.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
                .Apply(static (_, found) => found).As())
            from row in PageViewGroups.Table.Put(doc, Some<ComponentRef<PageViewGroup>>(new ComponentRef<PageViewGroup>.ByName(layout.Name)),
-               layout.Description.Map(static text => Step.Set<PageViewGroup, string>(static held => held.Description, static (held, value) => held.Description = value, text)).ToSeq())
+               layout.Description.Map(static text => Step.Set<PageViewGroup, string>(static held => held.Description,
+                   static (held, value) => held.Description = value, text)).ToSeq())
            from assigned in PageViewGroups.Assign(doc, new ComponentRef<PageViewGroup>.ById(row.Id), members)
            select row;
 
@@ -149,7 +153,8 @@ public static class Layouts {
                            Step.Of<ObjectAttributes>(held => held.SetUserString(style.Key, name))])
                        .Bind(staged => IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition, Transform.Identity, staged))))))
                    .Map(static _ => unit)).As()
-           from cleared in when(!stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static mark => mark.Id)), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
+           from cleared in when(!stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static mark => mark.Id)),
+               Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
            from purged in Calls.Each(stale.Map(static mark => mark.Key).Distinct().Filter(key => !string.Equals(key, name, StringComparison.Ordinal)).Map(key =>
                IO.lift(() => Optional(doc.InstanceDefinitions.Find(key)).Filter(static unused => !unused.InUse(0)))
                    .Bind(found => found.Traverse(unused => Calls.Accepted(() => doc.InstanceDefinitions.Delete(unused.Index, deleteReferences: false, quiet: true))).As())))
@@ -160,25 +165,29 @@ public static class Layouts {
             Some: static held => IO.pure(held.Index),
             None: () => (from rows in marks.MapM(static mark => mark)
                          from attributes in rows.MapM(row => Attributed(doc, layer, row.Weight))
-                         from index in IO.lift(() => Conversions.Required(Conversions.Present(doc.InstanceDefinitions.Add(name, key, Point3d.Origin, rows.Map(static row => row.Geometry), attributes))))
+                         from index in IO.lift(() => Conversions.Required(Conversions.Present(doc.InstanceDefinitions.Add(name, key, Point3d.Origin,
+                             rows.Map(static row => row.Geometry), attributes))))
                          select index).Bracket());
 
     private static IO<ObjectAttributes> Attributed(RhinoDoc doc, int layer, Option<double> weight)
         => use(doc.CreateDefaultAttributes).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held,
             Seq(Step.Set<ObjectAttributes, int>(static value => value.LayerIndex, static (value, index) => value.LayerIndex = index, layer))
             + weight.ToSeq().Bind(static stroke => Seq(
-                Step.Set<ObjectAttributes, ObjectPlotWeightSource>(static value => value.PlotWeightSource, static (value, source) => value.PlotWeightSource = source, ObjectPlotWeightSource.PlotWeightFromObject),
+                Step.Set<ObjectAttributes, ObjectPlotWeightSource>(static value => value.PlotWeightSource,
+                    static (value, source) => value.PlotWeightSource = source, ObjectPlotWeightSource.PlotWeightFromObject),
                 Step.Set<ObjectAttributes, double>(static value => value.PlotWeight, static (value, plotted) => value.PlotWeight = plotted, stroke)))));
 
     private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Stroked(double plotted, Seq<Point3d> points)
         => (stream => stream.Text(nameof(FrameMark.Stroke)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)),
             use(() => new PolylineCurve(points)).Map<(GeometryBase, Option<double>)>(curve => (curve, plotted)));
 
-    private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Lettered(DimensionStyle lettering, string text, Point3d center, double height)
+    private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Lettered(
+        DimensionStyle lettering, string text, Point3d center, double height)
         => (stream => stream.Text(nameof(FrameMark.Label)).Id(lettering.Id).Number(height).Text(text).Number(center.X).Number(center.Y),
             use(Calls.Of(() => TextEntity.Create(text, Plane.WorldXY with { Origin = center }, lettering, wrapped: false, rectWidth: 0, rotationRadians: 0)))
                 .Bind(entity => EditStage.InPlace<TextEntity>().Apply(entity, [
-                    Step.Set<TextEntity, TextJustification>(static held => held.Justification, static (held, justified) => held.Justification = justified, TextJustification.MiddleCenter),
+                    Step.Set<TextEntity, TextJustification>(static held => held.Justification,
+                        static (held, justified) => held.Justification = justified, TextJustification.MiddleCenter),
                     Step.Set<TextEntity, double>(static held => held.TextHeight, static (held, size) => held.TextHeight = size, height)]))
                 .Map<(GeometryBase, Option<double>)>(static entity => (entity, None)));
 

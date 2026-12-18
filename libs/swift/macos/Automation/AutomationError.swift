@@ -49,10 +49,7 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
         case noChangeSeen
         case refused
         case undelivered(routes: [ActionStep.StepOutcome.Attempt])
-        case systemShortcut(KeyChord)
-        case frontElsewhere(String?)
         case frontKept(String?)
-        case keyFocusElsewhere(String?)
         case covered(by: String?)
         case closedToCapture
         case invalidValue(AttributeValue.Scalar)
@@ -91,8 +88,8 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
             case .event(let error): error.recoverySuggestion
             case .rendering(let error): error.recoverySuggestion
             case .noBackingStore: "Bring the window onto an active display or Space before capturing it."
-            case .frontElsewhere(let owner):
-                owner.map { name in "Bring the target application in front of \(name) before sending system input." } ?? "Bring the target application to the front before sending system input."
+            case .noChangeSeen: "The application took the posted input without changing, as it may read hardware input alone; press the element by reference or drive it by script."
+            case .outsideWindow: "Aim at a point inside a window the target draws, or press the element by reference."
             case .frontKept(let owner):
                 owner.map { name in "Close or answer the window the step opened, then bring \(name) back in front, as its window hides once the target leaves the front." }
                     ?? "Close or answer the window the step opened before bringing another application in front, as its window hides once the target leaves the front."
@@ -102,9 +99,9 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
             case .displayAsleep: "Wake the display before running desktop automation."
             case .closedToCapture: "Allow screen recording for the window or choose an eligible capture source."
             case .spansDisplays: "Move the window onto a single display or capture a single-display region."
-            case .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack, .noChangeSeen, .refused, .undelivered, .systemShortcut, .keyFocusElsewhere, .covered,
-                .invalidValue, .invalidStep, .pastReplyDeadline, .frontListHeld, .outsideWindow, .absent, .outsideDisplays, .noEncoder, .accessibility, .windowServer, .process, .attempts, .decoding,
-                .encoding, .coding, .file, .system, .foundation, .cancelled, .unmatched:
+            case .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen, .disabled, .secureField, .readBack, .refused, .undelivered, .covered, .invalidValue, .invalidStep, .pastReplyDeadline,
+                .frontListHeld, .absent, .outsideDisplays, .noEncoder, .accessibility, .windowServer, .process, .attempts, .decoding, .encoding, .coding, .file, .system, .foundation, .cancelled,
+                .unmatched:
                 nil
             }
         }

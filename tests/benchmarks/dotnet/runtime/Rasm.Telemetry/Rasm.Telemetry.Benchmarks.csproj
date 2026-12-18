@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>JSON Lines append and operation tracing benchmarks</Description>
+        <Description>JSON Lines appends, error diagnostics, and operation tracing</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -15,10 +15,11 @@
         <PackageReference Include="Microsoft.Extensions.Configuration" />
         <PackageReference Include="Microsoft.Extensions.Logging" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+        <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
 </Project>

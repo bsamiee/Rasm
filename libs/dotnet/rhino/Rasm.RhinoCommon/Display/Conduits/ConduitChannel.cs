@@ -2,7 +2,6 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Pixels;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -76,10 +75,10 @@ public closed record ConduitChannel {
     internal IO<Seq<DisplayConduit>> Hosted(ObjectScope scope, Func<Guid, uint, ActiveSpace, bool> contains, Func<RhinoViewport, bool> shows, IO<Unit> redrawn)
         => this switch {
             Bounds bounds => IO.pure(Seq<DisplayConduit>(bounds.ZoomExtents ? new ZoomExtentsConduit(bounds.Box) : new BoundsConduit(bounds.Box))),
-            Culling culling => IO.pure(Seq<DisplayConduit>(new CullingConduit(scope.Selection is SelectionScope.Unselected
-                ? args => !scope.Accepts(args.RhinoObject) || culling.Culled(args)
+            Culling culling => IO.pure(Seq<DisplayConduit>(new CullingConduit(scope.Selection is SelectionFilter.Unselected
+                ? args => scope.Accepts(args.RhinoObject) && culling.Culled(args)
                 : culling.Culled))),
-            BeforeObject before => IO.pure(Seq<DisplayConduit>(new BeforeObjectConduit(scope.Selection is SelectionScope.Unselected
+            BeforeObject before => IO.pure(Seq<DisplayConduit>(new BeforeObjectConduit(scope.Selection is SelectionFilter.Unselected
                 ? args => !scope.Accepts(args.RhinoObject) || before.Draws(args)
                 : before.Draws))),
             FrameStart start => Starting(new FrameStartHandler(contains, start.Draw)),
@@ -109,7 +108,7 @@ public closed record ConduitChannel {
                 .Map(static _ => Seq<DisplayConduit>()));
 
     private static unsafe void BeginManaged(FrameStartHandler held, InitFrameBufferEventArgs args) {
-        RhinoViewport viewport = PipelineDefinition.Wrapped(ManagedPipeline(args)).Viewport;
+        RhinoViewport viewport = Native.Pipeline(ManagedPipeline(args)).Viewport;
         rhino_frame_fill fill = default;
         held.Run(new FrameStartContext(new rhino_frame_start {
             viewport = viewport.Id,

@@ -12,33 +12,30 @@ namespace Rasm.RhinoCommon.Render.Settings;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record RenderSettingsScope(RenderSettings Settings, LengthUnit ModelUnits);
-
 public closed record RenderSettingsSource {
     public sealed record Live(RhinoDoc Document) : RenderSettingsSource;
 
-    public sealed record Section(RhinoDoc Document, ICollapsibleSection Host) : RenderSettingsSource;
+    public sealed record Section(ICollapsibleSection Host) : RenderSettingsSource;
 
     public sealed record Archive(File3dm File) : RenderSettingsSource;
 
-    public sealed record Detached(RenderSettingsScope Scope) : RenderSettingsSource;
+    public sealed record Detached(RenderSettings Settings) : RenderSettingsSource;
 
     public static implicit operator RenderSettingsSource(RhinoDoc document) => new Live(document);
 
     // --- [READS]
 
-    public static IO<T> Read<T>(RenderSettingsSource source, Func<RenderSettingsScope, IO<T>> read)
+    public static IO<T> Read<T>(RenderSettingsSource source, Func<RenderSettings, IO<T>> read)
         => source switch {
             Live { Document: var document } => Opened(document, read),
-            Section { Document: var document } => Opened(document, read),
-            Archive { File: var file } => IO.lift(() => new RenderSettingsScope(file.Settings.RenderSettings, file.Settings.ModelUnits)).Bind(read),
-            Detached { Scope: var scope } => read(scope),
+            Section { Host: var host } => SectionModels.Read(host, Provider.RhinoSettings, data => use(Calls.Of(data.GetRenderSettings)).Bind(read).Bracket()),
+            Archive { File: var file } => IO.lift(() => file.Settings.RenderSettings).Bind(read),
+            Detached { Settings: var settings } => read(settings),
         };
 
-    public static IO<RenderSettings> Snapshot(RhinoDoc doc) => Opened(doc, static scope => IO.lift(scope.Settings.Duplicate));
+    public static IO<RenderSettings> Snapshot(RhinoDoc doc) => Opened(doc, static settings => IO.lift(settings.Duplicate));
 
-    private static IO<T> Opened<T>(RhinoDoc doc, Func<RenderSettingsScope, IO<T>> body)
-        => use(() => doc.RenderSettings).Bind(settings => body(new RenderSettingsScope(settings, doc.ModelUnits))).Bracket();
+    private static IO<T> Opened<T>(RhinoDoc doc, Func<RenderSettings, IO<T>> body) => use(() => doc.RenderSettings).Bind(body).Bracket();
 
     // --- [EDITS]
 
@@ -50,7 +47,8 @@ public closed record RenderSettingsSource {
                 let recording = document.UndoRecordingIsActive
                 from written in iff(
                     recording,
-                    IO.lift(edited.Duplicate).Bind(next => UndoRecords.Write(document, nameof(RhinoDoc.RenderSettings), Snapshot(document), settings => Assigned(document, settings), next)),
+                    IO.lift(edited.Duplicate).Bind(next =>
+                        UndoRecords.Write(document, nameof(RhinoDoc.RenderSettings), Snapshot(document), settings => Assigned(document, settings), next)),
                     Assigned(document, edited)).As()
                 select unit).Bracket(),
             Section { Host: var host } => SectionModels.Write(host, Provider.RhinoSettings, data => (
@@ -60,7 +58,7 @@ public closed record RenderSettingsSource {
                 from preset in IO.lift(() => data.CustomImageSizeIsPreset = !edited.UseViewportSize && data.GetCustomRenderSizes().Contains(edited.ImageSize))
                 select unit).Bracket()),
             Archive { File: var file } => EditStage.InPlace<RenderSettings>().Apply(file.Settings.RenderSettings, steps).Map(static _ => unit),
-            Detached { Scope: var scope } => EditStage.InPlace<RenderSettings>().Apply(scope.Settings, steps).Map(static _ => unit),
+            Detached { Settings: var settings } => EditStage.InPlace<RenderSettings>().Apply(settings, steps).Map(static _ => unit),
         };
 
     public static IO<T> Within<T>(RhinoDoc doc, Seq<Step<RenderSettings>> steps, IO<T> body)
@@ -79,6 +77,6 @@ public closed record RenderSettingsSource {
     // --- [DICTIONARY]
 
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
-        => new(Read(source, static scope => IO.lift(() => scope.Settings.UserDictionary.Clone())),
+        => new(Read(source, static settings => IO.lift(() => settings.UserDictionary.Clone())),
             edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary)))));
 }

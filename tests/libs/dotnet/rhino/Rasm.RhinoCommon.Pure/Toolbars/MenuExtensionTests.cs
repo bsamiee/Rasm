@@ -21,12 +21,12 @@ public sealed class MenuExtensionTests {
         MenuExtension extension = MenuExtension.Of(["View", "Tools"], [[windows], [nested]]).ThrowIfFail();
 
         Assert.Collection(MenuEntry.Of(Guid.NewGuid(), extension),
-            row => {
+            static row => {
                 MenuEntry<Macro>.Item item = Assert.IsType<MenuEntry<Macro>.Item>(row);
                 Assert.Equal(MenuMark.Check, item.Mark);
             },
-            row => Assert.IsType<MenuEntry<Macro>.Separator>(row),
-            row => {
+            static row => Assert.IsType<MenuEntry<Macro>.Separator>(row),
+            static row => {
                 MenuEntry<Macro>.Submenu submenu = Assert.IsType<MenuEntry<Macro>.Submenu>(row);
                 MenuEntry<Macro>.Item item = Assert.IsType<MenuEntry<Macro>.Item>(Assert.Single(submenu.Children));
                 Assert.Equal(submenu.Id, item.Menu);
@@ -52,6 +52,5 @@ public sealed class MenuExtensionTests {
     // --- [INSERTION]
 
     [Fact]
-    public void ATopLevelMenuAloneDoesNotIdentifyAnInsertionPoint()
-        => Expect.FailedReason(MenuExtension.Of(["View"], []), RhinoReason.Invalid);
+    public void ATopLevelMenuAloneDoesNotIdentifyAnInsertionPoint() => Expect.FailedReason(MenuExtension.Of(["View"], []), RhinoReason.Invalid);
 }

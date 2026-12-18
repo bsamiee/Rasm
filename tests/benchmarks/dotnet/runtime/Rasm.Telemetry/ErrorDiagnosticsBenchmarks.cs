@@ -16,7 +16,7 @@ public enum SpanSampling {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly record struct SpanCase(SpanSampling Sampling, int RejectedSheets) {
+public readonly record struct TraceWorkload(SpanSampling Sampling, int RejectedSheets) {
     public override string ToString() => RejectedSheets is 0 ? Sampling.ToString() : string.Create(CultureInfo.InvariantCulture, $"{Sampling}-{RejectedSheets}");
 }
 
@@ -28,15 +28,15 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
     private ActivityListener? _listener;
     private Activity? _stopped;
     private IO<int> _edit = IO.pure(0);
-    private string _expectedStatus = string.Empty;
+    private string _expectedStatus = "";
 
-    [ParamsSource(nameof(Cases))]
-    public SpanCase Case { get; init; }
+    [ParamsSource(nameof(Workloads))]
+    public TraceWorkload Workload { get; init; }
 
-    public static IEnumerable<SpanCase> Cases
+    public static IEnumerable<TraceWorkload> Workloads
         => [
             new(SpanSampling.Unlistened, 0),
-            new(SpanSampling.PropagationOnly, 0),
+            new(SpanSampling.PropagationOnly, 32),
             new(SpanSampling.Recorded, 0),
             new(SpanSampling.Recorded, 1),
             new(SpanSampling.Recorded, 32),
@@ -48,18 +48,18 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
         try {
             ActivitySource source = new(nameof(ErrorDiagnosticsBenchmarks));
             _source = source;
-            _listener = Case.Sampling switch {
+            _listener = Workload.Sampling switch {
                 SpanSampling.Unlistened => null,
                 SpanSampling.PropagationOnly or SpanSampling.Recorded => new ActivityListener {
                     ShouldListenTo = candidate => ReferenceEquals(candidate, source),
-                    Sample = Case.Sampling is SpanSampling.Recorded
+                    Sample = Workload.Sampling is SpanSampling.Recorded
                         ? static (ref _) => ActivitySamplingResult.AllDataAndRecorded
                         : static (ref _) => ActivitySamplingResult.PropagationData,
                     ActivityStopped = activity => _stopped = activity,
                 },
             };
             Optional(_listener).Iter(ActivitySource.AddActivityListener);
-            ImmutableArray<string> messages = new DeterministicLcg(DeterministicLcg.DefaultSeed).Generate(Case.RejectedSheets, static (rng, index) => {
+            ImmutableArray<string> messages = new DeterministicLcg(DeterministicLcg.DefaultSeed).Generate(Workload.RejectedSheets, static (rng, index) => {
                 (int storey, DeterministicLcg next) = rng.NextInt(1, 32);
                 return (string.Create(CultureInfo.InvariantCulture, $"Sheet L{storey:D2}-{index + 1:D3} has an unresolved detail view"), next);
             }).Items;
@@ -69,8 +69,8 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
                 [var message] => IO.fail<int>(Error.New(message)),
                 _ => IO.fail<int>(Error.Many(toSeq(messages.Select(static message => Error.New(message))))),
             };
-            Fin<int> outcome = TraceDocumentEdit();
-            DigestValidator.Require(nameof(TraceDocumentEdit), Matched(outcome) && Observed);
+            Fin<int> outcome = Span();
+            DigestValidator.Require(nameof(Span), Matched(outcome) && Observed);
             _stopped = null;
         } catch {
             Dispose();
@@ -79,14 +79,14 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public Fin<int> TraceDocumentEdit() => DigestValidator.Required(_source).Span(nameof(TraceDocumentEdit), _edit).RunSafe();
+    public Fin<int> Span() => DigestValidator.Required(_source).Span(nameof(Span), _edit).RunSafe();
 
     [GlobalCleanup]
     public void Verify() {
         try {
             _stopped = null;
-            Fin<int> outcome = TraceDocumentEdit();
-            DigestValidator.Require(nameof(TraceDocumentEdit), Matched(outcome) && Observed);
+            Fin<int> outcome = Span();
+            DigestValidator.Require(nameof(Span), Matched(outcome) && Observed);
         } finally {
             Dispose();
         }
@@ -94,11 +94,11 @@ public class ErrorDiagnosticsBenchmarks : IDisposable {
 
     private bool Matched(Fin<int> outcome)
         => outcome.Match(
-            Succ: edits => Case.RejectedSheets is 0 && edits == 1,
-            Fail: error => Case.RejectedSheets > 0 && string.Equals(_expectedStatus, error.Messages(), StringComparison.Ordinal));
+            Succ: edits => Workload.RejectedSheets is 0 && edits is 1,
+            Fail: error => Workload.RejectedSheets > 0 && string.Equals(_expectedStatus, error.Messages(), StringComparison.Ordinal));
 
     private bool Observed
-        => (Case, _stopped) switch {
+        => (Workload, _stopped) switch {
             ( { Sampling: SpanSampling.Unlistened }, null) => true,
             ( { Sampling: SpanSampling.PropagationOnly }, { IsAllDataRequested: false, Status: ActivityStatusCode.Unset }) => true,
             ( { Sampling: SpanSampling.Recorded, RejectedSheets: 0 }, { Recorded: true, Status: ActivityStatusCode.Unset }) => true,

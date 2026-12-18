@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Debuggee of the derang suite, counting past a stated list on a timer or, paced, on each line of standard input</Description>
+        <Description>Debuggee of the derang suites, printing an endless count or, with --paced, one count per line of standard input</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
@@ -15,7 +15,7 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Collections">
+    <ItemGroup Label="Algorithms and Data Structures">
         <PackageReference Include="SuperLinq" />
     </ItemGroup>
 </Project>

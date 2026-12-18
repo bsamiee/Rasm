@@ -12,6 +12,7 @@ namespace Rasm.RhinoCommon.Documents.Tests.Tables;
 public sealed class LayersTests {
 
     // --- [RECONCILIATION]
+
     [Fact]
     public Task PathsSharingAncestorsCreateOneParentBeforeEachChildRegardlessOfCase()
         => Gen.OneOf("a", "A", "b", "c").Array[1, 4].Array[1, 8].SampleAsync(static async branches => {
@@ -60,77 +61,77 @@ public sealed class LayersTests {
             from planned in Layers.Table.Plan(doc, retained, Prune.Delete)
             from applied in Layers.Table.Apply(doc, planned)
             from verified in IO.lift(() => {
-                Guid[] removed = applied.Removed.Map(static row => row.Id).ToArray();
+                Guid[] removed = [.. applied.Removed.Map(static row => row.Id)];
                 Assert.Equal(obsolete.Order(), removed.Order());
                 Assert.Equal(obsolete[0], removed[^1]);
-                Assert.True(Array.IndexOf(removed, obsolete[2]) < Array.IndexOf(removed, obsolete[1]));
-                Assert.Equal(retained.Map(static spec => spec.Key).Order(StringComparer.Ordinal), doc.Layers.Where(static layer => !layer.IsDeleted).Select(static layer => layer.FullPath).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+                Assert.True(System.Array.IndexOf(removed, obsolete[2]) < System.Array.IndexOf(removed, obsolete[1]));
+                Assert.Equal(retained.Map(static spec => spec.Key).Order(StringComparer.Ordinal),
+                    doc.Layers.Where(static layer => !layer.IsDeleted).Select(static layer => layer.FullPath).Order(StringComparer.Ordinal), StringComparer.Ordinal);
                 (bool valid, string log) = RhinoHost.Audit(doc);
                 Assert.True(valid, log);
             })
             select unit));
-
 
     // --- [MERGES]
 
     [Theory]
     [InlineData(ObjectMode.Hidden)]
     [InlineData(ObjectMode.Locked)]
-    public async Task OneUndoRestoresTheMergedLayerItsChildrenAndItsProtectedObjects(ObjectMode mode) {
-        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from source in use(static () => new Layer { Name = "Original" })
-            let index = doc.Layers.Add(source)
-            let original = doc.Layers[index].Id
-            from child in use(() => new Layer { Name = "Nested", ParentLayerId = original })
-            let nested = doc.Layers[doc.Layers.Add(child)].Id
-            from target in use(static () => new Layer { Name = "Destination" })
-            let destination = doc.Layers[doc.Layers.Add(target)].Id
-            from attributes in use(() => new ObjectAttributes { LayerIndex = index, Mode = mode })
-            let id = doc.Objects.AddPoint(Point3d.Origin, attributes)
-            from merged in Commits.Commit(doc, "Merge", Layers.Merge(doc, new ComponentRef<Layer>.ById(original),
-                new ComponentRef<Layer>.ById(destination)), new Redraw.Silent())
-            from moved in IO.lift(() => {
-                ObjectAttributes held = doc.Objects.FindId(id).Attributes;
-                Assert.Equal((destination, destination, mode), (doc.Layers[held.LayerIndex].Id, doc.Layers.FindId(nested).ParentLayerId, held.Mode));
-                Assert.Null(doc.Layers.FindName(source.Name));
-            })
-            from undone in Calls.Accepted(doc.Undo)
-            from restored in IO.lift(() => {
-                ObjectAttributes held = doc.Objects.FindId(id).Attributes;
-                Assert.Equal((original, original, mode), (doc.Layers[held.LayerIndex].Id, doc.Layers.FindId(nested).ParentLayerId, held.Mode));
-            })
-            select unit));
-    }
+    public async Task OneUndoRestoresTheMergedLayerItsChildrenAndItsProtectedObjects(ObjectMode mode)
+        => await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+                from source in use(static () => new Layer { Name = "Original" })
+                let index = doc.Layers.Add(source)
+                let original = doc.Layers[index].Id
+                from child in use(() => new Layer { Name = "Nested", ParentLayerId = original })
+                let nested = doc.Layers[doc.Layers.Add(child)].Id
+                from target in use(static () => new Layer { Name = "Destination" })
+                let destination = doc.Layers[doc.Layers.Add(target)].Id
+                from attributes in use(() => new ObjectAttributes { LayerIndex = index, Mode = mode })
+                let id = doc.Objects.AddPoint(Point3d.Origin, attributes)
+                from merged in Commits.Commit(doc, "Merge", Layers.Merge(doc, new ComponentRef<Layer>.ById(original),
+                    new ComponentRef<Layer>.ById(destination)), new Redraw.Silent())
+                from moved in IO.lift(() => {
+                    ObjectAttributes held = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes;
+                    Assert.Equal((destination, destination, mode), (doc.Layers[held.LayerIndex].Id, Assert.IsType<Layer>(doc.Layers.FindId(nested)).ParentLayerId, held.Mode));
+                    Assert.Null(doc.Layers.FindName(source.Name));
+                })
+                from undone in Calls.Accepted(doc.Undo)
+                from restored in IO.lift(() => {
+                    ObjectAttributes held = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes;
+                    Assert.Equal((original, original, mode), (doc.Layers[held.LayerIndex].Id, Assert.IsType<Layer>(doc.Layers.FindId(nested)).ParentLayerId, held.Mode));
+                })
+                select unit));
 
-    public static TheoryData<bool, bool, RhinoReason> Conflicts => new() {
-        { true, false, RhinoReason.Declined },
-        { false, true, RhinoReason.Taken },
-    };
+    public static TheoryData<bool, bool, RhinoReason> Conflicts
+        => new() {
+            { true, false, RhinoReason.Declined },
+            { false, true, RhinoReason.Taken },
+        };
 
     [Theory]
     [MemberData(nameof(Conflicts), DisableDiscoveryEnumeration = true)]
-    public async Task AMergeConflictIsRefusedBeforeMovingChildrenOrObjects(bool current, bool duplicate, RhinoReason reason) {
-        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from source in use(static () => new Layer { Name = "Survey" })
-            let index = doc.Layers.Add(source)
-            let original = doc.Layers[index].Id
-            from child in use(() => new Layer { Name = "Points", ParentLayerId = original })
-            let nested = doc.Layers[doc.Layers.Add(child)].Id
-            from target in use(static () => new Layer { Name = "Design" })
-            let destination = doc.Layers[doc.Layers.Add(target)].Id
-            from other in use(() => new Layer { Name = duplicate ? child.Name : "Grid", ParentLayerId = destination })
-            let sibling = doc.Layers[doc.Layers.Add(other)].Id
-            from active in when(current, Calls.Accepted(() => doc.Layers.SetCurrentLayerIndex(index, true))).As()
-            from attributes in use(() => new ObjectAttributes { LayerIndex = index })
-            let point = doc.Objects.AddPoint(Point3d.Origin, attributes)
-            from result in Layers.Merge(doc, new ComponentRef<Layer>.ById(original), new ComponentRef<Layer>.ById(destination)).Try().Run().As()
-            from observed in IO.lift(() => {
-                Expect.FailedReason(result, reason);
-                Assert.Equal((index, original, destination),
-                    (doc.Objects.FindId(point).Attributes.LayerIndex, doc.Layers.FindId(nested).ParentLayerId, doc.Layers.FindId(sibling).ParentLayerId));
-            })
-            select unit));
-    }
+    public async Task AMergeConflictIsRefusedBeforeMovingChildrenOrObjects(bool current, bool duplicate, RhinoReason reason)
+        => await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+                from source in use(static () => new Layer { Name = "Survey" })
+                let index = doc.Layers.Add(source)
+                let original = doc.Layers[index].Id
+                from child in use(() => new Layer { Name = "Points", ParentLayerId = original })
+                let nested = doc.Layers[doc.Layers.Add(child)].Id
+                from target in use(static () => new Layer { Name = "Design" })
+                let destination = doc.Layers[doc.Layers.Add(target)].Id
+                from other in use(() => new Layer { Name = duplicate ? child.Name : "Grid", ParentLayerId = destination })
+                let sibling = doc.Layers[doc.Layers.Add(other)].Id
+                from active in when(current, Calls.Accepted(() => doc.Layers.SetCurrentLayerIndex(index, quiet: true))).As()
+                from attributes in use(() => new ObjectAttributes { LayerIndex = index })
+                let point = doc.Objects.AddPoint(Point3d.Origin, attributes)
+                from result in Layers.Merge(doc, new ComponentRef<Layer>.ById(original), new ComponentRef<Layer>.ById(destination)).Try().Run().As()
+                from observed in IO.lift(() => {
+                    Expect.FailedReason(result, reason);
+                    Assert.Equal((index, original, destination),
+                        (Assert.IsType<RhinoObject>(doc.Objects.FindId(point), exactMatch: false).Attributes.LayerIndex,
+                            Assert.IsType<Layer>(doc.Layers.FindId(nested)).ParentLayerId, Assert.IsType<Layer>(doc.Layers.FindId(sibling)).ParentLayerId));
+                })
+                select unit));
 
     [Fact]
     public Task MergingIntoTheSourceOrAnyDescendantCannotCreateACycle()
@@ -142,7 +143,7 @@ public sealed class LayersTests {
             from result in Layers.Merge(doc, new ComponentRef<Layer>.ById(chain[0]), new ComponentRef<Layer>.ById(chain[^1])).Try().Run().As()
             from observed in IO.lift(() => {
                 Expect.FailedReason(result, RhinoReason.Invalid);
-                Assert.Equal(chain.Take(depth).Cons(Guid.Empty), chain.Map(id => doc.Layers.FindId(id).ParentLayerId));
+                Assert.Equal(Seq(Guid.Empty) + chain.Take(depth), chain.Map(id => Assert.IsType<Layer>(doc.Layers.FindId(id)).ParentLayerId));
             })
             select unit)));
 }

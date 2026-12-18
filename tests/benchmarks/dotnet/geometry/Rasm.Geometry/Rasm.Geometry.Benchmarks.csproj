@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Benchmarks for spline construction, geometric evaluation, and masonry analysis</Description>
+        <Description>Analytic curves, Bezier volumes, Hermite splines, homogeneous grids, masonry rings, and scalar fields</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

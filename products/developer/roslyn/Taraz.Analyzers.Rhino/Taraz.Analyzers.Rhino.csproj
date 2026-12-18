@@ -5,15 +5,9 @@
         <Version>0.1.0</Version>
         <Description>Roslyn analyzers and code fixes for document ownership, UI dispatch, geometry, and plug-in lifetimes in RhinoCommon, Grasshopper 2, and Eto</Description>
         <PackageTags>roslyn;analyzers;codefixes;rhinocommon;grasshopper2;eto</PackageTags>
-        <IsPackable>true</IsPackable>
-        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Test Access">
-        <InternalsVisibleTo Include="Taraz.Analyzers.Tests" /> <!-- One suite covers both analyzers -->
-    </ItemGroup>
 
     <ItemGroup Label="Documented Nulls">
         <EmbeddedResource Include="NullResults.txt" LogicalName="NullResults.txt" />

@@ -23,7 +23,9 @@ public static class PictureHandles {
 
         public Widget Area(Bound<UnitRect> area) {
             (ScalarPoint low, ScalarPoint high) = (sheet.Placed(area, 0), sheet.Placed(area, 2));
-            return new WidgetPart(new Primitive.Path(low, new ScalarPoint(high.X, low.Y, low.Z), high, new ScalarPoint(low.X, high.Y, high.Z)) { Closed = true }) { Role = WidgetRole.Line }
+            return new WidgetPart(new Primitive.Path(low, new ScalarPoint(high.X, low.Y, low.Z), high, new ScalarPoint(low.X, high.Y, high.Z)) { Closed = true }) {
+                Role = WidgetRole.Line,
+            }
                 + Handles.Of(sheet.Dragged(area.Part(new Key.Named(nameof(UnitRect.Low)), static held => held.Low, static (held, low) => held with { Low = low })))
                 + Handles.Of(sheet.Dragged(area.Part(new Key.Named(nameof(UnitRect.High)), static held => held.High, static (held, high) => held with { High = high })));
         }

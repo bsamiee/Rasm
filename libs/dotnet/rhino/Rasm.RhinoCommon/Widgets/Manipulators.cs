@@ -160,17 +160,16 @@ public closed record Manipulators {
 
     // --- [POINTS]
 
-    public sealed record Dimension(Bound<double> Value, Point3d From, Vector3d Along, Plane Plane, Option<DimensionStyle> Style = default) : Manipulators {
+    public sealed record Dimension(Bound<double> Value, Point3d From, Vector3d Along, Plane Plane, DimensionStyle Style) : Manipulators {
         internal override Widget Drawn() {
-            DimensionStyle current = Style.IfNone(static () => RhinoDoc.ActiveDoc.DimStyles.Current);
-            double scale = current.DimensionScale;
-            double gap = scale * current.TextGap;
-            double offset = scale * current.ExtensionLineOffset;
-            double extension = scale * current.ExtensionLineExtension;
-            double tick = scale * current.ArrowLength;
+            double scale = Style.DimensionScale;
+            double gap = scale * Style.TextGap;
+            double offset = scale * Style.ExtensionLineOffset;
+            double extension = scale * Style.ExtensionLineExtension;
+            double tick = scale * Style.ArrowLength;
             Vector3d across = Vector3d.CrossProduct(Plane.ZAxis, Along);
             Plane axes = new(From, Along, across * (across * (Plane.Origin - From) < 0d ? -1d : 1d));
-            double level = double.Max((Plane.Origin - From) * axes.YAxis, offset + scale * current.TextHeight + gap);
+            double level = double.Max((Plane.Origin - From) * axes.YAxis, offset + scale * Style.TextHeight + gap);
             Plane line = axes with { Origin = axes.PointAt(0d, level) };
             Scalar distance = Value.Number();
             Scalar low = distance.Min(0d) - tick;
@@ -181,8 +180,8 @@ public closed record Manipulators {
             WidgetPart grip = Handles.Of(new Motion.Translate(Value, line, Axes.X)).Grip;
             ReadoutFormat format = Value.Rows.ToOption().Bind(static rows => rows.Head).Map(static row => row.Format).IfNone(new ReadoutFormat.Measured(Scale.Length.Notation));
             Readout field = new(new ReadoutRun.Field(Value, format));
-            ScalarPoint at = ScalarPoint.On(line, distance * 0.5d, gap + scale * current.TextHeight * 0.5d);
-            Scalar height = scale * current.TextHeight / new Scalar.PointAt(grip);
+            ScalarPoint at = ScalarPoint.On(line, distance * 0.5d, gap + scale * Style.TextHeight * 0.5d);
+            Scalar height = scale * Style.TextHeight / new Scalar.PointAt(grip);
             return new Widget(
                 new WidgetPart(Witness(0d), Witness(distance),
                     new Primitive.Path(At(0d), At(distance)) { Start = DimensionStyle.ArrowType.Tick, End = DimensionStyle.ArrowType.Tick }) {

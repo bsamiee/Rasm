@@ -1,6 +1,8 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <bit>
@@ -17,6 +19,7 @@
 
 #include "catch2/string_makers.hpp"
 #include "rhino/values/arguments.hpp"
+#include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/identities.h"
@@ -29,7 +32,7 @@ static_assert(std::same_as<std::underlying_type_t<rhino_status>, std::uint32_t>)
 
 TEST_CASE("A future status cannot alias success or a known refusal through narrowing", "[rhino][status]") {
     const auto low = GENERATE(rhino_status_done, rhino_status_declined);
-    const auto bit = GENERATE(range(static_cast<int>(std::bit_width(std::to_underlying(rhino_status_failed))), std::numeric_limits<std::uint32_t>::digits));
+    const auto bit = GENERATE(range(static_cast<std::uint32_t>(std::bit_width(std::to_underlying(rhino_status_failed))), std::uint32_t{std::numeric_limits<std::uint32_t>::digits}));
     CAPTURE(low, bit);
     const auto unknown = std::bit_cast<rhino_status>(std::to_underlying(low) | (std::uint32_t{1} << bit));
     CHECK(rhino::values::outcome_of(unknown) == std::unexpected{rhino::values::Rhino_error::failed});
@@ -44,7 +47,7 @@ TEST_CASE("A borrowed array must fit in a signed byte distance before a span can
 }
 
 TEST_CASE("An absent array denotes an empty batch only at zero length", "[rhino][decoding]") {
-    const rhino_uuid* absent = nullptr;
+    const rhino_uuid* const absent = nullptr;
     const auto empty = rhino::values::elements_of(absent, 0UZ);
     REQUIRE(empty.has_value());
     CHECK(empty->empty());

@@ -51,7 +51,7 @@ public sealed class AttributesTests {
                 Step.Set<ObjectAttributes, string>(static row => row.Name, static (row, name) => row.Name = name, "changed"),
                 Step.Of<ObjectAttributes>(static _ => false),
             ]).Try().Run().As()
-            select (id, result, doc.Objects.FindId(id).Attributes.Name)));
+            select (id, result, Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes.Name)));
 
         Fault<RhinoReason> fault = refused.RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.Declined), Some(1)), (fault.Reason, fault.Index));
@@ -71,8 +71,7 @@ public sealed class AttributesTests {
             from setup in IO.lift(() => {
                 attributes.AddHideInDetailOverride(removed);
                 attributes.AddHideInDetailOverride(retained);
-                Guid target = doc.Objects.AddPoint(Point3d.Origin, attributes);
-                return target;
+                return doc.Objects.AddPoint(Point3d.Origin, attributes);
             })
             from modified in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([setup]), _ => [AttributeSteps.HiddenInDetails([retained, added, retained])])
             select toSeq(Assert.IsType<PointObject>(doc.Objects.FindId(setup)).Attributes.GetHideInDetailOverrides()).Strict()));
@@ -89,7 +88,7 @@ public sealed class AttributesTests {
             from inherited in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId))])
             from stated in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId), Some(viewport))])
             from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.WireframeId))])
-            let attributes = doc.Objects.FindId(id).Attributes
+            let attributes = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes
             select (attributes.GetDisplayModeOverride(viewport), attributes.GetDisplayModeOverride(Guid.Empty))));
         Assert.Equal((DisplayModeDescription.ShadedId, DisplayModeDescription.WireframeId), (scoped, fallback));
     }
@@ -98,7 +97,7 @@ public sealed class AttributesTests {
 
     [Fact]
     public async Task RemovingTheWiderDecalByCrcPreservesTheNarrowOneWithTheSameTexture() {
-        var (horizontal, vertical) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+        (Interval horizontal, Interval vertical) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from attributes in use(doc.CreateDefaultAttributes)
             let settings = new DecalCreateParams {
                 TextureInstanceId = Guid.NewGuid(),
@@ -118,13 +117,13 @@ public sealed class AttributesTests {
                 attributes.Decals.Add(wide);
                 return doc.Objects.AddPoint(Point3d.Origin, attributes);
             })
-            from decals in Scopes.Acquired(IO.lift(() => toSeq(doc.Objects.FindId(id).Attributes.Decals).Strict()))
+            from decals in Scopes.Acquired(IO.lift(() => toSeq(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes.Decals).Strict()))
             let removed = Assert.Single(decals, static decal => {
                 decal.HorzSweep(out double left, out double right);
                 return right - left > Math.PI / 2;
             })
             from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.Decals(new DecalEdit.Remove(unchecked((uint)removed.CRC)))])
-            from survivor in use(() => Assert.Single(doc.Objects.FindId(id).Attributes.Decals))
+            from survivor in use(() => Assert.Single(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes.Decals))
             from angles in IO.lift(() => {
                 survivor.HorzSweep(out double left, out double right);
                 survivor.VertSweep(out double bottom, out double top);

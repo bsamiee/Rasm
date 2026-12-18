@@ -2,11 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Configurations" Condition="$([MSBuild]::IsOSPlatform(`OSX`)) and ('$(RhinoHost)' == 'true' or '$(EmbedMetalLibrary)' == 'true') and !$(Configurations.Contains('xcode-asan'))">
-        <Configurations>$(Configurations);xcode-asan</Configurations> <!-- Nx passes a configuration by name to the CMake preset building the native library, so one name instruments the library and every project that loads it -->
-    </PropertyGroup>
-
-    <PropertyGroup Label="Central Package Management">
-        <CentralPackageTransitivePinningEnabled Condition="'$(CentralPackageTransitivePinningEnabled)' == '' and '$(IsPackable)' != 'true'">true</CentralPackageTransitivePinningEnabled>
+        <Configurations>$(Configurations);xcode-asan</Configurations> <!-- Nx passes the configuration by name to the CMake preset of the native library, so one name instruments the library and each project loading it -->
     </PropertyGroup>
 
     <PropertyGroup Label="Test Access">
@@ -81,7 +77,7 @@
         <UpToDateCheckInput Include="$(XcodeConfigFile)" />
     </ItemGroup>
 
-    <ItemGroup Label="Package Licenses" Condition="'$(SixLaborsLicenseFile)' != ''">
+    <ItemGroup Label="Package Licenses" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'SixLabors.ImageSharp'))">
         <UpToDateCheckInput Include="$(SixLaborsLicenseFile)" />
     </ItemGroup>
 
@@ -92,9 +88,9 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Host" Condition="'$(RhinoHost)' == 'true'">
-        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" /> <!-- Rasm.RhinoCommon compiles against WindowsBase 10, colliding with the net10.0 WindowsBase 4 facade in downstream Rhino projects (MSB3277) -->
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" /> <!-- Rasm.RhinoCommon compiles against WindowsBase 10, which collides with the WindowsBase 4 facade of net10.0 in Rhino projects downstream (MSB3277) -->
         <PackageReference Include="System.Drawing.Common" ExcludeAssets="runtime" PrivateAssets="all" />
-        <PackageReference Update="Grasshopper2;Microsoft.Win32.SystemEvents;RhinoCommon" ExcludeAssets="runtime" PrivateAssets="all" />
+        <PackageReference Update="Grasshopper2;RhinoCommon" ExcludeAssets="runtime" PrivateAssets="all" />
         <_NonRhinoPlatform Include="@(SupportedPlatform)" Exclude="macOS;Windows" />
         <SupportedPlatform Remove="@(_NonRhinoPlatform)" />
         <Using Include="Rhino.Geometry" />
@@ -138,7 +134,7 @@
                 and $([System.String]::Copy('%(Using.DefiningProjectFullPath)').StartsWith('$(RepositoryRoot)'))
                 and ('$(NuGetPackageRoot)' == '' or !$([System.String]::Copy('%(Using.DefiningProjectFullPath)').StartsWith('$([MSBuild]::NormalizeDirectory($(NuGetPackageRoot)))')))
                 and !$([System.String]::Copy('%(Using.DefiningProjectFullPath)').StartsWith('$([MSBuild]::NormalizeDirectory($(ArtifactsPath)))'))"
-            Text="Using alias %(Using.Alias) renames %(Using.Identity). Resolve the naming collision at the import or declaration." />
+            Text="Using alias %(Using.Alias) renames %(Using.Identity). Resolve the name collision at its import or declaration." />
     </Target>
 
     <Target Name="KeepWindowsDesktopReferencesCompileOnly" AfterTargets="ResolveAssemblyReferences" Condition="'$(_WindowsDesktopReferenceDirectory)' != ''">

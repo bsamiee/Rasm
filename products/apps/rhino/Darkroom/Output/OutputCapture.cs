@@ -301,6 +301,16 @@ internal sealed record DeliveryReceipt(Seq<FilePath> Paths, Seq<FileReceipt> Wri
     internal static IO<FilePath> Located(Guid key)
         => IO.lift(() => Session.PlugIn.Bind(plugin => FilePath.From(Path.Join(plugin.SettingsDirectory, nameof(DeliveryPlan), $"{key:N}.json"))));
 
+    internal static IO<Seq<FolderPath>> Folders
+        => from journal in Located(Guid.Empty)
+           let folder = new DirectoryInfo(journal.Folder.To())
+           from files in IO.lift(() => folder.Exists ? toSeq(folder.EnumerateFiles("*.json").OrderByDescending(static file => file.LastWriteTimeUtc)) : [])
+           from receipts in files.MapM(Opened)
+           select receipts.Somes().Filter(static receipt => !receipt.Written.IsEmpty)
+               .Choose(static receipt => receipt.Paths.Head.Map(static path => path.Folder)).Distinct().Strict();
+
+    private static IO<Option<DeliveryReceipt>> Opened(FileInfo file) => IO.lift(FilePath.From(file.FullName)).Bind(static path => FilePublication.Read(path, Codec));
+
     [JsonIgnore]
     internal HashMap<string, FileReceipt> Indexed => toHashMap(Written.Map(static receipt => (receipt.Key, receipt)));
 }
@@ -323,6 +333,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
     public Option<DeliveryPlan> Plan { get; init; }
     public Option<FilePath> Writing { get; init; }
     public HashMap<FilePath, Error> Refused { get; init; }
+    public Seq<FolderPath> Recent { get; init; }
 
     public static StateSource<DeliveryReading> Of(RhinoDoc doc) => SessionOf(doc).Source;
 
@@ -344,10 +355,13 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
                    room.Delivery.Failure, room.Queue.Output.Naming.Exists(static field => field == NameField.Date) ? DarkroomPlugIn.Today : default)).OnMainThread
                               from cached in live.Preview.ValueIO
                               from preview in cached.Filter(held => Equals(held.Key, key)).Map(static held => IO.pure(held.Preview))
-                                  .IfNone(() => (DeliveryPlan.Of(room).Map(plan => (room.Delivery.Plan.Exists(prior => prior.Key == plan.Key) ? room.Delivery : Idle)
-                                      with { Plan = Some(plan), Folder = Some(plan.Folder), Written = Measured(plan) })
-                                      | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
-                                          error => IO.pure(Idle with { Failure = Some(error) })))
+                                  .IfNone(() => (DeliveryReceipt.Folders | @catch(static error => error.IsExpected && !error.IsCancellation,
+                                          static error => IO.lift(() => Session.Failed(error)).Map(static _ => Seq<FolderPath>())))
+                                      .Bind(recent => DeliveryPlan.Of(room).Map(plan =>
+                                              (room.Delivery.Plan.Exists(prior => prior.Key == plan.Key) ? room.Delivery : Idle)
+                                              with { Plan = Some(plan), Folder = Some(plan.Folder), Written = Measured(plan), Recent = recent })
+                                          | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
+                                              error => IO.pure(Idle with { Failure = Some(error), Recent = recent })))
                                       .Bind(result => live.Preview.SwapIO(_ => Some((key, result))).Map(_ => result)))
                               select room with { Delivery = preview },
         };

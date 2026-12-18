@@ -57,7 +57,7 @@ public sealed class DataTypesAndMetaTests {
                         .Operation<Atom<MetaData>, Atom<ImmutableDictionary<string, int>>>(
                             static (actual, row) => actual.Swap(meta => new MetaField<int>(row.Item1).Write(meta, row.Item2).ThrowIfFail()),
                             static (model, row) => model.Swap(data => data.SetItem(row.Item1, row.Item2))),
-                    equal: static (actual, model) => model.Value.Count == actual.Value.Names().Count()
+                    equal: static (actual, model) => model.Value.Count == actual.Value.Names().Take(model.Value.Count + 1).Count()
                         && model.Value.All(row => actual.Value.Get(row.Key, out int value) && value == row.Value
                             && new MetaField<double>(row.Key).Read(actual.Value).IsNone))));
 
@@ -67,7 +67,7 @@ public sealed class DataTypesAndMetaTests {
             MetaField<int> label = new("Piece");
             MetaData first = label.Write(MetaData.Empty, 3).ThrowIfFail();
             MetaData last = label.Write(MetaData.Empty, 7).ThrowIfFail();
-            Tree<int> source = Garden.TreeFromArrays<int>(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(2, 5), 1), [[a, 0], [], [b]],
+            Tree<int> source = Garden.TreeFromArrays(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(2, 5), 1), [[a, 0], [], [b]],
                 [[first, MetaData.Empty], [], [last]], [[false, true], [], [false]]);
             Tree<double> result = await RhinoHost.RunAsync(source.Each(static value => IO.pure(1d / value)));
             Assert.Equal(source.Paths, result.Paths);
@@ -91,7 +91,7 @@ public sealed class DataTypesAndMetaTests {
     [Fact]
     public Task SelectingASiteUsesItsPathAndOriginalIndexAcrossNulls()
         => RhinoHost.RunAsync(IO.lift(static () => {
-            Tree<int> source = Garden.TreeFromArrays<int>(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(5), 0),
+            Tree<int> source = Garden.TreeFromArrays(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(5), 0),
                 [[3], [5, 0, 7], [11]], nulls: [[false], [false, true, false], [false]]);
             Tree<int> selected = source.Matching("{6}[2]").ThrowIfFail();
             Assert.Equal(source.Paths[1], Assert.Single(selected.Paths.Forwards));
@@ -121,7 +121,7 @@ public sealed class DataTypesAndMetaTests {
     [Fact]
     public Task AVersionKeyMustBeReadableByGrasshopperAndRejectAnInvalidStoredValue()
         => RhinoHost.RunAsync(IO.lift(static () => {
-            ITypeAssistant<OutputVersion> assistant = Assert.IsAssignableFrom<ITypeAssistant<OutputVersion>>(TypeAssistantServer.Find<OutputVersion>());
+            ITypeAssistant<OutputVersion> assistant = Assert.IsType<ITypeAssistant<OutputVersion>>(TypeAssistantServer.Find<OutputVersion>(), exactMatch: false);
             Node archive = Node.Create(nameof(OutputVersion));
             Assert.True(assistant.Write(archive, "Saved", OutputVersion.From(37).ThrowIfFail()));
             archive.Integer32("External", 41);
@@ -146,15 +146,16 @@ public sealed class DataTypesAndMetaTests {
             Assert.Equal(quantities.OrderBy(static pair => pair.Key, StringComparer.Ordinal), restored.OrderBy(static pair => pair.Key, StringComparer.Ordinal));
         }));
 
-    public static TheoryData<Action<GrasshopperIO.IWriter>, RhinoReason> BrokenSequences => new() {
-        { static row => row.Integer32(new GrasshopperIO.Name("Item", 0), 37), RhinoReason.Missing },
-        { static row => row.String(nameof(Seq<int>.Count), "2"), RhinoReason.Unreadable },
-        { static row => row.Integer32(nameof(Seq<int>.Count), -1), RhinoReason.OutOfRange },
-        { static row => {
-            row.Integer32(nameof(Seq<int>.Count), 2);
-            row.Integer32(new GrasshopperIO.Name("Item", 1), 37);
-        }, RhinoReason.Missing },
-    };
+    public static TheoryData<Action<GrasshopperIO.IWriter>, RhinoReason> BrokenSequences
+        => new() {
+            { static row => row.Integer32(new GrasshopperIO.Name("Item", 0), 37), RhinoReason.Missing },
+            { static row => row.String("Count", "2"), RhinoReason.Unreadable },
+            { static row => row.Integer32("Count", -1), RhinoReason.OutOfRange },
+            { static row => {
+                row.Integer32("Count", 2);
+                row.Integer32(new GrasshopperIO.Name("Item", 1), 37);
+            }, RhinoReason.Missing },
+        };
 
     [Theory]
     [MemberData(nameof(BrokenSequences), DisableDiscoveryEnumeration = true)]

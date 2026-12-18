@@ -12,7 +12,7 @@ namespace Rasm.RhinoCommon.Viewport.Depth;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly record struct DepthObject(uint Id, GeometryBase Geometry, Option<MeshingParameters> Mesh = default);
+public sealed record DepthObject(uint Id, GeometryBase Geometry, Option<MeshingParameters> Mesh = default);
 
 public closed record DepthSource {
     public sealed record Drawn(ViewportTarget Viewport, Option<Size> Size = default, Option<Rectangle> Region = default) : DepthSource;
@@ -77,7 +77,8 @@ public closed record DepthSource {
         float[] buffer = GC.AllocateUninitializedArray<float>(area.Width * area.Height);
         return Native.Value<(float Near, float Far)>(viewport, extremes => {
             fixed (float* pixels = buffer)
-                return HostNative.rhino_depth_read((void*)Interop.NativeNonConstPointer(pipeline), extent.Height, area, pixels, (nuint)buffer.Length, &extremes->Near, &extremes->Far);
+                return HostNative.rhino_depth_read((void*)Interop.NativeNonConstPointer(pipeline), extent.Height, area, pixels,
+                    (nuint)buffer.Length, &extremes->Near, &extremes->Far);
         }, pipeline).Map(extremes => (System.Array.ConvertAll(buffer, static depth => (double)depth), ((double)extremes.Near, (double)extremes.Far)));
     }
 
@@ -100,7 +101,8 @@ public closed record DepthSource {
         }, computed, projection);
 
     private static unsafe IO<(double[] Depths, uint[] Ids)> Rendered(Computed computed, ViewportInfo projection)
-        => Scopes.Acquired(IO.lift(() => Created(computed, projection)).OnMainThread, static scene => IO.lift(() => HostNative.rhino_depth_scene_destroy((rhino_depth_scene*)scene)))
+        => Scopes.Acquired(IO.lift(() => Created(computed, projection)).OnMainThread,
+            static scene => IO.lift(() => HostNative.rhino_depth_scene_destroy((rhino_depth_scene*)scene)))
             .Bind(scene => Bands(scene, computed))
             .Bracket();
 

@@ -91,7 +91,23 @@ struct Pixel_layout {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-struct Gpu_session {
+class Gpu_session {
+public:
+    Gpu_session(const Compute_harness& harness [[clang::lifetimebound]],
+        const std::vector<std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy, test::metal::Compiled_render>>>& frames [[clang::lifetimebound]],
+        std::vector<std::uint64_t> expected,
+        const std::function<std::chrono::steady_clock::time_point()>& clock [[clang::lifetimebound]],
+        test::metal::Residency_scope residency,
+        Pipeline_metrics pipeline,
+        const Gpu_workload& workload [[clang::lifetimebound]])
+        : harness_{harness}, frames_{frames}, expected_{std::move(expected)}, clock_{clock}, residency_{std::move(residency)}, pipeline_{pipeline}, workload_{workload} {}
+
+    Gpu_session(Gpu_session&&) = delete;
+    auto operator=(Gpu_session&&) -> Gpu_session& = delete;
+
+    auto measure(benchmark::State& state, std::invocable<const Compute_harness&, const std::variant<id<MTLBuffer>, id<MTLTexture>>&> auto&& read_digest) -> void;
+
+private:
     struct Submission {
         test::metal::Gpu_commit commit;
         std::size_t frames;
@@ -184,43 +200,6 @@ struct Gpu_session {
         record_throughput(state, workload_.pixels, workload_.bytes, workload_.complexity);
     }
 
-    auto measure(benchmark::State& state, std::invocable<const Compute_harness&, const std::variant<id<MTLBuffer>, id<MTLTexture>>&> auto&& read_digest) -> void {
-        const auto submit = [this] { return step(); };
-        const NSUInteger frequency_hz = [harness_.device() queryTimestampFrequency];
-        recorded_.reset();
-        schedule(1U);
-        const auto warmed = frequency_hz == 0U ? std::expected<double, std::string>{std::unexpect, "Metal did not report a GPU timestamp frequency"}
-                                               : settle(submit).and_then([&, frequency = static_cast<double>(frequency_hz)](double seconds) -> std::expected<double, std::string> {
-                                                     const auto ticks = frequency * seconds;
-                                                     return ticks >= 0.5 && std::isfinite(ticks) ? [&] {
-                                                         const auto minimum = static_cast<std::size_t>(std::ceil(timed_ticks / ticks));
-                                                         const auto stride = frames_.size();
-                                                         const auto repeats = 1U + (((minimum + stride - 2U) / stride) * stride);
-                                                         schedule(repeats);
-                                                         return repeats == 1U ? std::expected<double, std::string>{seconds} : settle(submit);
-                                                     }()
-                                                                                                 : std::expected<double, std::string>{std::unexpect, "GPU interval is shorter than one timestamp tick"};
-                                                 });
-        NSUInteger allocated_delta = 0U;
-        const auto completed = warmed
-                                   .transform_error([this](const std::string& failure) {
-                                       const auto drained = pending_ ? drain() : std::expected<std::size_t, std::string>{0UZ};
-                                       return drained.has_value() ? failure : std::format("{} (waiting for the pending GPU commit also failed with {})", failure, drained.error());
-                                   })
-                                   .and_then([&](double) {
-                                       const NSUInteger allocated_before = harness_.device().currentAllocatedSize;
-                                       recorded_.emplace();
-                                       const auto measured = measure_gpu(state, submit, clock_);
-                                       const auto drained = drain();
-                                       const NSUInteger allocated_after = harness_.device().currentAllocatedSize;
-                                       allocated_delta = allocated_after > allocated_before ? allocated_after - allocated_before : 0U;
-                                       return measured.and_then([&] { return drained; });
-                                   });
-        completed ? verify_oracle(state, expected_[*completed], std::invoke(read_digest, harness_, workload_.output)) : verify_oracle(state, false, completed.error());
-        const auto totals = state.skipped() ? std::nullopt : std::exchange(recorded_, std::nullopt);
-        std::ranges::for_each(totals, [&](const Totals& recorded) { record_counters(state, recorded, allocated_delta); });
-    }
-
     const test::metal::Compute_harness& harness_;
     const std::vector<std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy, test::metal::Compiled_render>>>& frames_;
     std::vector<std::uint64_t> expected_;
@@ -235,6 +214,43 @@ struct Gpu_session {
     double previous_end_{};
     std::optional<Totals> recorded_{};
 };
+
+auto Gpu_session::measure(benchmark::State& state, std::invocable<const Compute_harness&, const std::variant<id<MTLBuffer>, id<MTLTexture>>&> auto&& read_digest) -> void {
+    const auto submit = [this] { return step(); };
+    const NSUInteger frequency_hz = [harness_.device() queryTimestampFrequency];
+    recorded_.reset();
+    schedule(1U);
+    const auto warmed = frequency_hz == 0U ? std::expected<double, std::string>{std::unexpect, "Metal did not report a GPU timestamp frequency"}
+                                           : settle(submit).and_then([&, frequency = static_cast<double>(frequency_hz)](double seconds) -> std::expected<double, std::string> {
+                                                 const auto ticks = frequency * seconds;
+                                                 return ticks >= 0.5 && std::isfinite(ticks) ? [&] {
+                                                     const auto minimum = static_cast<std::size_t>(std::ceil(timed_ticks / ticks));
+                                                     const auto stride = frames_.size();
+                                                     const auto repeats = 1U + (((minimum + stride - 2U) / stride) * stride);
+                                                     schedule(repeats);
+                                                     return repeats == 1U ? std::expected<double, std::string>{seconds} : settle(submit);
+                                                 }()
+                                                                                             : std::expected<double, std::string>{std::unexpect, "GPU interval is shorter than one timestamp tick"};
+                                             });
+    NSUInteger allocated_delta = 0U;
+    const auto completed = warmed
+                               .transform_error([this](const std::string& failure) {
+                                   const auto drained = pending_ ? drain() : std::expected<std::size_t, std::string>{0UZ};
+                                   return drained.has_value() ? failure : std::format("{} (waiting for the pending GPU commit also failed with {})", failure, drained.error());
+                               })
+                               .and_then([&](double) {
+                                   const NSUInteger allocated_before = harness_.device().currentAllocatedSize;
+                                   recorded_.emplace();
+                                   const auto measured = measure_gpu(state, submit, clock_);
+                                   const auto drained = drain();
+                                   const NSUInteger allocated_after = harness_.device().currentAllocatedSize;
+                                   allocated_delta = allocated_after > allocated_before ? allocated_after - allocated_before : 0U;
+                                   return measured.and_then([&] { return drained; });
+                               });
+    completed ? verify_oracle(state, expected_[*completed], std::invoke(read_digest, harness_, workload_.output)) : verify_oracle(state, false, completed.error());
+    const auto totals = state.skipped() ? std::nullopt : std::exchange(recorded_, std::nullopt);
+    std::ranges::for_each(totals, [&](const Totals& recorded) { record_counters(state, recorded, allocated_delta); });
+}
 
 }
 
@@ -319,18 +335,6 @@ auto open_context(const std::filesystem::path& metallib, std::function<std::chro
 
 auto extent_of(const benchmark::State& state) -> Extent { return {.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1))}; }
 
-auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, std::optional<Parameter> parameter) -> void {
-    const auto values = parameter.transform([](Parameter axis) { return axis.values | std::ranges::to<std::vector>(); });
-    std::ranges::for_each(sizes, [&](Extent extent) {
-        const auto width = static_cast<std::int64_t>(extent.width);
-        const auto height = static_cast<std::int64_t>(extent.height);
-        values ? registered.ArgsProduct({{width}, {height}, *values}) : registered.ArgPair(width, height);
-    });
-    auto names = std::vector<std::string>{"width", "height"};
-    std::ranges::for_each(parameter, [&](Parameter axis) { names.emplace_back(axis.name); });
-    registered.ArgNames(names)->UseManualTime()->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN);
-}
-
 auto record_throughput(benchmark::State& state, std::size_t pixels, std::size_t bytes, std::size_t complexity) -> void {
     const std::array writers{
         Metric_writer{
@@ -384,18 +388,13 @@ auto record_gpu_context() -> void {
         const io_service_t accelerator = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AGXAccelerator"));
         const auto cores = registry_number(accelerator, CFSTR("gpu-core-count"));
         IOObjectRelease(accelerator);
-        const auto name = gpu.name.UTF8String;
-        const auto architecture = gpu.architecture.name.UTF8String;
         const auto counter = [sets = gpu.counterSets](MTLCommonCounterSet target) {
             return std::ranges::any_of(std::views::indices(sets.count), [=](NSUInteger index) { return [sets[index].name isEqualToString:target]; });
         };
         const auto sampling = [gpu](MTLCounterSamplingPoint point) { return static_cast<bool>([gpu supportsCounterSampling:point]); };
         return std::vector<Context_entry>{
-            {.key = "gpu",
-                .value = name == nullptr ? std::string{}
-                         : cores         ? std::format("{} {}-core", name, *cores)
-                                         : std::string{name}},
-            {.key = "gpu_arch", .value = architecture == nullptr ? std::string{} : std::string{architecture}},
+            {.key = "gpu", .value = cores ? std::format("{} {}-core", gpu.name.UTF8String, *cores) : std::format("{}", gpu.name.UTF8String)},
+            {.key = "gpu_arch", .value = std::format("{}", gpu.architecture.name.UTF8String)},
             {.key = "gpu_max_working_set_bytes", .value = std::to_string(gpu.recommendedMaxWorkingSetSize)},
             {.key = "gpu_max_threadgroup_bytes", .value = std::to_string(gpu.maxThreadgroupMemoryLength)},
             {.key = "gpu_timestamp_hz", .value = std::to_string([gpu queryTimestampFrequency])},

@@ -295,7 +295,7 @@ class Extension {
                                 context.off('console', onConsole);
                             }),
                     );
-                    expect(Array.dedupe([...captured.pipe(MutableRef.get, Chunk.toReadonlyArray), ...extension.#serviceWorkers.errors]), 'unexpected uncaught pageerror, console.error, or service worker runtime error').toEqual([]);
+                    expect(Array.dedupe([...captured.pipe(MutableRef.get, Chunk.toReadonlyArray), ...extension.#serviceWorkers.errors]), 'unexpected uncaught pageerror, console.error, or service worker runtime error').toStrictEqual([]);
                 }).pipe(Effect.scoped, Effect.runPromise),
             { auto: true },
         ],

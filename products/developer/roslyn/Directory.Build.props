@@ -6,7 +6,16 @@
 
     <PropertyGroup Label="Rules">
         <FixesRules>$(MSBuildProjectName.EndsWith('.CodeFixes'))</FixesRules>
-        <RuleProject>$(MSBuildThisFileDirectory)$(MSBuildProjectName.Replace('.CodeFixes', ''))</RuleProject>
-        <Version Condition="$(FixesRules)">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RuleProject)/$([System.IO.Path]::GetFileName('$(RuleProject)')).csproj')), '&lt;Version&gt;([^&lt;]+)').Groups[1].Value)</Version> <!-- An analyzer package packs its fixes, so they take its version -->
+        <RuleProjectName>$(MSBuildProjectName.Replace('.CodeFixes', ''))</RuleProjectName>
+        <RuleProject>$(MSBuildThisFileDirectory)$(RuleProjectName)</RuleProject>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Package Files">
+        <IsPackable Condition="!$(FixesRules)">true</IsPackable>
+        <Version Condition="$(FixesRules)">$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(RuleProject)/$(RuleProjectName).csproj')), '&lt;Version&gt;([^&lt;]+)').Groups[1].Value)</Version> <!-- An analyzer package packs its fixes, so they take its version -->
+    </PropertyGroup>
+
+    <PropertyGroup Label="Templates">
+        <DefaultItemExcludes>$(DefaultItemExcludes);Templates/**</DefaultItemExcludes> <!-- Analyzers bind template rows in the consumer's compilation, so the rows embed in place of compiling -->
     </PropertyGroup>
 </Project>

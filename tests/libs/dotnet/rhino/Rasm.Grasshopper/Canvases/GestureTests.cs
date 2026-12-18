@@ -15,7 +15,7 @@ using Xunit;
 namespace Rasm.Grasshopper.Tests.Canvases;
 
 internal sealed class Counter : IDefined<ObjectDefinition> {
-    internal static ConditionalWeakTable<IDocumentObject, CanvasObjectScope<int>> Controls { get; } = new();
+    internal static ConditionalWeakTable<IDocumentObject, CanvasObjectScope<int>> Controls { get; } = [];
 
     public static ObjectDefinition Definition { get; } = new CanvasObjectDefinition<int>(
         new(0x33498a29, 0x89b0, 0x4b94, 0xb9, 0x76, 0xb7, 0x6d, 0xb5, 0x3b, 0x93, 0x82), 5, static scope => {
@@ -32,11 +32,11 @@ public sealed class GestureTests {
             from document in GrasshopperHost.Inert
             let relay = new Relay()
             from placed in IO.lift(() => Assert.True(document.Objects.Add(relay)))
-            let state = ObjectValue.Of(relay, nameof(Isolation), Isolation.Pins, relay.Nomen)
+            let state = ObjectValue.Of(relay, nameof(IsolatedWires), IsolatedWires.Pins, relay.Nomen)
             let choices = Assert.IsType<CanvasAction.Choice>(CanvasAction.Choose(state, [
-                (new(nameof(Isolation.Outputs), ""), Isolation.Outputs),
-                (new(nameof(Isolation.Inputs), ""), Isolation.Inputs),
-                (new(nameof(Isolation.Pins), ""), Isolation.Pins),
+                (new(nameof(IsolatedWires.Outputs), ""), IsolatedWires.Outputs),
+                (new(nameof(IsolatedWires.Inputs), ""), IsolatedWires.Inputs),
+                (new(nameof(IsolatedWires.Pins), ""), IsolatedWires.Pins),
             ]))
             from selected in choices.Items[0].Select
             from stored in state.Read
@@ -44,7 +44,7 @@ public sealed class GestureTests {
             from undone in IO.lift(document.Undo.Undo)
             from before in choices.Checked.Read
             from observed in IO.lift(() => {
-                Assert.Equal(Isolation.Outputs, stored);
+                Assert.Equal(IsolatedWires.Outputs, stored);
                 Assert.Equal((true, false, false), (after(0), after(1), after(2)));
                 Assert.Equal((false, false, true), (before(0), before(1), before(2)));
             })
@@ -52,11 +52,11 @@ public sealed class GestureTests {
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public Task EscapeRestoresThePressedFrameAndALateMouseUpCannotCommitTheCancelledDrag()
-        => RhinoHost.RunAsync((
+    public Task EscapeRestoresThePressedFrameAndALateMouseUpCannotCommitTheCancelledDrag() {
+        Atom<Seq<RectangleF>> positions = Atom(Seq<RectangleF>());
+        return RhinoHost.RunAsync((
             from control in use(static () => new FlexControl())
             let start = new RectangleF(15, 25, 100, 60)
-            let positions = Atom(Seq<RectangleF>())
             let prior = control.ResponsivesBackwards.ToArray()
             from dragging in (
                 from attached in CanvasDrag.Frame(control, start, start.Size, start.Size,
@@ -81,6 +81,7 @@ public sealed class GestureTests {
                 select unit).Bracket()
             from detached in IO.lift(() => Assert.Equal(prior, control.ResponsivesBackwards))
             select unit).Bracket().OnMainThread);
+    }
 
     [Fact]
     public Task TwoDragsOnOneControlUndoSeparatelyAndRedoTheirFinalValuesUnderTheAuthorsVerb()

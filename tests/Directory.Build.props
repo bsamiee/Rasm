@@ -9,7 +9,7 @@
         <OutputType Condition="'$(IsTestApplication)' == 'true' or $(MSBuildProjectName.EndsWith('.Benchmarks'))">Exe</OutputType>
     </PropertyGroup>
 
-    <PropertyGroup Label="Verify"> <!-- Verify reads these in its own targets alone, so a project without it carries them inert; properties cannot read the PackageReference list a narrower condition would need -->
+    <PropertyGroup Label="Verify"> <!-- Verify targets alone read these, and a property condition cannot read the PackageReference list that would scope them to its consumers -->
         <SolutionDir>$(RepositoryRoot)</SolutionDir>
         <SolutionName>Workspace</SolutionName>
         <Verify_SponsorshipExemption>OpenSource</Verify_SponsorshipExemption>

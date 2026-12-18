@@ -31,8 +31,8 @@ internal sealed class Trim : IDefined<ObjectDefinition> {
         static (int stock, int waste) => IO.pure(stock >= waste
             ? new Reported<int>(stock - waste)
             : new Reported<int>(0, SolveNotice.Warning(nameof(waste)) with {
-                Remedies = [new SolveRemedy(nameof(Trim), nameof(stock), owner => IO.pure<Seq<DocumentEdit>>([
-                    new DocumentEdit.Assign(Assert.IsAssignableFrom<Component>(owner).Parameters.Input(1), Garden.TreeFromList([0])),
+                Remedies = [new SolveRemedy(nameof(Trim), nameof(stock), static owner => IO.pure<Seq<DocumentEdit>>([
+                    new DocumentEdit.Assign(Assert.IsType<Component>(owner, exactMatch: false).Parameters.Input(1), Garden.TreeFromList([0])),
                 ]))],
             })));
 }
@@ -85,11 +85,12 @@ public sealed class SolvingTests {
             })
             select unit).Bracket());
 
-    public static TheoryData<IndexModifier, int[]> Boundaries => new() {
-        { IndexModifier.Clip, [0, 0, 0, 3, 3, 3] },
-        { IndexModifier.Wrap, [3, 3, 0, 3, 0, 1] },
-        { IndexModifier.Ping, [1, 1, 0, 3, 2, 3] },
-    };
+    public static TheoryData<IndexModifier, int[]> Boundaries
+        => new() {
+            { IndexModifier.Clip, [0, 0, 0, 3, 3, 3] },
+            { IndexModifier.Wrap, [3, 3, 0, 3, 0, 1] },
+            { IndexModifier.Ping, [1, 1, 0, 3, 2, 3] },
+        };
 
     [Theory]
     [MemberData(nameof(Boundaries))]

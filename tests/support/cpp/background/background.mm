@@ -21,11 +21,13 @@
 #import <Foundation/NSData.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSProcessInfo.h>
+#import <Foundation/NSStream.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSUserDefaults.h>
 #include <boost/scope/scope_exit.hpp>
 #import <objc/runtime.h>
 #include <os/lock.h>
+#include <os/log.h>
 
 #include <algorithm>
 #include <array>
@@ -34,14 +36,10 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <cstdio>
-#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
-#include <print>
 #include <ranges>
-#include <string>
 #include <string_view>
 #include <tuple>
 #include <type_traits>
@@ -73,7 +71,7 @@ struct Config {
     NSString* domain;
     NSString* application;
     NSUserDefaults* suite;
-    std::string alerts_path;
+    NSString* alerts;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -121,7 +119,7 @@ auto contain(Operation&& operation) noexcept -> void {
         try {
             std::invoke(std::forward<Operation>(operation));
         } catch (...) {
-            std::fprintf(stderr, "[background] Unable to record the refused window\n");
+            os_log_error(OS_LOG_DEFAULT, "Unable to record the refused window");
         }
     }
 }
@@ -167,19 +165,24 @@ constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{
 
 // --- [REFUSALS]
 
-auto append_alert(const Config& cfg, std::string_view line) -> void {
-    std::ofstream file{cfg.alerts_path, std::ios::app};
-    file.exceptions(std::ios::failbit | std::ios::badbit);
-    file << line << '\n';
-    file.close();
+auto appended(NSString* const path, NSData* const record) -> bool {
+    NSOutputStream* const stream = [NSOutputStream outputStreamToFileAtPath:path append:YES];
+    [stream open];
+    const bool written = [stream write:static_cast<const std::uint8_t*>(record.bytes) maxLength:record.length] == static_cast<NSInteger>(record.length);
+    [stream close];
+    return written;
 }
 
 auto refuse(NSString* const line) -> void {
     NSString* const flattened = [[line componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
-    NSData* const text = [flattened dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
-    const std::string_view record{static_cast<const char*>(text.bytes), text.length};
-    std::println(stderr, "{}", record);
-    std::ranges::for_each(Background::configuration(), [record](const Config& cfg) { append_alert(cfg, record); });
+    NSData* const record = [[flattened stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
+    const bool recorded = Background::configuration().transform([record](const Config& cfg) { return appended(cfg.alerts, record); }).value_or(false);
+    os_log_with_type(OS_LOG_DEFAULT, recorded ? OS_LOG_TYPE_DEFAULT : OS_LOG_TYPE_ERROR, "%{public}@", flattened);
+}
+
+auto refuse_transform(ProcessApplicationTransformState state) noexcept -> OSStatus {
+    os_log_error(OS_LOG_DEFAULT, "Refused TransformProcessType(%u)", static_cast<unsigned int>(state));
+    return noErr;
 }
 
 auto texts_of(NSView* const view) -> NSString* {
@@ -228,12 +231,12 @@ auto hook(Class owner, SEL selector, Body body) {
 }
 
 auto hide_document(NSWindow* window, std::invocable<NSWindowOrderingMode, NSInteger> auto order) -> void {
-    const auto document = [window isKindOfClass:MRDocumentWindow.class] ? std::optional{window} : std::nullopt;
-    std::ranges::for_each(document, [&order](NSWindow* held) {
-        held.alphaValue = 0;
-        held.ignoresMouseEvents = YES;
+    const auto conceal = [&] {
+        window.alphaValue = 0;
+        window.ignoresMouseEvents = YES;
         std::invoke(order, NSWindowBelow, 0);
-    });
+    };
+    [window isKindOfClass:MRDocumentWindow.class] ? conceal() : void();
 }
 
 auto document_class(NSString* type) -> Class {
@@ -252,8 +255,8 @@ auto text_of(std::string_view bytes) -> NSString* _Nullable { return bytes.empty
 auto requested_config(std::string_view preferences, std::string_view alerts, NSString* application) -> std::optional<Config> {
     NSString* const domain = text_of(preferences);
     NSUserDefaults* const suite = domain != nil ? [[NSUserDefaults alloc] initWithSuiteName:domain] : nil;
-    return suite == nil || application == nil || text_of(alerts) == nil ? std::nullopt
-                                                                        : std::optional{Config{.domain = domain, .application = application, .suite = suite, .alerts_path = std::string{alerts}}};
+    NSString* const alerts_path = text_of(alerts);
+    return suite == nil || application == nil || alerts_path == nil ? std::nullopt : std::optional{Config{.domain = domain, .application = application, .suite = suite, .alerts = alerts_path}};
 }
 
 auto Background::install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool {
@@ -262,7 +265,7 @@ auto Background::install(std::string_view preferences, std::string_view alerts, 
             os_unfair_lock_lock(&installation);
             const boost::scope::scope_exit unlock{[] noexcept { os_unfair_lock_unlock(&installation); }};
             const auto active = configuration();
-            return active ? [active->domain isEqualToString:requested.domain] && active->alerts_path == requested.alerts_path : apply(std::move(requested));
+            return active ? [active->domain isEqualToString:requested.domain] && [active->alerts isEqualToString:requested.alerts] : apply(std::move(requested));
         })
         .value_or(false);
 }
@@ -348,10 +351,7 @@ auto Background::apply(Config requested) -> bool {
     Interposition<decltype(CFPreferencesCopyKeyList)> copy_key_list{redirection<CFPreferencesCopyKeyList, 0>};
     Interposition<decltype(TransformProcessType)> transform_process_type{
         .replacement = [](const ProcessSerialNumber* const process, const ProcessApplicationTransformState state) -> OSStatus {
-            return state == kProcessTransformToBackgroundApplication ? TransformProcessType(process, state) : contain<OSStatus>(noErr, [state] {
-                std::fprintf(stderr, "[background] refused TransformProcessType(%u)\n", static_cast<unsigned int>(state));
-                return static_cast<OSStatus>(noErr);
-            });
+            return state == kProcessTransformToBackgroundApplication ? TransformProcessType(process, state) : refuse_transform(state);
         },
         .original = TransformProcessType
     };

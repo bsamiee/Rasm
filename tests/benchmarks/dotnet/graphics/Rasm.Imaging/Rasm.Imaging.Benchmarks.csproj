@@ -1,26 +1,30 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Package Metadata">
-        <Description>Benchmarks of Rasm.Imaging</Description>
+        <Description>Effect chains, image and LUT codecs, documents, and pixel frames</Description>
     </PropertyGroup>
 
-    <ItemGroup Label="Fixtures">
-        <Compile Include="../PlateFixtures.cs" Link="Pixels/PlateFixtures.cs" />
-        <Compile Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Testing/PixelSamples.cs" Link="Pixels/PixelSamples.cs" />
-    </ItemGroup>
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
     </ItemGroup>
 
     <ItemGroup Label="Imaging">
         <PackageReference Include="TinyEXR.NET" />
     </ItemGroup>
 
-    <ItemGroup Label="Memory">
-        <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
-    </ItemGroup>
-
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Fixtures">
+        <Compile Include="../Plates.cs" Link="Pixels/Plates.cs" />
+        <Compile Include="../../../../support/dotnet/Rasm.Testing/PixelSamples.cs" Link="Pixels/PixelSamples.cs" />
     </ItemGroup>
 </Project>

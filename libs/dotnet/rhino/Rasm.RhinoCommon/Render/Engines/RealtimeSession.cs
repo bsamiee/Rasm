@@ -96,72 +96,72 @@ public sealed partial class HudPart {
 
 [SmartEnum]
 public sealed partial class HudGesture {
-    public static readonly HudGesture Left = new(click: 0u, static control => control.LeftClicked);
-    public static readonly HudGesture Right = new(click: 1u, static control => control.RightClicked);
-    public static readonly HudGesture Double = new(click: 2u, static control => control.DoubleClicked);
+    public static readonly HudGesture Left = new(rhino_realtime_mouse_click.left, static control => control.LeftClicked);
+    public static readonly HudGesture Right = new(rhino_realtime_mouse_click.right, static control => control.RightClicked);
+    public static readonly HudGesture Double = new(rhino_realtime_mouse_click.@double, static control => control.DoubleClicked);
 
-    internal uint Click { get; }
+    internal rhino_realtime_mouse_click Click { get; }
     internal Func<HudControl, Func<RealtimeDisplayMode, HostEvent<EventArgs>>> Of { get; }
 }
 
 [SmartEnum]
 public sealed partial class HudControl {
     public static readonly HudControl Play = new(
-        component: 1u,
+        rhino_realtime_status_bar_component.play,
         static mode => Hud(handler => mode.HudPlayButtonLeftClicked += handler, handler => mode.HudPlayButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudPlayButtonRightClicked += handler, handler => mode.HudPlayButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudPlayButtonDoubleClicked += handler, handler => mode.HudPlayButtonDoubleClicked -= handler),
         act: new RealtimeControl.Pause(Paused: false));
     public static readonly HudControl Pause = new(
-        component: 2u,
+        rhino_realtime_status_bar_component.pause,
         static mode => Hud(handler => mode.HudPauseButtonLeftClicked += handler, handler => mode.HudPauseButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudPauseButtonRightClicked += handler, handler => mode.HudPauseButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudPauseButtonDoubleClicked += handler, handler => mode.HudPauseButtonDoubleClicked -= handler),
         act: new RealtimeControl.Pause(Paused: true));
     public static readonly HudControl Lock = new(
-        component: 4u,
+        rhino_realtime_status_bar_component.@lock,
         static mode => Hud(handler => mode.HudLockButtonLeftClicked += handler, handler => mode.HudLockButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudLockButtonRightClicked += handler, handler => mode.HudLockButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudLockButtonDoubleClicked += handler, handler => mode.HudLockButtonDoubleClicked -= handler),
         act: new RealtimeControl.Lock(Locked: true));
     public static readonly HudControl Unlock = new(
-        component: 5u,
+        rhino_realtime_status_bar_component.unlock,
         static mode => Hud(handler => mode.HudUnlockButtonLeftClicked += handler, handler => mode.HudUnlockButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudUnlockButtonRightClicked += handler, handler => mode.HudUnlockButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudUnlockButtonDoubleClicked += handler, handler => mode.HudUnlockButtonDoubleClicked -= handler),
         act: new RealtimeControl.Lock(Locked: false));
     public static readonly HudControl ProductName = new(
-        component: 6u,
+        rhino_realtime_status_bar_component.product_name,
         static mode => Hud(handler => mode.HudProductNameLeftClicked += handler, handler => mode.HudProductNameLeftClicked -= handler),
         static mode => Hud(handler => mode.HudProductNameRightClicked += handler, handler => mode.HudProductNameRightClicked -= handler),
         static mode => Hud(handler => mode.HudProductNameDoubleClicked += handler, handler => mode.HudProductNameDoubleClicked -= handler),
         act: None);
     public static readonly HudControl StatusText = new(
-        component: 7u,
+        rhino_realtime_status_bar_component.status_text,
         static mode => Hud(handler => mode.HudStatusTextLeftClicked += handler, handler => mode.HudStatusTextLeftClicked -= handler),
         static mode => Hud(handler => mode.HudStatusTextRightClicked += handler, handler => mode.HudStatusTextRightClicked -= handler),
         static mode => Hud(handler => mode.HudStatusTextDoubleClicked += handler, handler => mode.HudStatusTextDoubleClicked -= handler),
         act: None);
     public static readonly HudControl Time = new(
-        component: 8u,
+        rhino_realtime_status_bar_component.time,
         static mode => Hud(handler => mode.HudTimeLeftClicked += handler, handler => mode.HudTimeLeftClicked -= handler),
         static mode => Hud(handler => mode.HudTimeRightClicked += handler, handler => mode.HudTimeRightClicked -= handler),
         static mode => Hud(handler => mode.HudTimeDoubleClicked += handler, handler => mode.HudTimeDoubleClicked -= handler),
         act: None);
     public static readonly HudControl PostEffectsOn = new(
-        component: 10u,
+        rhino_realtime_status_bar_component.post_effects_on,
         static mode => Hud(handler => mode.HudPostEffectsOnButtonLeftClicked += handler, handler => mode.HudPostEffectsOnButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudPostEffectsOnButtonRightClicked += handler, handler => mode.HudPostEffectsOnButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudPostEffectsOnButtonDoubleClicked += handler, handler => mode.HudPostEffectsOnButtonDoubleClicked -= handler),
         act: None);
     public static readonly HudControl PostEffectsOff = new(
-        component: 11u,
+        rhino_realtime_status_bar_component.post_effects_off,
         static mode => Hud(handler => mode.HudPostEffectsOffButtonLeftClicked += handler, handler => mode.HudPostEffectsOffButtonLeftClicked -= handler),
         static mode => Hud(handler => mode.HudPostEffectsOffButtonRightClicked += handler, handler => mode.HudPostEffectsOffButtonRightClicked -= handler),
         static mode => Hud(handler => mode.HudPostEffectsOffButtonDoubleClicked += handler, handler => mode.HudPostEffectsOffButtonDoubleClicked -= handler),
         act: None);
 
-    internal uint Component { get; }
+    internal rhino_realtime_status_bar_component Component { get; }
     internal Func<RealtimeDisplayMode, HostEvent<EventArgs>> LeftClicked { get; }
     internal Func<RealtimeDisplayMode, HostEvent<EventArgs>> RightClicked { get; }
     internal Func<RealtimeDisplayMode, HostEvent<EventArgs>> DoubleClicked { get; }

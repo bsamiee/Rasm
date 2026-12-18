@@ -2,14 +2,14 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Apple Application" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <TargetFramework>net11.0-macos</TargetFramework>
+        <TargetFramework>net$([System.Version]::Parse('$(DotNetRuntimeVersion)').Major).0-macos</TargetFramework>
         <ApplicationId>com.$(MSBuildProjectName.ToLowerInvariant())</ApplicationId>
         <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
-        <SelfContained>true</SelfContained>
         <RunWithOpen>false</RunWithOpen>
-        <EnableDiagnostics>true</EnableDiagnostics> <!-- An optimized macOS app otherwise turns EventSource off, which BenchmarkDotNet iteration events, JIT tier tracking, and dotnet-counters need -->
+        <EnableDiagnostics>true</EnableDiagnostics> <!-- An optimized macOS app otherwise turns EventSource and metrics off, which BenchmarkDotNet iteration events, JIT tier tracking, and dotnet-counters need -->
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
         <ValidateXcodeVersion>false</ValidateXcodeVersion>
+        <CustomAfterDirectoryBuildTargets>$(CustomAfterDirectoryBuildTargets);$(MSBuildThisFileDirectory)MacOSHost.targets</CustomAfterDirectoryBuildTargets>
     </PropertyGroup>
 
     <PropertyGroup Label="Unhosted Library" Condition="'$(NETCoreSdkRuntimeIdentifier)' != 'osx-arm64'">
@@ -17,7 +17,7 @@
         <IsTestApplication>false</IsTestApplication>
         <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
         <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
-        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile> <!-- The committed lock holds the macOS app graph, which this host restores apart -->
         <NuGetLockFilePath>$(BaseIntermediateOutputPath)packages.lock.json</NuGetLockFilePath>
         <RestoreLockedMode>false</RestoreLockedMode>
     </PropertyGroup>
@@ -32,12 +32,4 @@
         <Compile Include="$(MSBuildThisFileDirectory)MacOSTestHost.cs" Link="Host/MacOSTestHost.cs" />
         <Using Include="$(RootNamespace).SelfRegisteredExtensions" Static="true" />
     </ItemGroup>
-
-    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Target Name="KeepPackageNativeAssetsUnlinked" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <ItemGroup>
-            <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" PublishFolderType="Assembly" Condition="'%(Extension)' == '.dylib' and '%(ResolvedFileToPublish.PathInPackage)' != '' and '%(ResolvedFileToPublish.PublishFolderType)' == ''" /> <!-- The SDK links the executable against each guessed DynamicLibrary and rewrites its install name, which vendor libraries lacking header room refuse, while P/Invoke loads package libraries from MonoBundle unlinked -->
-        </ItemGroup>
-    </Target>
 </Project>

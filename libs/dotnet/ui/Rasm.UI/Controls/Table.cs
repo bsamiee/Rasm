@@ -215,8 +215,8 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             + grips.Map(static grip => new Flex(PhysicalAxis.Horizontal, grip) { Align = UnitPoint.Trailing }.Grown())) {
             Key = held.Column.Key,
             Style = new(StyleRole.Cell),
-            BoxSizing = new BoxSizing(Widths.Find(held.Column.Key)
-                .Map(width => (Sizing)new Sizing.Fixed(new Metric.Points(width)) { Limits = held.Column.Width.Limits }).IfNone(held.Column.Width), Sizing.Fill) {
+            BoxSizing = new BoxSizing(Widths.Find(held.Column.Key).Bind(static width => Metric.Points.Validated(width).ToOption())
+                .Map(width => (Sizing)new Sizing.Fixed(width) { Limits = held.Column.Width.Limits }).IfNone(held.Column.Width), Sizing.Fill) {
                 Sticks = held.Layout.Pinned ? Some(PhysicalAxis.Horizontal) : None,
             },
             Spoken = Accessible.Derived with { Role = role },

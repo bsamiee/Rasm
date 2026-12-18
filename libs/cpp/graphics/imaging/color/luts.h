@@ -1,7 +1,10 @@
 #pragma once
 
 #include "../../shading/primitives.h"
+
+#ifdef __METAL_VERSION__
 #include "transfers.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

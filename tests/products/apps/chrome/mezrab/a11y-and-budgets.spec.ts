@@ -16,7 +16,7 @@ const assertZeroAxe = async (page: Page) => {
         .setLegacyMode(true)
         .withTags([...Accessibility.tags])
         .analyze();
-    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
+    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toStrictEqual([]);
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

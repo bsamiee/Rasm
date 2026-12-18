@@ -256,7 +256,8 @@ public enum GlyphFieldStyle: Sendable {
                     crop: crop, geometry: SIMD4(0, depth, Float(max(1, steps)), 0), optics: SIMD4(direction.x, direction.y, extent(bevel), relief), light: SIMD4(light.x, light.y, 0, 0), face: face,
                     outline: wall, glow: .zero, shadow: .zero)
             )
-        case .neon(let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, _, let share, let falloff, let rate, let bounce):
+        case .neon(
+            let core, let gas, let bloom, let wall, let radius, let halo, let wallRadius, let offset, let power, let flicker, let time, let seed, _, let share, let falloff, let rate, let bounce):
             let turns = Double(time) * Double(max(0, rate))
             let period = Double(Int(UInt16.max) + 1)
             let phase = turns.isFinite ? Float(turns.truncatingRemainder(dividingBy: period)) : 0
@@ -264,8 +265,7 @@ public enum GlyphFieldStyle: Sendable {
                 "glyph_shade_neon", seed,
                 GlyphStyleRecord(
                     crop: crop, geometry: SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), optics: SIMD4(offset.x, offset.y, extent(halo), RasterVisualization.unit(flicker)),
-                    light: SIMD4(RasterVisualization.unit(share), falloff.isFinite ? max(0, falloff) : 0, RasterVisualization.unit(bounce), phase),
-                    face: core, outline: gas, glow: bloom, shadow: wall)
+                    light: SIMD4(RasterVisualization.unit(share), falloff.isFinite ? max(0, falloff) : 0, RasterVisualization.unit(bounce), phase), face: core, outline: gas, glow: bloom, shadow: wall)
             )
         case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed):
             return (
@@ -557,8 +557,9 @@ public enum GlyphVisualization: Sendable {
         let arguments = Pass.bindings(buffers: [
             .buffer(try device.buffer(copying: placement.span, label: "GlyphInstances")), .buffer(try device.buffer(copying: packed.curves.span, label: "GlyphCurves")),
             .buffer(try device.buffer(copying: spans.span, label: "GlyphBands")), .buffer(try device.buffer(copying: indices.flatMap(\.self).span, label: "GlyphBandIndices")),
-            .buffer(try device.buffer(copying: colors.span, label: "GlyphAppearance")), .value(SIMD2(UInt32(count), antialiasing.rawValue)), .value(SIMD2(RasterVisualization.unit(embolden), softness)),
-            .value(clipStep), .buffer(try device.buffer(copying: active.flatMap { $0.0.bitmap?.pixels ?? [] }.span, label: "GlyphBitmapPixels"))
+            .buffer(try device.buffer(copying: colors.span, label: "GlyphAppearance")), .value(SIMD2(UInt32(count), antialiasing.rawValue)),
+            .value(SIMD2(RasterVisualization.unit(embolden), softness)), .value(clipStep),
+            .buffer(try device.buffer(copying: active.flatMap { $0.0.bitmap?.pixels ?? [] }.span, label: "GlyphBitmapPixels"))
         ])
         return Pass(
             vertex: "glyph_curves_vertex", fragment: "glyph_curves_fragment", into: target, vertexCount: 4, primitive: .triangleStrip, instances: active.count, blend: .premultipliedAlpha, load: load,

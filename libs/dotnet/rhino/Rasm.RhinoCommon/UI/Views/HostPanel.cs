@@ -26,15 +26,7 @@ public closed record DockPlacement {
 
     public sealed record Into(Guid DockBar) : DockPlacement;
 
-    public sealed record Floating(Panels.FloatPanelMode Mode) : DockPlacement;
-}
-
-public closed record PanelChange {
-    public sealed record Placed(DockPlacement At) : PanelChange;
-
-    public sealed record Marked(IconResource Icon) : PanelChange;
-
-    public sealed record Closed : PanelChange;
+    public sealed record Floating : DockPlacement;
 }
 
 public sealed record HostPanel(Guid Id) {
@@ -82,33 +74,21 @@ public sealed record HostPanel(Guid Id) {
 
     // --- [CHANGES]
 
-    public IO<Unit> Change(RhinoDoc doc, PanelChange change)
-        => (change switch {
-            PanelChange.Placed { At: var at } => Placed(at),
-            PanelChange.Marked { Icon: var icon } =>
-                from panel in Calls.Of(() => Panels.GetPanel(Id, doc))
-                from drawn in Icons.DrawingIcon(icon, IconSlot.PanelTab)
-                from marked in IO.lift(() => Panels.ChangePanelIcon(panel.GetType(), drawn))
-                select unit,
-            PanelChange.Closed => IO.lift(() => Panels.ClosePanel(Id, doc)),
-        }).OnMainThread;
-
-    public static IO<Unit> Show(HostView.Panel panel, Panels.FloatPanelMode mode)
-        => ((panel.Placement, mode) switch {
-            (DockPlacement.Floating, _) => Calls.Accepted(() => Panels.FloatPanel(panel.Identity.GUID, mode)),
-            (_, Panels.FloatPanelMode.Show) => panel.Host.Placed(panel.Placement),
-            (_, Panels.FloatPanelMode.Hide) => IO.lift(() => Panels.ClosePanel(panel.Identity.GUID)),
-            (_, Panels.FloatPanelMode.Toggle) => panel.Host.Visible(isSelectedTab: true)
-                .Bind(shown => Show(panel, shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
-        }).OnMainThread;
-
-    private IO<Unit> Placed(DockPlacement at)
-        => at switch {
+    public IO<Unit> Place(DockPlacement at)
+        => (at switch {
             DockPlacement.Last => IO.lift(() => Panels.OpenPanel(Id, makeSelectedPanel: true)),
             DockPlacement.Beside { Panel: var sibling } => Calls.Accepted(() => Panels.OpenPanelAsSibling(Id, sibling, makeSelectedPanel: true)),
-            DockPlacement.Into { DockBar: var bar } => IO.lift(() => Conversions.Present(Panels.OpenPanel(bar, Id, makeSelectedPanel: true)).ToFin(Fault.Of(RhinoReason.Declined, bar))).Map(static _ => unit),
-            DockPlacement.Floating { Mode: var mode } => Calls.Accepted(() => Panels.FloatPanel(Id, mode)),
-        };
+            DockPlacement.Into { DockBar: var bar } => IO.lift(() => Fault.Unless(Panels.OpenPanel(bar, Id, makeSelectedPanel: true) != Guid.Empty, RhinoReason.Declined, bar)),
+            DockPlacement.Floating => Calls.Accepted(() => Panels.FloatPanel(Id, Panels.FloatPanelMode.Show)),
+        }).OnMainThread;
+
+    public IO<Unit> Mark(RhinoDoc doc, IconResource icon)
+        => (from panel in Calls.Of(() => Panels.GetPanel(Id, doc))
+            from drawn in Icons.DrawingIcon(icon, IconSlot.PanelTab)
+            from marked in IO.lift(() => Panels.ChangePanelIcon(panel.GetType(), drawn))
+            select unit).OnMainThread;
+
+    public IO<Unit> Close(RhinoDoc doc) => IO.lift(() => Panels.ClosePanel(Id, doc)).OnMainThread;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

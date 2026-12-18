@@ -29,8 +29,8 @@ namespace Darkroom.Interface;
 
 internal static class PicturePart {
     private static readonly Unicolour s_outline = new(ColourSpace.Rgb, 1d);
-    private static readonly Notation.Number s_stops = new(1) { Signed = true, Suffix = " stops" };
-    internal static Scale LightStops { get; } = new Scale(s_stops).Within(-6d, 5d) with { Step = 0.1d };
+    internal static Notation.Number Stops { get; } = new(1) { Signed = true, Suffix = DarkroomWords.Write(LocalText.Culture, "Light.Stops") };
+    internal static Scale LightStops { get; } = new Scale(Stops).Within(-6d, 5d) with { Step = 0.1d };
     private static readonly Scale s_distance = Scale.Length.Above(1d);
     private static readonly Key s_value = new Key.Named(nameof(Varying<>.Value));
     private static readonly Key s_least = new Key.Named(nameof(Varying<>.Least));
@@ -99,7 +99,7 @@ internal static class PicturePart {
             string listed = owners.Count > 1 ? DarkroomWords.Write(LocalText.Culture, "Part.Owners", ("name", name), ("count", owners.Count - 1)) : name;
             string plate = string.Join(", ", Seq(listed) + hit.Sample.Distance.Map(at => Distance(room.Value, at)).ToSeq());
             return DarkroomModel.Surface(frame.Camera.Sheet, room.Press(heading, state =>
-                    Replaced(state, effect.Id, current => current with { Where = Toggled(current.Where, mode, hit.Sample) })))
+                    state.Edited(effect.Id, current => current with { Where = Toggled(current.Where, mode, hit.Sample) })))
                 + new WidgetPart(new Primitive.Label(plate, frame.Camera.Sheet.PointAt((float)hit.Point.X, 1d - (float)hit.Point.Y)) { Places = LabelPlace.Beside }) {
                     Role = WidgetRole.Label,
                 };
@@ -110,9 +110,9 @@ internal static class PicturePart {
 
     private static Fin<DarkroomState> PartMode(DarkroomState room, PictureTool.Part tool)
         => (tool.By == PartBy.Light
-                ? Replaced(room, tool.Effect, static effect => effect with { Where = SetLayer(effect.Where, LightLayer(effect.Where)) })
+                ? room.Edited(tool.Effect, static effect => effect with { Where = SetLayer(effect.Where, LightLayer(effect.Where)) })
                 : tool.By == PartBy.Distance
-                    ? Replaced(room, tool.Effect, static effect => effect.Where.Layers.Exists(static layer => layer.Source is CoverageSource.Distance)
+                    ? room.Edited(tool.Effect, static effect => effect.Where.Layers.Exists(static layer => layer.Source is CoverageSource.Distance)
                         ? effect : effect with { Where = SetLayer(effect.Where, DistanceEdge(UnitsNet.Length.FromMeters(25d))) })
                     : room)
             .Map(next => next.Tooled(Some<PictureTool>(tool)));
@@ -137,7 +137,7 @@ internal static class PicturePart {
             });
         Seq<Row<DarkroomState>> brighter = tool.By == PartBy.Light
             ? [Row.Change<DarkroomState>(Title(room, new Coverage(light with { Inverted = !light.Inverted })),
-                state => Replaced(state, effect.Id, static current => {
+                state => state.Edited(effect.Id, static current => {
                     CoverageLayer held = LightLayer(current.Where);
                     return current with { Where = SetLayer(current.Where, held with { Inverted = !held.Inverted }) };
                 }))]
@@ -174,12 +174,12 @@ internal static class PicturePart {
             .. toSeq(VaryBy.Items).Filter(choice => choice != VaryBy.Unlike || !scatter.IsEmpty)
                 .Map(Row<DarkroomState> (choice) => Row.Change<DarkroomState>(DarkroomWords.Write(format.Culture,
                     choice.Map(place: "Vary.Place", distance: "Pill.Distance", light: "Pill.Light", patches: "Vary.Patches", frames: "Vary.Frames", unlike: "Vary.Unlike")),
-                    state => Replaced(state, effect.Id, current => Switched(current, tool.Setting, choice, depth, length))) with {
+                    state => state.Edited(effect.Id, current => Switched(current, tool.Setting, choice, depth, length))) with {
                     Emphasis = choice == mode ? Emphasis.Primary : Emphasis.Standard,
                     Help = choice == VaryBy.Frames && length.IsNone ? Some(DarkroomWords.Write(format.Culture, "Refusal.Vary.Single")) : None,
                 }),
             .. mode == VaryBy.Unlike ? ScatterRows(effect.Id, scatter) : mode == VaryBy.Frames ? frames : [],
-            Row.Change<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Vary.Swap"), state => Replaced(state, effect.Id, current => Swapped(current, tool.Setting))) with {
+            Row.Change<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Vary.Swap"), state => state.Edited(effect.Id, current => Swapped(current, tool.Setting))) with {
                 Shown = _ => mode != VaryBy.Unlike && (mode != VaryBy.Frames || length.IsSome),
             },
             Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Vary.One"), state => Leaving(state, effect.Id, current => Flattened(current, tool.Setting))),
@@ -195,10 +195,6 @@ internal static class PicturePart {
         => coverage.Title(id => Some(room.OwnerName(id)), length => Distance(room, length), brief);
 
     private static string Distance(DarkroomState room, UnitsNet.Length at) => RhinoQuantities.Of(room.Document).Write(s_distance.Notation, at.Meters.ToDouble());
-
-    private static Fin<DarkroomState> Replaced(DarkroomState room, Guid id, Func<Effect, Fin<Effect>> edit)
-        => room.Stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id)).Bind(edit)
-            .Bind(next => room.Stack.Applied(new EffectEdit.Replace(next))).Map(stack => room with { Stack = stack });
 
     private static Fin<IO<Unit>> Leaving(DarkroomState room, Guid id, Func<Effect, Fin<Effect>> edit)
         => room.Stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id)).Bind(edit).Map(next =>
@@ -574,7 +570,7 @@ internal static class PicturePart {
     private static Widget Lights(WidgetState<DarkroomState> room, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Light initial)
         => LightBar(sheet, Seq<(string Label, Func<LevelRange, float> Read)>(("A", static range => range.Low), ("B", static range => range.High))
             .Map((end, index) => room.Of(EffectValue(id, setting.Under(new Key.Ordinal((uint)index)), end.Label, LightStops,
-            effect => Some(PickedLayer(effect, setting, initial).Source is CoverageSource.Light light ? Stops(end.Read(light.Levels)) : 0d),
+            effect => Some(PickedLayer(effect, setting, initial).Source is CoverageSource.Light light ? StopsAt(end.Read(light.Levels)) : 0d),
             (effect, stops) => PutSource(effect, setting, layer => layer.Source is CoverageSource.Light light ? LightEnded(layer, light, index, stops) : layer, initial)))));
 
     private static CoverageLayer LightEnded(CoverageLayer layer, CoverageSource.Light light, int index, double stops) {
@@ -587,7 +583,7 @@ internal static class PicturePart {
 
     internal static Widget LightBar(Rectangle3d sheet, params Seq<Bound<double>> values) {
         LineCurve rail = new(sheet.PointAt(0.22d, 0.2d), sheet.PointAt(0.78d, 0.2d));
-        Seq<Graduation> graduations = [new Graduation(1d, s_stops)];
+        Seq<Graduation> graduations = [new Graduation(1d, Stops)];
         return new WidgetPart(new Primitive.Ruler(new Rail(rail, LightStops.Low.At, LightStops.High.At), graduations) { Ends = false }) { Role = WidgetRole.Tick }
             + Monoid.combine(values.Map(value => (Widget)Handles.Along(value, Right<Ray3d, Curve>(rail))));
     }
@@ -687,7 +683,7 @@ internal static class PicturePart {
 
     private static Property<DarkroomState, double> PartLight(Guid id)
         => EffectValue(id, new Key.Named(nameof(PictureTool.Part)), "Light", LightStops,
-            static effect => Some(LightLayer(effect.Where).Source is CoverageSource.Light light ? Stops(light.Levels.Low) : 0d),
+            static effect => Some(LightLayer(effect.Where).Source is CoverageSource.Light light ? StopsAt(light.Levels.Low) : 0d),
             static (effect, stops) => {
                 CoverageLayer layer = LightLayer(effect.Where);
                 CoverageSource.Light light = layer.Source is CoverageSource.Light held ? held : CoverageSource.Light.Default;
@@ -735,7 +731,7 @@ internal static class PicturePart {
     private static Property<DarkroomState, T> EffectValue<T>(Guid id, Key setting, string name, Scale scale,
         Func<Effect, Option<T>> read, Func<Effect, T, Fin<Effect>> write) where T : notnull
         => Property.Of(static (T value) => value).Under<DarkroomState>(
-            room => room.Stack.Find(id).Bind(read), (room, value) => Replaced(room, id, effect => write(effect, value))) with {
+            room => room.Stack.Find(id).Bind(read), (room, value) => room.Edited(id, effect => write(effect, value))) with {
             Name = name,
             Key = setting.Under(DarkroomInterface.KeyOf(id)),
             Domain = _ => new Domain<T>.Measured(scale),
@@ -743,5 +739,5 @@ internal static class PicturePart {
 
     private static float LightAt(double stops) => Metering.MiddleGray * float.Exp2((float)stops);
 
-    private static double Stops(float light) => double.Clamp(double.Log2(light / Metering.MiddleGray), LightStops.Low.At, LightStops.High.At);
+    private static double StopsAt(float light) => double.Clamp(double.Log2(light / Metering.MiddleGray), LightStops.Low.At, LightStops.High.At);
 }

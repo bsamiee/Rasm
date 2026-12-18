@@ -31,10 +31,10 @@ public closed record CameraLens {
 
     private Option<double> RadiansOf
         => this switch {
-        Parallel => None,
-        Perspective lens => lens.Radians,
-        TwoPoint lens => lens.Radians,
-    };
+            Parallel => None,
+            Perspective lens => lens.Radians,
+            TwoPoint lens => lens.Radians,
+        };
 
     private static Fin<T> Lensed<T>(double aspect, Action<ViewportInfo> set, Func<ViewportInfo, T> read) {
         using ViewportInfo camera = ViewportInfo.DefaultPerspective;
@@ -49,28 +49,29 @@ public closed record CameraLens {
 
     internal Fin<Unit> Valid
         => this switch {
-        Parallel lens => Fault.Unless(lens.Extent is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, lens),
-        TwoPoint { Up.IsValid: false } lens => Fault.Of(RhinoReason.Invalid, lens.Up),
-        Perspective or TwoPoint => Fault.Unless(RadiansOf.Exists(static angle => angle is > 0d and < double.Pi / 2d), RhinoReason.OutOfRange, this),
-    };
+            Parallel lens => Fault.Unless(lens.Extent is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, lens),
+            TwoPoint { Up.IsValid: false } lens => Fault.Of(RhinoReason.Invalid, lens.Up),
+            Perspective or TwoPoint => Fault.Unless(RadiansOf.Exists(static angle => angle is > 0d and < double.Pi / 2d), RhinoReason.OutOfRange, this),
+        };
 
     internal Fin<Unit> Project(ViewportInfo camera, double distance)
         => (this is not Parallel { Reflected: true } && camera.GetViewScale() is [var x, var y, < 0d and var z]
             ? Try.lift(() => camera.SetViewScale(x, y, -z)).Run()
             : unit).Bind(_ => this switch {
-            Parallel parallel =>
-                from changed in Fault.Unless(parallel.Reflected ? camera.ChangeToParallelReflectedProjection() : camera.ChangeToParallelProjection(symmetricFrustum: true),
-                    RhinoReason.Declined, parallel)
-                let aspect = camera.FrustumAspect
-                let width = parallel.Extent * double.Max(1d, aspect)
-                let height = parallel.Extent * double.Max(1d, 1d / aspect)
-                from framed in Fault.Unless(camera.SetFrustum(-width, width, -height, height, camera.FrustumNear, camera.FrustumFar), RhinoReason.Declined, (width, height))
-                select framed,
-            Perspective perspective => Fault.Unless(camera.ChangeToPerspectiveProjection(distance, symmetricFrustum: true, camera.Camera35mmLensLength), RhinoReason.Declined, perspective)
-                .Map(_ => ignore(camera.CameraAngle = perspective.Radians)),
-            TwoPoint twoPoint => Fault.Unless(camera.ChangeToTwoPointPerspectiveProjection(distance, twoPoint.Up, camera.Camera35mmLensLength), RhinoReason.Declined, twoPoint)
-                .Map(_ => ignore(camera.CameraAngle = twoPoint.Radians)),
-        });
+                Parallel parallel =>
+                    from changed in Fault.Unless(parallel.Reflected ? camera.ChangeToParallelReflectedProjection() : camera.ChangeToParallelProjection(symmetricFrustum: true),
+                        RhinoReason.Declined, parallel)
+                    let aspect = camera.FrustumAspect
+                    let width = parallel.Extent * double.Max(1d, aspect)
+                    let height = parallel.Extent * double.Max(1d, 1d / aspect)
+                    from framed in Fault.Unless(camera.SetFrustum(-width, width, -height, height, camera.FrustumNear, camera.FrustumFar), RhinoReason.Declined, (width, height))
+                    select framed,
+                Perspective perspective => Fault.Unless(camera.ChangeToPerspectiveProjection(distance, symmetricFrustum: true, camera.Camera35mmLensLength),
+                    RhinoReason.Declined, perspective)
+                    .Map(_ => ignore(camera.CameraAngle = perspective.Radians)),
+                TwoPoint twoPoint => Fault.Unless(camera.ChangeToTwoPointPerspectiveProjection(distance, twoPoint.Up, camera.Camera35mmLensLength), RhinoReason.Declined, twoPoint)
+                    .Map(_ => ignore(camera.CameraAngle = twoPoint.Radians)),
+            });
 
     // --- [INTERPOLATION]
 
@@ -173,7 +174,6 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
             from posed in pose(viewport)
             from camera in use(() => new ViewportInfo(viewport))
             from written in IO.lift(posed.Write(camera))
-            from unlocked in IO.lift(Fault.Unless(!viewport.LockedProjection, RhinoReason.Declined, viewport.Id))
             from pushed in IO.lift(viewport.PushViewProjection)
             from applied in IO.lift(() => Applied(viewport, camera)) | @catch(error => Calls.Accepted(viewport.PopViewProjection)
                 .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Unit>(error))

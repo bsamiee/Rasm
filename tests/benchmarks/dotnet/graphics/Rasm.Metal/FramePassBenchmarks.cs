@@ -1,72 +1,116 @@
+using System.Diagnostics;
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Benchmarking;
 using Rasm.Graphics.Benchmarks;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
-using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks;
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
 [BenchmarkCategory("Metal", CpuCounterDiagnoser.ProcessCounters)]
 public abstract class FramePassBenchmarks {
-    private EnvIO? _scope;
-    private PassEncoder? _encoder;
-    private PixelPass? _pass;
-    private ImmutableArray<FrameTextures> _frames;
-    private ImmutableArray<(ulong Digest, Vector4[] Reference)> _expected;
-    private MPSCommandBuffer? _pending;
-    private int _next;
 
-    [Params(1, 2)]
-    public int Scale { get; init; }
+    // --- [PARAMETERS]
+
+    [ParamsAllValues]
+    public PictureSize Size { get; init; }
 
     private protected PixelExtent Extent { get; private set; } = PixelExtent.Reference;
     private protected virtual PixelExtent Output => Extent;
-    private protected abstract PixelPass Pass { get; }
+    private protected virtual MTLPixelFormat TargetFormat => MTLPixelFormat.RGBA32Float;
+    private protected virtual Seq<PixelPass.Measured> Readings => [];
+    private protected virtual bool ReusesSource => false;
+    private protected virtual bool Approximate => false;
+    private protected virtual Option<int> ExpectedStages => None;
+    private protected abstract PixelPass PassAt(int slot);
 
-    private protected virtual FramePixels Source(uint seed)
-        => new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Straight), PixelSamples.Fill(PlateFixtures.CreateHdrPlate(Extent.Width, Extent.Height, seed)));
+    private protected virtual FramePixels Source(uint seed) => Plates.Frame(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
+
+    // --- [LIFECYCLE]
+
+    private const int RingDepth = 3;
+
+    private EnvIO? _scope;
+    private PassEncoder? _encoder;
+    private ImmutableArray<PixelPass> _passes;
+    private Seq<PixelPass.Measured> _readings;
+    private ImmutableArray<FrameTextures> _frames;
+    private ImmutableArray<(ulong Digest, Option<ImmutableArray<Vector4>> Reference)> _expected;
+    private MPSCommandBuffer? _pending;
+    private int _next;
 
     [GlobalSetup]
     public void Prepare() {
-        Extent = PixelExtent.Validated(PixelExtent.Reference.Width * Scale, PixelExtent.Reference.Height * Scale).ThrowIfFail();
-        _pass = Pass;
-        EnvIO scope = _scope = EnvIO.New();
+        Extent = Plates.Extent(Size);
+        _passes = [.. Enumerable.Range(0, RingDepth).Select(PassAt)];
+        _readings = Readings;
+        EnvIO scope = EnvIO.New(token: CancellationToken.None);
+        _scope = scope;
         try {
             IMTLDevice device = MTLDevice.SystemDefault ?? throw new PlatformNotSupportedException(nameof(MTLDevice.SystemDefault));
-            PassEncoder encoder = _encoder = use(PassEncoder.For(device)).Run(scope);
+            PassEncoder encoder = use(PassEncoder.For(device)).Run(scope);
+            _encoder = encoder;
             IMTLTexture Upload(PixelFrame frame) => use(IO.lift(() => encoder.Textures.Uploaded(frame))).Run(scope);
-
-            _frames = [.. Enumerable.Range(0, _pass is PixelPass.Denoised ? 3 : 2).Select(index => {
-                FramePixels source = Source(DeterministicLcg.DefaultSeed + (uint)index);
+            IMTLTexture AllocateTarget() {
                 using MTLTextureDescriptor destination = TexturePool.Described(Output, 1, MTLStorageMode.Shared);
-                return new FrameTextures(
-                    Upload(source.Frame.IfNone(static () => throw new InvalidOperationException(nameof(FramePixels.Frame)))),
-                    use(IO.lift(() => encoder.Textures.Allocated(destination))).Run(scope),
-                    source.Guides.ToSeq().ToFrozenDictionary(static guide => guide.Key, guide => Upload(guide.Value)));
+                destination.PixelFormat = TargetFormat;
+                return use(IO.lift(() => encoder.Textures.Allocated(destination))).Run(scope);
+            }
+
+            (IMTLTexture Read, UInt128 Digest, FrozenDictionary<GuideRole, IMTLTexture> Guides, FrozenDictionary<GuideRole, UInt128> GuideDigests) PreparedSource(uint seed) {
+                FramePixels source = Source(seed);
+                PixelFrame frame = source.Frame.IfNone(static () => throw new InvalidOperationException(nameof(FramePixels.Frame)));
+                return (
+                    Upload(frame),
+                    TexturePool.Digest(frame),
+                    source.Guides.AsIterable().ToFrozenDictionary(static guide => guide.Key, guide => Upload(guide.Value)),
+                    source.Guides.AsIterable().ToFrozenDictionary(static guide => guide.Key, static guide => TexturePool.Digest(guide.Value)));
+            }
+
+            Option<(IMTLTexture Read, UInt128 Digest, FrozenDictionary<GuideRole, IMTLTexture> Guides, FrozenDictionary<GuideRole, UInt128> GuideDigests)> shared =
+                ReusesSource ? Some(PreparedSource(DeterministicLcg.DefaultSeed)) : None;
+            _frames = [.. Enumerable.Range(0, RingDepth).Select(index => {
+                (IMTLTexture read, UInt128 digest, FrozenDictionary<GuideRole, IMTLTexture> guides, FrozenDictionary<GuideRole, UInt128> guideDigests) =
+                    shared.IfNone(() => PreparedSource(DeterministicLcg.DefaultSeed + (uint)index));
+                return new FrameTextures(read, AllocateTarget(), guides) { Content = digest, GuideContents = guideDigests };
             })];
-            _ = toSeq(_frames).Iter(_ => ignore(RenderFrame()));
-            _ = Retire(null);
-            _expected = [.. _frames.Select(frame => {
-                Vector4[] pixels = Pixels(frame.Write);
-                RequireResult(frame, pixels);
-                return (PlateFixtures.HashPixels(nameof(RenderFrame), pixels), _pass is PixelPass.Filtered { Filter: ImageFilter.LocalTone } ? pixels : System.Array.Empty<Vector4>());
+
+            _ = toSeq(_frames).Iter(_ => ignore(SubmitNextFrame()));
+            _ = Retire(submitted: null);
+
+            int observedStages = 0;
+            using ActivityListener listener = new() {
+                ShouldListenTo = static source => source.Name is PassEncoder.InstrumentationName,
+                Sample = static (ref _) => ActivitySamplingResult.AllData,
+                ActivityStopped = activity => Volatile.Write(ref observedStages, (int?)activity.GetTagItem("metal.stages") ?? 0),
+            };
+            ActivitySource.AddActivityListener(listener);
+
+            _expected = [.. Enumerable.Range(0, RingDepth).Select(slot => {
+                using MPSCommandBuffer buffer = encoder.Encode(_passes[slot], _frames[slot], readings: _readings).Run();
+                PassEncoder.Completed(buffer).Run();
+                MetalGpuDiagnoser.ExpectCommandBuffers();
+                _ = ExpectedStages.Iter(expected => DigestValidator.RequireEqual(nameof(ExpectedStages), expected, Volatile.Read(ref observedStages)));
+                DigestValidator.Require(nameof(Readings), _readings.IsEmpty || PassEncoder.Measured(buffer).ThrowIfFail().Count == _readings.Count);
+                Vector4[] pixels = ReadPixels(_frames[slot].Write);
+                RequireResult(_frames[slot], pixels);
+                return (Plates.Digest(nameof(SubmitNextFrame), pixels), Approximate ? Some<ImmutableArray<Vector4>>([.. pixels]) : None);
             })];
-            DigestValidator.RequireEqual(nameof(RenderFrame), _frames.Length, _expected.DistinctBy(static frame => frame.Digest).Count());
+            DigestValidator.RequireEqual(nameof(SubmitNextFrame), _frames.Length, _expected.DistinctBy(static frame => frame.Digest).Count());
         } catch {
             using EnvIO released = scope;
-            _ = Retire(null);
+            _ = Retire(submitted: null);
             throw;
         }
     }
 
-    [Benchmark]
-    public MTLCommandBufferStatus RenderFrame() {
-        MPSCommandBuffer command = DigestValidator.Required(_encoder).Encode(DigestValidator.Required(_pass), _frames[_next]).Run();
+    private protected MTLCommandBufferStatus SubmitNextFrame() {
+        MPSCommandBuffer command = DigestValidator.Required(_encoder).Encode(_passes[_next], _frames[_next], readings: _readings).Run();
         command.Commit();
         MetalGpuDiagnoser.ExpectCommandBuffers();
         _next = (_next + 1) % _frames.Length;
@@ -79,32 +123,53 @@ public abstract class FramePassBenchmarks {
         return completed switch {
             null => MTLCommandBufferStatus.NotEnqueued,
             { Status: MTLCommandBufferStatus.Completed } => completed.Status,
-            _ => throw new InvalidOperationException($"Metal command buffer ended {completed.Status} with {completed.Error}"),
+            _ => throw new InvalidOperationException($"Metal command buffer ended {completed.Status}: {completed.Error?.LocalizedDescription}"),
         };
     }
 
     [GlobalCleanup]
     public void Verify() {
         using EnvIO released = DigestValidator.Required(_scope);
-        _ = Retire(null);
+        _ = Retire(submitted: null);
         _ = toSeq(_frames.Index()).Iter(entry => {
-            Vector4[] pixels = Pixels(entry.Item.Write);
-            (ulong digest, Vector4[] reference) = _expected[entry.Index];
-            ulong actual = PlateFixtures.HashPixels(nameof(RenderFrame), pixels);
-            DigestValidator.Require(nameof(RenderFrame), reference.Length is 0 ? actual == digest : reference.Zip(pixels, static (before, after) => {
-                Vector3 error = Vector3.Abs(before.AsVector3() - after.AsVector3()) / Vector3.Max(Vector3.One, Vector3.Abs(before.AsVector3()));
-                return before.W == after.W && float.Max(error.X, float.Max(error.Y, error.Z)) <= 1e-5f;
-            }).All(static close => close));
+            Vector4[] pixels = ReadPixels(entry.Item.Write);
+            (ulong digest, Option<ImmutableArray<Vector4>> reference) = _expected[entry.Index];
+            ulong actual = Plates.Digest(nameof(SubmitNextFrame), pixels);
+            DigestValidator.Require(nameof(SubmitNextFrame), reference.Case is ImmutableArray<Vector4> before
+                ? before.Zip(pixels, static (prior, current) => {
+                    Vector3 error = Vector3.Abs(prior.AsVector3() - current.AsVector3()) / Vector3.Max(Vector3.One, Vector3.Abs(prior.AsVector3()));
+                    return prior.W == current.W && float.Max(error.X, float.Max(error.Y, error.Z)) <= 1e-5f;
+                }).All(static close => close)
+                : actual == digest);
         });
     }
 
-    private protected virtual void RequireResult(FrameTextures frame, Vector4[] pixels)
-        => DigestValidator.Require(nameof(RenderFrame), !pixels.AsSpan().SequenceEqual(Pixels(frame.Read)));
+    // --- [VERIFICATION]
 
-    private protected static unsafe Vector4[] Pixels(IMTLTexture texture) {
-        Vector4[] pixels = GC.AllocateUninitializedArray<Vector4>((int)(texture.Width * texture.Height));
-        fixed (Vector4* start = pixels)
-            texture.GetBytes((nint)start, texture.Width * (nuint)sizeof(Vector4), MTLRegion.Create2D(0, 0, (int)texture.Width, (int)texture.Height), 0);
-        return pixels;
+    private protected virtual void RequireResult(FrameTextures frame, Vector4[] pixels)
+        => DigestValidator.Require(nameof(SubmitNextFrame), !pixels.AsSpan().SequenceEqual(ReadPixels(frame.Read)));
+
+    private protected static Vector4[] ReadPixels(IMTLTexture texture) {
+        int count = checked((int)(texture.Width * texture.Height));
+        return texture.PixelFormat switch {
+            MTLPixelFormat.RGBA16Float => ReadHalf(texture, count),
+            _ => ReadFloat(texture, count),
+        };
+
+        static Vector4[] ReadFloat(IMTLTexture source, int total) {
+            Vector4[] pixels = GC.AllocateUninitializedArray<Vector4>(total);
+            fixed (Vector4* start = pixels)
+                source.GetBytes((nint)start, source.Width * (nuint)sizeof(Vector4), MTLRegion.Create2D(0, 0, (int)source.Width, (int)source.Height), 0);
+            return pixels;
+        }
+
+        static Vector4[] ReadHalf(IMTLTexture source, int total) {
+            Half[] raw = GC.AllocateUninitializedArray<Half>(checked(total * 4));
+            fixed (Half* start = raw)
+                source.GetBytes((nint)start, source.Width * (nuint)(4 * sizeof(Half)), MTLRegion.Create2D(0, 0, (int)source.Width, (int)source.Height), 0);
+            return [
+                .. Enumerable.Range(0, total).Select(index => new Vector4((float)raw[4 * index], (float)raw[4 * index + 1], (float)raw[4 * index + 2], (float)raw[4 * index + 3])),
+            ];
+        }
     }
 }

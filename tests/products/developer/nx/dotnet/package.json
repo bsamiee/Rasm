@@ -23,7 +23,7 @@
             "test": {
                 "inputs": [
                     "...",
-                    "{workspaceRoot}/products/developer/nx/dotnet/analyzer/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}"
+                    "{workspaceRoot}/libs/typescript/developer/nx/msbuild/{*.cs,MsbuildAnalyzer.csproj,packages.lock.json}"
                 ]
             }
         }

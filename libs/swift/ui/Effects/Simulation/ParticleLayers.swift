@@ -29,9 +29,9 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
     public let seed: UInt32
 
     public init(
-        startTime: Double, origin: SIMD2<Float> = SIMD2(0.5, 0.7), duration: Float = 1.2, colors: [SIMD4<Float>] = [], count: Int = 96,
-        size: Float = 0.007, speed: Float = 0.49, gravity: Float = 0.625, drag: Float = 1.4, spread: Float = .pi, seed: UInt32 = 42,
-        speedSpread: Float = 0.6, aspect: Float = 0.65, sizeSpread: Float = 0.7, sway: Float = 0.007, fadeStart: Float = 0.64
+        startTime: Double, origin: SIMD2<Float> = SIMD2(0.5, 0.7), duration: Float = 1.2, colors: [SIMD4<Float>] = [], count: Int = 96, size: Float = 0.007, speed: Float = 0.49,
+        gravity: Float = 0.625, drag: Float = 1.4, spread: Float = .pi, seed: UInt32 = 42, speedSpread: Float = 0.6, aspect: Float = 0.65, sizeSpread: Float = 0.7, sway: Float = 0.007,
+        fadeStart: Float = 0.64
     ) {
         self.startTime = startTime
         self.origin = origin
@@ -72,9 +72,9 @@ public struct CelebrationBurst: SurfaceEffect, FiniteSurfaceEffect {
 
     public func encode(at time: Double, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, into graph: inout PassGraph) throws(RenderingError) {
         try RenderingError.require(
-            [origin.x, origin.y, duration, size, speed, gravity, drag, spread, sway].allSatisfy(\.isFinite) && startTime.isFinite && time.isFinite && duration > 0 && size > 0
-                && speed >= 0 && drag >= 0 && spread >= 0 && sway >= 0 && 0...1 ~= speedSpread && 0...1 ~= sizeSpread && 0...1 ~= fadeStart
-                && aspect.isFinite && aspect > 0 && 1...Int(UInt32.max) ~= count, .parameters)
+            [origin.x, origin.y, duration, size, speed, gravity, drag, spread, sway].allSatisfy(\.isFinite) && startTime.isFinite && time.isFinite && duration > 0 && size > 0 && speed >= 0
+                && drag >= 0 && spread >= 0 && sway >= 0 && 0...1 ~= speedSpread && 0...1 ~= sizeSpread && 0...1 ~= fadeStart && aspect.isFinite && aspect > 0 && 1...Int(UInt32.max) ~= count,
+            .parameters)
         let interval = lifetime(in: budget)
         let visible = interval?.contains(time) == true
         let reduced = budget.prefersTransitionCrossfade

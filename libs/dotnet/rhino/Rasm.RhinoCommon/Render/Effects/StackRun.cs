@@ -65,8 +65,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     private IO<EffectContext> Scene(
         PixelExtent size, PixelExtent source, Seq<GuideRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window)
         => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => new CameraSource.Rendered().Read(doc)).As())
-           from camera in IO.lift(view.Traverse(chosen => Windowed(chosen, source, size, window).Imaging).As())
-           from previous in IO.lift(PreviousCamera.Traverse(chosen => Windowed(chosen, source, size, window).Imaging).As())
+           from camera in IO.lift(view.Traverse(chosen => Windowed(chosen, source, size, window).Bind(static windowed => windowed.Imaging)).As())
+           from previous in IO.lift(PreviousCamera.Traverse(chosen => Windowed(chosen, source, size, window).Bind(static windowed => windowed.Imaging)).As())
            let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, in LengthUnit.Meters))
            from lights in Document.Traverse(doc => Lit(doc, needs.Lights)).As()
            from foreground in subject.Traverse(static read => read).As()
@@ -83,8 +83,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                    .Map(role => (role, Windowed(role.Measured(new PixelPass.Guide(role), source, meters), source, size, Sampled(role), window)))),
            }, static (context, samples) => context with { Samples = samples });
 
-    private static CameraView Windowed(CameraView camera, PixelExtent source, PixelExtent size, Option<Rectangle> window)
-        => window.Match(
+    private static Fin<CameraView> Windowed(CameraView camera, PixelExtent source, PixelExtent size, Option<Rectangle> window)
+        => window.Match<Fin<CameraView>>(
             Some: crop => camera with {
                 Pixels = crop.Size,
                 Window = camera.Window with {

@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -36,6 +36,7 @@ public sealed class CurvePointTests {
     public void CubicMomentCurveJetReportsItsNonzeroCurvatureAndTorsion() {
         using NurbsCurve cubic = NurbsCurve.Create(
             periodic: false, 3, [Point3d.Origin, new Point3d(1d / 3d, 0d, 0d), new Point3d(2d / 3d, 1d / 3d, 0d), new Point3d(1d, 1d, 1d)]);
+        Assert.NotNull(cubic);
         cubic.Domain = new Interval(0d, 1d);
         CurvePoint station = cubic.At(new CurveAddress.Along(CurveMeasure.Parameter, 0.5), 3).ThrowIfFail();
         RhinoHost.PointsClose(new Point3d(0.5, 0.25, 0.125), station.Point, RhinoMath.SqrtEpsilon);

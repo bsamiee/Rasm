@@ -41,7 +41,8 @@ public struct WorldTexture: Equatable, Sendable {
         try RenderingError.require(surfaces.allSatisfy { ($0.width, $0.height) == (output.width, output.height) }, .matchingExtent)
         try RenderingError.require([.r8Uint, .r16Uint, .r32Uint].contains(objectIDs.pixelFormat), .pixelFormat(objectIDs.pixelFormat))
         try output.validateField(inputs: surfaces + [image], device: graph.commandQueue.device, matchingSize: false)
-        let record = WorldTextureRecord(origin: SIMD4(origin, 0), tile: max(tileSize, 0.000001), sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians), variation: min(max(variation, 0), 1), seed: seed)
+        let record = WorldTextureRecord(
+            origin: SIMD4(origin, 0), tile: max(tileSize, 0.000001), sharpness: min(max(sharpness, 1), 32), rotation: Float(rotation.radians), variation: min(max(variation, 0), 1), seed: seed)
         try EffectLibrary.encode([EffectLibrary.pass(map.kernel, textures: [output] + surfaces + [image], buffers: [.value(record)])], into: &graph)
     }
 }

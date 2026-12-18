@@ -9,6 +9,7 @@
 #include <limits>
 #include <optional>
 #include <ranges>
+#include <utility>
 #include <vector>
 
 #include "bench/deterministic_lcg.hpp"
@@ -18,7 +19,8 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
 #include "scene.hpp"
 
 namespace bench::interactive {
@@ -52,6 +54,7 @@ constexpr auto snapped_component_of(Drag_coupling coupling) noexcept -> std::uin
     case Drag_coupling::coupled:
         return 1U;
     }
+    std::unreachable();
 }
 
 auto magnet_fixture_of(std::uint32_t count, Drag_coupling coupling, Deterministic_lcg& lcg) -> Display_list {
@@ -101,7 +104,7 @@ auto probes_of(std::uint32_t count, Deterministic_lcg& lcg) -> std::array<Attrac
     const auto fixture = magnet_fixture_of(count, coupling, lcg);
     const auto probes = probes_of(count, lcg);
     with_list(state, fixture, [&](rhino_session&, rhino_handle, rhino::interactive::scene::List& held) {
-        rhino::interactive::scene::Evaluation& evaluation = rhino::interactive::scene::viewless(held, rhino::interactive::scene::Clock::now());
+        rhino::interactive::scene::Evaluation& evaluation = rhino::interactive::scene::viewless(held, rhino::interactive::scene::Clock::time_point{});
         evaluation.screen = ON_Xform::DiagonalTransformation(2.0, 2.0, 1.0);
         rhino::interactive::gestures::Drag drag{
             .settings = {},
@@ -120,6 +123,9 @@ auto probes_of(std::uint32_t count, Deterministic_lcg& lcg) -> std::array<Attrac
             .start = ON_3dPoint::Origin,
             .sampled = ON_3dPoint::Origin,
             .geared = ON_3dPoint::Origin,
+            .screen = {},
+            .pull = std::nullopt,
+            .grid = std::nullopt,
             .part = 0U,
             .primary = snapped_component,
             .clamped = false

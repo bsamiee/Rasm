@@ -17,7 +17,7 @@ public sealed class FoldersTests {
             string path = folder.Of(settings, "plot-host");
 
             Assert.True(Path.IsPathFullyQualified(path), path);
-            Assert.Contains("plot-host", path.Split(Path.DirectorySeparatorChar));
+            Assert.Contains("plot-host", path.Split(Path.DirectorySeparatorChar), StringComparer.Ordinal);
         });
     }
 }

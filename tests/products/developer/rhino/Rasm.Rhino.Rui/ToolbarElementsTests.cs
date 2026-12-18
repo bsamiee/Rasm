@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.Testing;
 using Rasm.UI.Editing.Properties;
+using Rhino;
 using Xunit;
 
 namespace Rasm.Rhino.Rui.Tests;
@@ -117,7 +118,7 @@ public sealed class ToolbarElementsTests {
 
     [Fact]
     public void AStaticToolbarCannotPromiseADynamicCheckMarkOnTheAlternateClick() {
-        CommandItem<Macro>.Run alternate = new("Lock", new Macro("Lock", [])) { Marked = new ItemRule(static _ => IO.pure(value: true)) };
+        CommandItem<Macro>.Run alternate = new("Lock", new Macro("Lock", [])) { Marked = new Condition<Option<RhinoDoc>>(static _ => IO.pure(value: true)) };
         CommandItem<Macro>.Run primary = new("Select", new Macro("SelAll", [])) { Alternate = Some(alternate) };
         RuiFile file = new() { Toolbars = [new("Edit", [[primary]])] };
 

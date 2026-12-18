@@ -14,7 +14,8 @@ namespace Rasm.RhinoCommon.UI.Views;
 [SmartEnum<OptionsDialogPage.PageType>(SkipIComparable = true, SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class PageDialog {
     public static readonly PageDialog Options = new(OptionsDialogPage.PageType.Options, "OptionsPage", RhinoEtoApp.ApplicationPreferencesWindowForPage);
-    public static readonly PageDialog DocumentProperties = new(OptionsDialogPage.PageType.DocumentProperties, "DocumentPropertiesPage", RhinoEtoApp.DocumentPropertiesWindowForPage);
+    public static readonly PageDialog DocumentProperties = new(
+        OptionsDialogPage.PageType.DocumentProperties, "DocumentPropertiesPage", RhinoEtoApp.DocumentPropertiesWindowForPage);
 
     private string Command { get; }
 
@@ -24,16 +25,6 @@ public sealed partial class PageDialog {
     public IO<Unit> Open(RhinoDoc doc, string englishTitle)
         => IO.lift(() => ScriptValue.Word(englishTitle))
             .Bind(word => new Macro(Command, [new MacroStep.Literal(new ScriptValue.Named(word.English))]).Run(doc));
-}
-
-[SmartEnum]
-public sealed partial class PageCommit {
-    public static readonly PageCommit Immediate = new(static _ => new CommitMode.Immediate());
-    public static readonly PageCommit Revertible = new(static held => new CommitMode.Revertible(held));
-    public static readonly PageCommit Deferred = new(static held => new CommitMode.Deferred(held));
-
-    [UseDelegateFromConstructor]
-    internal partial CommitMode Mode(Settlements held);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -48,7 +39,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private readonly PageFrame _frame;
 
     internal DefinedOptionsPage(HostView.Page page, Option<RhinoDoc> document) : base(page.Presentation.Name) {
-        (_page, _mode) = (page, page.Commit.Mode(_held));
+        (_page, _mode) = (page, page.Commit(_held));
         _frame = new PageFrame(() => Mounting(new RowScope(page.Identity, document, _mode)));
         (NavigationTextIsBold, NavigationTextColor) = (page.NavigationBold, Conversions.Unset(page.NavigationColor));
     }

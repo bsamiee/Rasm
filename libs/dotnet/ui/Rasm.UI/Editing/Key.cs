@@ -24,6 +24,10 @@ public closed record Key {
 
     public Key Under(Key outer) => new Path([outer, this]);
 
+    internal bool Ends(Seq<Key> path) => new Path(path) == this || path.Last == Some(this);
+
+    public Key Caption => new Path([this, new Named(nameof(Caption))]);
+
     internal Option<int> Place
         => this switch {
             Position { Index: <= int.MaxValue and var index } => Some((int)index),

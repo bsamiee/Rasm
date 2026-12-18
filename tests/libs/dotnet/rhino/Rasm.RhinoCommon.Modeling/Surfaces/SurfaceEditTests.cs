@@ -1,9 +1,9 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
@@ -36,16 +36,17 @@ public sealed class SurfaceEditTests {
                 new SurfaceEdit.Knots(direction, new KnotChange.RemoveNearest(parameter)).Run(ModelGrid.Model, surface).Bind(static made => made.Only));
 
             NurbsSurface edited = Assert.IsType<NurbsSurface>(result);
-            Assert.Equal<double>(alongU ? [0d, 2d, 3d] : [0d, 1d, 2d, 3d], edited.KnotsU);
-            Assert.Equal<double>(alongU ? [20d, 22d, 24d, 26d] : [20d, 24d, 26d], edited.KnotsV);
-            Assert.Equal<double>([0d, 1d, 2d, 3d], surface.KnotsU);
-            Assert.Equal<double>([20d, 22d, 24d, 26d], surface.KnotsV);
+            Assert.Equal(alongU ? [0d, 2d, 3d] : [0d, 1d, 2d, 3d], edited.KnotsU);
+            Assert.Equal(alongU ? [20d, 22d, 24d, 26d] : [20d, 24d, 26d], edited.KnotsV);
+            Assert.Equal([0d, 1d, 2d, 3d], surface.KnotsU);
+            Assert.Equal([20d, 22d, 24d, 26d], surface.KnotsV);
         }, iter: 16);
 
     [Fact]
     public async Task AParameterOutsideTheKnotDomainCannotRemoveItsNearestInteriorKnot() {
-        using NurbsSurface surface = Assert.IsType<NurbsSurface>(NurbsSurface.CreateFromPlane(
-            Plane.WorldXY, new Interval(-2d, 3d), new Interval(4d, 8d), 2, 2, 5, 5));
+        using NurbsSurface surface = NurbsSurface.CreateFromPlane(
+            Plane.WorldXY, new Interval(-2d, 3d), new Interval(4d, 8d), 2, 2, 5, 5);
+        Assert.NotNull(surface);
         double outside = surface.Domain(0).T1 + 1d;
 
         _ = await Expect.FailReasonAsync(
@@ -61,16 +62,15 @@ public sealed class SurfaceEditTests {
             (from surface in use(() => Assert.IsType<NurbsSurface>(NurbsSurface.CreateFromPlane(
                  Plane.WorldXY, new Interval(0d, 8d), new Interval(0d, 3d), 2, 2, 4, 4)))
              from line in use(static () => new LineCurve(new Point3d(0, 0, 0.5), new Point3d(8, 0, 0.5)))
-             from target in IO.lift(() => Assert.IsAssignableFrom<Curve>(doc.Objects.FindId(doc.Objects.AddCurve(line))?.Geometry))
+             from target in IO.lift(() => Assert.IsType<Curve>(doc.Objects.FindId(doc.Objects.AddCurve(line))?.Geometry, exactMatch: false))
              from controlled in IO.lift(() => Assert.True(target.IsDocumentControlled))
              from main in IO.lift(static () => Environment.CurrentManagedThreadId)
              from matched in IO.liftVAsync(environment => new ValueTask<bool>(Task.Run(async () => {
                  TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                 AsyncLocal<bool> matching = new(change => {
-                     if (change.ThreadContextChanged && change.CurrentValue && Environment.CurrentManagedThreadId == main)
-                         _ = entered.TrySetResult();
-                 });
-                 matching.Value = true;
+                 AsyncLocal<bool> matching = new(change => _ = change.ThreadContextChanged && change.CurrentValue && Environment.CurrentManagedThreadId == main
+                     && entered.TrySetResult()) {
+                     Value = true,
+                 };
                  using Shapes<Surface> result = await new SurfaceEdit.MatchSide(IsoStatus.South, target)
                      .Run(ModelGrid.Model, surface).RunAsync(environment.Token).ConfigureAwait(false);
                  return entered.Task.IsCompleted;
@@ -108,7 +108,7 @@ public sealed class SurfaceEditTests {
 
         Assert.True(upper.Disposed);
         Assert.False(sheet.Disposed);
-        using AreaMassProperties area = AreaMassProperties.Compute(lower);
+        using AreaMassProperties area = AreaMassProperties.Compute(lower) ?? throw NotNullException.ForNullValue();
         Assert.Equal(15d, area.Area, ModelGrid.Model.Absolute);
     }
 }

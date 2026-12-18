@@ -178,32 +178,34 @@ extension ActionStep {
                 return (tried: tried, scrolled: moved.contains { value in value != nil } ? StepOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: []) : nil)
             }
         }
+        let surfaced: AXError? =
+            switch element.frame {
+            case .some: nil
+            case nil: try element.offers(.scrollToVisibleAction) ? element.performAction(.scrollToVisibleAction) : nil
+            }
         let read = element.attributeBatch([.activationPoint, .position, .size])
         let values =
             switch read.answer {
             case .success: read.values
             case let answer: throw element.failure(answer)
             }
-        let point =
-            switch (values.frame, values[.activationPoint]?.point) {
-            case (let frame?, _) where frame.isEmpty: throw AutomationError(.absent)
-            case (let frame?, let activation?) where frame.contains(activation): activation
-            case (let frame?, _): CGPoint(x: frame.midX, y: frame.midY)
-            case (nil, let activation?): activation
-            case (nil, nil): throw AutomationError(.absent)
+        let sample =
+            switch ActionStep.Sample.aimed(within: values.frame, at: values[.activationPoint]?.point) {
+            case let sample?: sample
+            case nil: throw AutomationError(.absent)
             }
         let alternate: AXError? =
             switch contact {
             case .hover: try element.offers(.showAlternateUI) ? element.performAction(.showAlternateUI) : nil
             case .button, .wheel, .key, .text, .modifiers: nil
             }
-        let refused = alternate.flatMap { answer in answer == .success ? nil : refusal(answer, element) }
+        let refused = [surfaced, alternate].compactMap { answer in answer.flatMap { answer in answer == .success ? nil : refusal(answer, element) } }
         let window: CGWindowID? =
             switch element.drawingWindowID {
             case let number?: number
             case nil: try element.elements(.window).first?.drawingWindowID
             }
-        return (Self.Sample(at: SIMD2(point.x, point.y)), window, (revealed?.tried ?? []) + [refused].compactMap(\.self), revealed?.scrolled)
+        return (sample, window, (revealed?.tried ?? []) + refused, revealed?.scrolled)
     }
 
     private static func geometry(of element: AXUIElement) throws(AutomationError) -> (frame: CGRect?, span: SIMD2<Double>?)? {

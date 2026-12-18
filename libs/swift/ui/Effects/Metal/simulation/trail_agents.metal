@@ -31,7 +31,8 @@
             const float2 position = center + offset;
             const bool inside = metal::all(position >= 0.0F) && metal::all(position < extent);
             return element.share > 0.0F && element.size > 0.0F && inside ? float4(position, draws.z * math_tau, element.gain * element.share)
-                                                                         : attempt < 7U ? again(again, attempt + 1U) : float4(0.0F);
+                   : attempt < 7U                                        ? again(again, attempt + 1U)
+                                                                         : float4(0.0F);
         };
         return sample(sample, 0U);
     };
@@ -50,24 +51,24 @@
     const uint2 size(trail.get_width(), trail.get_height());
     const float2 extent = float2(size);
     const float4 agent = agents[index];
-    if (agent.w <= 0.0F) {
-        return;
-    }
-    const float2 heading = bearing(agent.z);
-    const float2 spread = bearing(sensor.y);
-    const auto response = [&](const float2 toward) {
-        const float2 p = (agent.xy + toward * sensor.x) / extent;
-        return trail.sample(linear, p).r + food.sample(linear, p).r * sensor.w;
+    const auto moved = [&] {
+        const float2 heading = bearing(agent.z);
+        const float2 spread = bearing(sensor.y);
+        const auto response = [&](const float2 toward) {
+            const float2 p = (agent.xy + toward * sensor.x) / extent;
+            return trail.sample(linear, p).r + food.sample(linear, p).r * sensor.w;
+        };
+        const float center = response(heading);
+        const float left = response(heading * rotation(spread));
+        const float right = response(rotation(spread) * heading);
+        const float bias = left == right ? (unit_draws(pcg(uint3(index, key.x, key.y))).x - 0.5F) * 2.0F : metal::sign(right - left);
+        const float angle = agent.z + sensor.z * (center >= metal::max(left, right) ? 0.0F : bias);
+        return float4(metal::fract((agent.xy + bearing(angle) * movement.x) / extent) * extent, angle, agent.w);
     };
-    const float center = response(heading);
-    const float left = response(heading * rotation(spread));
-    const float right = response(rotation(spread) * heading);
-    const float bias = left == right ? (unit_draws(pcg(uint3(index, key.x, key.y))).x - 0.5F) * 2.0F : metal::sign(right - left);
-    const float angle = agent.z + sensor.z * (center >= metal::max(left, right) ? 0.0F : bias);
-    const float2 position = metal::fract((agent.xy + bearing(angle) * movement.x) / extent) * extent;
-    const uint2 deposit = metal::min(uint2(position), size - 1U);
-    metal::atomic_fetch_add_explicit(deposits + deposit.y * size.x + deposit.x, uint(metal::min(movement.y * agent.w, movement.z)), metal::memory_order_relaxed);
-    agents[index] = float4(position, angle, agent.w);
+    const float4 next = agent.w > 0.0F ? moved() : agent;
+    const uint2 deposit = metal::min(uint2(next.xy), size - 1U);
+    metal::atomic_fetch_add_explicit(deposits + deposit.y * size.x + deposit.x, uint(metal::clamp(movement.y * agent.w, 0.0F, movement.z)), metal::memory_order_relaxed);
+    agents[index] = next;
 }
 
 [[kernel]] void trail_agents_diffuse(metal::texture2d<float, metal::access::write> output [[texture(0)]],

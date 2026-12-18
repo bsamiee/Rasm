@@ -196,12 +196,13 @@ inline auto choices_of(const scene::List& list, const Target& target, std::uint3
     });
 }
 
-template <std::ranges::bidirectional_range Stops, typename Stop = std::ranges::range_value_t<Stops>>
+template <std::ranges::bidirectional_range Stops, std::indirectly_regular_unary_invocable<std::ranges::iterator_t<Stops>> Projection = std::identity, typename Stop = std::ranges::range_value_t<Stops>>
     requires std::ranges::common_range<Stops>
-auto next_of(Stops stops, std::type_identity_t<std::optional<Stop>> current, Direction direction) -> std::optional<Stop> {
+auto next_of(Stops stops, std::optional<std::remove_cvref_t<std::indirect_result_t<Projection&, std::ranges::iterator_t<Stops>>>> current, Direction direction, Projection projection = {})
+    -> std::optional<Stop> {
     const auto first = std::ranges::begin(stops);
     const auto last = std::ranges::end(stops);
-    const auto at = current ? std::ranges::find(stops, *current) : last;
+    const auto at = current ? std::ranges::find(stops, *current, projection) : last;
     const auto next = direction == Direction::forward ? (at == last ? first : std::ranges::next(at)) : (at == first ? last : std::ranges::prev(at));
     return next == last ? std::nullopt : std::optional{*next};
 }

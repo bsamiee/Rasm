@@ -10,30 +10,13 @@
         background: var(--color-canvas);
     }
 
-    ::placeholder {
-        color: var(--color-muted);
-    }
+    ::placeholder { color: var(--color-muted); }
 
-    :focus-visible {
-        outline: var(--focus-ring) solid var(--color-border-focused);
-        outline-offset: var(--focus-ring);
-    }
+    :focus-visible { outline: var(--focus-ring) solid var(--color-border-focused); outline-offset: var(--focus-ring); }
 
-    :is([data-disabled], [aria-disabled='true'], :disabled) {
-        color: var(--color-disabled);
-        cursor: not-allowed;
-    }
+    :is([data-disabled], [aria-disabled='true'], :disabled) { color: var(--color-disabled); cursor: not-allowed; }
 
-    [data-highlighted] {
-        background: var(--color-highlight);
-    }
+    [data-highlighted] { background: var(--color-highlight); }
 
-    :is([data-visually-hidden]:not([data-visually-hidden='focusable']), [data-visually-hidden='focusable']:not(:focus)) {
-        position: absolute;
-        inline-size: 1px;
-        block-size: 1px;
-        overflow: hidden;
-        white-space: nowrap;
-        clip-path: inset(50%);
-    }
+    :is([data-visually-hidden]:not([data-visually-hidden='focusable']), [data-visually-hidden='focusable']:not(:focus)) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
 }

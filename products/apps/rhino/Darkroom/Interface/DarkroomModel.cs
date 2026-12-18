@@ -46,8 +46,6 @@ internal static class DarkroomModel {
         bool walking = state.Walking && !view.CornerHeld;
         bool editing = !session.Hidden && !view.CornerHeld && !walking && !view.Plain && session.Tool != DarkroomInterface.Views;
         Option<PictureTool> tool = view.Tool.Filter(_ => editing);
-        if (tool.ToSeq() is [PictureTool.Strip strip]) return DarkroomStrip.Banded(room, frame, strip.Bands);
-
         (Widget handles, Option<PictureKind> preview) = tool.Exists(static active => active is PictureTool.Part or PictureTool.Vary)
             ? PicturePart.Of(room, frame) : (Widget.Empty, None);
         PictureKind kind = view.Preview.Filter(_ => editing).Map<PictureKind>(held => held switch {
@@ -66,7 +64,7 @@ internal static class DarkroomModel {
             Opacity = view.CornerHeld ? 0.9f : 1f,
         };
         Widget picture = new WidgetPart(active);
-        return session.Hidden || view.CornerHeld ? picture
+        Widget composed = session.Hidden || view.CornerHeld ? picture
             : walking ? picture + Prints(state, cache)
             : !editing || view.Preview.IsSome ? picture
             : picture + tool.Map(current => current switch {
@@ -77,12 +75,14 @@ internal static class DarkroomModel {
                 PictureTool.Compare compare => Compare(room, frame.Camera.Sheet, compare),
                 PictureTool.Frame framing => Frame(room, frame.Camera, framing),
                 PictureTool.Stops => new Widget(state.Picture.Levels.ToSeq().Bind(static levels => levels.StopLabels)
-                    .Map(mark => new WidgetPart(new Primitive.Label(mark.Stops.ToString("+0;-0;0", LocalText.Culture), At(frame.Camera.Sheet, mark.At))) {
+                    .Map(mark => new WidgetPart(new Primitive.Label(RhinoQuantities.Of(state.Document).Write(new Notation.Number(0) { Signed = true }, mark.Stops),
+                        At(frame.Camera.Sheet, mark.At))) {
                         Role = WidgetRole.Tile,
                     })),
                 PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
                     state.OwnerName(id), s_white, None))),
             }).IfNone(() => state.LastOpen.Map(effect => effect.Read(new EffectHandles(room, frame))).IfNone(Widget.Empty) + Brackets(room, frame));
+        return view.Held<PictureTool.Strip>().Filter(_ => editing).Map(strip => DarkroomStrip.Banded(room, frame, strip.Bands)).IfNone(composed);
     }
 
     private static Widget Prints(DarkroomState state, PictureCache cache)
@@ -211,39 +211,26 @@ internal static class DarkroomModel {
         Widget tag = tool.Ratio is FrameRatio.Paper paper ? Paper(paper) : Widget.Empty;
         Bound<UnitRect> crop = room.Of(Property.Of(static (DarkroomState state) => state.View.Region)
             .Mapped(value => value.IfNone(bounds), static value => Some(value)));
-        Bound<UnitPoint> position = crop.Focused(static rect => Some(Share((rect.Low.Vector + rect.High.Vector) / 2f)), static (rect, center) => {
+        Bound<UnitPoint> position = crop.Focused(static rect => Some(UnitPoint.Clamped((rect.Low.Vector + rect.High.Vector) / 2f)), static (rect, center) => {
             Vector2 span = rect.High.Vector - rect.Low.Vector;
             Vector2 start = Vector2.Clamp(center.Vector - span / 2f, Vector2.Zero, Vector2.One - span);
-            return new UnitRect(Share(start), Share(start + span));
+            return new UnitRect(UnitPoint.Clamped(start), UnitPoint.Clamped(start + span));
         });
         WidgetPart pan = new(Box(low.X, low.Y, high.X, high.Y)) {
             Style = new WidgetStyle { Fill = Some(s_clear), Stroke = Some(s_clear) },
             Input = sheet.Point(position).Grip.Input,
         };
-        Bound<UnitRect> corners = crop.Focused(static rect => Some(rect), (prior, moved) => {
-            Vector2 size = moved.High.Vector - moved.Low.Vector;
-            if (size.X * camera.Pixels.Width < 1f || size.Y * camera.Pixels.Height < 1f) return prior;
-            if (tool.Ratio is FrameRatio.Whole) return moved;
-
-            Vector2 span = bounds.High.Vector - bounds.Low.Vector;
-            Vector2 scales = size / span;
-            Vector2 extent = span * float.Min(scales.X, scales.Y);
-            return prior.Low == moved.Low
-                ? new UnitRect(prior.Low, Share(prior.Low.Vector + extent))
-                : new UnitRect(Share(prior.High.Vector - extent), prior.High);
-        });
+        Bound<UnitRect> corners = crop.Focused(static rect => Some(rect), (prior, moved) => tool.Ratio.Resized(prior, moved, camera.Pixels));
         return mask + grid + guides + pan + Corners(sheet, area, 24d) + sheet.Area(corners) + tag;
-
-        static UnitPoint Share(Vector2 point) => new(Fraction.Clamped(point.X), Fraction.Clamped(point.Y));
 
         Widget Paper(FrameRatio.Paper paper) {
             (UnitsNet.Length wide, UnitsNet.Length tall) = paper.Orientation.Extent(paper.Size);
-            (double printW, double printH, string unit) = paper.Metric
-                ? (wide.Centimeters.ToDouble(), tall.Centimeters.ToDouble(), "cm")
-                : (wide.Inches.ToDouble(), tall.Inches.ToDouble(), "in");
+            (double printW, double printH, UnitsNet.Units.LengthUnit unit) = paper.Metric
+                ? (wide.Centimeters.ToDouble(), tall.Centimeters.ToDouble(), UnitsNet.Units.LengthUnit.Centimeter)
+                : (wide.Inches.ToDouble(), tall.Inches.ToDouble(), UnitsNet.Units.LengthUnit.Inch);
             string label = DarkroomWords.Write(LocalText.Culture, "Frame.PrintTag",
                 ("w", paper.Pixels.Width), ("h", paper.Pixels.Height), ("printW", printW), ("printH", printH),
-                ("unit", unit), ("dpi", paper.Dpi));
+                ("unit", UnitsNet.Length.GetAbbreviation(unit, LocalText.Culture)), ("dpi", paper.Dpi));
             return new WidgetPart(new Primitive.Label(label, Point((low.X + high.X) / 2d, low.Y))) { Role = WidgetRole.Tile };
         }
     }
@@ -317,29 +304,25 @@ internal static class DarkroomModel {
 
     private sealed record EffectHandles(WidgetState<DarkroomState> Room, GradedFrame Frame) : EffectReader<Widget> {
         public override Widget Read<T>(Effect<T> effect)
-            => Spatial(effect) + Frame.Camera.Sheet.Each(Room.Under<T>(
-                        room => room.Stack.Find(effect.Id).Bind(static held => held is Effect<T> own ? Some(own.State) : None),
-                        (room, state) => room.Stack.Find(effect.Id).ToFin(Fault.Of(DarkroomReason.Missing, effect.Id))
-                            .Bind(held => held is Effect<T> current ? room.Stack.Applied(new EffectEdit.Replace(current with { State = state }))
-                                : Fault.Of(DarkroomReason.Missing, effect.Id))
-                            .Map(stack => room with { Stack = stack }))
-                    .Derived
-                + Room.Under<FlareSource.Point>(
-                        room => room.Stack.Find(effect.Id).Bind(static held => held switch {
+            => Spatial(effect)
+                + Frame.Camera.Sheet.Each(Focus<T>(effect.Id,
+                        static held => held is Effect<T> own ? Some(own.State) : None,
+                        static Fin<Effect> (held, state) => held is Effect<T> current ? current with { State = state } : Fault.Of(DarkroomReason.Missing, held.Id)).Derived
+                    + Focus<FlareSource.Point>(effect.Id,
+                        static held => held switch {
                             Effect<LensFlare> { State.Source: FlareSource.Point point } => Some(point),
                             Effect<LightRays> { State.Source: FlareSource.Point point } => Some(point),
                             _ => None,
-                        }),
-                        (room, point) => room.Stack.Find(effect.Id).ToFin(Fault.Of(DarkroomReason.Missing, effect.Id))
-                            .Bind(held => held switch {
-                                Effect<LensFlare> flare => room.Stack.Applied(new EffectEdit.Replace(flare with { State = flare.State with { Source = point } })),
-                                Effect<LightRays> rays => room.Stack.Applied(new EffectEdit.Replace(rays with { State = rays.State with { Source = point } })),
-                                _ => Fault.Of(DarkroomReason.Missing, effect.Id),
-                            })
-                            .Map(stack => room with { Stack = stack }))
-                    .Derived
-                    .Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true }))
+                        },
+                        static Fin<Effect> (held, point) => held switch {
+                            Effect<LensFlare> flare => flare with { State = flare.State with { Source = point } },
+                            Effect<LightRays> rays => rays with { State = rays.State with { Source = point } },
+                            _ => Fault.Of(DarkroomReason.Missing, held.Id),
+                        }).Derived.Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true }))
                 + Monoid.combine(effect.Where.Layers.Map((layer, at) => Placed(effect.Id, layer.Source, at)));
+
+        private WidgetState<TPart> Focus<TPart>(Guid id, Func<Effect, Option<TPart>> read, Func<Effect, TPart, Fin<Effect>> write) where TPart : notnull
+            => Room.Under<TPart>(room => room.Stack.Find(id).Bind(read), (room, part) => room.Edited(id, held => write(held, part)));
 
         private Widget Spatial(Effect effect)
             => effect switch {
@@ -350,11 +333,9 @@ internal static class DarkroomModel {
 
         private Widget VignetteHandle(Guid id, Vignette.Outline outline) {
             Rectangle3d sheet = Frame.Camera.Sheet;
-            WidgetState<Vignette.Outline> oval = Room.Under<Vignette.Outline>(
-                state => state.Stack.Find(id).Bind(static held => held is Effect<Vignette> { State: Vignette.Outline current } ? Some(current) : None),
-                (state, next) => state.Stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id))
-                    .Bind(held => held is Effect<Vignette> vignette ? state.Stack.Applied(new EffectEdit.Replace(vignette with { State = next }))
-                        : Fault.Of(DarkroomReason.Missing, id)).Map(stack => state with { Stack = stack }));
+            WidgetState<Vignette.Outline> oval = Focus<Vignette.Outline>(id,
+                static held => held is Effect<Vignette> { State: Vignette.Outline current } ? Some(current) : None,
+                static Fin<Effect> (held, next) => held is Effect<Vignette> vignette ? vignette with { State = next } : Fault.Of(DarkroomReason.Missing, held.Id));
             Rhino.Geometry.Plane plane = sheet.Plane with { Origin = At(sheet, outline.Center) };
             WidgetPart cross = new(new Primitive.Path(new ScalarPoint(-8d, 0d, 0d), new ScalarPoint(8d, 0d, 0d)),
                 new Primitive.Path(new ScalarPoint(0d, -8d, 0d), new ScalarPoint(0d, 8d, 0d))) {
@@ -362,22 +343,18 @@ internal static class DarkroomModel {
                 Style = new WidgetStyle { Stroke = Some(s_white) },
             };
             Handle edge = Handles.Radius(oval.Of(static value => value.Width), plane, 4d, 240d);
-            return (Widget)sheet.Point(oval.Of(static value => value.Center)) + cross + edge.Gripped(grip => grip with {
+            return (Widget)sheet.Point(oval.Of(static value => value.Center)) + cross + edge.Gripped(static grip => grip with {
                 Primitives = grip.Primitives + toSeq(grip.Primitives.OfType<Primitive.Sector>()).Bind(static ring =>
                     Seq<Primitive>(new Primitive.Grip(new ScalarPoint(ring.Outer, 0d, 0d)), new Primitive.Grip(new ScalarPoint(0d, ring.Outer, 0d)),
                         new Primitive.Grip(new ScalarPoint(-ring.Outer, 0d, 0d)), new Primitive.Grip(new ScalarPoint(0d, -ring.Outer, 0d)))),
             });
         }
 
-        private Widget DepthFogHandle(Guid id) {
-            CameraPose pose = Frame.Camera.Pose;
-            return Handles.Along(Room.Under<Fog.Depth>(
-                state => state.Stack.Find(id).Bind(static held => held is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None),
-                (state, depth) => state.Stack.Find(id).ToFin(Fault.Of(DarkroomReason.Missing, id))
-                    .Bind(held => held is Effect<Fog> fog ? state.Stack.Applied(new EffectEdit.Replace(fog with { State = depth }))
-                        : Fault.Of(DarkroomReason.Missing, id))
-                    .Map(stack => state with { Stack = stack })).Of(static depth => depth.Start), new Ray3d(pose.Frame.Origin, pose.Target - pose.Frame.Origin));
-        }
+        private Widget DepthFogHandle(Guid id)
+            => Handles.Along(Focus<Fog.Depth>(id,
+                static held => held is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None,
+                static Fin<Effect> (held, depth) => held is Effect<Fog> fog ? fog with { State = depth } : Fault.Of(DarkroomReason.Missing, held.Id))
+                .Of(static depth => depth.Start), new Ray3d(Frame.Camera.Pose.Frame.Origin, Frame.Camera.Pose.Target - Frame.Camera.Pose.Frame.Origin));
 
         private Widget Placed(Guid effect, CoverageSource source, int at)
             => source switch {
@@ -391,12 +368,8 @@ internal static class DarkroomModel {
             };
 
         private WidgetState<TSource> Sourced<TSource>(Guid effect, int at) where TSource : CoverageSource
-            => Room.Under<TSource>(
-                room => room.Stack.Find(effect).Bind(held => held.Where.Layers.At(at)).Bind(static layer => layer.Source is TSource own ? Some(own) : None),
-                (room, source) => room.Stack.Find(effect).ToFin(Fault.Of(DarkroomReason.Missing, effect))
-                    .Bind(held => room.Stack.Applied(new EffectEdit.Replace(held with {
-                        Where = new Coverage(held.Where.Layers.Map((layer, index) => index == at ? layer with { Source = source } : layer)),
-                    })))
-                    .Map(stack => room with { Stack = stack }));
+            => Focus<TSource>(effect,
+                held => held.Where.Layers.At(at).Bind(static layer => layer.Source is TSource own ? Some(own) : None),
+                (held, source) => held with { Where = new Coverage(held.Where.Layers.Map((layer, index) => index == at ? layer with { Source = source } : layer)) });
     }
 }

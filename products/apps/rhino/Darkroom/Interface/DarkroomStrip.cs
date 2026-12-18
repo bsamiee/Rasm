@@ -5,6 +5,7 @@ using Darkroom.Queue;
 using NodaTime;
 using NodaTime.Text;
 using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
@@ -50,7 +51,7 @@ internal static class DarkroomStrip {
         }),
     ]);
     private static readonly TimeSpan s_fillTime = TimeSpan.FromMilliseconds(300);
-
+    private static readonly TimingCurve s_bandMotion = new TimingCurve.Decay(NodaTime.Duration.FromSeconds(double.Log(0.5d) / (60d * double.Log(0.8d))));
     private static readonly StyleRole s_margin = new();
     private static readonly StyleRole s_surface = new();
     private static readonly StyleRole s_end = new();
@@ -108,14 +109,13 @@ internal static class DarkroomStrip {
         float rest = compact ? 36f : 48f;
         float wide = compact ? 104f : 144f;
         float available = viewport.Width - 2f * (compact ? 10f : 70f) - 12f;
-        Strip<DarkroomState> controls = new([], snapshot);
         Option<Key> hover = snapshot.Hovered;
 
         View End(params Seq<Command<DarkroomState>> actions)
-            => new View.Flex(PhysicalAxis.Vertical, actions.Map(action => controls.Button(action with {
+            => new View.Flex(PhysicalAxis.Vertical, actions.Map(action => Form.Button(action with {
                 Help = action.Name,
                 Name = action.Icon.IsSome ? None : action.Name,
-            }) with {
+            }, snapshot) with {
                 BoxSizing = new BoxSizing(DarkroomInterface.Fixed(28f), DarkroomInterface.Fixed((height - 2f) / 2f)),
             })) { Style = new(s_end), BoxSizing = new BoxSizing(Sizing.Content, DarkroomInterface.Fixed(height)) };
 
@@ -151,7 +151,7 @@ internal static class DarkroomStrip {
         Seq<Command<DarkroomState>> modes = [Switch(pictures, pictures is StripContent.Strengths ? "Steps" : "Looks"), Switch(new StripContent.Views(), "Views")];
         Command<DarkroomState> add = ViewRows.AddView with { Icon = DarkroomPanes.IconFor("Add") };
         View film = content switch {
-            StripContent.Levels => new View.Flex(PhysicalAxis.Horizontal, LevelsBar(room, float.Clamp(viewport.Width - 126f, 110f, 560f)).Map(controls.Button)) {
+            StripContent.Levels => new View.Flex(PhysicalAxis.Horizontal, LevelsBar(room, float.Clamp(viewport.Width - 126f, 110f, 560f)).Map(row => Form.Button(row, snapshot))) {
                 Style = new(s_surface) { Rules = s_film }, Align = UnitPoint.Center,
             },
             StripContent.Night => RowOf(Views(room, ViewRows.NightEntries, snapshot, available / height), [], []),
@@ -264,15 +264,10 @@ internal static class DarkroomStrip {
             };
             int cells = spans.Find(entry.Id).Filter(_ => total > 0f && entry.Frames > 1)
                 .Map(width => int.Min(entry.Frames, int.CreateSaturating(float.Ceiling(aspect * width / total)))).IfNone(1);
-            if (cells <= 1) return face;
-
-            Seq<View> sequence = toSeq(Range(0, cells)).Map(index => {
-                int moment = int.CreateChecked((long)index * (entry.Frames - 1) / (cells - 1));
-                DarkroomView view = room.View with { Entry = Some(entry.Id), Moment = moment };
-                return new LivePicture(ViewRows.Picture(room with { View = view }, entry)).Grown();
-            });
-            return face with {
-                Picture = Some<ItemPicture>(new ItemPicture.Drawn(new View.Flex(PhysicalAxis.Horizontal, sequence) { Gap = Gap.Row })),
+            return cells <= 1 ? face : face with {
+                Picture = Some<ItemPicture>(new ItemPicture.Drawn(new View.Flex(PhysicalAxis.Horizontal, toSeq(Range(0, cells))
+                    .Map(index => room.View with { Entry = Some(entry.Id), Moment = int.CreateChecked((long)index * (entry.Frames - 1) / (cells - 1)) })
+                    .Map(view => new LivePicture(ViewRows.Picture(room with { View = view }, entry)).Grown())) { Gap = Gap.Row })),
             };
         }
 
@@ -341,8 +336,7 @@ internal static class DarkroomStrip {
 
     private static UnitRect Crop(UnitPoint at, float span) {
         Vector2 from = Vector2.Clamp(at.Vector - new Vector2(span / 2f), Vector2.Zero, new Vector2(1f - span));
-        return new(new UnitPoint(Fraction.Clamped(from.X), Fraction.Clamped(from.Y)),
-            new UnitPoint(Fraction.Clamped(from.X + span), Fraction.Clamped(from.Y + span)));
+        return new(UnitPoint.Clamped(from), UnitPoint.Clamped(from + new Vector2(span)));
     }
 
     // --- [LEVELS]
@@ -565,18 +559,14 @@ internal static class DarkroomStrip {
         DarkroomState state = room.Value;
         Seq<TestBand> bands = strip.Bands(state);
         Option<int> hover = Hovered(state, bands, room.Session.Bind(static session => session.Spot));
-        Option<int> initial = strip.Filling.Map(static run => run.Hover).IfNone(hover);
-        float progress = strip.Filling.Bind(static run => DarkroomInterface.Move.Easing.At(run.Progress)).Map(static eased => (float)eased.Progress).IfNone(1f);
         float widened = bands.Count < 5 ? 0.45f : 0.34f;
-        Seq<float> widths = bands.Map(band => {
-            float from = initial.Match(
-                Some: hot => bands.Count is 1 ? 1f : hot == band.Index ? widened : (1f - widened) / (bands.Count - 1f),
-                None: () => 1f / bands.Count);
-            return strip.Filling.Map(to => float.Lerp(from, to.Index == band.Index ? 1f : 0f, progress)).IfNone(from);
+        Seq<float> widths = bands.Map(band => (strip.Filling, hover) switch {
+            ( { IsSome: true } filling, _) => filling.Exists(run => run.Index == band.Index) ? 1f : 0f,
+            (_, { IsSome: true } hot) when bands.Count > 1 => hot == Some(band.Index) ? widened : (1f - widened) / (bands.Count - 1f),
+            _ => 1f / bands.Count,
         }).Strict();
         Seq<float> ends = widths.Scan(0f, static (edge, width) => edge + width).Strict();
         return Monoid.combine(bands.Zip(ends.Zip(ends.Tail), static (band, edge) => (Band: band, Left: edge.First, Right: edge.Second))
-            .Filter(static span => span.Right > span.Left)
             .Map(span => Band(room, frame, strip, span.Band, span.Left, span.Right, bands.Count, hover)));
     }
 
@@ -584,14 +574,17 @@ internal static class DarkroomStrip {
         DarkroomState state = room.Value;
         Rectangle3d sheet = frame.Camera.Sheet;
         UnitRect crop = new(new UnitPoint(Fraction.Clamped(left), Fraction.MinValue), new UnitPoint(Fraction.Clamped(right), Fraction.MaxValue));
-        StateEdit click = new((_, _) => Pick(room, strip, band, hover));
+        StateEdit click = new((_, _) => Pick(room, strip, band));
         Widget picture = band.Chain.Match(
             Some: stack => (Widget)new WidgetPart(new CameraPicture(frame.Camera, (typeof(DarkroomStrip), band.Index), (frame, state.Picture.Revision, stack),
-                RenderPicture.Shown(PictureCache.Of(room.Document), state, frame, new PictureKind.Graded(stack))) { Clip = Some(crop) }) {
+                RenderPicture.Shown(PictureCache.Of(room.Document), state, frame, new PictureKind.Graded(stack))) {
+                Clip = Some(crop),
+                Transition = Some((DarkroomPlugIn.Clock, s_bandMotion)),
+            }) {
                 Input = strip.Filling.IsSome ? new PartInput.Passive() : new PartInput.Press(click),
                 Tooltip = band.Label,
             },
-            None: () => strip.Filling.IsSome ? Widget.Empty : DarkroomModel.Surface(
+            None: () => strip.Filling.IsSome || right <= left ? Widget.Empty : DarkroomModel.Surface(
                 new Rectangle3d(sheet.Plane, new Rhino.Geometry.Interval(sheet.X.ParameterAt(left), sheet.X.ParameterAt(right)), sheet.Y), click));
         Point3d middle = sheet.PointAt((left + right) / 2d, 0d);
         double width = sheet.Width * (right - left);
@@ -603,8 +596,11 @@ internal static class DarkroomStrip {
             new Primitive.Path(Rail(-width / 2d, -4.5d), Rail(-width / 2d, 4.5d)),
             new Primitive.Path(Rail(width / 2d, -4.5d), Rail(width / 2d, 4.5d))) { Role = WidgetRole.Line };
         WidgetPart label = new(new Primitive.Label(band.Label, Rail(0d, -13d)) {
-            Along = Some(count > 8 ? sheet.Plane.YAxis : sheet.Plane.XAxis),
-        }) { Role = band.Current || hover == Some(band.Index) ? WidgetRole.Caught : WidgetRole.TickLabel };
+            Along = Some(count > 9 ? sheet.Plane.YAxis : sheet.Plane.XAxis),
+        }) {
+            Role = band.Current || hover == Some(band.Index) ? WidgetRole.Caught : WidgetRole.TickLabel,
+            Shown = Some(width / point > 34d),
+        };
         return picture + edge + dimension + label;
     }
 
@@ -614,26 +610,18 @@ internal static class DarkroomStrip {
             .Bind(at => bands.At(int.Min(bands.Count - 1, (int)((float)at.X * bands.Count))))
             .Map(static band => band.Index);
 
-    private static IO<Unit> Pick(WidgetState<DarkroomState> room, TestStrip strip, TestBand band, Option<int> hover) {
+    private static IO<Unit> Pick(WidgetState<DarkroomState> room, TestStrip strip, TestBand band) {
         RhinoDoc doc = room.Document;
         return IO.lift(DarkroomPlugIn.Clock.GetTimestamp).Bind(Fill).OnMainThread;
 
         IO<Unit> Fill(long start) {
             bool Active(DarkroomView view) => view.Held<PictureTool.Strip>().Bind(static tool => tool.Bands.Filling).Exists(run => run.Started == start);
-            IO<Unit> Advance(Fraction progress)
-                => DarkroomState.Write(doc, view =>
-                Active(view) || (progress == Fraction.MinValue && view.Held<PictureTool.Strip>().Exists(tool => tool.Bands == strip))
-                    ? view with { Tool = Some<PictureTool>(new PictureTool.Strip(strip with { Filling = Some((band.Index, start, hover, progress)) })) }
-                    : view);
-            IO<Fraction> tick = from progress in IO.liftAsync(async env => {
-                await Task.Delay(TimeSpan.FromSeconds(1d / 60d), DarkroomPlugIn.Clock, env.Token).ConfigureAwait(false);
-                return Fraction.Clamped((float)(DarkroomPlugIn.Clock.GetElapsedTime(start) / s_fillTime));
-            })
-                                from shown in Advance(progress)
-                                select progress;
-            return (from opened in Advance(Fraction.MinValue)
+            IO<Fraction> tick = MainLoop.Turn.Bind(_ => IO.lift(() => Fraction.Clamped((float)(DarkroomPlugIn.Clock.GetElapsedTime(start) / s_fillTime))));
+            return (from opened in DarkroomState.Write(doc, view => view.Held<PictureTool.Strip>().Exists(tool => tool.Bands == strip)
+                        ? view with { Tool = Some<PictureTool>(new PictureTool.Strip(strip with { Filling = Some((band.Index, start)) })) }
+                        : view)
                     from waited in when(room.Theme.ForAll(static theme => theme.Motion == MotionLevel.Full),
-                        repeatUntil(tick, static progress => progress == Fraction.MaxValue).Map(static _ => unit)).As()
+                        MainLoop.Continuous(repeatUntil(tick, static progress => progress == Fraction.MaxValue).Map(static _ => unit))).As()
                     from current in DarkroomState.Of(doc).Read
                     from picked in current.Head.Filter(state => Active(state.View)).Map(state => IO.lift(band.Pick(state)).Bind(static run => run)).IfNone(unitIO)
                     select picked).Ensuring(DarkroomState.Write(doc, view => Active(view) ? view with { Tool = None } : view));

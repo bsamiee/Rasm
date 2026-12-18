@@ -352,8 +352,8 @@ auto parse(const Rows& rows, const rhino_format& format, const ON_wString& text,
     const std::wstring_view input{expression};
     const auto mixed = [&](std::size_t space) {
         const auto fraction = input.substr(space + 1U);
-        const auto bar = std::ranges::find_if(fraction, [&](wchar_t c) { return settings.IsRationalNumberFractionBar(static_cast<ON__UINT32>(c)); });
-        const auto digit = [&](wchar_t c) { return settings.IsDigit(static_cast<ON__UINT32>(c)) != 0; };
+        const auto bar = std::ranges::find_if(fraction, [&](wchar_t character) { return settings.IsRationalNumberFractionBar(static_cast<ON__UINT32>(character)); });
+        const auto digit = [&](wchar_t character) { return settings.IsDigit(static_cast<ON__UINT32>(character)) != 0; };
         return space != 0U && digit(input[space - 1U]) && bar != fraction.end() && bar != fraction.begin() && std::ranges::all_of(fraction.begin(), bar, digit);
     };
     const auto space = input.find(L' ');

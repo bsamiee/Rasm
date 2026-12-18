@@ -24,7 +24,7 @@ TEST_CASE("A foreign failure clears caller storage before entry and crosses the 
             {[] { return [[NSArray<NSNumber*> array] objectAtIndex:1].intValue; }, rhino_status_failed}}));
     int output = 37;
     int seen = -1;
-    const auto status = boundary(std::optional<int&>{output}, [&]() -> std::expected<int, Rhino_error> {
+    const auto status = boundary(std::optional<int&>{output}, [&] -> std::expected<int, Rhino_error> {
         seen = output;
         return fault();
     });

@@ -24,7 +24,6 @@ export default defineConfig({
         'e18e/no-indexof-equality': 'off',
         'e18e/no-spread-in-reduce': 'off',
         'e18e/prefer-array-at': 'off',
-        'e18e/prefer-array-fill': 'off',
         'e18e/prefer-array-from-map': 'off',
         'e18e/prefer-array-some': 'off',
         'e18e/prefer-charcode-at-in-loop': 'off',
@@ -32,7 +31,6 @@ export default defineConfig({
         'e18e/prefer-exponentiation-operator': 'off',
         'e18e/prefer-flatmap-over-map-flat': 'off',
         'e18e/prefer-includes': 'off',
-        'e18e/prefer-includes-over-regex-test': 'off',
         'e18e/prefer-inline-equality': 'off',
         'e18e/prefer-nullish-coalescing': 'off',
         'e18e/prefer-object-has-own': 'off',
@@ -40,11 +38,11 @@ export default defineConfig({
         'e18e/prefer-slice-over-split-index': 'off',
         'e18e/prefer-spread-syntax': 'off',
         'e18e/prefer-static-regex': 'off',
-        'e18e/prefer-string-fromcharcode': 'off',
 
         // --- [EFFECTTSGO]
 
         'effecttsgo/api-stability-leak': 'off',
+        'effecttsgo/async-function': 'off',
         'effecttsgo/missing-concurrency-option': 'off',
         'effecttsgo/missing-pipeable-signature': 'off',
         'effecttsgo/new-schema-class': 'off',
@@ -63,7 +61,6 @@ export default defineConfig({
         curly: ['error', 'multi-line'],
         'func-names': ['error', 'as-needed', { generators: 'never' }],
         'id-length': 'off',
-        'id-match': 'off',
         'max-classes-per-file': 'off',
         'max-depth': 'off',
         'max-lines': 'off',
@@ -228,7 +225,6 @@ export default defineConfig({
 
         // --- [PROMISE]
 
-        'promise/avoid-new': 'off',
         'promise/prefer-await-to-callbacks': 'off',
         'promise/prefer-await-to-then': 'off',
         'promise/valid-params': 'off',
@@ -252,13 +248,13 @@ export default defineConfig({
 
         // --- [TARAZ]
 
+        'taraz/no-async-function': ['error', { streams: { on: ['process.spawn', 'turn.step'] } }],
         'taraz/no-chained-assertion': 'off',
 
         // --- [TYPESCRIPT]
 
         'typescript/ban-ts-comment': ['error', { 'ts-expect-error': true }],
         'typescript/ban-types': 'off',
-        'typescript/consistent-return': 'off',
         'typescript/consistent-type-assertions': ['error', { assertionStyle: 'never' }],
         'typescript/consistent-type-definitions': 'off',
         'typescript/consistent-type-exports': ['error', { fixMixedExportsWithInlineTypeSpecifier: true }],
@@ -267,7 +263,6 @@ export default defineConfig({
         'typescript/explicit-member-accessibility': ['error', { accessibility: 'no-public' }],
         'typescript/explicit-module-boundary-types': 'off',
         'typescript/method-signature-style': 'off',
-        'typescript/no-dynamic-delete': 'off',
         'typescript/no-base-to-string': ['error', { checkUnknown: true }],
         'typescript/no-confusing-void-expression': ['error', { ignoreArrowShorthand: true }],
         'typescript/no-generated-empty-object-type': 'off',
@@ -278,7 +273,6 @@ export default defineConfig({
         'typescript/no-unnecessary-type-parameters': 'off',
         'typescript/no-unsafe-class-instance-assignment': 'off',
         'typescript/no-unsafe-enum-assignment': 'off',
-        'typescript/prefer-for-of': 'off',
         'typescript/prefer-readonly-parameter-types': 'off',
         'typescript/promise-function-async': 'off',
         'typescript/strict-boolean-expressions': 'off',
@@ -297,9 +291,7 @@ export default defineConfig({
         'unicorn/no-array-reduce': 'off',
         'unicorn/no-array-reverse': 'off',
         'unicorn/no-array-sort': 'off',
-        'unicorn/no-await-expression-member': 'off',
         'unicorn/no-instanceof-builtins': ['error', { useErrorIsError: true }],
-        'unicorn/no-magic-array-flat-depth': 'off',
         'unicorn/no-nested-ternary': 'off',
         'unicorn/no-null': 'off',
         'unicorn/no-useless-undefined': ['error', { checkArguments: false, checkArrowFunctionBody: false }],
@@ -358,12 +350,12 @@ export default defineConfig({
         },
         { files: ['**/version-actions.ts'], rules: { 'taraz/single-export': 'off' } },
         { files: ['**/*.worker.ts'], rules: { 'taraz/no-reexport': 'off', 'unicorn/prefer-blob-reading-methods': 'off', 'unicorn/require-post-message-target-origin': 'off' } },
-        { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'import/group-exports': 'off', 'taraz/no-reexport': 'off' } },
+        { files: ['**/*.d.ts'], rules: { 'import/unambiguous': 'off', 'taraz/no-reexport': 'off' } },
         { files: ['**/*.test-d.ts'], rules: { 'typescript/ban-ts-comment': ['error', { 'ts-expect-error': false }] } },
         { files: ['**/plugins/claude/*/hooks/**/*.ts', '**/plugins/claude/*/skills/*/templates/*.ts', '**/plugins/claude/*/skills/*/scripts/*/hooks/*.js', '**/libs/typescript/ai/claude-harness/**/*.ts'], rules: { 'func-style': 'off', 'node/callback-return': 'off', 'unicorn/catch-error-name': 'off' } },
         { files: ['**/adobe/platform/uxp/host.ts'], rules: { 'typescript/no-implied-eval': 'off', 'typescript/no-unsafe-call': 'off' } },
         { files: ['**/adobe/platform/extendscript/vite.ts'], rules: { 'oxc/no-this-in-exported-function': 'off' } },
-        { files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'], rules: { 'effecttsgo/async-function': 'off' } },
+        { files: ['**/*.test.ts', '**/*.spec.ts', '**/tests/**/*.ts'], rules: { 'taraz/no-async-function': 'off' } },
         { files: ['**/*.config.ts', '**/*.js', '**/*.test.ts', '**/*.spec.ts', '**/developer/**', '**/tests/**'], rules: { 'effecttsgo/process-env': 'off', 'effecttsgo/process-env-in-effect': 'off' } },
         {
             files: ['**/libs/typescript/{data,documents,graphics,typography,messaging,network,observability,web}/**/*.ts', '**/products/{apps/chrome,web}/**/*.ts'],
@@ -374,16 +366,23 @@ export default defineConfig({
             files: ['**/*.{spec,media}.ts', 'tests/support/typescript/testing/playwright/**/*.ts'],
             jsPlugins: ['eslint-plugin-playwright'],
             rules: {
-                ...Object.fromEntries(Object.entries(playwright.configs['flat/recommended'].rules ?? {}).flatMap(([name, level]) => (name.startsWith('playwright/') && level !== 'off' ? [[name, 'error']] : []))),
+                ...Object.fromEntries(Object.keys(playwright.rules).map((name) => [`playwright/${name}`, 'error'])),
                 'playwright/consistent-spacing-between-blocks': 'off',
                 'playwright/expect-expect': 'off',
+                'playwright/max-expects': 'off',
                 'playwright/max-nested-describe': 'off',
-                'playwright/missing-playwright-await': 'off',
                 'playwright/no-conditional-expect': 'off',
                 'playwright/no-conditional-in-test': 'off',
+                'playwright/no-magic-timeouts': 'off',
+                'playwright/no-nth-methods': 'off',
+                'playwright/no-raw-locators': 'off',
                 'playwright/no-standalone-expect': 'off',
-                'playwright/prefer-hooks-in-order': 'off',
-                'playwright/prefer-hooks-on-top': 'off',
+                'playwright/no-template-literal-title': 'off',
+                'playwright/prefer-ending-with-an-expect': 'off',
+                'playwright/require-hook': 'off',
+                'playwright/require-soft-assertions': 'off',
+                'playwright/require-tags': 'off',
+                'playwright/require-top-level-describe': 'off',
             },
         },
         {
@@ -410,11 +409,11 @@ export default defineConfig({
         {
             files: ['**/*.js'],
             rules: {
-                'effecttsgo/async-function': 'off',
                 'effecttsgo/global-json': 'off',
                 'effecttsgo/prefer-effect-number': 'off',
                 'effecttsgo/strict-boolean-expressions': 'off',
                 'import/unambiguous': 'off',
+                'taraz/no-async-function': 'off',
                 'typescript/no-unsafe-argument': 'off',
                 'typescript/no-unsafe-assignment': 'off',
                 'typescript/no-unsafe-call': 'off',

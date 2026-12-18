@@ -8,8 +8,6 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class VertexAlignmentTests {
-    // --- [VERTEX_MASKS]
-
     [Fact]
     public Task AveragingMovesOnlyTheSelectedSeamToItsMidpoint()
         => Gen.Double[0.2d, 0.9d].SampleAsync(static async gap => {
@@ -22,7 +20,7 @@ public sealed class VertexAlignmentTests {
             VertexAlignment align = new() {
                 Distance = Some(1.5d * gap),
                 Average = true,
-                Vertices = [Seq(true, false), Seq(false, true)],
+                Vertices = [Seq(a: true, b: false), Seq(a: false, b: true)],
             };
             using AlignedShapes made = await RhinoHost.RunAsync(align.Run(ModelGrid.Model, [first, second]));
             Point3d midpoint = new(0d, gap / 2d, 0d);
@@ -45,7 +43,7 @@ public sealed class VertexAlignmentTests {
     public async Task AnIncompleteMaskNamesItsSubjectBeforeMovingAnyVertex() {
         using Point point = new(Point3d.Origin);
         using PointCloud cloud = new([new Point3d(0.1, 0, 0), new Point3d(3, 0, 0)]);
-        VertexAlignment align = new() { Distance = Some(1d), Vertices = [Seq(true), Seq(true)] };
+        VertexAlignment align = new() { Distance = Some(1d), Vertices = [Seq(value: true), Seq(value: true)] };
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(align.Run(ModelGrid.Model, [point, cloud]), RhinoReason.Mismatched);
         Assert.Equal(Some(1), fault.Index);
         Assert.Equal(Point3d.Origin, point.Location);
@@ -54,10 +52,11 @@ public sealed class VertexAlignmentTests {
     [Fact]
     public async Task AlignmentRefusesASubdivisionMaskItCannotHonor() {
         using Mesh surface = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0d, 2d), new Interval(0d, 3d), 2, 2);
-        using SubD subdivision = Assert.IsType<SubD>(SubD.CreateFromMesh(surface));
+        using SubD subdivision = SubD.CreateFromMesh(surface);
+        Assert.NotNull(subdivision);
         VertexAlignment align = new() {
             Distance = Some(1d),
-            Vertices = [toSeq(Enumerable.Repeat(false, subdivision.Vertices.Count))],
+            Vertices = [toSeq(Enumerable.Repeat(element: false, subdivision.Vertices.Count))],
         };
 
         Assert.Equal(Some(0), (await Expect.FailReasonAsync(align.Run(ModelGrid.Model, [subdivision]), RhinoReason.Unsupported)).Index);

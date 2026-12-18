@@ -139,7 +139,9 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             let width = read.Extent.Width + 2d * double.Round(read.Extent.Width * job.Overscan, MidpointRounding.ToEven)
             let height = read.Extent.Height + 2d * double.Round(read.Extent.Height * job.Overscan, MidpointRounding.ToEven)
             let bytes = long.CreateSaturating(width * height * depth)
-            select Conversions.Present(!double.IsFinite(share) || bytes > share * available, Found(CheckGrade.Caution, RhinoReason.OutOfMemory, (bytes, available, share), index)).ToSeq());
+            select Conversions.Present(
+                !double.IsFinite(share) || bytes > share * available,
+                Found(CheckGrade.Caution, RhinoReason.OutOfMemory, (bytes, available, share), index)).ToSeq());
 
     // --- [OUTPUTS]
 
@@ -213,8 +215,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
             => link.Source != links.Root
                 ? Located(doc, LocalText.Of("Linked block folder")) >> Reload()
                 : (from row in Definition(link.Definition)
-                   from files in FileBrowse.Asked(LocalText.Of("Locate {0}", link.Name), new FileRules(FileChoice.Open), None, many: false, Some(doc))
-                   from path in IO.lift(files.Head.ToFin(Errors.Cancelled))
+                   from path in new ValueDialog<FilePath>(LocalText.Of("Locate {0}", link.Name), ValueKind.File(new FileRules(FileChoice.Open))).Ask(Some(doc))
                    from changed in Plans.Reconcile(doc, [new PlannedDefinition.FromFile(DefinitionMetadata.Of(row), path) {
                        Update = row.UpdateType,
                        Layers = row.LayerStyle,
@@ -227,8 +228,8 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
     // --- [CONTENT]
 
     public static RenderCheck TexturesFound { get; } = new(static plan =>
-        RenderSettingsSource.Read(plan.Document, scope =>
-            use(() => scope.Settings.GroundPlane).Bind(ground => IO.lift(() => Missing(plan.Document, scope.Settings, ground)))).OnMainThread);
+        RenderSettingsSource.Read(plan.Document, settings =>
+            use(() => settings.GroundPlane).Bind(ground => IO.lift(() => Missing(plan.Document, settings, ground)))).OnMainThread);
 
     private static Seq<RenderFinding> Missing(RhinoDoc doc, RenderSettings settings, GroundPlane ground) {
         Func<RenderContent, Seq<(string Path, Option<Guid> Texture)>> files = memo<RenderContent, Seq<(string, Option<Guid>)>>(
@@ -273,11 +274,11 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
     }
 
     private static IO<Unit> Located(RhinoDoc doc, Rhino.UI.LocalizeStringPair title)
-        => FileBrowse.Asked(title, new FileRules(FileChoice.Folder), None, many: false, Some(doc))
-            .Bind(folders => folders.MapM(folder => IO.lift(() => Fault.Unless(
+        => new ValueDialog<FilePath>(title, ValueKind.File(new FileRules(FileChoice.Folder))).Ask(Some(doc))
+            .Bind(folder => IO.lift(() => Fault.Unless(
                 FileSettings.GetSearchPaths().Contains(folder.To(), StringComparer.OrdinalIgnoreCase) || FileSettings.AddSearchPath(folder.To(), -1) >= 0,
-                RhinoReason.Declined, folder))))
-            .Map(static _ => unit).OnMainThread;
+                RhinoReason.Declined, folder)))
+            .OnMainThread;
 
     private static IO<Unit> Relink(RhinoDoc doc, string path, Seq<Guid> targets) {
         bool Matches(Texture texture) => string.Equals(Utilities.ExpandEnvVarsInFileName(texture.FileName), path, StringComparison.OrdinalIgnoreCase);
@@ -298,8 +299,8 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 from resolved in targets.IsEmpty && legacy.IsEmpty
                     ? Located(doc, LocalText.Of("Texture folder")) >> IO.lift(() => Conversions.Present(Utilities.FindFile(doc, Path.GetFileName(path.Replace('\\', '/'))))
                         .ToFin(Fault.Of(RhinoReason.Missing, path)))
-                    : FileBrowse.Asked(LocalText.Of("Locate {0}", Path.GetFileName(path)), new FileRules(FileChoice.Open), None, many: false, Some(doc))
-                        .Bind(files => IO.lift(files.Head.Map(static file => file.To()).ToFin(Errors.Cancelled)))
+                    : new ValueDialog<FilePath>(LocalText.Of("Locate {0}", Path.GetFileName(path)), ValueKind.File(new FileRules(FileChoice.Open))).Ask(Some(doc))
+                        .Map(static file => file.To())
                 from changed in targets.MapM(id => Calls.Of(() => RenderContent.FromId(doc, id)).Bind(texture =>
                     Contents.Edit(texture, RenderContent.ChangeContexts.Program,
                         Step.Write<RenderContent>(content => IO.lift(() => ignore(content.Filename = resolved))))))

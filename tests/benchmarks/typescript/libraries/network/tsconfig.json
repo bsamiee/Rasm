@@ -1,5 +1,1 @@
-{
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": { "noEmit": true, "types": ["node"] },
-    "references": [{ "path": "../../../../support/typescript/bench" }, { "path": "../../../../../libs/typescript/network/http" }, { "path": "../../../../../libs/typescript/network/rpc" }, { "path": "../../../../../libs/typescript/network/ssh" }]
-}
+{ "extends": "../../../../tsconfig.base.json", "references": [{ "path": "../../../../support/typescript/bench" }, { "path": "../../../../../libs/typescript/network/http" }, { "path": "../../../../../libs/typescript/network/rpc" }, { "path": "../../../../../libs/typescript/network/ssh" }] }

@@ -131,8 +131,8 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
                 Some: mode => IO.lift(() => Conversions.Known(mode).Bind(known =>
                     Conversions.Present(RhinoGet.GetFileName(known, Conversions.Unset(request.Default), asked.Shown, parent: null)).ToFin(Errors.Cancelled))),
                 None: () => IO.lift(() => request.Default.Traverse(static held => FilePath.From(held)).As())
-                    .Bind(current => FileBrowse.Asked(LocalText.Of(asked.Text), rules, current, many: false, Some(doc)))
-                    .Bind(static chosen => IO.lift(chosen.Head.Map(static path => path.To()).ToFin(Errors.Cancelled))))
+                    .Bind(current => new ValueDialog<FilePath>(LocalText.Of(asked.Text), ValueKind.File(rules)) { Initial = current }.Ask(Some(doc)))
+                    .Map(static chosen => chosen.To()))
             .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path))))).OnMainThread;
 
     private static IO<TOut> Colored<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<System.Drawing.Color> request, Func<Entered<System.Drawing.Color>, IO<TOut>> answered)
@@ -193,9 +193,8 @@ public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request
     private IO<T> Queued(RhinoDoc doc, string prompt, (int Count, TimeProvider Clock) concurrency)
         => Meter.Match(
             Some: meter => Progresses.Metered<T>(new ProgressScope.Document(doc), meter, Total,
-                progress => BackgroundWork.Run(doc, prompt, concurrency.Count, concurrency.Clock, IO.lift(() => Work(progress)).Flatten()), cancelOnEscape: false),
-            None: () => atomIO<Content<T>>(new Content<T>.Pending()).Bind(reading => BackgroundWork.Run(doc, prompt, concurrency.Count, concurrency.Clock,
-                IO.lift(() => Work(new WorkProgress<T>(reading, Total))).Flatten())));
+                progress => BackgroundWork.Run(doc, prompt, concurrency.Count, concurrency.Clock, IO.lift(() => Work(progress)).Flatten())),
+            None: () => BackgroundWork.Run(doc, prompt, concurrency.Count, concurrency.Clock, IO.lift(() => Work(new WorkProgress<T>(Total))).Flatten()));
 
     private IO<TOut> Waited<TOut>(RhinoDoc doc, Asked<TOut> asked, Func<T, IO<TOut>> answered)
         => (from getter in use(() => new GetCancel {
@@ -203,8 +202,7 @@ public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request
             ProgressMessage = Conversions.Unset(Meter.Map(static meter => LocalText.Of(meter).Local)),
         })
             from prompted in IO.lift(() => getter.SetCommandPrompt(asked.Shown))
-            from reading in atomIO<Content<T>>(new Content<T>.Pending())
-            let progress = new WorkProgress<T>(reading, Total)
+            let progress = new WorkProgress<T>(Total)
             from reported in when(Meter.IsSome, progress.Changed.Within(_ => progress.Now.Bind(now => IO.lift(() => Reported(getter, now.Content))))).As()
             from environment in IO.env
             from cancel in use(() => CancellationTokenSource.CreateLinkedTokenSource(environment.Token, getter.Token))

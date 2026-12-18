@@ -20,13 +20,13 @@ namespace Rasm.Grasshopper.Tests.Documents;
 public sealed class SourceTests(Fixtures fixtures) {
     [Fact]
     public Task ACoreRequirementCannotEnterPackageRestorationEvenWhenItsPluginIsMissing()
-        => RhinoHost.RunAsync((
+        => RhinoHost.RunAsync(
             from id in IO.lift(Guid.NewGuid)
-            let core = new PluginRequirement(id, nameof(PluginServer), new Version(1, 0), true, [Guid.NewGuid()])
+            let core = new PluginRequirement(id, nameof(PluginServer), new Version(1, 0), core: true, [Guid.NewGuid()])
             let requirements = new PluginRequirements([core])
             from restored in PluginRestore.Restore(requirements, Installation.Fleeting)
             from observed in IO.lift(() => Assert.Empty(restored))
-            select unit));
+            select unit);
 
     [Fact]
     public async Task ACopyContainsTheUnsavedEditWithoutMovingTheOriginalOrClosingABorrowedDocument() {
@@ -46,7 +46,7 @@ public sealed class SourceTests(Fixtures fixtures) {
             })
             from older in new GrasshopperSource.OnDisk(original).Open(new Opening())
             from newer in use(() => {
-                DocumentIO reader = new(null, false, false, false, false);
+                DocumentIO reader = new(document: null, trackFiles: false, reportErrors: false, retainRoot: false, resolvePlugins: false);
                 Assert.True(reader.Open(copy.To()));
                 return reader.Document;
             }, static document => IO.lift(document.Close).OnMainThread)
@@ -69,11 +69,11 @@ public sealed class SourceTests(Fixtures fixtures) {
         (double value, bool changed, string path) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([9d]), Garden.TreeFromList([4d]))
             from entry in IO.lift(() => {
-                DocumentIO writer = new(graph.Document, false, false, false, false);
+                DocumentIO writer = new(graph.Document, trackFiles: false, reportErrors: false, retainRoot: false, resolvePlugins: false);
                 Assert.True(writer.SaveCopy(original, FileContents.Objects));
                 graph.Component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList([21d]);
                 Assert.True(writer.SaveCopy(autosave, FileContents.Objects));
-                return new SessionEntry(original, true, autosave, File.GetLastWriteTimeUtc(original).AddSeconds(-advance));
+                return new SessionEntry(original, wasModified: true, autosave, File.GetLastWriteTimeUtc(original).AddSeconds(-advance));
             }).OnMainThread
             from recovered in new GrasshopperSource.Recovered(entry).Open(new Opening())
             let state = recovered.Modified
@@ -101,13 +101,13 @@ public sealed class SourceTests(Fixtures fixtures) {
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public Task ReturningAChildInvokesOnlyTheRequestedHandlerAndCannotPopItsParentFirst(bool accept)
-        => RhinoHost.RunAsync((
+    public Task ReturningAChildInvokesOnlyTheRequestedHandlerAndCannotPopItsParentFirst(bool accept) {
+        Atom<Seq<bool>> decisions = Atom(Seq<bool>());
+        return RhinoHost.RunAsync((
             from parent in GrasshopperHost.Inert
             let bag = new DocumentBag(parent)
             from child in new GrasshopperSource.Empty().Open(new Opening { Bag = Some(bag), Parent = Some(parent) })
-            from released in Scopes.Released(() => child.Close())
-            let decisions = Atom(Seq<bool>())
+            from released in Scopes.Released(child.Close)
             from handlers in IO.lift(() => {
                 Assert.True(bag.RegisterAcceptHandler(child, _ => decisions.Swap(rows => rows.Add(true))));
                 Assert.True(bag.RegisterRejectHandler(child, _ => decisions.Swap(rows => rows.Add(false))));
@@ -125,6 +125,7 @@ public sealed class SourceTests(Fixtures fixtures) {
                 Assert.Equal(accept, Assert.Single(decisions.Value));
             })
             select unit).Bracket().OnMainThread);
+    }
 
     [Fact]
     public Task MergingTheSameDefinitionTwiceKeepsBothCopiesWiredLocallyAndUndoRemovesOnlyTheSecond()
@@ -147,10 +148,10 @@ public sealed class SourceTests(Fixtures fixtures) {
                 new DocumentEdit.Merge(new GrasshopperSource.Content(second), new PointF(300, 20)))
             from observed in IO.lift(() => {
                 Assert.Equal(4, document.Objects.Count);
-                Assert.All(new[] { left, right }, copy => {
+                Assert.All(Seq(left, right), copy => {
                     Component component = Assert.Single(copy.Placed.OfType<Component>());
                     Relay relay = Assert.Single(copy.Placed.OfType<Relay>());
-                    Assert.True(Connections.IsWhole(component.Parameters.Output(0), relay));
+                    Assert.True(Definition.Wired(component.Parameters.Output(0), relay));
                     Assert.NotEqual(source.Component.InstanceId, component.InstanceId);
                 });
                 document.Undo.Undo();

@@ -26,7 +26,7 @@ public sealed class CloudCutTests {
                     Assert.All(expected, row => {
                         PointCloudItem hit = Assert.Single(cloud, item => item.Location.DistanceTo(plane.PointAt(row.Return, 0d, row.Height)) <= ModelGrid.Model.Absolute);
                         Assert.Equal(row.Color.ToArgb(), hit.Color.ToArgb());
-                        Assert.Equal((double)(row.Return * row.Return), hit.PointValue);
+                        Assert.Equal(row.Return * row.Return, hit.PointValue);
                         Assert.Equal(1, hit.Normal.IsParallelTo(half.Positive ? plane.ZAxis : -plane.ZAxis, ModelGrid.Model.Angle));
                     });
                 });

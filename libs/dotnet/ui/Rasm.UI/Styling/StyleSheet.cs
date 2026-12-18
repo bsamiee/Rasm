@@ -121,7 +121,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 [SmartEnum]
 public sealed partial class StyleLength {
     public static readonly StyleLength Extent = new(inherited: false, @default: None);
-    public static readonly StyleLength Measure = new(inherited: false, @default: new Metric.Points(float.PositiveInfinity));
+    public static readonly StyleLength Measure = new(inherited: false, @default: None);
     public static readonly StyleLength Reach = new(inherited: false, @default: None);
     public static readonly StyleLength Inset = new(inherited: false, @default: None);
     public static readonly StyleLength Gap = new(inherited: false, @default: None);

@@ -7,8 +7,8 @@
 #endif
 
 #include "../imaging/finish/film.h"
-#include "../imaging/finish/jpeg.h"
 #include "../imaging/finish/television.h"
+#include "../shading/primitives.h"
 #include "coverage.h"
 
 // --- [MODELS] --------------------------------------------------------------------------

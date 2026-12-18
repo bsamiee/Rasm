@@ -85,7 +85,7 @@ Mirror cases:
 
 ### [03.1]-[HID_FALLBACK]
 
-HID input takes over at once when Device Hub cannot act: the Mac's screen is locked, the mirror keeps erroring after `Close` and `View Screen`, or an `act` on the mirror answers `unanswered` with `sessionTapReceipt` false while Device Hub reads `active: false`, which no retry or `activate: true` open changes. `HID` stands for `pymobiledevice3 developer core-device universal-hid-service`, and coordinates run 0 to 65535, `x = round(px * 65535 / W)` and `y = round(py * 65535 / H)`, where `W` and `H` are the size of the image `px` and `py` were read from:
+HID input takes over at once when Device Hub cannot act: the Mac's screen is locked, the mirror keeps erroring after `Close` and `View Screen`, or an `act` on the mirror answers `unanswered` while Device Hub reads `active: false`, which no retry or `activate: true` open changes. `HID` stands for `pymobiledevice3 developer core-device universal-hid-service`, and coordinates run 0 to 65535, `x = round(px * 65535 / W)` and `y = round(py * 65535 / H)`, where `W` and `H` are the size of the image `px` and `py` were read from:
 
 | [INDEX] | [JOB]         | [COMMAND]                                                                                        |
 | :-----: | :------------ | :----------------------------------------------------------------------------------------------- |

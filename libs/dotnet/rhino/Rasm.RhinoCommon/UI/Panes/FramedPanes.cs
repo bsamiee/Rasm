@@ -15,7 +15,8 @@ namespace Rasm.RhinoCommon.UI.Panes;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports, Func<HostSignal, IO<bool>> sent) : IDisposable {
+internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports, Func<HostSignal, IO<bool>> sent,
+    Func<Key, Option<(Point3d World, SKPoint Screen)>> target) : IDisposable {
 
     // --- [STATE]
 
@@ -35,14 +36,14 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
 
     // --- [CHANGES]
 
-    internal IO<Unit> Apply(Seq<PaneChange> changes, ViewportArea area)
+    internal IO<Unit> Apply(Seq<PaneChange> changes)
         => changes.IsEmpty ? unitIO :
-            from applied in changes.MapM(change => Apply(change, area))
+            from applied in changes.MapM(Apply)
             from redrawn in when(changes.Exists(static change => change is PaneChange.Moved or PaneChange.Painted or PaneChange.Closed),
                 IO.lift(() => toSeq(doc.Views.GetViewList(ViewTypeFilter.All)).Filter(viewports).Iter(static view => view.RedrawOverlays()))).As()
             select unit;
 
-    private IO<Unit> Apply(PaneChange change, ViewportArea area)
+    private IO<Unit> Apply(PaneChange change)
         => change switch {
             PaneChange.Opened { Pane: var pane } =>
                 from item in IO.lift(() => new Tag(this, pane))
@@ -50,11 +51,11 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
                 from kept in _held.SwapIO(held => held.AddOrUpdate(pane, new Held(item)))
                 select unit,
             PaneChange.Moved moved => Kept(moved.Pane, held => {
-                Option<(Point3d World, SKPoint Screen)> target = moved.Region.Bind(area.Target);
+                Option<(Point3d World, SKPoint Screen)> placed = moved.Region.Bind(target);
                 SKRect local = SKRect.Create(moved.Clip.Location - moved.Frame.Location, moved.Clip.Size);
                 return held with {
-                    Frame = SKRect.Create(moved.Frame.Location - target.Map(static point => point.Screen).IfNone(SKPoint.Empty), moved.Frame.Size),
-                    Target = target.Map(static point => point.World),
+                    Frame = SKRect.Create(moved.Frame.Location - placed.Map(static point => point.Screen).IfNone(SKPoint.Empty), moved.Frame.Size),
+                    Target = placed.Map(static point => point.World),
                     Clip = local,
                     Opacity = moved.Opacity,
                     Scale = held.Frame.Size == moved.Frame.Size && held.Clip == local && held.Opacity.Equals(moved.Opacity) ? held.Scale : 0f,
@@ -89,7 +90,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
         float per = Client(scale);
         Point2d origin = args.Viewport.WorldToClient(target);
         return from bitmap in held.Bitmap.Filter(_ => held.Scale.Equals(scale)).Map(static kept => IO.pure(kept)).IfNone(() =>
-                   from made in IO.lift(() => Rastered(painting, held.Frame.Size, held.Clip, held.Opacity, scale))
+                   from made in Rastered(painting, held.Frame.Size, held.Clip, held.Opacity, scale)
                    from kept in Kept(pane, prior => prior with { Bitmap = made, Scale = scale })
                    from released in IO.lift(() => held.Bitmap.Iter(static image => image.Dispose()))
                    select made)
@@ -102,36 +103,32 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
                select unit;
     }
 
-    internal static Fin<DisplayBitmap> Rastered(Painting painting, SKSize size, SKRect clip, float opacity, float scale) {
-        SKSizeI pixels = SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size;
-        return pixels is { Width: > 0, Height: > 0 }
-            ? Try.lift<DisplayBitmap>(Fin<DisplayBitmap> () => {
-                using System.Drawing.Bitmap bitmap = new(pixels.Width, pixels.Height, PixelFormat.Format32bppPArgb);
-                Fin<Unit> drawn;
-                BitmapData rows = bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.WriteOnly, bitmap.PixelFormat);
-                try {
-                    SKImageInfo info = new(pixels.Width, pixels.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-                    using SKSurfaceProperties properties = new(SKPixelGeometry.Unknown);
-                    using SKSurface? surface = SKSurface.Create(info, rows.Scan0, rows.Stride, properties);
-                    using Painter painter = new(new PaintDevice.Raster(), info, properties);
-                    drawn = Optional(surface).ToFin(Fault.Of(RhinoReason.Missing, info)).Bind(owned => {
-                        SKCanvas canvas = owned.Canvas;
-                        canvas.Clear(SKColors.Transparent);
-                        canvas.Scale(scale);
-                        canvas.ClipRect(clip);
-                        using SKAutoCanvasRestore restore = new(canvas);
-                        using SKPaint? fade = opacity < 1f ? new SKPaint { ColorF = new SKColorF(1f, 1f, 1f, opacity) } : null;
-                        Optional(fade).Iter(paint => canvas.SaveLayer(clip, paint));
-                        return painter.Draw(canvas, painting, []).RunSafe();
-                    });
-                } finally {
-                    bitmap.UnlockBits(rows);
-                }
+    internal static IO<DisplayBitmap> Rastered(Painting painting, SKSize size, SKRect clip, float opacity, float scale)
+        => SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size switch {
+            { Width: > 0, Height: > 0 } pixels =>
+                (from bitmap in use(() => new System.Drawing.Bitmap(pixels.Width, pixels.Height, PixelFormat.Format32bppPArgb))
+                 from drawn in Painted(bitmap, painting, clip, opacity, scale)
+                 select new DisplayBitmap(bitmap)).Bracket(),
+            var pixels => IO.fail<DisplayBitmap>(Fault.Of(RhinoReason.OutOfRange, pixels)),
+        };
 
-                return drawn.Map(_ => new DisplayBitmap(bitmap));
-            }).Run()
-            : Fault.Of(RhinoReason.OutOfRange, pixels);
-    }
+    private static IO<Unit> Painted(System.Drawing.Bitmap bitmap, Painting painting, SKRect clip, float opacity, float scale)
+        => (from rows in use(IO.lift(() => bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.WriteOnly, bitmap.PixelFormat)),
+                rows => IO.lift(() => bitmap.UnlockBits(rows)))
+            let info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul)
+            from properties in use(() => new SKSurfaceProperties(SKPixelGeometry.Unknown))
+            from surface in use(IO.lift(() => Optional(SKSurface.Create(info, rows.Scan0, rows.Stride, properties)).ToFin(Fault.Of(RhinoReason.Missing, info))))
+            from painter in use(() => new Painter(new PaintDevice.Raster(), info, properties))
+            from cleared in IO.lift(() => surface.Canvas.Clear(SKColors.Transparent))
+            from scaled in IO.lift(() => surface.Canvas.Scale(scale))
+            from clipped in IO.lift(() => surface.Canvas.ClipRect(clip))
+            from restore in use(() => new SKAutoCanvasRestore(surface.Canvas))
+            from faded in opacity switch {
+                < 1f => use(() => new SKPaint { ColorF = new SKColorF(1f, 1f, 1f, opacity) }).Bind(fade => IO.lift(() => surface.Canvas.SaveLayer(clip, fade))).Map(unit),
+                _ => unitIO,
+            }
+            from drawn in painter.Draw(surface.Canvas, painting, [])
+            select drawn).Bracket();
 
     private static float Client(float scale)
         => OperatingSystem.IsWindows() switch {

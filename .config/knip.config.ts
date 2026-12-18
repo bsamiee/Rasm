@@ -161,7 +161,7 @@ export default defineConfig(() =>
             wrangler: { entry: ['cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
             workspaces: Record.union(
                 {
-                    '.': { entry: vitestConfigs.filter((file) => !roots.has(dirname(file))), project: [], ignoreDependencies: ['@rasm/extendscript', 'oxfmt', ...optionOf('compiler'), ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])] },
+                    '.': { entry: vitestConfigs.filter((file) => !roots.has(dirname(file))), project: [], ignoreDependencies: ['@rasm/extendscript', 'dprint', 'dprint-plugin-malva', 'dprint-plugin-markup', 'oxfmt', ...optionOf('compiler'), ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])] },
                     'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },
                     'tests/support/typescript/bench': { entry: ['provider.config.ts', 'browser-provider.ts'] },
                 },

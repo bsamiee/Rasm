@@ -156,13 +156,15 @@ internal closed record LayoutNode {
             Seq<(LayoutNode Was, LayoutNode Now)> children = Children.Map(child => (Was: child, Now: child.Cornered(inner))).Strict();
             Seq<float> inside = children.Choose(static child => child.Now.Rounded).Strict();
             Rounding rounding = Cascade.Theme.Theme.Rounding;
-            Corners corners = ((View.Style.Role.IsSome, Style.Shape is Shape.Capsule, Style.Cascaded.Lengths.ContainsKey(StyleLength.Radius), inside.IsEmpty) switch {
-                (false, _, _, _) => Corners.Square,
-                (true, true, _, _) => Corners.Round(float.Min(Frame.Width, Frame.Height) / 2f),
-                (true, false, true, _) => Corners.Round(Style[StyleLength.Radius]),
-                (true, false, false, true) => Corners.Round(float.Min(rounding.Most, rounding.Share * Cascade.Theme.Control)),
-                (true, false, false, false) => Corners.Round(float.Min(rounding.Most, inside.Max(0f) + Inset)),
-            }).Fitted(Frame.Size);
+            Option<float> most = rounding.Most.Map(Cascade.Theme.Points);
+            float radius = (View.Style.Role.IsSome, Style.Shape is Shape.Capsule, Style.Cascaded.Lengths.ContainsKey(StyleLength.Radius), inside.IsEmpty) switch {
+                (false, _, _, _) => 0f,
+                (true, true, _, _) => float.Min(Frame.Width, Frame.Height) / 2f,
+                (true, false, true, _) => Style[StyleLength.Radius],
+                (true, false, false, true) => most.Fold(rounding.Share * Cascade.Theme.Control, float.Min),
+                (true, false, false, false) => most.Fold(inside.Max(0f) + Inset, float.Min),
+            };
+            Corners corners = new Corners(new Vector4(radius)).Fitted(Frame.Size);
             SKRect Projected(LayoutNode child, SKRect box)
                 => NodePlace.Absolute(child.View.Style.Transform.Map(turn => child.Turned(turn, child.Frame.Location).MapRect(box)).IfNone(box), Frame.Location);
 
@@ -444,7 +446,8 @@ internal static partial class Layouts {
                 (false, LayoutNode.Box { View: View.Plotted or View.Mark or View.Text or View.Native }) => 0f,
             };
             return layout.View.Style.Role.IsNone ? boxed
-                : float.Max(layout.Style[StyleLength.Extent], this == MaxContent && along == PhysicalAxis.Horizontal ? float.Min(boxed, layout.Style[StyleLength.Measure]) : boxed);
+                : float.Max(layout.Style[StyleLength.Extent],
+                    this == MaxContent && along == PhysicalAxis.Horizontal ? layout.Style.Resolved(StyleLength.Measure).Fold(boxed, float.Min) : boxed);
         }
     }
 

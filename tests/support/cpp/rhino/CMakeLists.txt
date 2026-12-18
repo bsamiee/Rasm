@@ -17,12 +17,14 @@ endif()
 
 add_library(rasm-rhino-bench INTERFACE)
 target_sources(rasm-rhino-bench INTERFACE $<TARGET_OBJECTS:rasm-rhino-objects> INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES runtime.hpp)
+set_source_files_properties(runtime.hpp PROPERTIES LANGUAGE OBJCXX)
 target_compile_definitions(rasm-rhino-bench INTERFACE "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
 target_link_libraries(
     rasm-rhino-bench
     INTERFACE
         rasm-rhino-objects
         rasm-rhino-abi
+        rasm-rhino-document-fixture
         rhino_sdk_cpp::RhCore
         rhino_sdk_cpp::RhMaterialEditor
         rhino_sdk_cpp::RhCommon

@@ -3,6 +3,7 @@ using Rhino.Runtime;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Xunit;
+using System.Collections.Generic;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Events;
 
@@ -21,23 +22,21 @@ public sealed class HostEventsTests {
             IO.lift(() => Assert.Equal(1, listeners.Value)) >> IO.fail<Unit>(refusal));
         IO<Unit> read = (first + second).Feed.ReduceIO(unit, static (_, _) => IO.pure(Reduced.Done(unit))).Bracket();
 
-        Assert.Same(refusal, await read.RequireFailureAsync());
+        Assert.Same(refusal, await read.RequireFailureAsync().WaitAsync(TestContext.Current.CancellationToken));
         Assert.Equal(0, listeners.Value);
     }
 
     [Fact]
     public Task InterleavedKeysDeliverOnlyTheFirstChangeOfEachRunInArrivalOrder()
         => Gen.Int[0, 3].Select(Gen.Int[0, 2]).Array[1, 48].SampleAsync(static async rows => {
-            var events = rows.Select(static (row, index) => (Key: row.Item1, Mark: row.Item2, Index: index)).ToArray();
+            (int Key, int Mark, int Index)[] events = [.. rows.Select(static (row, index) => (Key: row.Item1, Mark: row.Item2, Index: index))];
             Atom<(int Key, int Mark, int Index)> input = Atom((-1, -1, -1));
             Atom<Seq<int>> delivered = Atom(Seq<int>());
             await RhinoHost.RunAsync(HostEvent.Of(input)
                 .Distinct(static row => row.Key, static row => row.Mark)
                 .Subscribe(row => delivered.Swap(prior => prior.Add(row.Index)))
-                .Bind(_ => IO.lift(() => toSeq(events).Iter(row => input.Swap(_ => row)))).Bracket());
-
-            input.Swap(static _ => (-1, -1, -1));
-            var runs = events.GroupBy(static row => row.Key).SelectMany(static group =>
+                .Bind(_ => toSeq(events).Traverse(row => input.SwapIO(_ => row)).As()).Bracket());
+            IEnumerable<(int Key, int Mark, int Index)> runs = events.GroupBy(static row => row.Key).SelectMany(static group =>
                 group.Take(1).Concat(group.Zip(group.Skip(1)).Where(static pair => pair.First.Mark != pair.Second.Mark).Select(static pair => pair.Second)));
             Assert.Equal(runs.Select(static row => row.Index).Order(), delivered.Value.AsEnumerable());
         });
@@ -64,9 +63,7 @@ public sealed class HostEventsTests {
         NamedCallback name = new(Guid.NewGuid().ToString());
         Error refusal = Error.New(nameof(ACallbackThatFailsToFinishCannotReportItselfHandled));
         Fin<Unit> result = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from registered in name.Register(_ => IO.fail<Unit>(refusal))
-            from called in name.Call(static _ => { }, NamedCallback.Handled).Try().Run().As()
-            select called));
+            name.Register(_ => IO.fail<Unit>(refusal)).Bind(registered => name.Call(static _ => { }, NamedCallback.Handled).Try().Run().As())));
         Assert.Equal(name.Name, Assert.IsType<string>(Expect.FailedReason(result, RhinoReason.Missing).Subject));
     }
 
@@ -77,7 +74,7 @@ public sealed class HostEventsTests {
             from cleanup in Scopes.Released(() => HostUtils.RemoveNamedCallback(name.Name))
             from first in Scopes.Owned(name.Register(static _ => unitIO))
             from removed in IO.lift(() => HostUtils.RemoveNamedCallback(name.Name))
-            from replaced in IO.lift(() => HostUtils.RegisterNamedCallback(name.Name, static (_, args) => args.Set("successor", true)))
+            from replaced in IO.lift(() => HostUtils.RegisterNamedCallback(name.Name, static (_, args) => args.Set("successor", value: true)))
             from released in first.Release
             from args in use(static () => new NamedParametersEventArgs())
             from called in IO.lift(() => HostUtils.ExecuteNamedCallback(name.Name, args))
@@ -90,7 +87,7 @@ public sealed class HostEventsTests {
         NamedCallback name = new(Guid.NewGuid().ToString());
         (Fin<Unit> attempt, bool original) = await RhinoHost.RunAsync(RhinoHost.Bound(
             from cleanup in Scopes.Released(() => HostUtils.RemoveNamedCallback(name.Name))
-            from claimed in IO.lift(() => HostUtils.RegisterNamedCallback(name.Name, static (_, args) => args.Set("owner", true)))
+            from claimed in IO.lift(() => HostUtils.RegisterNamedCallback(name.Name, static (_, args) => args.Set("owner", value: true)))
             from result in name.Register(static _ => unitIO).Bracket().Try().Run().As()
             from args in use(static () => new NamedParametersEventArgs())
             from called in IO.lift(() => HostUtils.ExecuteNamedCallback(name.Name, args))

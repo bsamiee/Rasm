@@ -163,6 +163,10 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from tones in atomIO(HashMap<uint, ToneField.Grid>())
            from history in IO.lift(static () => new WidgetHistory())
            from shaping in Scopes.Acquired(IO.lift(static () => new Shaping()))
+           from hosting in atomIO(Option<SolvedTheme>.None)
+           from themed in RhinoAppearance.Applied(None, from theme in RhinoAppearance.Solved(document, shaping)
+                                                        from held in hosting.SwapIO(_ => theme)
+                                                        select unit)
            from tracked in history.Watch(document)
            let refreshed = IO.lift(() => refresh.Value).Bind(static held => held)
            from transient in atomIO(Widget.Empty)
@@ -171,7 +175,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from echoed in Echo.Traverse(echo => Witness(store, transient, document, echo.Leave, echo.Draw)).As()
            from moving in (source.Host is WidgetHost.Overlay overlay && Transforming.IsSome ? overlay.Owner : None)
                .Map(owner => Following(document, owner, motion)).IfNone(unitIO)
-           let defined = from held in Defined(source, document, store, history, shaping, (made, running, retired), refreshed)
+           let defined = from held in Defined(source, document, store, history, shaping, hosting, (made, running, retired), refreshed)
                          from captured in pictures.SwapIO(_ => held.Widget.Pictures)
                          from opened in menus.SwapIO(_ => held.Widget.Menus)
                          let displayed = from frame in motion.Value
@@ -199,6 +203,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    + HostEvent.Of(source.Hovered).Signal
                    + HostEvent.Of(source.Inspecting).Signal
                    + HostEvent.Of(source.Theme).Signal
+                   + HostEvent.Of(hosting).Signal
                    + HostEvent.Of(source.Controls).Signal
                    + HostEvent.Of(source.Session).Signal)
                .PerTurn
@@ -219,15 +224,17 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         Store<TState> store,
         WidgetHistory history,
         Shaping shaping,
+        Atom<Option<SolvedTheme>> hosting,
         (Atom<HashMap<object, (Seq<GeometryBase> Shapes, Widget Preview)>> Made, Atom<HashMap<object, ForkIO<Unit>>> Running, Atom<Seq<GeometryBase>> Retired) builds,
         IO<Unit> refreshed)
         => from snapshot in store.Now
            from units in DocumentUnits.Read(document)
-           from theme in source.Theme.ValueIO
+           from interfaced in source.Theme.ValueIO
+           from hosted in hosting.ValueIO
            from hovered in source.Hovered.ValueIO
            from inspecting in source.Inspecting.ValueIO
            from session in source.Session.ValueIO
-           let state = new WidgetState<TState>(snapshot, source.Source.Write, document, units, theme, hovered, session, history, shaping) { Inspecting = inspecting }
+           let state = new WidgetState<TState>(snapshot, source.Source.Write, document, units, interfaced | hosted, hovered, session, history, shaping) { Inspecting = inspecting }
            let widget = snapshot.Targets.IsEmpty ? Widget.Empty : Of(state)
            from resolved in Built(widget, units.Tolerances, builds, refreshed)
            select (Lit(Lit(resolved, source.InspectionKey.IsSome ? None : hovered, WidgetStyleState.Hover), source.Held, WidgetStyleState.Pressed), state);

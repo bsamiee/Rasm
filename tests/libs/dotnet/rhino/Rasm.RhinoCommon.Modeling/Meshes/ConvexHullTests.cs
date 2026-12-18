@@ -9,6 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ConvexHullTests {
+
     // --- [SYMMETRIES]
 
     [Fact]
@@ -42,9 +43,9 @@ public sealed class ConvexHullTests {
             Seq<Point3d> samples = [center, center + radius * Vector3d.XAxis, center - radius * Vector3d.XAxis,
                 center + radius * Vector3d.YAxis, center - radius * Vector3d.YAxis, center + radius * Vector3d.ZAxis, center - radius * Vector3d.ZAxis];
             using HullMesh hull = await RhinoHost.RunAsync(new ConvexHull { Quick = quick }.Run(ModelGrid.Model, samples));
-            int[][] facets = [.. from x in new[] { 1, 2 } from y in new[] { 3, 4 } from z in new[] { 5, 6 } select new[] { x, y, z }];
-            Assert.Equal(facets.Select(static facet => (facet[0], facet[1], facet[2])).Order(),
-                hull.Facets.Select(static facet => facet.Order().ToArray()).Select(facet => {
+            Seq<(int, int, int)> facets = [(1, 3, 5), (1, 3, 6), (1, 4, 5), (1, 4, 6), (2, 3, 5), (2, 3, 6), (2, 4, 5), (2, 4, 6)];
+            Assert.Equal(facets,
+                hull.Facets.Select(static facet => facet.Order().ToArray()).Select(static facet => {
                     Assert.Equal(3, facet.Length);
                     return (facet[0], facet[1], facet[2]);
                 }).Order());

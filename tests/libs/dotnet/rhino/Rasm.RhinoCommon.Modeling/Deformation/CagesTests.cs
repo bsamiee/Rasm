@@ -19,15 +19,13 @@ public sealed class CagesTests {
                 from t in Enumerable.Range(0, 2)
                 from s in Enumerable.Range(0, 2)
                 from r in Enumerable.Range(0, 3)
-                let control = box.PointAt(r / 2d, s, t) + (r == 1 ? 2d : 0d) * axes.ZAxis
+                let control = box.PointAt(r / 2d, s, t) + (r is 1 ? 2d : 0d) * axes.ZAxis
                 select control.ToVector3D())).ThrowIfFail();
             CageDefinition cage = CageDefinition.From(box, net).ThrowIfFail();
             Point3d sample = box.PointAt(u, v, w);
             Point3d expected = sample + 4d * u * (1d - u) * axes.ZAxis;
             Seq<Point3d> editable = await RhinoHost.RunAsync(RhinoHost.Bound(
-                from control in new CageControl.Volume(cage).Create()
-                from moved in new Morph.Cage(control).Points(ModelGrid.Model, [sample])
-                select moved));
+                new CageControl.Volume(cage).Create().Bind(control => new Morph.Cage(control).Points(ModelGrid.Model, [sample]))));
             RhinoHost.PointsClose(expected, Assert.Single(editable), ModelGrid.Model.Absolute);
         }, iter: 16);
 }

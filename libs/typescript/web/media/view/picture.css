@@ -4,13 +4,6 @@
     picture[data-media-picture] {
         display: contents;
 
-        > img {
-            object-position: var(--media-focus, 50% 50%);
-            background-color: var(--media-color, transparent);
-            background-image: var(--media-placeholder, none);
-            background-repeat: no-repeat;
-            background-position: var(--media-focus, 50% 50%);
-            background-size: cover;
-        }
+        > img { object-position: var(--media-focus, 50% 50%); background-color: var(--media-color, transparent); background-image: var(--media-placeholder, none); background-repeat: no-repeat; background-position: var(--media-focus, 50% 50%); background-size: cover; }
     }
 }

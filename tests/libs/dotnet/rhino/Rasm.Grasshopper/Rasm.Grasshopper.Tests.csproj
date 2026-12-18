@@ -1,18 +1,29 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of Rasm.Grasshopper against the installed Rhino and Grasshopper 2, booted once inside the test process</Description>
+        <Description>Rasm.Grasshopper canvases, components, data, and documents inside Grasshopper 2 and the installed Rhino</Description>
     </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Rhino SDK">
         <PackageReference Include="Grasshopper2" />
+    </ItemGroup>
+
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Mathematics">
+        <PackageReference Include="HyperJet" />
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
         <PackageReference Include="QuikGraph" />
     </ItemGroup>
 
-    <ItemGroup Label="Quantities">
-        <PackageReference Include="UnitsNet" />
+    <ItemGroup Label="Color">
         <PackageReference Include="Wacton.Unicolour" />
     </ItemGroup>
 
@@ -21,13 +32,13 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.Grasshopper/Rasm.Grasshopper.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>
 </Project>

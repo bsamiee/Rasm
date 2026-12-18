@@ -4,6 +4,6 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Debuggee">
-        <Configuration>Debug</Configuration> <!-- Must precede Microsoft.NET.Sdk.props so Optimize stays false and DebugSymbols stays true for direct dotnet build -->
+        <Configuration>Debug</Configuration> <!-- Microsoft.NET.Sdk.props derives Optimize and DebugSymbols from it before the project body -->
     </PropertyGroup>
 </Project>

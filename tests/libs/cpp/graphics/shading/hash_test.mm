@@ -51,7 +51,9 @@ TEST_CASE("Undoing the vector permutation recovers each lane of the congruential
         const auto lanes = pcg_cases[index % pcg_cases.size()] == shading_pcg_case_three ? 3UZ : 4UZ;
         CAPTURE(words, lanes);
         const auto undo = [lanes](std::array<std::uint32_t, 4> state) {
-            const auto subtract = [](std::uint32_t sum, std::uint32_t a, std::uint32_t b) static { return std::uint32_t((1ULL << 32) + sum - std::uint32_t(std::uint64_t{a} * b)); };
+            const auto subtract = [](std::uint32_t sum, std::uint32_t multiplicand, std::uint32_t multiplier) static {
+                return std::uint32_t((1ULL << 32U) + sum - std::uint32_t(std::uint64_t{multiplicand} * multiplier));
+            };
             const auto [x, y, z, w] = state;
             const auto third = subtract(z, x, y);
             const auto second = subtract(y, third, x);
@@ -66,10 +68,11 @@ TEST_CASE("Undoing the vector permutation recovers each lane of the congruential
 }
 
 TEST_CASE("Uniform draws land at the center of their 23-bit interval even at either extreme", "[gpu][shading][hash]") {
-    const auto words =
-        std::views::indices(1U << 14U) | std::views::transform([](unsigned i) static { return std::uint32_t((std::uint64_t{i} * UINT32_MAX) / ((1U << 14U) - 1U)); }) | std::ranges::to<std::vector>();
+    const auto words = std::views::indices(1U << 14U)
+                       | std::views::transform([](unsigned sample) static { return std::uint32_t((std::uint64_t{sample} * UINT32_MAX) / ((1U << 14U) - 1U)); })
+                       | std::ranges::to<std::vector>();
     const auto draws = probe<float>("unit_draws_probe", words.size(), words);
-    CHECK_THAT(draws, Catch::Matchers::RangeEquals(words | std::views::transform([](unsigned word) static { return (double(word / 512U) + 0.5) / 8388608.0; }), test::Tolerance{0}));
+    CHECK_THAT(draws, Catch::Matchers::RangeEquals(words | std::views::transform([](unsigned word) static { return (double(word >> 9U) + 0.5) / 8388608.0; }), test::Tolerance{0}));
 }
 
 TEST_CASE("Probabilities outside the unit interval have no real normal quantile", "[gpu][shading][quantile]") {

@@ -25,7 +25,6 @@
 extern "C" {
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/procedural/atmosphere.h"
-#include "graphics/imaging/procedural/bolt_limit.h"
 #include "graphics/imaging/procedural/cells.h"
 #include "graphics/imaging/procedural/particles.h"
 #include "graphics/imaging/procedural/patterns.h"
@@ -139,7 +138,11 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .extinction = 0.18F,
             .cutoff = 40.0F,
             .variation = 0.45F,
-            .pad = 0U
+            .falloff = 0.0F,
+            .up = {.x = 0.0F, .y = 1.0F, .z = 0.0F},
+            .sun = {.x = 0.0F, .y = 0.0F, .z = 1.0F},
+            .glow = 0.0F,
+            .forward = 0.0F
         };
         return lift(
             [&](id<MTLBuffer> record, id<MTLTexture> colors, id<MTLTexture> output, id<MTLTexture> first, id<MTLTexture> second) {
@@ -221,7 +224,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
 [[gnu::aligned(128)]] auto mosaic_sites_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return harness.upload(std::views::single(Mosaic_sites{.pitch = 24.0F, .cells = voronoi_sites, .seed = default_seed(0U)})).and_then([&](id<MTLBuffer> record) {
+        return harness.upload(std::views::single(Mosaic_sites{.pitch = 24.0F, .cells = voronoi_sites, .seed = default_seed(0U), .finish = {}})).and_then([&](id<MTLBuffer> record) {
             return filter_of(harness, extent, {.entry = "mosaic_sites", .buffers = {{.index = 0, .buffer = record}}});
         });
     });
@@ -238,7 +241,10 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .luminance = rec709_luminance,
             .cross_onset = 0.5F,
             .spot = metal_spot_function_code_round,
-            .separation = separation_code_process
+            .separation = separation_code_process,
+            .dot_gain = 0.0F,
+            .black_replacement = 0.0F,
+            .ink_limit = 4.0F
         };
         return lift(
             [&](id<MTLBuffer> record, id<MTLTexture> inks) {
@@ -256,7 +262,9 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
     const Extent atlas_extent{.width = atlas_cells.width * glyph_side, .height = atlas_cells.height * glyph_side};
     const Extent cells{.width = std::max(1U, extent.width / glyph_side), .height = std::max(1U, extent.height / glyph_side)};
     run_workload(state, context, [&](const Compute_harness& harness) {
-        const Glyph_tiles settings{.luminance = rec709_luminance, .coloring = glyph_coloring_code_input, .saturation = 0.85F, .jitter = 0.1F, .side = glyph_side, .seed = default_seed(0U)};
+        const Glyph_tiles settings{
+            .luminance = rec709_luminance, .coloring = glyph_coloring_code_input, .saturation = 0.85F, .jitter = 0.1F, .side = glyph_side, .seed = default_seed(0U), .alignment = {}
+        };
         return lift(
             [&](id<MTLBuffer> record,
                 id<MTLTexture> atlas,
@@ -390,7 +398,14 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .covering = 1U,
             .colors_count = 8U,
             .coating_count = 8U,
-            .glow_count = 8U
+            .glow_count = 8U,
+            .emitter = {},
+            .launch = 0.0F,
+            .rim = 0.0F,
+            .cat_eye = 0.0F,
+            .drop_range = 0.0F,
+            .gravity = 0.0F,
+            .reserved = 0U
         };
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
@@ -512,8 +527,8 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                 };
                 return Gpu_workload{.frames = {frame(opening), frame(closing)}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels()};
             },
-            harness.upload(std::views::single(Ramp_bins{.profile = metal_wave_profile_code_saw, .offset = 0.0F})),
-            harness.upload(std::views::single(Ramp_bins{.profile = metal_wave_profile_code_saw, .offset = 0.25F})),
+            harness.upload(std::views::single(Ramp_bins{.profile = metal_wave_profile_code_saw, .offset = 0.0F, .duty = 0.5F})),
+            harness.upload(std::views::single(Ramp_bins{.profile = metal_wave_profile_code_saw, .offset = 0.25F, .duty = 0.5F})),
             harness.upload(std::views::single(std::uint32_t{0U})),
             harness.upload(std::views::single(std::uint32_t{1U})),
             harness.upload(std::views::single(gradient)),
@@ -531,11 +546,31 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
     constexpr Extent paths_extent{.width = (1U << bolt_limit_levels) + 1U, .height = 8U};
     const metal_packed_float3x2 centered_frame{.rows = {{2.0F / static_cast<float>(extent.width), 0.0F}, {0.0F, 2.0F / static_cast<float>(extent.height)}, {-1.0F, -1.0F}}};
     const auto path = [](float clock) {
-        return Bolt_path{.length = 0.8F, .thickness = 0.015F, .displacement = 0.25F, .reach = 0.35F, .spread = 0.65F, .taper = 0.7F, .clock = clock, .depth = 2, .seed = default_seed(0U)};
+        return Bolt_path{
+            .length = 0.8F,
+            .thickness = 0.015F,
+            .displacement = 0.25F,
+            .reach = 0.35F,
+            .spread = 0.65F,
+            .taper = 0.7F,
+            .clock = clock,
+            .depth = 2,
+            .seed = default_seed(0U),
+            .roughness = 0.0F,
+            .chance = 1.0F
+        };
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
         const Shape_layer paint{
-            .frame = centered_frame, .gate = default_noise(), .seed = default_seed(0U), .band = 0.01F, .outline_offset = 0.004F, .outline_width = 0.012F, .roughness = 0.008F, .inverted = 0U
+            .frame = centered_frame,
+            .gate = default_noise(),
+            .seed = default_seed(0U),
+            .band = 0.01F,
+            .outline_offset = 0.004F,
+            .outline_width = 0.012F,
+            .roughness = 0.008F,
+            .inverted = 0U,
+            .roughness_frequency = 1.0F
         };
         return lift(
             [&](id<MTLBuffer> opening, id<MTLBuffer> closing, id<MTLBuffer> field, id<MTLBuffer> shape, id<MTLTexture> colors, id<MTLTexture> paths, id<MTLTexture> distances, id<MTLTexture> output) {
@@ -559,7 +594,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             },
             harness.upload(std::views::single(path(0.5F))),
             harness.upload(std::views::single(path(1.5F))),
-            harness.upload(std::views::single(Bolt_field{.frame = centered_frame})),
+            harness.upload(std::views::single(Bolt_field{.frame = centered_frame, .reach = 0.35F, .gain = 1.0F})),
             harness.upload(std::views::single(paint)),
             ramp_of(harness, 2U, 0U),
             plane_of(harness, paths_extent, MTLPixelFormatRGBA32Float),
@@ -586,7 +621,17 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .turns = 0.2F + (0.5F * static_cast<float>(frame)),
             .envelope_reciprocal = {1.0F, 1.0F},
             .has_extinction = 1U,
-            .extinction = 1.4F
+            .extinction = 1.4F,
+            .contrast = 1.0F,
+            .flame = {0.0F, 0.0F},
+            .lean = 0.0F,
+            .flicker = 0.0F,
+            .lighting = {0.0F, 0.0F},
+            .shadow = 0.0F,
+            .bank = 0.0F,
+            .within = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {0.0F, 0.0F}}},
+            .sparks = {},
+            .leaks = {}
         };
     };
     run_workload(state, context, [&](const Compute_harness& harness) {

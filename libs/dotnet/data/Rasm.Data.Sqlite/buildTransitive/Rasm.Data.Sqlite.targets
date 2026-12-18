@@ -1,7 +1,7 @@
 <Project>
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="SQLite Natives">
+    <PropertyGroup Label="Native Assets">
         <_SqliteNativeTargetsImported>true</_SqliteNativeTargetsImported>
         <_SqliteWindowsLibrary>sqlite3_3550.dll</_SqliteWindowsLibrary>
     </PropertyGroup>

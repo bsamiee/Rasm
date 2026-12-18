@@ -17,7 +17,10 @@
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
+
+extern "C" {
 #include "graphics/imaging/color/channels.h"
+}
 
 namespace imaging {
 
@@ -39,13 +42,13 @@ TEST_CASE("Signed differences use straight light and associate the clipped signa
     const Difference_parameters parameters{.reference = {reference.gpuResourceID._impl}, .reach = {reach.gpuResourceID._impl},
         .gain = target, .low = 1, .high = 8, .floor = floor, .midpoint = 0.375F, .alpha_base = 0.125F, .alpha_limit = 0.75F, .alpha_slope = 0.5F, .scaled = scaled, .pad = 0};
     const auto actual = image.color_program("difference", parameters, source, {reference, reach});
-    std::ranges::for_each(std::views::indices(shifts.size()), [&](std::size_t i) {
-        const float delta = shifts[i] * gain;
+    std::ranges::for_each(std::views::indices(shifts.size()), [&](std::size_t pixel) {
+        const float delta = shifts[pixel] * gain;
         const float opacity = std::min(0.75F, 0.125F + std::abs(delta));
         const float center = opacity * 0.375F;
         const std::array expected{std::clamp(center + delta * opacity, 0.0F, opacity), std::clamp(center - 2 * delta * opacity, 0.0F, opacity), center, opacity};
-        CAPTURE(i, alpha);
-        CHECK_THAT(actual[i], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
+        CAPTURE(pixel, alpha);
+        CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
     });
 }
 }

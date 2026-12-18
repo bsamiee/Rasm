@@ -112,7 +112,12 @@ auto open_context(const std::filesystem::path& metallib, std::function<std::chro
 
 auto extent_of(const benchmark::State& state) -> Extent;
 
-auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, std::optional<Parameter> parameter = {}) -> void;
+template <std::same_as<Parameter>... Axes>
+auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, const Axes&... axes) -> void {
+    std::ranges::for_each(sizes,
+        [&](Extent extent) { registered.ArgsProduct({{static_cast<std::int64_t>(extent.width)}, {static_cast<std::int64_t>(extent.height)}, axes.values | std::ranges::to<std::vector>()...}); });
+    registered.ArgNames({"width", "height", std::string{axes.name}...})->UseManualTime()->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN);
+}
 
 auto record_throughput(benchmark::State& state, std::size_t pixels, std::size_t bytes, std::size_t complexity) -> void;
 

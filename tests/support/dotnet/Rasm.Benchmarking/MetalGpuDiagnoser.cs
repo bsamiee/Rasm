@@ -69,7 +69,7 @@ public sealed class MetalGpuHandler : IInProcessDiagnoserHandler, IDisposable {
 
     private async ValueTask<CaseReading> ClosedAsync(Seq<(long Start, long Stop, long Operations)> windows, CancellationToken cancellationToken) {
         (long expected, long failures, Seq<Completion> completions) = await _buffers.DrainedAsync(cancellationToken).ConfigureAwait(false);
-        DigestValidator.RequireEqual("Completed command buffers during the actual stage", expected - _base.Expected, (long)completions.Count);
+        DigestValidator.RequireEqual("Completed command buffers during the actual stage", expected - _base.Expected, completions.Count);
         return (failures - _base.Failures, windows.Count(static window => window.Stop <= window.Start)) switch {
             ( > 0L and var failed, _) => throw new InvalidDataException(
                 string.Create(CultureInfo.InvariantCulture, $"{failed} Metal command buffers failed during the actual stage.")),
@@ -103,7 +103,7 @@ internal sealed class CommandBuffers : IDisposable {
                     Histogram<double> when instrument.Name.EndsWith(".gpu.duration", StringComparison.OrdinalIgnoreCase) =>
                         (Action<double>)(seconds => _gpuSeconds.Value = seconds),
                     Histogram<double> when instrument.Name.EndsWith(".schedule.duration", StringComparison.OrdinalIgnoreCase) =>
-                        (Action<double>)RecordSchedule,
+                        RecordSchedule,
                     Counter<long> when instrument.Name.EndsWith(".gpu.failures", StringComparison.OrdinalIgnoreCase) =>
                         (Action<long>)(count => Interlocked.Add(ref _failures, count)),
                     _ => null,

@@ -105,7 +105,7 @@ it('switches straight to the previous tab without revealing the panel when the m
 
     await expect.poll(activeTabUrl).toBe('https://previous.example/');
     const told = await extension.messages.list();
-    expect(told.flatMap(({ kind, channel, payload }) => (kind === 'port-out' && channel === 'varaq-host' ? [payload] : []))).toEqual([expect.objectContaining({ _tag: 'Open', reveal: false }), expect.objectContaining({ _tag: 'Close' })]);
+    expect(told.flatMap(({ kind, channel, payload }) => (kind === 'port-out' && channel === 'varaq-host' ? [payload] : []))).toStrictEqual([expect.objectContaining({ _tag: 'Open', reveal: false }), expect.objectContaining({ _tag: 'Close' })]);
 });
 
 it('transitions Hold to Latched on typing, stays Latched with focus on delete-all, cancels on 1 Escape, and unlatches on Alt+Tab', async ({ page, fixtures, openSite, openOverlay, dismissOverlay, waitClosed, activeTabUrl }) => {

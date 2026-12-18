@@ -114,8 +114,7 @@ public enum BlurEffect: DrawnEffect {
     }
 
     internal static func directional(mode: Smear, strength: CGFloat, angle: Angle, center: UnitPoint, taper: CGFloat, budget: EffectBudget) -> DirectionalBlurRecord {
-        DirectionalBlurRecord(
-            center: SIMD2(Float(center.x), Float(center.y)), radius: reach(strength, budget), angle: Float(angle.radians), taper: Float(min(max(0, taper), 1)), smear: mode)
+        DirectionalBlurRecord(center: SIMD2(Float(center.x), Float(center.y)), radius: reach(strength, budget), angle: Float(angle.radians), taper: Float(min(max(0, taper), 1)), smear: mode)
     }
 
     internal static func spectral(spread: CGFloat, angle: Angle, budget: EffectBudget) -> SpectralBlurRecord {

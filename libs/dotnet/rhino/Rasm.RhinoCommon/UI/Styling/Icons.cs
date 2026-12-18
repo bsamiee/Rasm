@@ -100,13 +100,10 @@ public static class Icons {
                 .Bind(resource => Optional(cache(Assets.Rhino).TryGet($"{typeof(ImageResources).Namespace}.Resources.svg.{resource.Item1}", size))),
         }).ToFin(Fault.Of(RhinoReason.Missing, icon))).OnMainThread;
 
-    internal static Fin<SKImage> Pixels(System.Drawing.Bitmap bitmap) {
-        BitmapData rows = bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.ReadOnly, PixelFormat.Format32bppPArgb);
-        try {
-            SKImageInfo info = new(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            return Optional(SKImage.FromPixelCopy(info, rows.Scan0, rows.Stride)).ToFin(Fault.Of(RhinoReason.Missing, bitmap.Size));
-        } finally {
-            bitmap.UnlockBits(rows);
-        }
-    }
+    internal static IO<SKImage> Pixels(System.Drawing.Bitmap bitmap)
+        => (from rows in use(IO.lift(() => bitmap.LockBits(new System.Drawing.Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.ReadOnly,
+                    PixelFormat.Format32bppPArgb)), rows => IO.lift(() => bitmap.UnlockBits(rows)))
+            let info = new SKImageInfo(bitmap.Width, bitmap.Height, SKColorType.Bgra8888, SKAlphaType.Premul)
+            from image in IO.lift(() => Optional(SKImage.FromPixelCopy(info, rows.Scan0, rows.Stride)).ToFin(Fault.Of(RhinoReason.Missing, bitmap.Size)))
+            select image).Bracket();
 }

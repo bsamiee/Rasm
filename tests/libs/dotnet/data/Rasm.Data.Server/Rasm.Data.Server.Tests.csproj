@@ -1,11 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Package Metadata">
-        <Description>PostgreSQL, Valkey and ClickHouse concurrency, recovery and storage contracts</Description>
+        <Description>Transactions, replicas, notices, search, workers, and upkeep on PostgreSQL, Valkey, and ClickHouse servers</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
         <TargetFramework>$(ToolTargetFramework)</TargetFramework>
     </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
@@ -25,13 +29,18 @@
         <PackageReference Include="StackExchange.Redis" />
     </ItemGroup>
 
+    <ItemGroup Label="Observability">
+        <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    </ItemGroup>
+
+    <ItemGroup Label="Application Hosting">
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
-        <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="NodaTime.Testing" />
-        <PackageReference Include="OpenTelemetry" />
-        <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
         <PackageReference Include="Testcontainers" />
         <PackageReference Include="Testcontainers.ClickHouse" />
         <PackageReference Include="Testcontainers.PostgreSql" />

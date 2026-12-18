@@ -230,8 +230,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public IO<TextureLease> Shown(RenderChannel channel, PixelExtent size, MTLPixelFormat format = MTLPixelFormat.RGBA16Float)
         => Targeted(Pictured(channel, size), size, [], format, None).Map(static run => run.Picture);
 
-    public IO<PixelFrame> Rendered(StackRun run) => run.Rendered(this);
-
     internal IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(StackRun run, Option<PixelExtent> size)
         => from light in _light.ValueIO
            let target = size.Map(Extent.Fitted).IfNone(Extent)
@@ -339,7 +337,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public IO<Unit> Keep(TimeProvider clock, FilePath layers, int longSide, Option<DocumentStamp> stamp = default)
         => from pixels in Proxy(longSide, static frame => IO.lift(() => (Window: frame._window, Light: frame._light.Value, Guides: frame._guides)))
            from software in IO.lift(static () => Session.PlugIn.Map(static plugIn => plugIn.Name))
-           from density in _run.Document.Map(static doc => RenderSettingsSource.Read(doc, static scope => IO.lift(() => scope.Settings.ImageDpi)))
+           from density in _run.Document.Map(static doc => RenderSettingsSource.Read(doc, static settings => IO.lift(() => settings.ImageDpi)))
                .IfNone(static () => use(static () => new RenderSettings()).Map(static settings => settings.ImageDpi).Bracket())
            from fields in IO.lift((Field(Camera), Field(Held), Field(pixels.Window))
                .Apply(static (camera, held, window) => Map((nameof(CameraView), camera), (nameof(GuideRole), held), (nameof(RenderSession.DataWindow), window))).As())
@@ -356,22 +354,21 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [SAMPLES]
 
-    public Option<FrameSample> At(UnitPoint point) {
-        if (Volatile.Read(ref _disposed) is not 0) return None;
+    public Option<FrameSample> At(UnitPoint point)
+        => Volatile.Read(ref _disposed) is 0
+            ? Some(Sample(Texel(_light.Value, point), point, Identified(point, Candidates(GuideRole.ObjectId, point), Candidates(GuideRole.MaterialId, point))))
+            : None;
 
-        Seq<Guid> Candidates(GuideRole role)
-            => Guided(role, point).Bind(texel => _owners.Find((role.Channel.Channel, ushort.CreateSaturating(texel.X))))
-                .IfNone(static () => Seq<Guid>());
+    private Seq<Guid> Candidates(GuideRole role, UnitPoint point)
+        => Guided(role, point).Bind(texel => _owners.Find((role.Channel.Channel, ushort.CreateSaturating(texel.X)))).IfNone(static () => Seq<Guid>());
 
-        Seq<Guid> objects = Candidates(GuideRole.ObjectId);
-        Seq<Guid> materials = Candidates(GuideRole.MaterialId);
-        Option<Guid> item = objects.Count is 1 ? objects.Head : None;
-        Option<Guid> material = materials.Count is 1 ? materials.Head : None;
-        Option<(Guid Object, Option<Guid> Material)> picked = item.IsSome && material.IsSome
-            ? None
-            : _run.Document.Bind(doc => Session.Run(Picked(doc, point, objects, materials)).ToOption().Bind(identity));
-        return Some(Sample(Texel(_light.Value, point), point, item || picked.Map(static hit => hit.Object), material || picked.Bind(static hit => hit.Material)));
-    }
+    private (Option<Guid> Object, Option<Guid> Material) Identified(UnitPoint point, Seq<Guid> objects, Seq<Guid> materials)
+        => (Object: objects.Count is 1 ? objects.Head : None, Material: materials.Count is 1 ? materials.Head : None) switch {
+            { Object.IsSome: true, Material.IsSome: true } sole => sole,
+            var sole => _run.Document.Bind(doc => Session.Run(Picked(doc, point, objects, materials)).ToOption().Bind(identity))
+                .Map(hit => (Object: sole.Object || Some(hit.Object), Material: sole.Material || hit.Material))
+                .IfNone(sole),
+        };
 
     private IO<Option<(Guid Object, Option<Guid> Material)>> Picked(RhinoDoc doc, UnitPoint point, Seq<Guid> objects, Seq<Guid> materials)
         => (from tolerances in Tolerances.Read(doc)
@@ -397,7 +394,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                         .Map(static paint => paint.Id).Find(id => materials.IsEmpty || materials.Exists(candidate => candidate == id))))))
             .Bracket().OnMainThread;
 
-    private FrameSample Sample(Vector4 light, UnitPoint point, Option<Guid> item, Option<Guid> material)
+    private FrameSample Sample(Vector4 light, UnitPoint point, (Option<Guid> Object, Option<Guid> Material) owner)
         => new(
             new Unicolour(_run.Working.Configuration, ColourSpace.RgbLinear, light.X, light.Y, light.Z, light.W),
             Vector3.Dot(_run.Working.Luminance, light.AsVector3()) switch {
@@ -408,8 +405,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 > 0f and < float.PositiveInfinity and var distance => Some(UnitsNet.Length.FromMeters(distance * LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))),
                 _ => None,
             }),
-            item,
-            material);
+            owner.Object,
+            owner.Material);
 
     // --- [ENCODING]
 

@@ -109,7 +109,7 @@ public enum EffectLibrary: Sendable {
     private enum JumpFlood {}
 
     internal static func jumpFlood(
-        width: Int, height: Int, reach: Int? = nil, session: ComputeEffectSession, in graph: borrowing PassGraph
+        width: Int, height: Int, session: ComputeEffectSession, in graph: borrowing PassGraph, reach: Int? = nil
     ) throws(RenderingError) -> (seedTarget: any MTLTexture, passes: [Pass], field: any MTLTexture) {
         let span = max(width, height)
         let exponent = Int.bitWidth - (min(span, max(1, reach ?? span)) - 1).leadingZeroBitCount

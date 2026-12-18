@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import DotnetVersionActions from '@rasm/nx-dotnet/version-actions';
+import { MSBuild } from '@rasm/nx/msbuild';
 import { Release } from '@rasm/nx/release';
 import { versionActions } from '@rasm/nx/version-actions';
 import { Array, Effect, flow, Option, Predicate, Schema, String, Struct } from 'effect';
@@ -13,8 +13,8 @@ const YakVersions = Schema.Array(Schema.Struct({ version: Schema.String, distrib
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const RhinoVersionActions: versionActions['Class'] = versionActions({ options: ManifestOptions, manifests: (_, { manifests }) => manifests, decode: DotnetVersionActions.decode })({
-    readVersion: DotnetVersionActions.readVersion,
+const RhinoVersionActions: versionActions['Class'] = versionActions({ options: ManifestOptions, manifests: (_, { manifests }) => manifests, decode: MSBuild.decodeVersion })({
+    readVersion: MSBuild.readVersion,
     readRegistry: ({ actions, options: { name, source } }, { file }) => {
         const archive = Option.liftPredicate(file, Predicate.isString).pipe(Option.filter(String.isNonEmpty));
         const url = `${(source ?? 'https://yak.rhino3d.com').replace(/(?<!\/)\/+$/v, '')}/versions/${encodeURIComponent(name ?? actions.projectGraphNode.name)}`;
@@ -35,7 +35,7 @@ const RhinoVersionActions: versionActions['Class'] = versionActions({ options: M
             ),
         );
     },
-    writeVersion: DotnetVersionActions.writeVersion,
+    writeVersion: MSBuild.writeVersion,
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -29,7 +29,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         IO<Seq<ObjectLook>> hidden = new ObjectTarget.Selected(GripTargets.Owners).In(doc)
             .Map(static found => found.Filter(static owner => Arch.Definition.State(owner).IsSucc).Map(static owner => owner.Id).Strict())
             .Map(static ids => ids.IsEmpty ? Seq<ObjectLook>() : [new ObjectLook(new ObjectScope {
-                Objects = ids, Selection = SelectionScope.Selected,
+                Objects = ids, Selection = SelectionFilter.Selected,
             }, [new LookEffect.Hidden()])]);
         return s_looks.ValueIO.Bind(shown => (draft.IsSome, shown.IsEmpty) switch {
             (true, true) => hidden.Bind(static looks => s_looks.SwapIO(_ => looks)).Map(unit),

@@ -50,6 +50,22 @@ const effectiveSignal = (sourceCode: SourceCode, node: ESTree.Node | null | unde
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const promises = Rule.family(import.meta.url, {
+    'no-async-function': {
+        type: 'problem',
+        description: 'Report an async function, apart from an async generator passed to a call the options name as taking a stream',
+        messages: { declared: 'An async function runs its steps outside Effect, return an Effect built with `Effect.gen` and bridge each promise through `Effect.tryPromise`' },
+        schema: [{ type: 'object', properties: { streams: { type: 'object', additionalProperties: { type: 'array', items: { type: 'string' } } } }, additionalProperties: false }],
+        defaultOptions: [{ streams: {} }],
+        check: {
+            ':matches(ArrowFunctionExpression, FunctionDeclaration, FunctionExpression)[async=true]': (node: ESTree.ArrowFunctionExpression | ESTree.Function, { options: [held], sourceCode }) => {
+                const call = node.generator && node.parent.type === 'CallExpression' && node.parent.arguments.some((argument) => argument === node) ? node.parent : undefined;
+                const streams = typeof held === 'object' && held !== null && !Array.isArray(held) ? held['streams'] : undefined;
+                const events = call?.callee.type === 'Identifier' && typeof streams === 'object' && streams !== null && !Array.isArray(streams) ? streams[call.callee.name] : undefined;
+                const event = Scopes.value(sourceCode, call?.arguments[0])?.value;
+                return Array.isArray(events) && typeof event === 'string' && events.includes(event) ? [] : [{ node, messageId: 'declared' }];
+            },
+        },
+    },
     'no-promise-in-callback': {
         type: 'problem',
         description: 'Report a promise settled by hand into an effect callback',

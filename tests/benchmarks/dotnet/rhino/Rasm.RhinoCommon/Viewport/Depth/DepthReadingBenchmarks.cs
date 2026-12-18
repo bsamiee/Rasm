@@ -11,7 +11,15 @@ using Rhino.Display;
 
 namespace Rasm.RhinoCommon.Benchmarks.Viewport.Depth;
 
-public enum DepthRegion { Pointer, Tile, Frame }
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum DepthRegion {
+    Pointer = 0,
+    Tile = 1,
+    Frame = 2,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Viewport", "Interface", "macOS")]
 [SupportedOSPlatform("macos")]
@@ -21,6 +29,7 @@ public class DepthReadingBenchmarks {
     private IO<ReadOnlyMemory2D<double>>? _read;
     private Size _extent;
     private (int X, int Y, double Depth) _hit;
+    private ulong _expected;
 
     [ParamsAllValues]
     public DepthRegion Region { get; init; }
@@ -28,13 +37,12 @@ public class DepthReadingBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         (RhinoDoc document, _scope) = RhinoBenchHost.OpenSession(
-            from native in RhinoBenchHost.Native
-            from opened in Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Interface), RhinoProcess.Closed)
-            select opened);
+            RhinoBenchHost.Native >> Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Interface), RhinoProcess.Closed));
         _document = document;
         try {
             SceneSummary scene = RhinoBenchHost.OnMainThread(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 512, MeshResolution: 96)));
-            RhinoView view = DisplayBenchHarness.OpenViewport(document, new ViewportSpec(nameof(DepthReadingBenchmarks), new Size(1_920, 1_080), ViewportDisplayMode.Shaded), scene.Bounds);
+            RhinoView view = DisplayBenchHarness.OpenViewport(
+                document, new ViewportSpec(nameof(DepthReadingBenchmarks), new Size(1_920, 1_080), ViewportDisplayMode.Shaded), scene.Bounds);
             _ = DisplayBenchHarness.WarmUp(view);
             DepthSource.Drawn source = RhinoBenchHost.OnMainThread(() => new DepthSource.Drawn(new ViewportTarget.Serial(view.RuntimeSerialNumber)));
             ReadOnlyMemory2D<double> frame = RhinoBenchHost.Run(DepthReading.Read(document, source, static reading => reading.Depths));
@@ -49,10 +57,13 @@ public class DepthReadingBenchmarks {
             Rectangle area = new(int.Clamp(x - _extent.Width / 2, 0, frame.Width - _extent.Width),
                 int.Clamp(y - _extent.Height / 2, 0, frame.Height - _extent.Height), _extent.Width, _extent.Height);
             _hit = (x - area.X, y - area.Y, pixels.Span[hit]);
+            double[] slice = new double[checked(area.Width * area.Height)];
+            frame.Span.Slice(area.Y, area.X, area.Height, area.Width).CopyTo(slice);
+            _expected = DigestValidator.RequireNonZeroDigest(nameof(Read), DigestValidator.HashSpan<double>(slice));
             _read = DepthReading.Read(document, source with { Region = Some(area) }, static reading => reading.Depths);
             Validate();
         } catch {
-            _ = RhinoBenchHost.OnMainThread(_scope.Dispose);
+            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
             throw;
         }
     }
@@ -66,13 +77,15 @@ public class DepthReadingBenchmarks {
             Validate();
             _ = DisplayBenchHarness.RequireCleanAudit(DigestValidator.Required(_document), nameof(Read));
         } finally {
-            _ = RhinoBenchHost.OnMainThread(() => _scope?.Dispose());
+            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
         }
     }
 
     private void Validate() {
         ReadOnlyMemory2D<double> image = Read();
-        DigestValidator.Require(nameof(Read), (image.Width, image.Height) == (_extent.Width, _extent.Height)
-            && image.Span[_hit.Y, _hit.X] == _hit.Depth);
+        DigestValidator.Require(nameof(Read), (image.Width, image.Height) == (_extent.Width, _extent.Height) && image.Span[_hit.Y, _hit.X] == _hit.Depth);
+        DigestValidator.RequireEqual(nameof(Read), _expected, image.TryGetMemory(out ReadOnlyMemory<double> pixels)
+            ? DigestValidator.HashSpan(pixels.Span)
+            : throw new InvalidDataException("The depth image is not contiguous."));
     }
 }

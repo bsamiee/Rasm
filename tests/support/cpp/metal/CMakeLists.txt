@@ -29,6 +29,7 @@ endif()
 
 add_library(rasm-test-metal INTERFACE)
 target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES compute_harness.hpp)
+set_source_files_properties(compute_harness.hpp PROPERTIES LANGUAGE OBJCXX)
 target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2)
 
 add_executable(rasm-test-metal-tests compute_test.mm)

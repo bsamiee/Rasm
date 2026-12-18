@@ -24,7 +24,7 @@ public class ParagraphBenchmarks : IDisposable {
     private int _codePoints;
     private ulong _expected;
 
-    [Params(24, 192)]
+    [Params(24, 96, 384)]
     public int Words { get; init; }
 
     [ParamsAllValues]
@@ -46,10 +46,10 @@ public class ParagraphBenchmarks : IDisposable {
                     ParagraphMode.Elide => Some(1),
                 },
             };
-            Cascade cascade = Cascade.Root(panel.Theme, panel.Theme.Over(Tier.Panel, None), Tier.Panel).Entered(view);
-            (Passage passage, _) = Typesetting.Composed(panel.Shaping, cascade, view, None, panel.Theme.Host.Format.Culture);
+            Cascade cascade = Cascade.Root(panel.SolvedTheme, panel.SolvedTheme.Over(Tier.Panel, None), Tier.Panel).Entered(view);
+            (Passage passage, _) = Typesetting.Composed(panel.Shaping, cascade, view, None, panel.SolvedTheme.Host.Format.Culture);
             _paragraph = new(passage);
-            Typeset set = FlowParagraph();
+            Typeset set = Flowed();
             bool fitted = set.Lines.ForAll(static line => line.Width is > 0f and <= ColumnWidth + 0.5f);
             bool shaped = Mode switch {
                 ParagraphMode.Wrap => !set.Truncated
@@ -57,10 +57,10 @@ public class ParagraphBenchmarks : IDisposable {
                     && set.Lines.Last.Exists(line => line.End == _codePoints)
                     && set.Lines.Zip(set.Lines.Tail).ForAll(static pair => pair.Second.Y > pair.First.Y),
                 ParagraphMode.Elide => set.Truncated
-                    && set.Lines.Count == 1
+                    && set.Lines.Count is 1
                     && set.Lines[0].Runs.Sum(static held => held.Run.Carets.Length - 1) < _codePoints,
             };
-            DigestValidator.Require(nameof(FlowParagraph), fitted && shaped);
+            DigestValidator.Require(nameof(Flow), fitted && shaped);
             _expected = LayoutDigest(set);
         } catch {
             Dispose();
@@ -69,12 +69,14 @@ public class ParagraphBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public Typeset FlowParagraph() => DigestValidator.Required(_paragraph).At(ColumnWidth);
+    public object Flow() => Flowed();
+
+    private Typeset Flowed() => DigestValidator.Required(_paragraph).At(ColumnWidth);
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(nameof(FlowParagraph), _expected, LayoutDigest(FlowParagraph()));
+            DigestValidator.RequireEqual(nameof(Flow), _expected, LayoutDigest(Flowed()));
         } finally {
             Dispose();
         }

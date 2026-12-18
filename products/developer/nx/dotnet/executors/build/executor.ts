@@ -1,10 +1,10 @@
 import { dirname, join, resolve } from 'node:path';
 import { executor } from '@rasm/nx/executor';
+import { MSBuild } from '@rasm/nx/msbuild';
 import { Reach } from '@rasm/nx/reach';
 import { run } from '@rasm/process/child/run';
 import { Array, Config, Effect, Equal, FileSystem, Function, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
-import { Analyzer } from '#/analyzer';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -36,7 +36,7 @@ const build = executor.batch(
             Effect.flatMap(({ enableCheck, enableBinlog, maxCpuCount }) => {
                 const wantsBinlog = (group: (typeof batches)[number]) => Option.getOrElse(enableBinlog, () => group.length > 1 || Array.headNonEmpty(group).options.__unparsed__.length > 0);
                 const cpuSwitch = Option.match(maxCpuCount, { onNone: () => '-m', onSome: (count) => `-m:${count}` });
-                return (batches.some(wantsBinlog) ? Effect.asSome(Analyzer(root)) : Effect.succeed(Option.none<string>())).pipe(
+                return (batches.some(wantsBinlog) ? Effect.asSome(MSBuild(root)) : Effect.succeed(Option.none<string>())).pipe(
                     Effect.map((analyzer) =>
                         Stream.fromIterable(batches).pipe(
                             Stream.mapEffect(

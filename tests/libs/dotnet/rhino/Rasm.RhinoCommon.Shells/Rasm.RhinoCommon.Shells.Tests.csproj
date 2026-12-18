@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of the Rasm.RhinoCommon.Shells generator over inline plug-in sources, compiled against the running framework</Description>
+        <Description>Plug-in shells the Rasm.RhinoCommon.Shells generator writes for inline plug-in sources</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -17,6 +17,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" />
     </ItemGroup>
 </Project>

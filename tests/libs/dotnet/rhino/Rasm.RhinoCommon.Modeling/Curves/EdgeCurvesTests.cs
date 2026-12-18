@@ -2,7 +2,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -19,6 +19,7 @@ public sealed class EdgeCurvesTests {
     public async Task AClosedSubDHasNoNakedEdgesAndLeavesItsColdSurfaceMeshCacheUntouched() {
         using Mesh cage = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 2, 2, 1);
         using SubD source = SubD.CreateFromMesh(cage);
+        Assert.NotNull(source);
         source.ClearEvaluationCache();
         using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves(new EdgeFilter.Valence(EdgeAdjacency.Naked)).Run(ModelGrid.Model, source));
         Assert.Empty(curves.Values);
@@ -28,7 +29,8 @@ public sealed class EdgeCurvesTests {
     [Fact]
     public async Task SubDEdgesFollowTheLimitSurfaceUnderTheirOriginalIdsBeforeRedraw() {
         using Mesh cage = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 4, 3, 2), 2, 2, 1);
-        using SubD source = SubD.CreateFromMesh(cage);
+        using SubD? builtSource = SubD.CreateFromMesh(cage);
+        SubD source = Assert.IsType<SubD>(builtSource, exactMatch: false);
         source.ClearEvaluationCache();
         using Shapes<Curve> curves = await RhinoHost.RunAsync(new EdgeCurves(new EdgeFilter.All()).Run(ModelGrid.Model, source));
         _ = source.UpdateSurfaceMeshCache(lazyUpdate: false);

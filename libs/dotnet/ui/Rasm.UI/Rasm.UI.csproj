@@ -28,7 +28,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 
@@ -42,6 +41,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="GraphShape" />
         <PackageReference Include="QuikGraph" />
         <PackageReference Include="Singulink.Collections.Weak" />
@@ -72,7 +72,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Parsing">
-        <PackageReference Include="NCalc" />
+        <PackageReference Include="NCalc.Core" />
     </ItemGroup>
 
     <ItemGroup Label="User Interface">

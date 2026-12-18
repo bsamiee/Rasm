@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
@@ -21,7 +22,7 @@ public sealed class SweepTests {
             using PolylineCurve profile = new(new Rectangle3d(Plane.WorldXY, width, depth).ToPolyline());
             Sweep.Straight sweep = new(new Vector3d(run, 0, rise)) { BothSides = true, Cap = true };
             using Brep prism = await RhinoHost.RunAsync(sweep.Run(ModelGrid.Model, [profile]).Bind(static made => made.Only));
-            using VolumeMassProperties mass = VolumeMassProperties.Compute(prism);
+            using VolumeMassProperties mass = VolumeMassProperties.Compute(prism) ?? throw NotNullException.ForNullValue();
             Assert.True(prism.IsSolid);
             Assert.Equal(width * depth * 2d * rise, mass.Volume, prism.GetArea() * ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(width / 2d, depth / 2d, 0), mass.Centroid, ModelGrid.Model.Absolute);
@@ -43,13 +44,13 @@ public sealed class SweepTests {
         using LineCurve profile = new(new Point3d(4, 0, 0), new Point3d(2, 0, 3));
         Line axis = new(Point3d.Origin, new Point3d(0, 0, 3));
         Sweep.Revolved guided = new(axis) { Rail = Some<Curve>(rail) };
-        await Assert.AllAsync(new[] {
+        await Assert.AllAsync([
             guided with { Angles = Interval.Unset },
             guided with { Angles = new Interval(1, double.Tau + 1) },
             guided with { Angles = new Interval(0, 2 * double.Tau) },
             guided with { Angles = new Interval(0, double.Pi) },
             new Sweep.Revolved(axis) { ScaleHeight = true },
-        }, async request => {
+        ], async request => {
             _ = await Expect.FailReasonAsync(request.Run(ModelGrid.Model, [profile]), RhinoReason.Unsupported);
         });
     }
@@ -70,6 +71,7 @@ public sealed class SweepTests {
     public async Task ASegmentedSweepTurnsWithTheFaceNormalEvenAlongAStraightEdge() {
         Point3d end = new(12, 0, 0);
         using Brep sheet = Brep.CreateFromCornerPoints(Point3d.Origin, end, new Point3d(12, 0, 6), new Point3d(0, 6, 0), ModelGrid.Model.Absolute);
+        Assert.NotNull(sheet);
         BrepEdge edge = Assert.Single(sheet.Edges, edge => edge.PointAtStart == Point3d.Origin && edge.PointAtEnd == end);
         using LineCurve section = new(Point3d.Origin, new Point3d(0, 0, 2));
         Sweep.OnRail sweep = new(Rail.Along(edge).ThrowIfFail()) { RefitRail = false };
@@ -102,13 +104,13 @@ public sealed class SweepTests {
         ProfilePlacing.Driven placing = new(Plane.WorldXY, new Spacing.Count(2)) { Placement = new LawPlacement { Scale = scale } };
         Fin<Shapes<Brep>> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddBrep(box))
-            let brep = Assert.IsType<Brep>(doc.Objects.FindId(id).Geometry)
+            let brep = Assert.IsType<Brep>(doc.Objects.FindGeometry(id))
             let sweep = new Sweep.OnRail(new Rail(brep.Edges[0])) { Placing = placing }
             from started in Session.Detached(sweep.Run(ModelGrid.Model, [profile]))
             from outcome in IO.liftAsync(() => started)
             select outcome));
         _ = Expect.FailedReason(result, RhinoReason.Invalid);
-        Assert.Equal(Some(true), sampled.Value);
+        Assert.Equal(Some(value: true), sampled.Value);
     }
 
     // --- [STATIONS]
@@ -188,7 +190,7 @@ public sealed class SweepTests {
         using LineCurve upper = new(left.PointAtEnd, right.PointAtEnd);
         Sweep.OnRails sweep = new(left, right) { InParts = true };
         ProfilePlacing pairs = new ProfilePlacing.OnBoth([(left.Domain.T0, right.Domain.T0), (left.Domain.T1, right.Domain.T1)]);
-        await Assert.AllAsync(new[] {
+        await Assert.AllAsync([
             sweep with { Placing = pairs },
             sweep with { MaintainHeight = true },
             sweep with { AutoAdjust = false },
@@ -197,7 +199,7 @@ public sealed class SweepTests {
             sweep with { End = right.PointAtEnd },
             sweep with { Slashes = [new Point2d(0.25d, 0.5d)] },
             sweep with { PreserveLastShape = true },
-        }, async request => {
+        ], async request => {
             _ = await Expect.FailReasonAsync(request.Run(ModelGrid.Model, [lower, upper]), RhinoReason.Unsupported);
         });
     }

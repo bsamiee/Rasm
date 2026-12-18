@@ -42,6 +42,12 @@ public closed record RenderChannel {
             Standard { Channel: var channel } => [channel],
         };
 
+    internal bool Wireframe
+        => this is Standard {
+            Channel: RenderWindow.StandardChannels.WireframePointsRGBA or RenderWindow.StandardChannels.WireframeIsocurvesRGBA
+                or RenderWindow.StandardChannels.WireframeCurvesRGBA or RenderWindow.StandardChannels.WireframeAnnotationsRGBA,
+        };
+
     internal int PixelBytes
         => this switch {
             Standard standard => standard.Components.Count * sizeof(float),
@@ -206,8 +212,8 @@ public closed record ChannelRequest {
         };
 
     public static IO<ChannelRequest> Read(RenderSettingsSource source)
-        => RenderSettingsSource.Read(source, static scope =>
-            use(Calls.Of(() => scope.Settings.RenderChannels)).Map(Decoded).Bracket());
+        => RenderSettingsSource.Read(source, static settings =>
+            use(Calls.Of(() => settings.RenderChannels)).Map(Decoded).Bracket());
 
     public static IO<Unit> Write(RenderSettingsSource source, ChannelRequest request)
         => RenderSettingsSource.Edit(source, RenderSettingsSource.Part(static settings => settings.RenderChannels, request.Steps));
@@ -232,7 +238,9 @@ public closed record ChannelRequest {
 
     private Seq<Step<RenderChannels>> Steps
         => this switch {
-            Automatic => [Step.Set<RenderChannels, RenderChannels.Modes>(static channels => channels.Mode, static (channels, mode) => channels.Mode = mode, RenderChannels.Modes.Automatic)],
+            Automatic => [
+                Step.Set<RenderChannels, RenderChannels.Modes>(static channels => channels.Mode, static (channels, mode) => channels.Mode = mode, RenderChannels.Modes.Automatic),
+            ],
             Listed { Channels: var ids } => [
                 Step.Set<RenderChannels, Seq<Guid>>(static channels => toSeq(channels.CustomList), static (channels, listed) => channels.CustomList = [.. listed], ids),
                 Step.Set<RenderChannels, RenderChannels.Modes>(static channels => channels.Mode, static (channels, mode) => channels.Mode = mode, RenderChannels.Modes.Custom),

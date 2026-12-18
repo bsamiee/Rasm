@@ -8,6 +8,7 @@
 #endif
 
 #include "../shading/aperture.h"
+#include "../shading/color.h"
 #include "coverage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

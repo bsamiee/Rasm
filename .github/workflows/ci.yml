@@ -352,7 +352,7 @@ jobs:
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
-                  key: roslyn-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-${{ hashFiles('Directory.Packages.props', 'products/developer/nx/dotnet/analyzer/**') }}
+                  key: roslyn-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-${{ hashFiles('Directory.Packages.props', 'libs/typescript/developer/nx/msbuild/**') }}
                   path: &roslyn-state |-
                       .cache/.build/roslyn
                       .cache/.build/nx/workspace-data/dotnet-analyzer.stamp

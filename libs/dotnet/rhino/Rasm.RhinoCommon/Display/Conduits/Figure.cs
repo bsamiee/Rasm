@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
+using Rasm.UI.Media;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Runtime;
@@ -29,8 +30,6 @@ public closed record ArrowHead {
             OfLength { Share: var share } => (0d, share),
         };
 }
-
-public readonly record struct Corners(float TopLeft, float TopRight, float BottomRight, float BottomLeft);
 
 public closed record Finish {
     public sealed record Material(DisplayMaterial Value) : Finish {
@@ -223,9 +222,11 @@ public closed record Figure {
                 Some: parent => Drew(() => pipeline.DrawAnnotation(label.Text, parent, label.Color)),
                 None: () => Drew(() => pipeline.DrawAnnotation(label.Text, label.Color))),
             Words { At: TextSpot.Screen { At: var at, Height: var height } } words => pipeline => Drew(() => pipeline.Draw2dText(
-                words.Text, words.Color, at, words.Align.Across, words.Align.Down, height, words.Face, words.Style.Bold, words.Style.Italic, words.Style.Underlined, words.Strikethrough, words.Kerning)),
+                words.Text, words.Color, at, words.Align.Across, words.Align.Down, height, words.Face,
+                words.Style.Bold, words.Style.Italic, words.Style.Underlined, words.Strikethrough, words.Kerning)),
             Words { At: TextSpot.World { At: var at, Height: var height } } words => pipeline => Drew(() => pipeline.Draw2dText(
-                words.Text, words.Color, at, words.Align.Across, words.Align.Down, height, words.Face, words.Style.Bold, words.Style.Italic, words.Style.Underlined, words.Strikethrough, words.Kerning)),
+                words.Text, words.Color, at, words.Align.Across, words.Align.Down, height, words.Face,
+                words.Style.Bold, words.Style.Italic, words.Style.Underlined, words.Strikethrough, words.Kerning)),
             Words { At: TextSpot.Lying, Style.Underlined: true } or Words { At: TextSpot.Lying, Strikethrough: true } or Words { At: TextSpot.Lying, Kerning: false }
                 => static _ => Fault.Of(RhinoReason.Unsupported, typeof(TextSpot.Lying)),
             Words { At: TextSpot.Lying { Plane: var plane, Height: var height } } words => pipeline => Drew(() => pipeline.Draw3dText(
@@ -285,7 +286,8 @@ public closed record Figure {
             (Mesh mesh, Finish.Pattern { Value: var material }) => Drew(() => pipeline.DrawMeshShaded(mesh, material)),
             (Mesh mesh, Finish.Contours { Color: var color, Effect: var effect }) => Drew(() => pipeline.DrawMeshShaded(mesh, color, effect)),
             (Mesh mesh, Finish.VertexColors) => Drew(() => pipeline.DrawMeshFalseColors(mesh)),
-            (_, Finish.Material or Finish.Pattern or Finish.Contours or Finish.Gradient or Finish.VertexColors) => Fault.Of(RhinoReason.Unsupported, (Geometry: geometry.GetType(), Finish: finish.GetType())),
+            (_, Finish.Material or Finish.Pattern or Finish.Contours or Finish.Gradient or Finish.VertexColors)
+                => Fault.Of(RhinoReason.Unsupported, (Geometry: geometry.GetType(), Finish: finish.GetType())),
         };
 
     private static Fin<Unit> Wire(DisplayPipeline pipeline, GeometryBase geometry, Wires wires) {

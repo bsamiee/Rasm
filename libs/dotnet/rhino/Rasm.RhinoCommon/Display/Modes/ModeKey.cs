@@ -18,12 +18,18 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 [SmartEnum]
 public sealed partial class TechnicalLine {
-    public static readonly TechnicalLine Hidden = new("TH", 1, static attributes => attributes.ShowHiddenLines, static (attributes, shown) => attributes.ShowHiddenLines = shown);
-    public static readonly TechnicalLine Edges = new("TE", 2, static attributes => attributes.ShowEdges, static (attributes, shown) => attributes.ShowEdges = shown);
-    public static readonly TechnicalLine Silhouettes = new("TSi", 4, static attributes => attributes.ShowSilhouttes, static (attributes, shown) => attributes.ShowSilhouttes = shown);
-    public static readonly TechnicalLine Creases = new("TC", 8, static attributes => attributes.ShowCreases, static (attributes, shown) => attributes.ShowCreases = shown);
-    public static readonly TechnicalLine Seams = new("TS", 16, static attributes => attributes.ShowSeams, static (attributes, shown) => attributes.ShowSeams = shown);
-    public static readonly TechnicalLine Intersections = new("TI", 32, static attributes => attributes.ShowIntersections, static (attributes, shown) => attributes.ShowIntersections = shown);
+    public static readonly TechnicalLine Hidden = new(
+        "TH", 1, static attributes => attributes.ShowHiddenLines, static (attributes, shown) => attributes.ShowHiddenLines = shown);
+    public static readonly TechnicalLine Edges = new(
+        "TE", 2, static attributes => attributes.ShowEdges, static (attributes, shown) => attributes.ShowEdges = shown);
+    public static readonly TechnicalLine Silhouettes = new(
+        "TSi", 4, static attributes => attributes.ShowSilhouttes, static (attributes, shown) => attributes.ShowSilhouttes = shown);
+    public static readonly TechnicalLine Creases = new(
+        "TC", 8, static attributes => attributes.ShowCreases, static (attributes, shown) => attributes.ShowCreases = shown);
+    public static readonly TechnicalLine Seams = new(
+        "TS", 16, static attributes => attributes.ShowSeams, static (attributes, shown) => attributes.ShowSeams = shown);
+    public static readonly TechnicalLine Intersections = new(
+        "TI", 32, static attributes => attributes.ShowIntersections, static (attributes, shown) => attributes.ShowIntersections = shown);
 
     internal string Prefix { get; }
 
@@ -221,10 +227,9 @@ internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Ke
     public Fin<Unit> Verify(Guid id, ModeTable live)
         => toSeq(Keys.Keys)
             .Filter(key => !Matches(live, key, Table.Rows[key]))
-            .Map(static key => string.Join('\\', [.. key.Section.ToSeq(), key.Entry]))
             .Strict() switch {
                 { IsEmpty: true } => unit,
-                var rejected => Fault.Of(RhinoReason.Declined, (id, string.Join(", ", rejected))),
+                var rejected => Fault.Of(RhinoReason.Declined, (id, Keys: rejected)),
             };
 }
 

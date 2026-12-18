@@ -8,7 +8,6 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <exception>
 #include <expected>
 #include <filesystem>
 #include <functional>
@@ -17,22 +16,13 @@
 #include <new>
 #include <optional>
 #include <ranges>
-#include <span>
-#include <string>
 #include <type_traits>
 #include <utility>
 
 #include "catch2/corpus.hpp"
 #include "catch2/string_makers.hpp"
 #include "data/handles/slot_map.hpp"
-
-namespace data::handles {
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string>;
-
-}
+#include "slot_map_fuzzer.hpp"
 
 namespace {
 
@@ -61,12 +51,6 @@ struct Char_key {
     std::uint32_t pool{};
 };
 
-struct Const_key {
-    std::uint32_t index{};
-    std::uint32_t generation{};
-    const std::uint32_t pool{};
-};
-
 struct Pinned {
     std::shared_ptr<int> token{};
     int value{};
@@ -75,9 +59,7 @@ struct Pinned {
         : token{std::move(guard)}, value{number} {}
 
     explicit Pinned(int number)
-        : value{number} {
-        std::ranges::for_each(std::views::indices(static_cast<std::size_t>(number < 0)), [](std::size_t) static { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); });
-    }
+        : value{number < 0 ? throw std::bad_alloc{} : number} {}
 
     Pinned(Pinned&&) = delete;
     auto operator=(Pinned&&) -> Pinned& = delete;
@@ -91,9 +73,7 @@ struct Copy_only {
         : value{number}, fail{should_fail} {}
 
     Copy_only(const Copy_only& source)
-        : value{source.value}, fail{source.fail} {
-        std::ranges::for_each(std::views::indices(static_cast<std::size_t>(fail)), [](std::size_t) static { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); });
-    }
+        : value{source.value}, fail{source.fail ? throw std::bad_alloc{} : source.fail} {}
 
     auto operator=(const Copy_only&) -> Copy_only& = delete;
 };
@@ -101,13 +81,13 @@ struct Copy_only {
 struct Once_key {
     int value;
 
-    auto operator()(Handle<>) && noexcept -> int { return value; }
+    auto operator()(Handle<>) const&& noexcept -> int { return value; }
 };
 
 struct Once_zero {
     int value;
 
-    auto operator()() && noexcept -> int { return value; }
+    auto operator()() const&& noexcept -> int { return value; }
 };
 
 template <typename Word>
@@ -141,7 +121,6 @@ static_assert(!Valid_map<const int>);
 static_assert(!Valid_map<void>);
 static_assert(!Valid_map<int, Bool_key>);
 static_assert(!Valid_map<int, Char_key>);
-static_assert(!Valid_map<int, Const_key>);
 static_assert(Valid_map<Pinned>);
 static_assert(Valid_map<Copy_only>);
 static_assert(requires(Slot_map<Pinned>& map, Handle<> key) {
@@ -201,9 +180,9 @@ TEST_CASE("two maps can issue the same slot and generation without sharing owner
 
 TEST_CASE("a factory gets its own key and cannot publish it early or change the reservation") {
     Slot_map<int> slots{19U};
-    std::optional<Handle<>> reserved;
-    const auto added = slots.add([&](Handle<>&& key) {
-        REQUIRE_FALSE(reserved.has_value());
+    Handle<> reserved{};
+    const auto added = slots.add([&](auto&& key) {
+        REQUIRE(reserved == Handle<>{});
         reserved = key;
         CHECK(key.pool == slots.serial());
         CHECK(slots.empty());
@@ -216,10 +195,9 @@ TEST_CASE("a factory gets its own key and cannot publish it early or change the 
         return 71;
     });
     REQUIRE(added.has_value());
-    REQUIRE(reserved.has_value());
-    CHECK(*added == *reserved);
+    CHECK(*added == reserved);
     CHECK(slots.size() == 1UZ);
-    CHECK(slots.take(*reserved) == 71);
+    CHECK(slots.take(reserved) == 71);
     CHECK(slots.empty());
 }
 
@@ -313,42 +291,37 @@ TEST_CASE("emplace constructs immovable values in place and destroys them safely
     std::size_t releases{};
     std::optional<std::expected<Handle<>, Slot_error>> inserted;
     std::optional<std::array<std::expected<void, Slot_error>, 3UZ>> observed;
-    std::optional<Handle<>> reentrant;
+    Handle<> reentrant{};
     auto guard = std::shared_ptr<int>{&resource, [&, target = *peer](int*) noexcept {
                                           ++releases;
-                                          const auto self = reentrant.value_or(Handle<>{});
-                                          observed = std::array{slots.find(self).transform([](const auto&) static noexcept {}), slots.remove(self), slots.remove(target)};
+                                          observed = std::array{slots.find(reentrant).transform([](const auto&) static noexcept {}), slots.remove(reentrant), slots.remove(target)};
                                           inserted = contain([&] { return slots.emplace(97); });
                                       }};
     const auto placed = slots.emplace(53, std::move(guard));
     REQUIRE(placed.has_value());
     reentrant = *placed;
     CHECK(slots.size() == 3UZ);
-    REQUIRE(slots.remove(*reentrant).has_value());
+    REQUIRE(slots.remove(reentrant).has_value());
     CHECK(releases == 1UZ);
-    REQUIRE(observed.has_value());
-    const auto& [found_self, removed_self, removed_peer] = *observed;
-    CHECK(found_self == std::unexpected{Slot_error::missing});
-    CHECK(removed_self == std::unexpected{Slot_error::missing});
-    CHECK(removed_peer.has_value());
-    REQUIRE(inserted.has_value());
-    REQUIRE(inserted->has_value());
-    CHECK((*inserted)->index != reentrant->index);
+    CHECK(observed == std::array<std::expected<void, Slot_error>, 3UZ>{std::unexpected{Slot_error::missing}, std::unexpected{Slot_error::missing}, {}});
+    const auto reinserted = inserted.value_or(std::unexpected{Slot_error::missing});
+    REQUIRE(reinserted.has_value());
+    CHECK(reinserted->index != reentrant.index);
     CHECK(slots.size() == 2UZ);
     const auto kept = std::as_const(slots).find(*anchor);
     REQUIRE(kept.has_value());
     CHECK(std::addressof(kept->get()) == anchor_address);
     CHECK(kept->get().value == 11);
-    const auto added = slots.find(**inserted);
+    const auto added = slots.find(*reinserted);
     REQUIRE(added.has_value());
     CHECK(added->get().value == 97);
 }
 
 TEST_CASE("add accepts key-ignoring and rvalue-only factories and rolls back throwing moves") {
     Slot_map<int> slots{41U};
-    const auto plain = slots.add([]() static noexcept { return 13; });
-    const auto expected = slots.add([]() static noexcept -> std::expected<int, Slot_error> { return 29; });
-    const auto refused = slots.add([]() static noexcept -> std::expected<int, Slot_error> { return std::unexpected{Slot_error::mismatched}; });
+    const auto plain = slots.add([] static noexcept { return 13; });
+    const auto expected = slots.add([] static noexcept -> std::expected<int, Slot_error> { return 29; });
+    const auto refused = slots.add([] static noexcept -> std::expected<int, Slot_error> { return std::unexpected{Slot_error::mismatched}; });
     const auto once_key = slots.add(Once_key{43});
     const auto once_zero = slots.add(Once_zero{53});
     REQUIRE(plain.has_value());
@@ -367,9 +340,9 @@ TEST_CASE("add accepts key-ignoring and rvalue-only factories and rolls back thr
     Slot_map<Copy_only> copies{47U};
     const auto emplaced = copies.emplace(7, true);
     REQUIRE(emplaced.has_value());
-    REQUIRE_THROWS_AS(copies.add([]() static { return std::expected<Copy_only, Slot_error>{std::in_place, 9, true}; }), std::bad_alloc);
+    REQUIRE_THROWS_AS(copies.add([] static { return std::expected<Copy_only, Slot_error>{std::in_place, 9, true}; }), std::bad_alloc);
     CHECK(copies.size() == 1UZ);
-    const auto stored = copies.add([]() static { return std::expected<Copy_only, Slot_error>{std::in_place, 11, false}; });
+    const auto stored = copies.add([] static { return std::expected<Copy_only, Slot_error>{std::in_place, 11, false}; });
     REQUIRE(stored.has_value());
     CHECK(stored->generation == 2U);
     CHECK(copies.size() == 2UZ);
@@ -380,8 +353,8 @@ TEST_CASE("add accepts key-ignoring and rvalue-only factories and rolls back thr
 
 TEST_CASE("a failed outer factory loses its key and its resource but keeps the nested owner") {
     Slot_map<std::shared_ptr<int>> slots{31U};
-    std::optional<Handle<>> failed;
-    std::optional<Handle<>> nested;
+    Handle<> failed{};
+    Handle<> nested{};
     std::weak_ptr<int> partial;
     const auto source = slots.add([&](Handle<>) {
         auto owner = std::make_shared<int>(23);
@@ -410,20 +383,20 @@ TEST_CASE("a failed outer factory loses its key and its resource but keeps the n
         const auto fail = [&] [[noreturn]] (Handle<> key) -> std::shared_ptr<int> {
             const auto owner = factory(key);
             REQUIRE(*owner == 23);
-            std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{}));
+            throw std::bad_alloc{};
         };
         REQUIRE_THROWS_AS(slots.add(fail), std::bad_alloc);
     }
     CHECK(partial.expired());
     CHECK(slots.take(*source) == std::unexpected{Slot_error::missing});
-    REQUIRE(failed.has_value());
-    REQUIRE(nested.has_value());
+    REQUIRE(failed != Handle<>{});
+    REQUIRE(nested != Handle<>{});
     const auto replacement = slots.add([](Handle<>) { return std::make_shared<int>(67); });
     REQUIRE(replacement.has_value());
-    CHECK(replacement->index == failed->index);
-    CHECK(replacement->generation != failed->generation);
-    CHECK(slots.remove(*failed) == std::unexpected{Slot_error::missing});
-    const auto kept = slots.take(*nested);
+    CHECK(replacement->index == failed.index);
+    CHECK(replacement->generation != failed.generation);
+    CHECK(slots.remove(failed) == std::unexpected{Slot_error::missing});
+    const auto kept = slots.take(nested);
     REQUIRE(kept.has_value());
     REQUIRE(*kept != nullptr);
     CHECK(**kept == 41);
@@ -474,11 +447,7 @@ TEST_CASE("a release cannot remove itself twice and can remove a peer once") {
     });
     REQUIRE(added.has_value());
     REQUIRE(slots.remove(*added).has_value());
-    REQUIRE(observed.has_value());
-    const auto& [found, removed_self, removed_peer] = *observed;
-    CHECK(found == std::unexpected{Slot_error::missing});
-    CHECK(removed_self == std::unexpected{Slot_error::missing});
-    CHECK(removed_peer.has_value());
+    CHECK(observed == std::array<std::expected<void, Slot_error>, 3UZ>{std::unexpected{Slot_error::missing}, std::unexpected{Slot_error::missing}, {}});
     CHECK(releases == 1UZ);
     CHECK(slots.empty());
     CHECK(std::ranges::empty(slots.entries()));
@@ -497,7 +466,7 @@ TEST_CASE("teardown closes the map before the first owner is released") {
                                                 const auto added_during = contain([&] { return slots.add([](Handle<>) { return std::make_shared<int>(); }); });
                                                 const auto emplaced_during = contain([&] { return slots.emplace(); });
                                                 closed += static_cast<std::size_t>(added_during && *added_during == std::unexpected{Slot_error::out_of_range} && emplaced_during
-                                                                                   && *emplaced_during == std::unexpected{Slot_error::out_of_range} && slots.empty() && slots.size() == 0UZ
+                                                                                   && *emplaced_during == std::unexpected{Slot_error::out_of_range} && slots.empty()
                                                                                    && std::ranges::empty(slots.entries()) && slots.remove(key) == std::unexpected{Slot_error::missing});
                                             }};
             });

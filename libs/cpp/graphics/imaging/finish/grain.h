@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../shading/hash.h"
+#include "../../shading/primitives.h"
 #include "../../shading/scatter.h"
 
 // --- [MODELS] --------------------------------------------------------------------------

@@ -67,7 +67,8 @@ public sealed record SkinDefinition {
     public required TimeProvider Clock { get; init; }
     public Seq<PlugInReference> PlugIns { get; init; }
     public Option<string> ApplicationName { get; init; }
-    public Func<SkinLoad, View> Splash { get; init; } = static load => new View.Flex(PhysicalAxis.Vertical, new View.Text(new Span(load.Status)), new ProgressIndicator(load.Progress));
+    public Func<SkinLoad, View> Splash { get; init; }
+        = static load => new View.Flex(PhysicalAxis.Vertical, new View.Text(new Span(load.Status)), new ProgressIndicator(load.Progress));
     public Option<View> About { get; init; }
     public Option<FolderPath> TemplateFolder { get; init; }
     public IO<Seq<FilePath>> Recent { get; init; } = IO.lift(static () => toSeq(FileSettings.RecentlyOpenedFiles()).Choose(static path => FilePath.From(path).ToOption()));
@@ -94,10 +95,14 @@ public sealed class SkinBody {
 
     internal SkinBody(Skin host, Assembly assembly, SkinDefinition definition, SkinMembers members) {
         (_assembly, _definition, _members) = (assembly, definition, members);
-        ApplicationName = definition.ApplicationName.IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? assembly.ManifestModule.Name);
+        ApplicationName = definition.ApplicationName
+            .IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? assembly.ManifestModule.Name);
         _ = Session.Run(
                 Telemetry.Bind(host, assembly, [])
-                >> HostEvent.Of<EventHandler, EventArgs>(static handler => RhinoApp.Closing += handler, static handler => RhinoApp.Closing -= handler, static deliver => (_, args) => deliver(args))
+                >> HostEvent.Of<EventHandler, EventArgs>(
+                    static handler => RhinoApp.Closing += handler,
+                    static handler => RhinoApp.Closing -= handler,
+                    static deliver => (_, args) => deliver(args))
                     .Within(static _ => Session.Close)
                     .Scoped(),
                 $"{nameof(Skin)}.{nameof(Session.Bind)}")
@@ -154,7 +159,9 @@ public sealed class SkinBody {
     // --- [SPLASH]
 
     public void ShowSplash()
-        => ignore(Session.Run(unless(_members.HasBootSplash(), Scopes.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(static () => Application.Instance.RunIteration()))).As()));
+        => ignore(Session.Run(unless(
+            _members.HasBootSplash(),
+            Scopes.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(static () => Application.Instance.RunIteration()))).As()));
 
     public void HideSplash() => ignore(Session.Run(Scopes.Clear(_splash).Scoped()));
 
@@ -187,22 +194,20 @@ public sealed class SkinBody {
     public void ShowChooseTemplate()
         => ignore(Session.Run(Chosen(_definition.ChooseTemplate.IfNone(() =>
             from folder in _definition.TemplateFolder.Match(Some: static held => IO.pure(Some(held)), None: static () => AppSettings.TemplateFolder.Read)
-            from paths in FileBrowse.Asked(
+            from path in new ValueDialog<FilePath>(
                 LocalText.Of("New from Template"),
-                new FileRules(FileChoice.Open) { Kinds = [(LocalText.Of("Rhino Templates").Local, Seq(".3dm"))] },
-                folder.Bind(static held => FilePath.From(held.To()).ToOption()),
-                many: false,
-                None)
-            from opened in paths.MapM(path => IO.lift(() => Conversions.Required(_members.OpenNewDocument(path.To()), subject: path)))
+                ValueKind.File(new FileRules(FileChoice.Open) { Kinds = [(LocalText.Of("Rhino Templates").Local, Seq(".3dm"))] })) {
+                Initial = folder.Bind(static held => FilePath.From(held.To()).ToOption()),
+            }.Ask()
+            from opened in IO.lift(() => Conversions.Required(_members.OpenNewDocument(path.To()), subject: path))
             select unit))));
 
     public void ShowChooseRecent()
         => ignore(Session.StartAsync(Chosen(_definition.ChooseRecent.IfNone(() =>
             from recent in _definition.Recent
             from chosen in new ValueDialog<FilePath>(LocalText.Of("Open Recent"), new ValueKind<FilePath>.Choice(recent)) {
-                Clock = _definition.Clock,
                 Message = Some(LocalText.Of("Choose a file to open")),
-            }.Ask().Bind(static answer => IO.lift(answer.ToFin(Errors.Cancelled)))
+            }.Ask()
             from opened in new DocumentSource.Window(chosen).Use(static _ => IO.pure(unit))
             select unit))));
 

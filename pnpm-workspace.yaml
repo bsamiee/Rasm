@@ -1,17 +1,9 @@
 # --- [WORKSPACE] ------------------------------------------------------------------------
 
 packages:
-    - 'libs/typescript/*/*'
-    - 'libs/typescript/*/*/*'
+    - 'libs/typescript/**'
     - 'products/**'
-    - 'tests/benchmarks/typescript/*'
-    - 'tests/benchmarks/shell/*'
-    - 'tests/benchmarks/typescript/libraries/*'
-    - 'tests/e2e/*'
-    - 'tests/libs/**'
-    - 'tests/products/**'
-    - 'tests/support/typescript/*'
-    - 'tests/tools/*'
+    - 'tests/**'
     - 'plugins/*/*'
     - 'infra'
     - 'tools/*'
@@ -363,6 +355,9 @@ catalog:
     '@mrhenry/stylelint-mrhenry-attribute-selector-no-unknown': 4.0.0
     '@oxlint/plugins': 1.97.0
     '@projectwallace/stylelint-plugin': 1.1.1
+    dprint: 0.67.1
+    dprint-plugin-malva: 0.16.2
+    dprint-plugin-markup: 0.28.0
     eslint: 10.17.0 # Peer of the oxlint jsPlugins
     eslint-plugin-playwright: 2.12.3
     eslint-plugin-regexp: 3.3.3

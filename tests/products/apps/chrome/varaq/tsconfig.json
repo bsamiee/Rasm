@@ -1,5 +1,1 @@
-{
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": { "noEmit": true, "lib": ["esnext", "dom"], "types": ["chrome", "node"] },
-    "references": [{ "path": "../../../../../products/apps/chrome/varaq" }, { "path": "../../../../support/typescript/testing" }, { "path": "../../../../../libs/typescript/graphics/color" }]
-}
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"], "types": ["chrome", "node"] }, "references": [{ "path": "../../../../../products/apps/chrome/varaq" }, { "path": "../../../../support/typescript/testing" }, { "path": "../../../../../libs/typescript/graphics/color" }] }

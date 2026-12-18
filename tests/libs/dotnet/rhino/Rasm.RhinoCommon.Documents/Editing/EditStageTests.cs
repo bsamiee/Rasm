@@ -37,10 +37,11 @@ public sealed class EditStageTests {
 
     // --- [FAILED_REPLACEMENTS]
 
-    public static TheoryData<Error, RhinoReason> StepFailures => new() {
-        { Fault.Of(RhinoReason.OutOfRange, typeof(LineCurve)), RhinoReason.OutOfRange },
-        { Error.New(nameof(StepFailures)), RhinoReason.Declined },
-    };
+    public static TheoryData<Error, RhinoReason> StepFailures
+        => new() {
+            { Fault.Of(RhinoReason.OutOfRange, typeof(LineCurve)), RhinoReason.OutOfRange },
+            { Error.New(nameof(StepFailures)), RhinoReason.Declined },
+        };
 
     [Theory]
     [MemberData(nameof(StepFailures), DisableDiscoveryEnumeration = true)]
@@ -55,7 +56,7 @@ public sealed class EditStageTests {
 
         Fault<RhinoReason> fault = failure.Single<Fault<RhinoReason>>();
         Assert.Equal((Some(reason), Some(1)), (fault.Reason, fault.Index));
-        Assert.True(inner is Fault<RhinoReason> original ? Equals(original.Subject, fault.Subject) : fault.Inner == Some(inner));
+        Assert.True(inner.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> original ? Equals(original.Subject, fault.Subject) : fault.Inner == Some(inner));
         Assert.True(Assert.Single(staged.Value.ToSeq()).Disposed);
         Assert.True(replacement.Disposed);
         Assert.False(live.Disposed);
@@ -64,7 +65,8 @@ public sealed class EditStageTests {
     [Fact]
     public async Task GeometryStageFailsAsInvalidOnAnInvalidResultAndLeavesTheLiveGeometry() {
         using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
-        Fault<RhinoReason> fault = (await EditStage.Geometry<LineCurve>().Apply(line, [Step.Of<LineCurve>(static copy => copy.SetEndPoint(copy.PointAtStart))]).RequireFailureAsync()).Single<Fault<RhinoReason>>();
+        Fault<RhinoReason> fault = (await EditStage.Geometry<LineCurve>().Apply(line, [Step.Of<LineCurve>(static copy => copy.SetEndPoint(copy.PointAtStart))])
+            .RequireFailureAsync()).Single<Fault<RhinoReason>>();
         Assert.Equal((RhinoReason.Invalid, true), (fault.Reason, fault.Inner.IsSome));
         Assert.Equal((true, 1.0), (line.IsValid, line.GetLength()));
     }

@@ -39,17 +39,15 @@ auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::share
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto geometries_of(const rhino_display_list& list, std::span<const Geometry> prior) -> std::expected<std::vector<Geometry>, Refusal> {
-    return pool_of<rhino_display_pool_geometries, const void*>(list)
-        .transform_error(refused_in(rhino_display_pool_geometries))
-        .and_then([prior](std::span<const void* const> pointers) {
-            return values::traverse(indices_of(pointers), [prior, pointers](std::uint32_t index) {
-                const auto* pointer = static_cast<const ON_Geometry*>(pointers[index]);
-                auto adopted = pointer != nullptr     ? adopt(*pointer, std::type_identity<Geometry::variant>{})
-                               : index < prior.size() ? std::expected<Geometry, values::Rhino_error>{prior[index]}
-                                                      : std::unexpected{values::Rhino_error::out_of_range};
-                return std::move(adopted).transform_error(refused_in(rhino_display_pool_geometries, index));
-            });
+    return pool_of<rhino_display_pool_geometries, const void*>(list).transform_error(refused_in(rhino_display_pool_geometries)).and_then([prior](std::span<const void* const> pointers) {
+        return values::traverse(indices_of(pointers), [prior, pointers](std::uint32_t index) {
+            const auto* const pointer = static_cast<const ON_Geometry*>(pointers[index]);
+            auto adopted = pointer != nullptr     ? adopt(*pointer, std::type_identity<Geometry::variant>{})
+                           : index < prior.size() ? std::expected<Geometry, values::Rhino_error>{prior[index]}
+                                                  : std::unexpected{values::Rhino_error::out_of_range};
+            return std::move(adopted).transform_error(refused_in(rhino_display_pool_geometries, index));
         });
+    });
 }
 
 }

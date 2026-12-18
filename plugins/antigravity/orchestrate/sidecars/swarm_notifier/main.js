@@ -13,7 +13,7 @@ import { locks } from 'node:worker_threads';
 const boardTail = ['.system_generated', 'swarm', 'board.jsonl'];
 const boardLayouts = [
     ['*', ...boardTail],
-    ['v1', ...Array.from({ length: 3 }, () => '{*,.*}'), ...boardTail],
+    ['v1', ...Array.from({ length: 3 }).fill('{*,.*}'), ...boardTail],
 ];
 const boardPatterns = boardLayouts.map((layout) => join(...layout));
 
@@ -131,8 +131,8 @@ const hold = (held, root, identity, start) => {
     return held.get(root)?.opened;
 };
 
-const refreshRoot = async (root, initial) => {
-    try {
+const refreshRoot = (root, initial) =>
+    Promise.try(() => {
         const info = statSync(root, { bigint: true, throwIfNoEntry: false });
         const anchor = nearest(dirname(root));
         hold(guards, root, signal.aborted ? null : anchor, () => ({
@@ -140,7 +140,7 @@ const refreshRoot = async (root, initial) => {
                 refreshRoot(root, false).catch(report(`failed watching ${root}`));
             }),
         }));
-        return await hold(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
+        return hold(rootWatchers, root, signal.aborted || !info?.isDirectory() ? null : (info.dev << 64n) | info.ino, () => {
             const watcher = watch(root, { recursive: true, signal }, (_event, filename) => {
                 Promise.resolve(rootWatchers.get(root)?.opened)
                     .then(() => {
@@ -160,10 +160,7 @@ const refreshRoot = async (root, initial) => {
             });
             return { watcher, opened: scanRoot(root, initial) };
         });
-    } catch (error) {
-        report(`failed watching ${root}`)(error);
-    }
-};
+    }).catch(report(`failed watching ${root}`));
 
 process.once('SIGTERM', () => controller.abort());
 process.once('SIGINT', () => controller.abort());

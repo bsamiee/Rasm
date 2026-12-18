@@ -17,9 +17,8 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Host">
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
+    <ItemGroup Label="Rhino Plug-In">
+        <SupportedPlatform Remove="Windows" />
     </ItemGroup>
 
     <ItemGroup Label="Compiler">
@@ -30,14 +29,13 @@
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Host">
+    <ItemGroup Label="Platform References">
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="LanguageExt.Streaming" />
-        <PackageReference Include="SuperLinq" />
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
@@ -49,9 +47,21 @@
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
+    <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+    </ItemGroup>
+
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
     <ItemGroup Label="Mathematics">
         <PackageReference Include="MathNet.Numerics" />
-        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="SuperLinq" />
     </ItemGroup>
 
     <ItemGroup Label="Color">
@@ -60,35 +70,30 @@
 
     <ItemGroup Label="Application Hosting">
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-        <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" />
-    </ItemGroup>
-
-    <ItemGroup Label="Pictures">
-        <PackageReference Include="BitFaster.Caching" />
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-    </ItemGroup>
-
-    <ItemGroup Label="Messages">
-        <PackageReference Include="Humanizer.Core" />
-        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" />
+        <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" /> <!-- Its build files reach this project through Rasm.Telemetry.Api and remove the logging generator, so its own generator writes the log methods -->
     </ItemGroup>
 
     <ItemGroup Label="User Interface">
+        <PackageReference Include="Humanizer.Core" />
         <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Hosting/Rasm.Hosting.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Messages">
+        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" />
     </ItemGroup>
 </Project>

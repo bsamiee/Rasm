@@ -21,15 +21,15 @@ public sealed record FalseColorScale(Interval Range, ColorRamp Ramp) {
            from range in Fault.Unless(Range.IsValid && !Range.IsSingleton, RhinoReason.Invalid, Range)
            from count in Fault.Unless(Samples > 1 && Samples <= System.Array.MaxLength, RhinoReason.OutOfRange, Samples)
            let last = Samples - 1
-           from table in toSeq(Enumerable.Range(0, Samples)).FoldM(Seq<Color>(), (colors, sample) => Ramp.At(Fraction.Clamped(sample / (float)last))
+           from table in toSeq(Enumerable.Range(0, Samples)).TraverseM(sample => Ramp.At(Fraction.Clamped(sample / (float)last))
                .Bind(static color => color.Literal)
                .Map(RhinoTheme.ToColor)
-               .ToFin(Fault.Of(RhinoReason.Unsupported, (Ramp, Sample: sample))).Map(colors.Add)).As()
+               .ToFin(Fault.Of(RhinoReason.Unsupported, (Ramp, Sample: sample)))).As()
            let colors = table.ToArray()
-           select fun((double value) => RhinoMath.IsValidDouble(value) ? Range.NormalizedParameterAt(double.Clamp(value, Range.Min, Range.Max)) switch {
-               var fraction when RhinoMath.IsValidDouble(fraction) => colors[(int)Math.Round(double.Clamp(fraction, 0d, 1d) * last, MidpointRounding.ToEven)],
+           select fun((double value) => Range.NormalizedParameterAt(double.Clamp(value, Range.Min, Range.Max)) switch {
+               var at when RhinoMath.IsValidDouble(value) && RhinoMath.IsValidDouble(at) => colors[(int)Math.Round(at * last, MidpointRounding.ToEven)],
                _ => Color.Transparent,
-           } : Color.Transparent);
+           });
 
     // --- [LEGEND]
 

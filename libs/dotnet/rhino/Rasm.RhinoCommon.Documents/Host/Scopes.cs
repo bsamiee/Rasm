@@ -30,7 +30,8 @@ public static class Scopes {
 
     public static IO<Unit> Released(IO<Unit> release) => Acquired(IO.lift(static () => new object()), _ => release).Map(unit);
 
-    public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value) => IO.lift(read).Bind(prior => Released(() => write(prior)) >> IO.lift(() => write(value)));
+    public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value)
+        => IO.lift(read).Bind(prior => Released(IO.lift(() => write(prior)).OnMainThread) >> IO.lift(() => write(value))).OnMainThread;
 
     public static IO<T> Retained<T>(T live, IO<T> acquire) where T : class
         => IO.env.Bind(environment => acquire.Scoped(Some(environment)).Bind(value =>
@@ -106,7 +107,8 @@ public static class Scopes {
                     .Uninterrupted)
             .Map(static held => held.Value).Uninterrupted;
 
-    public static IO<TOut> Transfer<T, TOut>(Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable
+    public static IO<TOut> Transfer<T, TOut>(
+        Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable
         => Transfer(IO.lift(() => Conversions.Required(make(), member: member, line: line)), to);
 
     public static IO<TOut> Transfer<T, TOut>(IO<T> make, Func<T, IO<TOut>> to) where T : class, IDisposable
@@ -120,7 +122,8 @@ public static class Scopes {
 
     private static IO<Seq<TItem>> Transferred<TItem, T>(Seq<IO<TItem>> values, Func<TItem, Seq<T>> owned) where T : IDisposable
         => values.MapM(static value => value.Try().runFin.As())
-            .Bind(outcomes => IO.lift(outcomes.Traverse(identity).As().MapFail(error => Calls.Disposed(outcomes.Choose(static outcome => outcome.ToOption()).Bind(owned)).Return(error))));
+            .Bind(outcomes => IO.lift(outcomes.Traverse(identity).As()
+                .MapFail(error => Calls.Disposed(outcomes.Choose(static outcome => outcome.ToOption()).Bind(owned)).Return(error))));
 
     public static IO<T> Replace<T>(Ref<Option<Owned<T>>> slot, IO<T> body) => Replaced(body, owned => slot.Exchange(_ => Some(owned)));
 

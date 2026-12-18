@@ -20,4 +20,12 @@ auto bench::register_benchmarks() -> void {
             ->Range(4, 16)
             ->Complexity(benchmark::oAuto);
     });
+    std::ranges::for_each(magic_enum::enum_values<modeling::Proximity_mode>(), [](modeling::Proximity_mode mode) {
+        benchmark::RegisterBenchmark(std::format("modeling/closest_points/{}", magic_enum::enum_name(mode)), modeling::closest_points, mode)
+            ->ArgName("cells")
+            ->Args({16})
+            ->Args({48})
+            ->Args({96})
+            ->Complexity(benchmark::oAuto);
+    });
 }

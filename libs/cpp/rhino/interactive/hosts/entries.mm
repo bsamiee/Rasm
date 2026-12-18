@@ -231,11 +231,11 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
                 const auto values = stops_of(owner) | std::views::filter(editable) | std::views::transform([&](Part part) {
                     return std::pair{step(part).first, part};
                 }) | std::ranges::to<std::flat_map<std::uint32_t, Part>>();
-                const auto keys = std::views::keys(values);
+                const auto component = [](const auto& entry) { return entry.first; };
                 const Direction direction = backward ? Direction::backward : Direction::forward;
-                return next_of(keys, step(target_).first, direction).or_else([&] { return next_of(keys, std::nullopt, direction); }).transform([&](std::uint32_t component) {
-                    return values.at(component);
-                });
+                return next_of(std::views::all(values), step(target_).first, direction, component)
+                    .or_else([&] { return next_of(std::views::all(values), std::nullopt, direction, component); })
+                    .transform([](const auto& entry) { return entry.second; });
             };
             const auto next = adjacent ? std::optional{target_} : held_ ? distinct() : std::nullopt;
             const bool accepted = accept(owner, now);

@@ -85,6 +85,7 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 |  [05]   | Package solution          | Extends the workspace base and lists child programs in `references` with `files: []`          |
 |  [06]   | UXP `tsconfig.base.json`  | Self-contained published options for the UXP runtime, applied after the workspace base        |
 |  [07]   | Hook `tsconfig.base.json` | Extends the workspace base and lists the declarations `@rasm/claude-harness:typegen` writes   |
+|  [08]   | Test `tsconfig.base.json` | Extends the workspace base with `noEmit` and Node types for every suite and benchmark program |
 
 - Use `tsconfig.json` for a package with one program, or as the solution for packages with per-runtime `tsconfig.<runtime>.json` programs
 - Omit `include` when compiler discovery suffices. List runtime splits, generated declarations, and local JSON imported by composite programs

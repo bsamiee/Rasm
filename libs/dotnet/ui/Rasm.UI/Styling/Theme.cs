@@ -53,8 +53,7 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
 
     public Fin<SolvedTheme> Solved(HostAppearance host) {
         (double Strong, double Soft, double Mark) floors = host.Choices.Contains(DisplayChoice.MoreContrast) ? Palette.MoreContrast : Palette.Contrast;
-        (float Size, double Scale, float Control, double Steps, float Share, float Most) tokens = (TypeScale.Size,
-            TypeScale.Ratio, Metrics.Control, Metrics.Ratio, Rounding.Share, Rounding.Most);
+        (float Size, double Scale, float Control, double Steps, float Share) tokens = (TypeScale.Size, TypeScale.Ratio, Metrics.Control, Metrics.Ratio, Rounding.Share);
         Unicolour ground = Palette.Ground.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut();
         Unicolour ink = Palette.Ink.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut();
         HashMap<TypeRole, SolvedType> types = toHashMap(toSeq(TypeRole.Items).Map(role => (role, TypeScale.Solved(TypeScale.Styled(role)))));
@@ -63,13 +62,16 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
                     && tier.AccentFloor.ForAll(static ratio => ratio is >= 1d and <= 21d)
                         && tier.MarkFloor.ForAll(static ratio => ratio is >= 1d and <= 21d)), UIReason.Range, Tiers),
             Fault.Unless(tokens is ( > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity,
-                > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity, >= 0f),
+                > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity),
                 UIReason.Range, tokens),
+            Fault.Unless((Metrics.First, Metrics.Icon, Metrics.Label, Metrics.Compact) is ( >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity,
+                    >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
+                && Metrics.Stated.Values.All(static points => points is >= 0f and < float.PositiveInfinity), UIReason.Range, Metrics),
             Seq((Level: Ink.Strong, Floor: floors.Strong), (Level: Ink.Soft, Floor: floors.Soft), (Level: Ink.Mark, Floor: floors.Mark))
                 .Traverse(held => Floored(held.Level, ink, ground, held.Floor).Map(shade => (held.Level, shade))).As(),
             Reaching(PaletteHue.Accent, Palette.Accent, ground, floors.Mark),
             types[TypeRole.Label].Stem(host.Shaping))
-            .Apply((_, _, inks, accent, stem) => {
+            .Apply((_, _, _, inks, accent, stem) => {
                 HashMap<Ink, Unicolour> levels = toHashMap(inks);
                 Unicolour strong = levels[Ink.Strong];
                 return new SolvedTheme(this, host, floors, ground, levels.Add(Ink.Faint, ink.WithAlpha((float)Palette.Faint)), accent,
@@ -158,23 +160,38 @@ public sealed partial class Gap {
 }
 
 public closed record Metric {
-    public sealed record Gaps(Gap Gap, float Times = 1f) : Metric;
+    public sealed record Gaps(Gap Gap, float Times = 1f) : Metric {
+        public float Times { get; } = Ranged(Times).ThrowIfFail();
+    }
 
-    public sealed record Controls(float Times) : Metric;
+    public sealed record Controls(float Times) : Metric {
+        public float Times { get; } = Ranged(Times).ThrowIfFail();
+    }
 
-    public sealed record Icons(float Times) : Metric;
+    public sealed record Icons(float Times) : Metric {
+        public float Times { get; } = Ranged(Times).ThrowIfFail();
+    }
 
-    public sealed record Stems(float Times) : Metric;
+    public sealed record Stems(float Times) : Metric {
+        public float Times { get; } = Ranged(Times).ThrowIfFail();
+    }
 
-    public sealed record Points(float Value) : Metric;
+    public sealed record Points(float Value) : Metric {
+        public float Value { get; } = Ranged(Value).ThrowIfFail();
+
+        [MethodShape]
+        public static Fin<Points> Validated(float value) => Ranged(value).Map(static length => new Points(length));
+    }
 
     public static implicit operator Metric(Gap gap) => new Gaps(gap);
+
+    private static Fin<float> Ranged(float length) => Fault.Unless(length is >= 0f and < float.PositiveInfinity, UIReason.Range, length).Map(_ => length);
 }
 
 public sealed record Rounding(float Share) {
     public static Rounding Standard { get; } = new(0.25f);
 
-    public float Most { get; init; } = float.PositiveInfinity;
+    public Option<Metric> Most { get; init; }
     public CornerCurve Curve { get; init; } = CornerCurve.Continuous;
 }
 

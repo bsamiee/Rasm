@@ -18,6 +18,7 @@ internal sealed partial class DarkroomReason : IFaultReason {
     public static readonly DarkroomReason Unattended = new("linked block update style stops unattended renders");
     public static readonly DarkroomReason Uncopied = new("file outside the document copy");
     public static readonly DarkroomReason Refused = new("server refused the request");
+    public static readonly DarkroomReason Busy = new("work under way holds it");
     public static readonly DarkroomReason Request = new("request failed");
 
     public string Message { get; }

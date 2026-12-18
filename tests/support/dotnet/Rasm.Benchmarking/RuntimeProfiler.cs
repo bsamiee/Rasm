@@ -81,7 +81,7 @@ file sealed class TraceReader {
     private const double SamplingMeanBytes = 100d * 1_024d;
     private static readonly Guid s_engine = EventSource.GetGuid(typeof(EngineEventSource));
 
-    private readonly Dictionary<string, double> _observations = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _observations = [with(StringComparer.Ordinal)];
     private Option<long> _open;
     private long _operations;
     private int _iterations;

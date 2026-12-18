@@ -37,9 +37,12 @@ public closed record PictureProjection {
 }
 
 public sealed record CameraPicture(CameraView Camera, object Identity, object Content, Func<Size, IO<CameraFrame>> Render) : Primitive {
+    private static readonly UnitRect s_whole = new(UnitPoint.Start, UnitPoint.BottomTrailing);
+
     public PictureProjection Projection { get; init; } = new PictureProjection.Matched();
     public Option<UnitLine> Side { get; init; }
     public Option<UnitRect> Clip { get; init; }
+    public Option<(TimeProvider Clock, Rasm.UI.Styling.TimingCurve Curve)> Transition { get; init; }
     public float Opacity { get; init; } = 1f;
 
     // --- [PLACEMENT]
@@ -58,7 +61,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     internal Seq<Point3d> Outline {
         get {
             Rectangle3d sheet = Camera.Sheet;
-            (UnitPoint low, UnitPoint high) = Clip.IfNone(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing));
+            (UnitPoint low, UnitPoint high) = Clip.IfNone(s_whole);
             Vector2 a = low.Vector;
             Vector2 b = high.Vector;
             Seq<Vector2> corners = [a, new(b.X, a.Y), b, new(a.X, b.Y)];
@@ -106,6 +109,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         private readonly Ref<HashMap<(uint View, object Id), Owned<(object Content, Size Size, PictureProjection Projection)>>> _running =
             Ref(HashMap<(uint, object), Owned<(object, Size, PictureProjection)>>());
         private readonly Atom<HashMap<nint, Lazy<ViewportPresenter>>> _presenters = Atom(HashMap<nint, Lazy<ViewportPresenter>>());
+        private readonly Atom<HashMap<(uint View, object Id), Rasm.UI.Mounting.Morph<UnitRect>>> _clips = Atom(HashMap<(uint, object), Rasm.UI.Mounting.Morph<UnitRect>>());
 
         internal IO<Unit> Enabled
             => new ViewConduit(
@@ -124,6 +128,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         private IO<Unit> Trim(Func<(uint View, object Id), bool> removed)
             => from cleared in (toSeq(_running.Value.Keys) + toSeq(_shown.Value.Keys)).Distinct().Filter(removed)
                    .MapM(key => Scopes.Clear(_running, key) >> Scopes.Clear(_shown, key))
+               from eased in _clips.SwapIO(held => held.Filter((key, _) => !removed(key)))
                let alive = toHashSet(toSeq(_shown.Value.Keys).Map(static key => key.View))
                from pruned in _grids.SwapIO(held => held.Filter((key, _) => alive.Contains(key.View)))
                from trimmed in tones.SwapIO(held => held.Filter((key, _) => alive.Contains(key)))
@@ -171,8 +176,13 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         }
 
         private IO<Option<ToneField.Grid>> Placed(DrawEventArgs args, RhinoView? view, CameraPicture picture,
+            (IMTLRenderCommandEncoder Encoder, IMTLCommandQueue Queue, ViewportPresenter Presenter, PresentTarget Target) pass, bool complete)
+            => (view is null || FrameStage.Completes(args.Display) ? IO.pure(picture) : Eased((view.RuntimeSerialNumber, picture.Identity), picture, view))
+                .Bind(drawn => Drawn(args, view, picture, drawn, pass, complete));
+
+        private IO<Option<ToneField.Grid>> Drawn(DrawEventArgs args, RhinoView? view, CameraPicture picture, CameraPicture drawn,
             (IMTLRenderCommandEncoder Encoder, IMTLCommandQueue Queue, ViewportPresenter Presenter, PresentTarget Target) pass, bool complete) {
-            SKRect bounds = Bounds(args.Viewport, picture.Outline);
+            SKRect bounds = Bounds(args.Viewport, drawn.Outline);
             Size pixels = args.Display.FrameSize;
             Size port = args.Viewport.Bounds.Size;
             if (!(bounds.Width > 0 && bounds.Height > 0 && port.Width > 0 && port.Height > 0)) return IO.pure(Option<ToneField.Grid>.None);
@@ -182,7 +192,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             RectangleF area = new(sheet.Left * x, sheet.Top * y, sheet.Width * x, sheet.Height * y);
             Size size = picture.Projection is PictureProjection.Matched ? Size.Ceiling(area.Size) : picture.Camera.Pixels;
             IO<Option<ToneField.Grid>> Present(CameraFrame frame, Option<TextureLease> depth)
-                => IO.lift(picture.Presented(args.Viewport, pixels, area, pass, frame.Texture, depth))
+                => IO.lift(drawn.Presented(args.Viewport, pixels, area, pass, frame.Texture, depth))
                     .Map(_ => frame.Tones.Map(grid => grid with { Bounds = bounds }));
             if (view is null || FrameStage.Completes(args.Display))
                 return picture.Loaded(size).Bind(row => Present(row.Frame, row.Depth));
@@ -191,6 +201,17 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 Some: shown => Present(shown.Value.Frame, shown.Value.Depth),
                 None: static () => IO.pure(Option<ToneField.Grid>.None)));
         }
+
+        private IO<CameraPicture> Eased((uint View, object Id) key, CameraPicture picture, RhinoView view)
+            => picture.Transition.Match(
+                Some: transition => from now in IO.lift(() => NodaTime.Duration.FromTimeSpan(transition.Clock.GetElapsedTime(0L)))
+                                    let target = picture.Clip.IfNone(s_whole)
+                                    from morph in _clips.SwapIO(held => held.AddOrUpdate(key, held.Find(key)
+                                        .Map(prior => prior.Retargeted(target, now, transition.Curve))
+                                        .IfNone(() => new Rasm.UI.Mounting.Morph<UnitRect>(target, target, now, transition.Curve)))).Map(held => held[key])
+                                    from requested in unless(morph.Settled(now), MainLoop.Post(IO.lift(view.RedrawOverlays))).As()
+                                    select picture with { Clip = Some(morph.At(now)) },
+                None: () => IO.pure(picture));
 
         private IO<Unit> Started((uint View, object Id) key, CameraPicture picture, Size size, RhinoView view, bool complete) {
             (object Content, Size Size, PictureProjection Projection) request = (picture.Content, size, picture.Projection);

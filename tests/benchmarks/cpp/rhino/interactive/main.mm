@@ -20,7 +20,7 @@ auto bench::register_benchmarks() -> void {
             ->Range(16, 1'024)
             ->Complexity(benchmark::oAuto);
     });
-    benchmark::RegisterBenchmark("interactive/resolve_candidates", interactive::resolve_candidates)->ArgName("candidates")->RangeMultiplier(4)->Range(16, 256)->Complexity(benchmark::oAuto);
+    benchmark::RegisterBenchmark("interactive/resolve_candidates", interactive::resolve_candidates)->ArgName("candidates")->RangeMultiplier(4)->Range(16, 1'024)->Complexity(benchmark::oAuto);
     benchmark::RegisterBenchmark("interactive/pick", interactive::pick)->ArgName("parts")->RangeMultiplier(8)->Range(16, 1'024)->Complexity(benchmark::oAuto);
     std::ranges::for_each(magic_enum::enum_values<interactive::Drag_coupling>(), [](interactive::Drag_coupling coupling) {
         benchmark::RegisterBenchmark(std::format("interactive/attract/{}", magic_enum::enum_name(coupling)), interactive::attract, coupling)

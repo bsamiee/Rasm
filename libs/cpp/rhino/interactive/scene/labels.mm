@@ -31,6 +31,10 @@ namespace rhino::interactive::scene {
 
 namespace {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr auto skip = [] static noexcept {};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 template <typename Alignment>
@@ -156,7 +160,8 @@ auto label_at(const Reader& reader, const View& view, std::uint32_t primitive, c
             box.Set(ON_3dPoint{position(ON_2dPoint{line.box.m_max}).at}, true);
             box.Set(ON_3dPoint{position(ON_2dPoint{line.box.m_max.x, line.box.m_min.y}).at}, true);
             anchor.box.Union(box);
-            std::ranges::for_each(std::span{&line, 1U}.first(line.field.count != 0U ? 1UZ : 0UZ), [&](const Line& held) { anchor.fields.emplace_back(held.field.first, held.format, box); });
+            const auto mark = [&] { anchor.fields.emplace_back(line.field.first, line.format, box); };
+            line.field.count != 0U ? mark() : skip();
         });
         anchor.box.m_min -= ON_3dVector{inset};
         anchor.box.m_max += ON_3dVector{inset};

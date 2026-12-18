@@ -10,7 +10,9 @@
 #include "../imaging/procedural/patterns.h"
 #include "../imaging/procedural/shapes.h"
 #include "../shading/aperture.h"
+#include "../shading/hash.h"
 #include "../shading/noise.h"
+#include "../shading/primitives.h"
 #include "coverage.h"
 
 // --- [MODELS] --------------------------------------------------------------------------

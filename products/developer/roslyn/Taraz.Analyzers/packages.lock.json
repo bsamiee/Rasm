@@ -102,7 +102,7 @@
       },
       "System.Collections.Immutable": {
         "type": "Direct",
-        "requested": "[10.0.16, 11.0.0)",
+        "requested": "[10.0.16, )",
         "resolved": "10.0.16",
         "contentHash": "SCVN65XTARHOwxFBkq4YSLdCk4ExJ57rvjW0Mmr5z7huEU/ynYWbvomnhh5XInuoFHMdXIGDLVvKR4CllH2mHw==",
         "dependencies": {

@@ -59,7 +59,7 @@ public sealed class HostingTests {
             uint serial = doc.RuntimeSerialNumber;
             using (CountPanel panel = new(doc)) {
                 panel.PanelShown(serial, ShowPanelReason.Show);
-                Control content = Assert.IsAssignableFrom<Control>(panel.Content);
+                Control content = Assert.IsType<Control>(panel.Content, exactMatch: false);
                 panel.PanelShown(serial, ShowPanelReason.Show);
                 _ = counts.Changes.Swap(static value => value + 1);
                 Assert.Equal(1, counts.Deliveries.Value);
@@ -75,6 +75,7 @@ public sealed class HostingTests {
                 _ = counts.Changes.Swap(static value => value + 1);
                 Assert.Equal(2, counts.Deliveries.Value);
             }
+
             _ = counts.Changes.Swap(static value => value + 1);
             Assert.Equal(2, counts.Deliveries.Value);
         }))));
@@ -90,25 +91,25 @@ public sealed class HostingTests {
     }
 
     [Fact]
-    public Task ApplyingADocumentPageAfterCancelCannotResurrectItsDiscardedDefaults()
-        => RhinoHost.RunAsync(RhinoHost.Headless(static doc => RhinoHost.Native(
-            from value in atomIO(23)
-            let preference = Preference.Of(value.ValueIO, next => value.SwapIO(_ => next).Map(unit))
-            let definition = new HostView.Page {
-                Identity = typeof(CountPanel),
-                Presentation = new Presentation(nameof(Defaults)),
-                Kind = PageDialog.DocumentProperties,
-                Commit = PageCommit.Deferred,
-                Children = [new Defaults(preference.State)],
-            }
+    public Task ApplyingADocumentPageAfterCancelCannotResurrectItsDiscardedDefaults() {
+        Atom<int> value = Atom(23);
+        Preference<int> preference = Preference.Of(value.ValueIO, next => value.SwapIO(_ => next).Map(unit));
+        HostView.Page definition = new() {
+            Identity = typeof(CountPanel),
+            Presentation = new Presentation(nameof(Defaults)),
+            Kind = PageDialog.DocumentProperties,
+            Commit = static held => new CommitMode.Deferred(held),
+            Children = [new Defaults(preference.State)],
+        };
+        return RhinoHost.RunAsync(RhinoHost.Headless(doc => RhinoHost.Native(
             from loaded in use(ViewCatalog.Load(new ViewCatalog(new PlugInDefinition(), [definition])),
                 static _ => ViewCatalog.Load(new ViewCatalog(new PlugInDefinition(), [])))
             from applied in IO.lift(() => {
                 List<OptionsDialogPage> pages = [];
                 PlugInBody.DocumentPropertiesDialogPages(doc, pages);
                 OptionsDialogPage page = Assert.Single(pages);
-                using IDisposable lifetime = Assert.IsAssignableFrom<IDisposable>(page);
-                Assert.True(page.OnActivate(true));
+                using IDisposable lifetime = Assert.IsType<IDisposable>(page, exactMatch: false);
+                Assert.True(page.OnActivate(active: true));
                 page.OnDefaults();
                 Assert.Equal(23, value.Value);
                 page.OnCancel();
@@ -116,12 +117,13 @@ public sealed class HostingTests {
                 Assert.True(page.OnApply());
                 Assert.Equal(41, value.Value);
 
-                Assert.True(page.OnActivate(false));
-                Assert.True(page.OnActivate(true));
+                Assert.True(page.OnActivate(active: false));
+                Assert.True(page.OnActivate(active: true));
                 page.OnDefaults();
                 Assert.Equal(41, value.Value);
                 Assert.True(page.OnApply());
                 Assert.Equal(7, value.Value);
             })
             select unit)));
+    }
 }

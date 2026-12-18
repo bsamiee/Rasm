@@ -9,11 +9,7 @@ namespace Rasm.RhinoCommon.Display.Analysis;
 
 public closed record SurfaceAnalysis {
     public sealed record Zebra(ZebraAnalysisSettingsState Settings) : SurfaceAnalysis;
-    public sealed record Curvature(CurvatureAnalysisSettingsState Settings) : SurfaceAnalysis {
-        public static IO<Curvature> Fitted(Seq<Mesh> meshes, CurvatureFit fit, Option<CurvatureAnalysisSettings.CurvatureStyle> style = default)
-            => fit.Fit(meshes, style).Map(static state => new Curvature(state));
-    }
-
+    public sealed record Curvature(CurvatureAnalysisSettingsState Settings) : SurfaceAnalysis;
     public sealed record DraftAngle(DraftAngleAnalysisSettingsState Settings) : SurfaceAnalysis;
     public sealed record EnvironmentMap(EmapAnalysisSettingsState Settings) : SurfaceAnalysis;
 
@@ -63,7 +59,7 @@ public sealed partial class CurvatureFit {
     public IO<Unit> Adjust { get; }
 
     public IO<CurvatureAnalysisSettingsState> Fit(Seq<Mesh> meshes, Option<CurvatureAnalysisSettings.CurvatureStyle> style = default)
-        => AnalysisModes.CurvatureColor.Settings.Read.Bind(state => IO.lift(() => {
+        => AnalysisMode.CurvatureColor.Settings.Read.Bind(state => IO.lift(() => {
             style.Iter(value => state.Style = value);
             return Calculate(meshes, state);
         })).OnMainThread;

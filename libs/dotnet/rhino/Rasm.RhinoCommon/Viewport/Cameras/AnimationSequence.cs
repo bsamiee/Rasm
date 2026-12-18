@@ -70,7 +70,7 @@ public closed record AnimationKind {
         => held.CaptureType switch {
             AnimationProperties.CaptureTypes.None => Option<AnimationKind>.None,
             AnimationProperties.CaptureTypes.Turntable => (held.CameraPoints, held.TargetPoints) switch {
-                ({ Length: > 0 } camera, { Length: > 0 } target) => Some<AnimationKind>(new Turntable(toSeq(camera), toSeq(target))),
+                ( { Length: > 0 } camera, { Length: > 0 } target) => Some<AnimationKind>(new Turntable(toSeq(camera), toSeq(target))),
                 _ => Option<AnimationKind>.None,
             },
             AnimationProperties.CaptureTypes.Path =>

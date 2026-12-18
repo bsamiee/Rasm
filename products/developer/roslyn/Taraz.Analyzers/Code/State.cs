@@ -90,7 +90,8 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                 .Select(invocation => model.GetOperation(invocation, token) is IInvocationOperation call && _mutations.Mutates(call.TargetMethod)
                     && Receiver(call) is { Syntax: var receiver } && model.GetSymbolInfo(receiver, token).Symbol is IRangeVariableSymbol range
                     && query.DescendantNodes().OfType<IdentifierNameSyntax>()
-                        .Any(name => name.SpanStart > invocation.Span.End && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(name, token).Symbol, range))
+                        .Any(name => name.SpanStart > invocation.Span.End && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(name, token).Symbol, range)
+                            && !Rewritten(model.GetOperation(name, token)))
                         ? (Call: call, Range: range)
                         : default((IInvocationOperation Call, IRangeVariableSymbol Range)?))
                 .OfType<(IInvocationOperation Call, IRangeVariableSymbol Range)>();
@@ -138,11 +139,15 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
 
         private bool Read((IOperation Write, ISymbol Held, IOperation? Receiver) written, IOperation callback, IInvocationOperation call, OperationAnalysisContext analysis)
             => Root(call).DescendantsAndSelf().Any(held
-                => !callback.Syntax.Span.Contains(held.Syntax.Span) && !Overwritten(held) && !Inside<INameOfOperation>(held)
+                => !callback.Syntax.Span.Contains(held.Syntax.Span) && !Overwritten(held) && !Rewritten(held) && !Inside<INameOfOperation>(held)
                 && (written.Receiver is null
                     ? Same(Cell(held), written.Held)
                     : Variable(held) is ILocalSymbol { Type.IsValueType: false } or IParameterSymbol { Type.IsValueType: false })
                 && Follows(held, call, analysis) && (written.Receiver is not { } receiver || Aliased(receiver, held, analysis)));
+
+        private bool Rewritten(IOperation? reference)
+            => Chain(reference?.Parent, static held => held is IConversionOperation ? held.Parent : null).LastOrDefault() is IInvocationOperation call
+                && _mutations.Mutates(call.TargetMethod) && Receiver(call) is { } receiver && Stripped(receiver) == reference;
 
         private bool Journaled((IOperation Write, ISymbol Held, IOperation? Receiver) written, IInvocationOperation call, CancellationToken token)
             => (written.Receiver is { } receiver ? Stripped(receiver).Type : written.Held is IFieldSymbol or IPropertySymbol ? Typed(written.Held) : null)

@@ -20,8 +20,7 @@ static inline auto swiftui_pixel_width(const float2 position) -> float { return 
 
 static inline auto swiftui_display_encoding(const half4 gray, const half4 red) -> metal_display_encoding {
     const bool wide = red.g > 0.01H;
-    return gray.r > 0.4H ? (wide ? metal_display_encoding_display_p3 : metal_display_encoding_srgb)
-                         : (wide ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb);
+    return gray.r > 0.4H ? (wide ? metal_display_encoding_display_p3 : metal_display_encoding_srgb) : (wide ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb);
 }
 
 static inline auto swiftui_sample_clamped(const SwiftUI::Layer layer, const float2 position, const float4 bounds) -> half4 {

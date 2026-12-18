@@ -11,13 +11,6 @@ using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Viewport.Output;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum OffsetOrigin {
-    Paper,
-    Margin,
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum]
@@ -67,12 +60,13 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
         });
 
     public static Step<ViewCaptureSettings> Margins(PrinterMargins inset)
-        => Step.Of<ViewCaptureSettings>(settings => settings.SetMargins(UnitSystem.Millimeters, Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)));
+        => Step.Of<ViewCaptureSettings>(settings => settings.SetMargins(UnitSystem.Millimeters,
+            Millimeters(inset.Left), Millimeters(inset.Top), Millimeters(inset.Right), Millimeters(inset.Bottom)));
 
-    public static Step<ViewCaptureSettings> Offset(ViewCaptureSettings.AnchorLocation anchor, OffsetOrigin origin, UnitsNet.Length x, UnitsNet.Length y)
+    public static Step<ViewCaptureSettings> Offset(ViewCaptureSettings.AnchorLocation anchor, bool fromMargin, UnitsNet.Length x, UnitsNet.Length y)
         => Step.Write<ViewCaptureSettings>(settings => IO.lift(() => {
             settings.OffsetAnchor = anchor;
-            settings.SetOffset(UnitSystem.Millimeters, origin is OffsetOrigin.Margin, Millimeters(x), Millimeters(y));
+            settings.SetOffset(UnitSystem.Millimeters, fromMargin, Millimeters(x), Millimeters(y));
         }));
 
     public static Step<ViewCaptureSettings> Scaled(Option<DrawingScale> scale)

@@ -110,7 +110,7 @@ public enum FieldSimulation: Sendable {
         let sweeps = relaxations(sweeps: fluid.pressureIterations, over: max(destination.width, destination.height)).enumerated().map { half, relaxation in
             EffectLibrary.pass(
                 "field_fluid_pressure", textures: [pressure, divergence, mask], buffers: [.value(SIMD2(Float(half % 2), relaxation))],
-                grid: .threads(MTLSize(width: (destination.width + 1) / 2, height: destination.height, depth: 1)))
+                grid: .threads(MTLSize(width: (destination.width * destination.height + 1 - half % 2) / 2, height: 1, depth: 1)))
         }
         let passes =
             initialization + vorticity + [

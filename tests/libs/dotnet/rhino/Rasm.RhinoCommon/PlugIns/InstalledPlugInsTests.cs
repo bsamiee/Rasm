@@ -4,7 +4,9 @@ using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+#if !WINDOWS
 using Rhino;
+#endif
 using Rhino.PlugIns;
 using Xunit;
 
@@ -20,7 +22,7 @@ public sealed class InstalledPlugInsTests {
 
         Assert.True(
             installed.Match(
-                Succ: rows => rows.Contains(active),
+                Succ: rows => rows.Exists(row => row == active),
                 Fail: error => error.Single<Fault<RhinoReason>>().Reason == Some(RhinoReason.Unavailable)),
             installed.ToString());
     }
@@ -54,8 +56,8 @@ public sealed class InstalledPlugInsTests {
     [Fact]
     public Task LoadedAndUnloadedFiltersPartitionTheHostCatalogWithoutDroppingOrDuplicatingAPlugIn()
         => RhinoHost.RunAsync((
-            from installed in IO.lift(static () => PlugIn.GetInstalledPlugIns(false).Keys
-                .Select(PlugIn.GetPlugInInfo).Where(static row => row is not null && row.PlugInType != PlugInType.None)
+            from installed in IO.lift(static () => PlugIn.GetInstalledPlugIns(localizedPlugInName: false).Keys
+                .Select(PlugIn.GetPlugInInfo).Where(static row => row is not null && row.PlugInType is not PlugInType.None)
                 .Select(static row => (row.Id, row.IsLoaded)).ToArray())
             from loaded in InstalledPlugIns.Find(new PlugInFilter { Unloaded = false })
             from dormant in InstalledPlugIns.Find(new PlugInFilter { Loaded = false })

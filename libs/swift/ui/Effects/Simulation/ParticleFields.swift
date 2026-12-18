@@ -21,8 +21,8 @@ public struct TrailAgents: Equatable, Sendable {
     public var starts: Scatter?
 
     public init(
-        count: Int, seed: UInt32 = 0, sensorDistance: Float = 8.0 / 1080, sensorAngle: Float = .pi / 4, turnRate: Float = 12, speed: Float = 48.0 / 1080, foodWeight: Float = 1, depositRate: Float = 10,
-        decay: Float = 0.6, diffusion: Float = 7, diffusionRadius: Float = 1.0 / 1080,
+        count: Int, seed: UInt32 = 0, sensorDistance: Float = 8.0 / 1080, sensorAngle: Float = .pi / 4, turnRate: Float = 12, speed: Float = 48.0 / 1080, foodWeight: Float = 1,
+        depositRate: Float = 10, decay: Float = 0.6, diffusion: Float = 7, diffusionRadius: Float = 1.0 / 1080,
         starts: Scatter? = Scatter(spacing: 0.24, size: 0.018, density: 0.6, evenness: 0.2, levels: 2, growth: 0.65)
     ) {
         self.count = count
@@ -50,7 +50,8 @@ public struct TrailAgents: Equatable, Sendable {
     // --- [ENCODING]
 
     public func encode(
-        food: any MTLTexture, destination: any MTLTexture, ink: SIMD4<Float>, frame: UInt32, deltaTime: Float, session: ComputeEffectSession, into graph: inout PassGraph, context: EffectContext = .idle
+        food: any MTLTexture, destination: any MTLTexture, ink: SIMD4<Float>, frame: UInt32, deltaTime: Float, session: ComputeEffectSession, into graph: inout PassGraph,
+        context: EffectContext = .idle
     ) throws(RenderingError) {
         let width = destination.width
         let height = destination.height
@@ -78,8 +79,7 @@ public struct TrailAgents: Equatable, Sendable {
         let stepKey = SIMD2(seed, frame)
         let relaxation = SIMD3(exp(-decay * deltaTime), 1 - exp(-diffusion * deltaTime), diffusionRadius * side)
         let passes = [
-            EffectLibrary.seed(
-                "trail_agents_seed", arguments: cache.seeds, textures: [food], buffers: [.buffer(cache.agents), .value(seed), .value(starts?.record(at: context.time) ?? start)]),
+            EffectLibrary.seed("trail_agents_seed", arguments: cache.seeds, textures: [food], buffers: [.buffer(cache.agents), .value(seed), .value(starts?.record(at: context.time) ?? start)]),
             EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [cache.trail]), Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
             EffectLibrary.pass(
                 "trail_agents", textures: [cache.trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
@@ -105,8 +105,8 @@ public struct LiquidParticles: Equatable, Sendable {
 
     public init(
         count: Int, spawn: SIMD4<Float>, cellSize: Float = 8.0 / 1080, gravity: SIMD2<Float> = SIMD2(0, 500.0 / 1080), restDensity: Float = 3, pressure: Float = 36.0 / (1080 * 1080),
-        viscosity: Float = 0.14, restitution: Float = 0.24, maximumSpeed: Float = 320.0 / 1080, seed: UInt32 = 0,
-        lightDirection: SIMD3<Float> = SIMD3(0.25, -0.25, 1), roughness: Float = Float(1.0 / 13).squareRoot()
+        viscosity: Float = 0.14, restitution: Float = 0.24, maximumSpeed: Float = 320.0 / 1080, seed: UInt32 = 0, lightDirection: SIMD3<Float> = SIMD3(0.25, -0.25, 1),
+        roughness: Float = Float(1.0 / 13).squareRoot()
     ) {
         self.count = count
         self.spawn = spawn

@@ -22,10 +22,11 @@ public sealed record ContentSerializer(FileExtension FileExtension, RenderConten
         => (from plugIn in IO.lift(static () => Session.PlugIn)
             from taken in iff(
                 IO.lift(static () => Native.Available),
-                IO.lift(() => Native.Value<bool>(FileExtension, registered => Native.Sent(FileExtension.To()[1..], suffix => HostNative.rhino_content_serializer_read(suffix, registered)))).OnMainThread,
+                IO.lift(() => Native.Value<bool>(FileExtension, registered =>
+                    Native.Sent(FileExtension.Name, suffix => HostNative.rhino_content_serializer_read(suffix, registered)))).OnMainThread,
                 IO.pure(value: false)).As()
             from free in IO.lift(() => Fault.Unless(!taken, RhinoReason.Repeated, FileExtension))
-            select plugIn).Bind(plugIn => Calls.Accepted(() => new DefinedContentSerializer(this).RegisterSerializer(plugIn.Id)));
+            select plugIn).Bind(plugIn => Calls.Accepted(() => Serializer.RegisterSerializer(plugIn.Id)));
 
     internal RenderContentSerializer Serializer => new DefinedContentSerializer(this);
 }
@@ -55,7 +56,7 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal sealed class DefinedContentSerializer(ContentSerializer row)
-    : RenderContentSerializer(row.FileExtension.To()[1..], row.ContentKind, row.Read.IsSome, row.Write.IsSome) {
+    : RenderContentSerializer(row.FileExtension.Name, row.ContentKind, row.Read.IsSome, row.Write.IsSome) {
 
     // --- [DESCRIPTIONS]
 
@@ -72,7 +73,8 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
             .ValueUnsafe();
 
     public override bool Write(string pathToFile, RenderContent renderContent, CreatePreviewEventArgs? previewArgs)
-        => Session.Run(row.Write.Traverse(write => OnFile(pathToFile, RhinoReason.Unwritable, file => write(file, renderContent, Optional(previewArgs)))).As().Map(static written => written.IsSome))
+        => Session.Run(row.Write.Traverse(write => OnFile(pathToFile, RhinoReason.Unwritable, file => write(file, renderContent, Optional(previewArgs)))).As()
+                .Map(static written => written.IsSome))
             .IfFail(alternative: false);
 
     public override bool CanLoadMultiple() => row.Load.IsSome;

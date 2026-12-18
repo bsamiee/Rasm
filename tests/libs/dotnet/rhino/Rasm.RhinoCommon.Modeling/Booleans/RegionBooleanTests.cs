@@ -20,7 +20,7 @@ public sealed class RegionBooleanTests {
         Assert.All(boundaries, index => {
             Curve boundary = selected.Values[index];
             int source = Assert.Single(selected.Sources[index]);
-            Assert.Equal(source == 0 ? 2d : 5d, boundary.GetLength() / double.Tau, ModelGrid.Model.Absolute);
+            Assert.Equal(source is 0 ? 2d : 5d, boundary.GetLength() / double.Tau, ModelGrid.Model.Absolute);
             Assert.NotEmpty(selected.Segments[index]);
             Assert.All(selected.Segments[index], segment => Assert.Equal(source, segment.Curve));
         });

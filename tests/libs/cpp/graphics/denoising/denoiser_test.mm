@@ -368,7 +368,7 @@ TEST_CASE("Denoiser execution and synchronization refuse an absent receiver, req
             CHECK(error.message().contains("denoiser"));
         }
         const std::string message{error.message()};
-        auto next = error.held;
+        const auto* next = error.held;
         REQUIRE(metal_denoiser_sync(fixture.denoiser.get(), &next) == metal_status_done);
         CHECK(next == nullptr);
         CHECK(error.message() == message);

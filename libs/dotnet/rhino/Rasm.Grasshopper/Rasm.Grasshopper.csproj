@@ -67,6 +67,6 @@
         <ProjectReference Include="../../ui/Rasm.UI/Rasm.UI.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
-        <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" PrivateAssets="none" /> <!-- Rasm.RhinoCommon build files and plug-in shell generator reach plug-ins referencing this package alone -->
+        <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" PrivateAssets="none" /> <!-- Plug-ins referencing this package alone still receive the build files and plug-in shell generator of Rasm.RhinoCommon -->
     </ItemGroup>
 </Project>

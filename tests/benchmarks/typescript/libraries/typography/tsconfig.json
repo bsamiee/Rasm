@@ -1,5 +1,1 @@
-{
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": { "lib": ["esnext", "dom"], "noEmit": true, "types": ["node"] },
-    "references": [{ "path": "../../../../support/typescript/bench" }, { "path": "../../../../../libs/typescript/graphics/vector" }, { "path": "../../../../../libs/typescript/typography/typesetting" }]
-}
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"] }, "references": [{ "path": "../../../../support/typescript/bench" }, { "path": "../../../../../libs/typescript/graphics/vector" }, { "path": "../../../../../libs/typescript/typography/typesetting" }] }

@@ -19,9 +19,33 @@ namespace Rasm.RhinoCommon.PlugIns;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record Registration {
-    internal sealed record Scan(Type Type, Func<PlugIn, Assembly, IO<Unit>> Register) : Registration;
+    internal sealed record Scan(Type Type, IO<Unit> Prepared, Scanner Scanner) : Registration;
 
     internal sealed record Direct(Func<PlugIn, IO<Unit>> Register) : Registration;
+}
+
+[SmartEnum]
+internal sealed partial class Scanner {
+    public static readonly Scanner Contents = new(static (plugIn, assembly) => Registered(assembly, plugIn.Id, RenderContent.RegisterContent));
+    public static readonly Scanner Effects = new(static (plugIn, assembly) => Registered(assembly, plugIn.Id, PostEffect.RegisterPostEffect));
+    public static readonly Scanner Providers = new(static (plugIn, assembly) => IO.lift(() => LightManagerSupport.RegisterProviders(assembly, plugIn.Id)));
+    public static readonly Scanner Modes = new(static (plugIn, assembly) =>
+        (from modes in IO.lift(() => Conversions.Rows(RealtimeDisplayMode.RegisterDisplayModes(assembly, plugIn.Id)))
+         let accepted = modes.Map(static mode => mode.GetType()).Strict()
+         from released in unless(accepted.IsEmpty, Scopes.Released(() =>
+             RealtimeDisplayMode.UnregisterDisplayModes(new ScannedAssembly(assembly, [.. accepted]), plugIn.Id))).As()
+         let missing = toSeq(assembly.GetExportedTypes().Except(accepted)).Strict()
+         from complete in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, missing))
+         select unit).Scoped());
+
+    [UseDelegateFromConstructor]
+    public partial IO<Unit> Register(PlugIn plugIn, Assembly assembly);
+
+    private static IO<Unit> Registered(Assembly assembly, Guid id, Func<Assembly, Guid, Type[]?> register)
+        => IO.lift(() => toSeq(assembly.GetExportedTypes().Except(register(assembly, id) ?? [])).Strict() switch {
+            { IsEmpty: true } => Fin.Succ(unit),
+            var missing => Fault.Of(RhinoReason.Declined, missing),
+        });
 }
 
 file sealed class ScannedAssembly(Assembly body, Type[] types) : Assembly {
@@ -36,33 +60,15 @@ public static class Registrations {
 
     // --- [ASSEMBLY]
 
-    public static Registration Content<T>() where T : RenderContent
-        => new Registration.Scan(typeof(T), static (plugIn, assembly) => Registered(assembly, plugIn.Id, RenderContent.RegisterContent));
+    public static Registration Content<T>() where T : RenderContent => new Registration.Scan(typeof(T), unitIO, Scanner.Contents);
 
-    public static Registration Effect<T>() where T : PostEffect
-        => new Registration.Scan(typeof(T), static (plugIn, assembly) => Registered(assembly, plugIn.Id, PostEffect.RegisterPostEffect));
+    public static Registration Effect<T>() where T : PostEffect => new Registration.Scan(typeof(T), unitIO, Scanner.Effects);
 
-    public static Registration DefinedEffect<T>() where T : PostEffect, IEffectRegistration
-        => new Registration.Scan(typeof(T), static (plugIn, assembly) => T.Prepare().Bind(_ => Registered(assembly, plugIn.Id, PostEffect.RegisterPostEffect)));
+    public static Registration DefinedEffect<T>() where T : PostEffect, IEffectRegistration => new Registration.Scan(typeof(T), T.Prepare(), Scanner.Effects);
 
-    private static IO<Unit> Registered(Assembly assembly, Guid id, Func<Assembly, Guid, Type[]?> register)
-        => IO.lift(() => toSeq(assembly.GetExportedTypes().Except(register(assembly, id) ?? [])).Strict() switch {
-            { IsEmpty: true } => Fin.Succ(unit),
-            var missing => Fault.Of(RhinoReason.Declined, missing),
-        });
+    public static Registration LightManager<T>() where T : LightManagerSupport, new() => new Registration.Scan(typeof(T), unitIO, Scanner.Providers);
 
-    public static Registration LightManager<T>() where T : LightManagerSupport, new()
-        => new Registration.Scan(typeof(T), static (plugIn, assembly) => IO.lift(() => LightManagerSupport.RegisterProviders(assembly, plugIn.Id)));
-
-    public static Registration DisplayMode<T>() where T : RealtimeDisplayModeClassInfo, new()
-        => new Registration.Scan(typeof(T), static (plugIn, assembly) =>
-            (from modes in IO.lift(() => Conversions.Rows(RealtimeDisplayMode.RegisterDisplayModes(assembly, plugIn.Id)))
-             let accepted = modes.Map(static mode => mode.GetType()).Strict()
-             from released in unless(accepted.IsEmpty, Scopes.Released(() =>
-                 RealtimeDisplayMode.UnregisterDisplayModes(new ScannedAssembly(assembly, [.. accepted]), plugIn.Id))).As()
-             let missing = toSeq(assembly.GetExportedTypes().Except(accepted)).Strict()
-             from complete in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, missing))
-             select unit).Scoped());
+    public static Registration DisplayMode<T>() where T : RealtimeDisplayModeClassInfo, new() => new Registration.Scan(typeof(T), unitIO, Scanner.Modes);
 
     // --- [TYPES]
 
@@ -83,7 +89,9 @@ public static class Registrations {
                 ? unitIO
                 : from name in IO.lift(Conversions.Required(typeof(T).FullName, subject: typeof(T)))
                   from registered in IO.lift(() => {
-                      Guid id = Optional(typeof(T).GetCustomAttribute<ClassIdAttribute>(inherit: false)).Bind(static attribute => Conversions.Present(attribute.Id)).IfNone(typeof(T).GUID);
+                      Guid id = Optional(typeof(T).GetCustomAttribute<ClassIdAttribute>(inherit: false))
+                          .Bind(static attribute => Conversions.Present(attribute.Id))
+                          .IfNone(typeof(T).GUID);
                       RegisterNative(owner: null, name, typeof(T).GUID, id);
                       RegisterType(owner: null, typeof(T));
                   })
@@ -96,10 +104,14 @@ public static class Registrations {
     // --- [REGISTRATION]
 
     internal static IO<Unit> Register(PlugIn plugIn, Assembly body, Seq<Registration> rows)
-        => toSeq(rows.OfType<Registration.Scan>().GroupBy(static row => row.Register, static row => row.Type))
-            .MapM(group => group.Key(plugIn, new ScannedAssembly(body, [.. group.Distinct()])))
+        => toSeq(rows.OfType<Registration.Scan>().GroupBy(static row => row.Scanner))
+            .MapM(group => Scanned(plugIn, body, group.Key, toSeq(group)))
             .Bind(_ => toSeq(rows.OfType<Registration.Direct>()).MapM(row => row.Register(plugIn)))
             .Map(unit);
+
+    private static IO<Unit> Scanned(PlugIn plugIn, Assembly body, Scanner scanner, Seq<Registration.Scan> rows)
+        => rows.MapM(static row => row.Prepared)
+            .Bind(_ => scanner.Register(plugIn, new ScannedAssembly(body, [.. rows.Map(static row => row.Type).Distinct()])));
 
     // --- [HOST_MEMBERS]
 

@@ -65,7 +65,9 @@ public sealed class RenderBody {
     // --- [RENDERING]
 
     public OptionsDialogPage? RenderOptionsDialogPage(RhinoDoc doc)
-        => Session.Run(_definition.RenderPage.Map(page => ViewCatalog.Page(page, new RowScope(page.Identity, Some(doc), new CommitMode.Immediate()))).IfNone(IO.pure(Option<OptionsDialogPage>.None)))
+        => Session.Run(_definition.RenderPage
+            .Map(page => ViewCatalog.Page(page, new RowScope(page.Identity, Some(doc), new CommitMode.Immediate())))
+            .IfNone(IO.pure(Option<OptionsDialogPage>.None)))
             .IfFail(Option<OptionsDialogPage>.None)
             .ValueUnsafe();
 
@@ -122,20 +124,20 @@ public sealed class RenderBody {
 
     // --- [MATERIALS]
 
-    public bool EnableAssignMaterialButton => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Assign);
+    public bool EnableAssignMaterialButton => _definition.Engine.AssignMaterial.IsSome;
 
-    public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Assign, doc, material);
+    public (bool Pressed, Material Material) OnAssignMaterial(RhinoDoc doc, Material material) => Pressed(_definition.Engine.AssignMaterial, doc, material);
 
-    public bool EnableEditMaterialButton(RhinoDoc _, Material _1) => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Edit);
+    public bool EnableEditMaterialButton(RhinoDoc _, Material _1) => _definition.Engine.EditMaterial.IsSome;
 
-    public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Edit, doc, material);
+    public (bool Pressed, Material Material) OnEditMaterial(RhinoDoc doc, Material material) => Pressed(_definition.Engine.EditMaterial, doc, material);
 
-    public bool EnableCreateMaterialButton => _definition.Engine.MaterialButtons.ContainsKey(MaterialButton.Create);
+    public bool EnableCreateMaterialButton => _definition.Engine.CreateMaterial.IsSome;
 
-    public (bool Pressed, Material Material) OnCreateMaterial(RhinoDoc doc, Material material) => Pressed(MaterialButton.Create, doc, material);
+    public (bool Pressed, Material Material) OnCreateMaterial(RhinoDoc doc, Material material) => Pressed(_definition.Engine.CreateMaterial, doc, material);
 
-    private (bool Pressed, Material Material) Pressed(MaterialButton button, RhinoDoc doc, Material material)
-        => Session.Run(_definition.Engine.MaterialButtons.Find(button).Traverse(press => press(doc, material)).As())
+    private static (bool Pressed, Material Material) Pressed(Option<Func<RhinoDoc, Material, IO<Material>>> button, RhinoDoc doc, Material material)
+        => Session.Run(button.Traverse(press => press(doc, material)).As())
             .IfFail(Option<Material>.None)
             .Match(Some: static held => (true, held), None: () => (false, material));
 
@@ -153,7 +155,9 @@ public sealed class RenderBody {
         => ignore(Session.Run(_definition.SaveTypes.MapM(type => IO.lift(() => types.RegisterFileType(
             type.Extensions.Map(static extension => extension.Name),
             LocalText.Of(type.Description).Local,
-            (fileName, includeAlpha, window) => Session.Run(IO.lift(FilePath.From(fileName)).Bind(path => type.Write(window, path, includeAlpha)).Map(static _ => true)).IfFail(alternative: false))))));
+            (fileName, includeAlpha, window) => Session.Run(IO.lift(FilePath.From(fileName))
+                .Bind(path => type.Write(window, path, includeAlpha))
+                .Map(static _ => true)).IfFail(alternative: false))))));
 
     // --- [PREVIEWS]
 
@@ -170,7 +174,8 @@ public sealed class RenderBody {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static partial class PlugInShell {
-    public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<RendererDefinition> {
+    public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host, HostMembers members, Seq<Registration> registered)
+        where TDefinition : IDefined<RendererDefinition> {
         RendererDefinition definition = TDefinition.Definition;
         return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, definition.Views, members, registered), new(host, definition));
     }

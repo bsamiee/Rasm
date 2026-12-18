@@ -104,7 +104,7 @@ extension ApplicationSession {
             let started =
                 policy.observations.contains(.diagnostics)
                 ? (at: Date.now, usage: Result { () throws(Errno) in try ResourceUsage(of: process) }, load: Result { () throws(HostError) in try SystemLoad() }) : nil
-            let environment = ActionStep.InputEnvironment(connection: connection, policy: policy, clock: clock)
+            let environment = ActionStep.InputEnvironment(policy: policy, clock: clock)
             let clipboard = await pasteboardReference
             let batch = await steps.enumerated().async.reduce(BatchRun(entries: [], shown: popUps(), blockedBy: nil)) { batch, indexed in
                 let outcome: Result<ActionStep.StepOutcome, AutomationError> =
@@ -160,7 +160,21 @@ extension ApplicationSession {
                 await .finished(
                     Result { () async throws(AutomationError) in
                         try await requireOpen()
-                        return try await step.run(on: self, clipboard: clipboard, environment: environment)
+                        let process = instance.process.pid
+                        let previous = try RunningApplication.front.flatMap { front in front.process.pid == process ? nil : front }
+                        let before = previous.map { _ in connection.transientWindows(of: process) }
+                        let outcome = try await step.run(on: self, clipboard: clipboard, environment: environment)
+                        let surfaced = before.map { held in !connection.transientWindows(of: process).isSubset(of: held) } ?? true
+                        let returned = await Result { () async throws(AutomationError) -> ActivationState? in
+                            switch surfaced || outcome.activation != nil ? nil : previous {
+                            case let back?: try await restoreFront(to: back, clock: environment.clock)
+                            case nil: nil
+                            }
+                        }
+                        return outcome.with { taken in
+                            taken.activation = returned[case: \.success].flatMap(\.self) ?? taken.activation
+                            taken.restored = AutomationError.joined([taken.restored, returned[case: \.failure]])
+                        }
                     })
             }
             group.addTask { await exits.first { message in message.event?.change.is(\.exited) == true }.map { _ in .interrupted(.system(.noSuchProcess)) } }

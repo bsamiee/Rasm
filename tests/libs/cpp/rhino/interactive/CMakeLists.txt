@@ -42,8 +42,4 @@ set_target_properties(rasm-rhino-interactive-tests PROPERTIES LINKER_LANGUAGE OB
 reuse_rhino_headers(rasm-rhino-interactive-tests)
 catch2_suite(rasm-rhino-interactive-tests TIMEOUT 30)
 
-fuzz_suite(
-    rasm-rhino-interactive-fuzzer
-    SEEDS "${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus"
-    LIBRARIES rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO
-)
+fuzz_suite(rasm-rhino-interactive-fuzzer SEEDS "${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus" LIBRARIES rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)

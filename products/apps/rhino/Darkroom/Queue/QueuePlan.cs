@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
@@ -225,15 +226,16 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
 
     private static long Pixels(PixelExtent extent) => (long)extent.Width * extent.Height;
 
+    private static IO<Size> Padded(RhinoDoc doc, QueuedRender entry, Size size)
+        => new CameraSource.Rendered(Some(entry.View)).Read(doc)
+            .Bind(camera => IO.lift(() => camera.Sized(size).Bind(sized => sized.Overscanned(entry.Overscan)).Map(static result => result.Padded.Pixels)));
+
     private static IO<PixelExtent> Extent(RhinoDoc doc, QueuedRender entry)
         => from size in entry.Size switch {
             RenderSize.Fixed { Pixels: var pixels } => IO.pure(pixels),
             RenderSize.Viewport => RenderSettingsSource.Within(doc, [entry.View.Chosen, entry.Size.Chosen], RenderFraming.Extent.Read(doc)).OnMainThread,
         }
-           from padded in entry.Overscan > 0d
-               ? new CameraSource.Rendered(Some(entry.View)).Read(doc).Bind(camera =>
-                   IO.lift(() => camera.Sized(size).Overscanned(entry.Overscan).Map(static result => result.Padded.Pixels)))
-               : IO.pure(size)
+           from padded in entry.Overscan > 0d ? Padded(doc, entry, size) : IO.pure(size)
            from extent in IO.lift(PixelExtent.Validated(padded.Width, padded.Height))
            select extent;
 }

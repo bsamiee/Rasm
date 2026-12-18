@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of Rasm.Drafting technical drafting standards</Description>
+        <Description>Lettering, line, naming, scale, sheet, and title block standards of Rasm.Drafting</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

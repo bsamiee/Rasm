@@ -32,7 +32,7 @@ public class CurveBenchmarks {
     private Action<SKPathBuilder>? _trace;
     private ulong _expected;
 
-    [Params(32_768, 1_048_576)]
+    [Params(32_768, 262_144, 1_048_576)]
     public int Values { get; init; }
 
     [ParamsAllValues]
@@ -68,18 +68,18 @@ public class CurveBenchmarks {
             PlotWindow.Detail => traced.Path.PointCount >= 1_000 && bounds.Left <= 1f && bounds.Right >= FrameWidth - 1f,
         };
         bool split = Continuity switch {
-            SampleContinuity.Continuous => contours == 1,
+            SampleContinuity.Continuous => contours is 1,
             SampleContinuity.Dropouts => Window switch {
                 PlotWindow.Overview => contours == Values / DropoutPeriod,
                 PlotWindow.Detail => contours >= 2,
             },
         };
-        DigestValidator.Require(nameof(TraceVisibleCurve), framed && spanned && split);
+        DigestValidator.Require(nameof(Trace), framed && spanned && split);
         _expected = DigestValidator.HashSpan<SKPoint>(traced.Path.Points);
     }
 
     [Benchmark]
-    public int TraceVisibleCurve() {
+    public int Trace() {
         using Outline.Traced traced = Outline.Of(DigestValidator.Required(_trace));
         return traced.Path.PointCount;
     }
@@ -87,7 +87,7 @@ public class CurveBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         using Outline.Traced traced = Outline.Of(DigestValidator.Required(_trace));
-        DigestValidator.RequireEqual(nameof(TraceVisibleCurve), _expected, DigestValidator.HashSpan<SKPoint>(traced.Path.Points));
+        DigestValidator.RequireEqual(nameof(Trace), _expected, DigestValidator.HashSpan<SKPoint>(traced.Path.Points));
     }
 
     private static int Contours(SKPath path) {

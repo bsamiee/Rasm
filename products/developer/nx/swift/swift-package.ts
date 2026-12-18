@@ -109,7 +109,12 @@ const toolchain = Effect.gen(function* () {
         { concurrency: 'unbounded' },
     );
     const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => Array.dedupe([join(dev, '..', 'version.plist'), bin, ...Option.toArray(selected)]) });
-    return { developer, installed, compiler: Option.flatMap(compilerVersion, released(COMPILER_RELEASE)), stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]) };
+    return {
+        developer,
+        installed,
+        compiler: Option.flatMap(compilerVersion, released(COMPILER_RELEASE)),
+        stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]),
+    };
 });
 
 const SwiftPackage = {

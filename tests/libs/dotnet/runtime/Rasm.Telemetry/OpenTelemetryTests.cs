@@ -39,7 +39,6 @@ public sealed class OpenTelemetryTests {
             Sdk.SetDefaultTextMapPropagator(new CompositeTextMapPropagator([new TraceContextPropagator(), new BaggagePropagator()]));
             Baggage.Current = default;
             using Activity activity = new("parent");
-            _ = activity.SetIdFormat(ActivityIdFormat.W3C);
             activity.ActivityTraceFlags = ActivityTraceFlags.Recorded;
             _ = activity.Start();
             activity.TraceStateString = null;

@@ -1,6 +1,8 @@
+using CsCheck;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Meshes;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
@@ -8,6 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class ImplicitMeshTests {
+
     // --- [ISOSURFACES]
 
     [Fact]
@@ -51,10 +54,10 @@ public sealed class ImplicitMeshTests {
     [Fact]
     public async Task CurveDistanceUsesTheClosestPointIncludingPastTheEndpoint() {
         using LineCurve line = new(new Point3d(1, 3, 5), new Point3d(9, 3, 5));
-        (double Before, double Past, double On) sampled = await RhinoHost.RunAsync(GeometryFields.Distance(line, static field =>
+        (double before, double past, double on) = await RhinoHost.RunAsync(GeometryFields.Distance(line, static field =>
             IO.pure((field.Distance(new(4, 0, 1)), field.Distance(new(21, 0, 1)), field.Distance(new(7, 3, 5))))));
-        Assert.Equal(5d, sampled.Before, ModelGrid.Model.Absolute);
-        Assert.Equal(13d, sampled.Past, ModelGrid.Model.Absolute);
-        Assert.Equal(0d, sampled.On, ModelGrid.Model.Absolute);
+        Assert.Equal(5d, before, ModelGrid.Model.Absolute);
+        Assert.Equal(13d, past, ModelGrid.Model.Absolute);
+        Assert.Equal(0d, on, ModelGrid.Model.Absolute);
     }
 }

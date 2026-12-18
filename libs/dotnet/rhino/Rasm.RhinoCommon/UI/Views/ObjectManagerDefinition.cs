@@ -13,21 +13,11 @@ using UUIDNext;
 
 namespace Rasm.RhinoCommon.UI.Views;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum NodeDropTarget {
-    None,
-    Object = ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.Object,
-    View = ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.View,
-    Application = ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.Application,
-    Node = ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.Node,
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record NodeKey(Guid Type, string Id);
 
-public sealed record NodeDrop(NodeDropTarget Target, Guid Id, uint Document);
+public sealed record NodeDrop(ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets Target, Guid Id, uint Document);
 
 public sealed record NodeParameter(Guid Id, string Name, Presentation Presentation, IO<object> Read) {
     public Option<Func<object, IO<Unit>>> Write { get; init; }
@@ -45,7 +35,8 @@ public sealed record NodeDefinition(NodeKey Key, Presentation Presentation) {
     public bool SupportsMultipleSelection { get; init; } = true;
 
     internal Seq<MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>> Entries
-        => MenuEntry.Walked(Uuid.NewNameBased(Key.Type, Key.Id), Default.ToSeq().Map(static run => Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(run)) + Commands, static run => run, "command");
+        => MenuEntry.Walked(
+            Uuid.NewNameBased(Key.Type, Key.Id), Default.ToSeq().Map(static run => Seq<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>>(run)) + Commands, static run => run, "command");
 }
 
 public sealed record ObjectManagerDefinition(Presentation Presentation, Func<Option<NodeKey>, IO<Seq<NodeDefinition>>> Children) {
@@ -161,9 +152,9 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     public override bool SetParameter(string parameterName, object value)
         => Session.Run(Named(parameterName).Bind(static parameter => parameter.Write).Traverse(write => write(value switch {
-                Variant variant => variant.AsObject(),
-                _ => value,
-            })).As())
+            Variant variant => variant.AsObject(),
+            _ => value,
+        })).As())
             .Exists(static written => written.IsSome);
 
     public override ObjectManagerNode BeginChange() => this;
@@ -201,8 +192,7 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     public override bool Drop(ObjectManagerNodeDropTarget dt) => Dropped(dt).Exists(static drop => Session.Run(drop).IsSucc);
 
-    private Option<IO<Unit>> Dropped(ObjectManagerNodeDropTarget target)
-        => Definition.Drop.Bind(drop => drop(new NodeDrop((NodeDropTarget)target.Target, target.Id, target.Document)));
+    private Option<IO<Unit>> Dropped(ObjectManagerNodeDropTarget target) => Definition.Drop.Bind(drop => drop(new NodeDrop(target.Target, target.Id, target.Document)));
 
     // --- [VIEWS]
 
@@ -242,7 +232,7 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
             MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator => None,
         };
 
-    private static bool Holds(Option<ItemRule> rule, bool absent)
+    private static bool Holds(Option<Condition<Option<RhinoDoc>>> rule, bool absent)
         => Session.Run(Document.Bind(doc => rule.Map(held => held.Holds(doc)).IfNone(IO.pure(absent)))).IfFail(alternative: false);
 
     // --- [IDENTITY]

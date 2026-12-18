@@ -73,7 +73,7 @@ public sealed partial class IconSet {
 [ComplexValueObject(AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(Square))]
 [ValidationError<Fault<UIReason>>]
 public readonly partial struct Corners {
-    private Corners(Vector4 radii) : this(radii.X, radii.Y, radii.Z, radii.W) { }
+    internal Corners(Vector4 radii) : this(radii.X, radii.Y, radii.Z, radii.W) { }
 
     public float TopLeft { get; }
     public float TopRight { get; }
@@ -90,13 +90,13 @@ public readonly partial struct Corners {
     public static Fin<Corners> Validated(float topLeft, float topRight, float bottomRight, float bottomLeft)
         => TryCreate(topLeft, topRight, bottomRight, bottomLeft, out Corners made, out Fault<UIReason>? fault) ? made : fault;
 
+    public static Fin<Corners> Round(float radius) => Validated(radius, radius, radius, radius);
+
     static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float topLeft, ref float topRight, ref float bottomRight, ref float bottomLeft) {
         Vector4 radii = new(topLeft, topRight, bottomRight, bottomLeft);
         validationError = Vector4.AllWhereAllBitsSet(Vector4.IsFinite(radii)) && Vector4.GreaterThanOrEqualAll(radii, Vector4.Zero)
             ? null : Fault.Of(UIReason.Range, radii);
     }
-
-    internal static Corners Round(float radius) => new(radius, radius, radius, radius);
 
     internal Corners Within(SKRect outer, SKRect inner)
         => new(Vector4.Max(Vector4.Zero, Clockwise - Vector4.Max(

@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class LightsTests {
     [Fact]
@@ -12,7 +12,7 @@ public sealed class LightsTests {
     public async Task PruningOneOwnersRigLeavesOtherOwnersLightsInTheSameSlotAlone() {
         KeyName first = KeyName.Validated("Studio").ThrowIfFail();
         KeyName other = KeyName.Validated("Survey").ThrowIfFail();
-        LightSpec lamp = new(Some("Key"), true, new LightShape.PointLight(new Point3d(2, 3, 5), 1), System.Drawing.Color.White,
+        LightSpec lamp = new(Some("Key"), Enabled: true, new LightShape.PointLight(new Point3d(2, 3, 5), 1), System.Drawing.Color.White,
             1, None, 1, Vector3d.XAxis);
         await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(doc =>
             from added in Lights.Reconcile(doc, first, [("Key", lamp)])

@@ -52,29 +52,26 @@ inline auto horizon(const metal::texture2d<float, metal::access::read> positions
     const float2 pixel,
     const float2 ray,
     const float3 center,
-    const float3 normal,
     const float3 facing,
-    const float radius,
-    const float thickness,
+    const float2 reach,
     const float jitter,
     const uint steps) -> float {
     const uint2 extent = texture_extent(positions);
     const auto march = [&](const auto& self, const uint index, const float highest) -> float {
         const float fraction = (float(index) + jitter) / float(steps);
         const float2 point = metal::fma(ray, float2(fraction * fraction), pixel);
-        const auto elevation = [&] {
+        const auto cosine = [&] {
             const float4 hit = positions.read(uint2(point));
             const float3 offset = hit.xyz - center;
-            const float squared = metal::length_squared(offset);
-            const float rise = metal::max(0.0F, metal::dot(normal, offset));
-            const float falloff = metal::max(0.0F, metal::fast::rsqrt(squared) - 1.0F / radius);
-            const float front = metal::max(metal::dot(facing, offset), thickness);
-            return hit.w > 0.0F && squared > 0.0F ? rise * falloff * thickness / front : 0.0F;
+            const float span = metal::fast::length(offset);
+            const float toward = metal::dot(facing, offset);
+            const float weight = metal::saturate(2.5F * (1.0F - span / reach.x)) * (1.0F - metal::smoothstep(0.5F * reach.y, reach.y, toward));
+            return hit.w > 0.0F && span > 0.0F ? metal::mix(-1.0F, toward / span, weight) : -1.0F;
         };
-        const float next = inside_extent(point, extent) ? metal::max(highest, elevation()) : highest;
+        const float next = inside_extent(point, extent) ? metal::max(highest, cosine()) : highest;
         return index + 1U < steps ? self(self, index + 1U, next) : next;
     };
-    return march(march, 0U, 0.0F);
+    return march(march, 0U, -1.0F);
 }
 
 inline auto progressive_sample(const uint index, const float2 scramble) -> float2 {
@@ -142,26 +139,30 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
         const float3 facing = view_facing(settings.camera, pixel);
         const float3 normal = surface_normal(positions, normals, settings.has_normals, p, center.xyz, facing);
         const float depth = camera_pixel(settings.camera, float4(center.xyz, 1.0F)).depth;
-        const auto tangent = [&](const float2 shift) {
-            const float3 offset = world_point(settings.camera, pixel + shift, depth) - center.xyz;
-            return offset - facing * safe_div(metal::dot(normal, offset), metal::dot(normal, facing));
-        };
-        const float3 horizontal = tangent(float2(1.0F, 0.0F));
-        const float3 vertical = tangent(float2(0.0F, 1.0F));
         const float2 jitter = unit_draws(int4(int2(p), 0, 0), settings.seed).xy;
         const uint slices = uint(settings.style.w);
-        const auto sample = [&](const float2 ray) { return horizon(positions, pixel, ray, center.xyz, normal, facing, settings.style.x, settings.style.y, jitter.y, settings.steps); };
+        const float2 reach = settings.style.xy;
         const auto fold = [&](const auto& self, const uint slice, const float total) -> float {
             const float angle = (float(slice) + jitter.x) / float(slices);
             const float2 axis = float2(metal::fast::cospi(angle), metal::fast::sinpi(angle));
-            const float pitch = metal::fast::length(horizontal * axis.x + vertical * axis.y);
-            const float reach = metal::clamp(safe_div(settings.style.x, pitch), 1.0F, float(metal::max(positions.get_width(), positions.get_height())));
-            const float2 ray = reach * axis;
-            const float sum = total + sample(ray) + sample(-ray);
+            const float3 step = world_point(settings.camera, pixel + axis, depth) - center.xyz;
+            const float3 along = safe_normalize(step - facing * metal::dot(step, facing));
+            const float3 across = metal::cross(along, facing);
+            const float3 projected = normal - across * metal::dot(normal, across);
+            const float extent = metal::fast::length(projected);
+            const float bend = metal::saturate(safe_div(metal::dot(projected, facing), extent));
+            const float tilt = metal::copysign(metal::fast::acos(bend), metal::dot(along, projected));
+            const float2 ray = metal::clamp(safe_div(reach.x, metal::fast::length(step)), 1.0F, float(metal::max(positions.get_width(), positions.get_height()))) * axis;
+            const auto arc = [&](const float cosine, const float side) __attribute__((always_inline)) {
+                const float limit = tilt + metal::clamp(side * metal::fast::acos(cosine) - tilt, -M_PI_2_F, M_PI_2_F);
+                return 0.25F * (bend + 2.0F * limit * metal::fast::sin(tilt) - metal::fast::cos(2.0F * limit - tilt));
+            };
+            const auto sample = [&](const float2 toward) __attribute__((always_inline)) { return horizon(positions, pixel, toward, center.xyz, facing, reach, jitter.y, settings.steps); };
+            const float sum = total + extent * (arc(sample(ray), 1.0F) + arc(sample(-ray), -1.0F));
             return slice + 1U < slices ? self(self, slice + 1U, sum) : sum;
         };
-        const float occluded = fold(fold, 0U, 0.0F) / float(2U * slices);
-        return float4(metal::saturate(occluded * settings.style.z), normal);
+        const float visible = metal::saturate(fold(fold, 0U, 0.0F) / float(slices));
+        return float4(1.0F - metal::powr(visible, settings.style.z), normal);
     };
     output.write(center.w > 0.0F ? shade() : float4(0.0F), p);
 }

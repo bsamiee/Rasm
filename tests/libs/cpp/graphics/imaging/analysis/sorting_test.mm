@@ -17,7 +17,10 @@
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
+
+extern "C" {
 #include "graphics/imaging/analysis/sorting.h"
+}
 
 namespace imaging {
 
@@ -29,13 +32,13 @@ TEST_CASE("Hue intervals close at both ends and reverse their seam order when so
     const auto alpha = GENERATE(0.25F, 1.0F);
     CAPTURE(start, finish, descending, alpha);
     constexpr std::array wheel{std::array{1, 0, 1}, std::array{1, 0, 0}, std::array{1, 1, 0}, std::array{0, 1, 0}, std::array{0, 1, 1}, std::array{0, 0, 1}};
-    const auto input = wheel
-                       | std::views::transform([=](const auto& c) { return std::array{alpha * static_cast<float>(c[0]), alpha * static_cast<float>(c[1]), alpha * static_cast<float>(c[2]), alpha}; })
-                       | std::ranges::to<std::vector>();
+    const auto input = wheel | std::views::transform([=](const auto& primary) {
+        return std::array{alpha * static_cast<float>(primary[0]), alpha * static_cast<float>(primary[1]), alpha * static_cast<float>(primary[2]), alpha};
+    }) | std::ranges::to<std::vector>();
     const Spans_parameters settings{
-        .axis = {1, 0, 0},
+        .axis = {.x = 1, .y = 0, .z = 0},
         .style = {.saturation_scale = 1, .style = grading_style_code_video, .encoding = {}},
-        .luminance = {0.25F, 0.5F, 0.25F},
+        .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
         .low = static_cast<float>(start) / 6,
         .high = static_cast<float>(finish) / 6,
         .descending = descending,
@@ -51,7 +54,7 @@ TEST_CASE("Hue intervals close at both ends and reverse their seam order when so
     std::ranges::for_each(std::views::indices(6), [&](int sector) {
         const bool included = (sector - start + 6) % 6 <= (finish - start + 6) % 6;
         const bool after_seam = start > finish && (descending != 0U ? sector >= start : sector < start);
-        const std::array expected{static_cast<float>(sector) / (descending != 0U ? -6 : 6), static_cast<float>(included), static_cast<float>(after_seam), 0.0F};
+        const std::array expected{static_cast<float>(sector) / (descending != 0U ? -6.0F : 6.0F), static_cast<float>(included), static_cast<float>(after_seam), 0.0F};
         CAPTURE(sector);
         CHECK_THAT(actual[static_cast<std::size_t>(sector)], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
     });
@@ -62,9 +65,9 @@ TEST_CASE("Luminance sorting recovers straight light but excludes hidden colors"
     const auto scale = alpha > 0 ? alpha : 1.0F;
     const std::array input{scale, scale * 0.5F, 0.0F, alpha};
     const Spans_parameters settings{
-        .axis = {0, 0, 1},
+        .axis = {.x = 0, .y = 0, .z = 1},
         .style = {.saturation_scale = 1, .style = grading_style_code_video, .encoding = {}},
-        .luminance = {0.25F, 0.5F, 0.25F},
+        .luminance = {.x = 0.25F, .y = 0.5F, .z = 0.25F},
         .low = 0.5F,
         .high = 0.75F,
         .descending = 0,

@@ -12,6 +12,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -19,9 +20,9 @@
 #include "bench/oracle.hpp"
 #include "bench/runner.hpp"
 #include "rhino/document/annotation.h"
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
 
 namespace bench::document {
 
@@ -74,9 +75,8 @@ auto triangulate(Glyph_face entry, double height, double tolerance) -> Glyph_tot
 }
 
 auto expected_mesh(const ON_Font& font, std::span<const std::uint16_t> units, double height, double tolerance) -> Glyph_totals {
-    ON_wString source;
-    source.ReserveArray(units.size());
-    std::ranges::for_each(units, [&](std::uint16_t unit) { source.Append(static_cast<wchar_t>(unit)); });
+    const auto wide = units | std::views::transform([](std::uint16_t unit) static { return static_cast<wchar_t>(unit); }) | std::ranges::to<std::wstring>();
+    const ON_wString source{wide.c_str(), static_cast<int>(wide.size())};
     ON_SimpleArray<const ON_FontGlyph*> glyphs;
     ON_TextBox bounds;
     ON_FontGlyph::GetGlyphList(source, &font, ON_UnicodeCodePoint::ON_LineFeed, glyphs, bounds);
@@ -134,7 +134,7 @@ auto is_multiline(std::span<const std::uint16_t> units) -> bool {
     };
     const rhino_text text{.units = units.data(), .count = units.size()};
     const auto warmed = rhino_text_mesh_create(&font, text, text_height, tolerance, &mesh, &metrics);
-    verify_oracle(state, warmed == rhino_status_done, "rhino_text_mesh_create refused the text fixture");
+    verify_oracle(state, rhino_status_done, warmed);
     metrics = {};
     std::ranges::for_each(std::views::counted(mesh.m_dV.Array(), std::min(mesh.m_dV.Count(), 1)), [](ON_3dPoint& vertex) static { vertex = ON_3dPoint::UnsetPoint; });
     const auto last = measure(state, [&] { return rhino_text_mesh_create(&font, text, text_height, tolerance, &mesh, &metrics); });

@@ -6,7 +6,7 @@
         <Description>JSON Lines logging, per-user folders, OpenTelemetry exporters chosen by configuration, and trace context passed to child processes</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Native Interop">
+    <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
@@ -40,6 +40,5 @@
         <PackageReference Include="Microsoft.Extensions.Options" />
         <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
         <PackageReference Include="Microsoft.Extensions.Telemetry" />
-        <PackageReference Include="Microsoft.Extensions.Telemetry.Abstractions" />
     </ItemGroup>
 </Project>

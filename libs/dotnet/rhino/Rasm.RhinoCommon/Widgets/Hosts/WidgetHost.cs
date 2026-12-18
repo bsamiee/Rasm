@@ -83,11 +83,11 @@ public closed record WidgetHost {
 
     internal Fin<RhinoDoc> Active => (Held || Optional(RhinoDoc.ActiveDoc)).ToFin(Fault.Of(RhinoReason.Missing, GetType()));
 
-    internal ObjectName Named
+    internal Option<ObjectName> Named
         => this switch {
-            DocumentObject { Name: var name } => name,
-            Unselectable { Name: var name } => name,
-            Overlay or Grips or Drawn => new ObjectName("", ""),
+            DocumentObject { Name: var name } => Some(name),
+            Unselectable { Name: var name } => Some(name),
+            Overlay or Grips or Drawn => None,
         };
 
     // --- [NEEDS]
@@ -102,10 +102,12 @@ public closed record WidgetHost {
                     && (drag.Guide.Constraint.IsSome || drag.Motions.Exists(static motion => Handles.Ranged(motion.By).IsSome))), WidgetNeeds.GripConstraint),
                 (widget.Parts.Exists(static part => part.Step.IsSome || part.Scroll.IsSome || !part.Fields.IsEmpty), WidgetNeeds.Wheel),
                 (widget.Parts.Exists(static part => part.Input is not PartInput.Passive), WidgetNeeds.Keys),
-                (widget.Styles.Exists(static style => style.OccludedOpacity.Exists(static opacity => opacity > 0d) || style.GhostedOpacity.Exists(static opacity => opacity > 0d)), WidgetNeeds.DepthOrder),
+                (widget.Styles.Exists(static style => style.OccludedOpacity.Exists(static opacity => opacity > 0d) || style.GhostedOpacity.Exists(static opacity => opacity > 0d)),
+                    WidgetNeeds.DepthOrder),
                 (this is Overlay { View: ViewScope.One }, WidgetNeeds.OneViewport),
                 (widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Painting)), WidgetNeeds.Painting),
-                (widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Field or Primitive.Burst or Primitive.Inset)), WidgetNeeds.Metal),
+                (widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Field or Primitive.Burst or Primitive.Inset)),
+                    WidgetNeeds.Metal),
                 (widget.Output, WidgetNeeds.Output),
                 (widget.Parts.Exists(static part => part.Input is PartInput.Carry), WidgetNeeds.Cursor),
                 (widget.Styles.Exists(static style => style.Transition.IsSome || style.States.Values.Exists(static state => state.Transition.IsSome)), WidgetNeeds.Transition),

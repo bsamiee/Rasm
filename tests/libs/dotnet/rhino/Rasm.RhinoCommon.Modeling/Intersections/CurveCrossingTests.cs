@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -25,7 +25,8 @@ public sealed class CurveCrossingTests {
             using Brep box = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
             using LineCurve through = new(new Point3d(-x, y / 3d, z / 4d), new Point3d(2d * x, y / 3d, z / 4d)) { Domain = new Interval(-7, 5) };
             CurveEvents crossed = await RhinoHost.RunAsync(new CurveCrossing.WithBrep(box).Run(ModelGrid.Model, through));
-            Seq<(double Parameter, Point3d Point)> hits = crossed.Events.Choose(static found => found is CurveEvent.Touch touch ? Some((touch.Parameter, Point: touch.OnCurve)) : None).Strict();
+            Seq<(double Parameter, Point3d Point)> hits = crossed.Events
+                .Choose(static found => found is CurveEvent.Touch touch ? Some((touch.Parameter, Point: touch.OnCurve)) : None).Strict();
             Assert.Equal(crossed.Events.Count, hits.Count);
             Assert.Collection(hits.OrderBy(static hit => hit.Parameter),
                 entry => {

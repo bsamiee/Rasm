@@ -42,7 +42,8 @@ public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Fram
 
     internal static Option<FaceHit> Of(ObjRef reference, Point3d near, double tolerance)
         => from found in Optional(reference.Object())
-           from face in Optional<GeometryBase>(reference.Face()) || Optional<GeometryBase>(reference.Surface()) || Optional<GeometryBase>(reference.SubD()) || Optional(reference.Geometry())
+           from face in Optional<GeometryBase>(reference.Face()) || Optional<GeometryBase>(reference.Surface())
+               || Optional<GeometryBase>(reference.SubD()) || Optional(reference.Geometry())
            from hit in Sampled(face, near, Some(tolerance))
            select new FaceHit(found, reference.GeometryComponentIndex, hit.Frame) { Plane = hit.Plane };
 
@@ -66,7 +67,8 @@ public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Fram
                 tolerance.Bind(distance => {
                     MeshFace corners = mesh.Faces[hit.FaceIndex];
                     Rhino.Geometry.Plane flat = new(mesh.Vertices[corners.A], mesh.Vertices[corners.B], mesh.Vertices[corners.C]);
-                    return Conversions.Present(flat.IsValid && (corners.IsTriangle || double.Abs(flat.DistanceTo(mesh.Vertices[corners.D])) <= distance), flat with { Origin = hit.Point });
+                    return Conversions.Present(flat.IsValid && (corners.IsTriangle || double.Abs(flat.DistanceTo(mesh.Vertices[corners.D])) <= distance),
+                        flat with { Origin = hit.Point });
                 }))),
             _ => None,
         };
@@ -148,7 +150,7 @@ public sealed record WindowPick(Either<System.Drawing.Point, System.Drawing.Rect
 
 public sealed record TransformPick(PointPick Pick, Option<Transform> Moved);
 
-public readonly record struct MouseEvent(MouseEventKind Kind, MouseCallbackEventArgs Args);
+public sealed record MouseEvent(MouseEventKind Kind, MouseCallbackEventArgs Args);
 
 public sealed record PointRequest : Request<PointPick> {
     public Guide Guide { get; init; } = new();
@@ -168,7 +170,8 @@ public sealed record PointRequest : Request<PointPick> {
         => IO.env.Bind(scope => Asked(doc, asked, static () => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release)),
             (getter, hovered) => new Route<T>(GetResult.Point, Picked(getter, doc, hovered, scope).Bind(answered))));
 
-    internal IO<T> Asked<TGetter, T>(RhinoDoc doc, Asked<T> asked, Func<TGetter> create, Func<TGetter, bool, IO<GetResult>> get, Func<TGetter, Atom<Option<PointMove>>, Route<T>> answered)
+    internal IO<T> Asked<TGetter, T>(
+        RhinoDoc doc, Asked<T> asked, Func<TGetter> create, Func<TGetter, bool, IO<GetResult>> get, Func<TGetter, Atom<Option<PointMove>>, Route<T>> answered)
         where TGetter : GetPoint
         => (from hovered in atomIO(Option<PointMove>.None)
             from previewed in Preview.Traverse(preview => Previewed(doc, preview)).As()
@@ -234,7 +237,8 @@ public sealed record WindowRequest(WindowShape Shape) : Request<WindowPick> {
                     Left<System.Drawing.Point, System.Drawing.Rectangle>(getter.Point2d()),
                     Optional(getter.View()).Map(static view => ViewFrame.Of(view.ActiveViewport)))).Bind(answered))),
             WindowShape.Rectangle or WindowShape.SolidRectangle => asked.Closed(
-                IO.lift(() => (RhinoGet.Get2dRectangle(Shape is WindowShape.SolidRectangle, out System.Drawing.Rectangle rectangle, out RhinoView view), (Rectangle: rectangle, View: view))),
+                IO.lift(() => (RhinoGet.Get2dRectangle(Shape is WindowShape.SolidRectangle, out System.Drawing.Rectangle rectangle, out RhinoView view),
+                    (Rectangle: rectangle, View: view))),
                 framed => answered(new WindowPick(
                     Right<System.Drawing.Point, System.Drawing.Rectangle>(framed.Rectangle),
                     Optional(framed.View).Map(static view => ViewFrame.Of(view.ActiveViewport))))),

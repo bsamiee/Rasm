@@ -10,6 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class MorphTests {
+
     // --- [COMPOSITION]
 
     [Fact]
@@ -30,7 +31,7 @@ public sealed class MorphTests {
     public async Task AFailedMiddleMappingCannotBeHiddenByALaterConstantMap() {
         Morph.Sequence mapping = new([
             new Morph.Function(static point => point + Vector3d.XAxis),
-            new Morph.Function(static point => point.X == 3d ? Point3d.Unset : point),
+            new Morph.Function(static point => point.X is 3d ? Point3d.Unset : point),
             new Morph.Function(static _ => Point3d.Origin),
         ]);
         _ = await Expect.FailReasonAsync(mapping.Points(ModelGrid.Model, [Point3d.Origin, new(2, 1, 0)]), RhinoReason.Invalid);
@@ -41,8 +42,9 @@ public sealed class MorphTests {
     [Fact]
     public async Task OffsetsStayPerpendicularWhileRailFlowTurnsThroughItsStations() {
         using LineCurve source = new(Point3d.Origin, new Point3d(60d, 0d, 0d)) { Domain = new Interval(-9d, 17d) };
-        using Curve target = Assert.IsAssignableFrom<Curve>(Curve.CreateInterpolatedCurve(Enumerable.Range(0, 33)
-            .Select(static i => new Point3d(10d * double.CosPi(i / 8d), 10d * double.SinPi(i / 8d), i / 2d)), degree: 3));
+        using Curve? builtTarget = Curve.CreateInterpolatedCurve(Enumerable.Range(0, 33)
+            .Select(static i => new Point3d(10d * double.CosPi(i / 8d), 10d * double.SinPi(i / 8d), i / 2d)), degree: 3);
+        Curve target = Assert.IsType<Curve>(builtTarget, exactMatch: false);
         target.Domain = new Interval(20d, 77d);
         Morph morph = new Morph.Along(new Rail(source), new Rail(target) { Alignment = new Alignment.Roadlike(Vector3d.ZAxis) }, new Spacing.Count(9));
         Seq<Point3d> moved = await RhinoHost.RunAsync(morph.Points(ModelGrid.Model, toSeq(Enumerable.Range(0, 601)).Map(static step => new Point3d(step / 10d, 2d, 1d))));
@@ -61,7 +63,8 @@ public sealed class MorphTests {
     [Fact]
     public async Task StairlikeFlowCarriesUprightsIntoTheTargetUpDirectionAcrossChangesInSlope() {
         using LineCurve rail = new(Point3d.Origin, new Point3d(12, 0, 0));
-        using Curve rising = Assert.IsAssignableFrom<Curve>(Curve.CreateInterpolatedCurve([new Point3d(0, 0, 0), new(3, 0.5, 0), new(6, 3, 0), new(9, 5.5, 0), new(12, 6, 0)], 3));
+        using Curve? builtRising = Curve.CreateInterpolatedCurve([new Point3d(0, 0, 0), new(3, 0.5, 0), new(6, 3, 0), new(9, 5.5, 0), new(12, 6, 0)], 3);
+        Curve rising = Assert.IsType<Curve>(builtRising, exactMatch: false);
         Morph.Flow flow = new(rail, rising) { Stairlike = Some((Vector3d.ZAxis, Vector3d.YAxis)) };
         Seq<Point3d> posts = toSeq(Enumerable.Range(1, 11)).Bind(static x => Seq(new Point3d(x, 0, 0), new Point3d(x, 0, 2)));
         Seq<Point3d> moved = await RhinoHost.RunAsync(RhinoHost.Bound(flow.Points(ModelGrid.Model, posts)));

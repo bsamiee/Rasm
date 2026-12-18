@@ -34,9 +34,9 @@ static inline auto dash_visible(const float distance, const float dash_on, const
 
 static inline auto gradient_coordinate(const Gradient_mode mode, const float3 coord) -> float {
     switch (mode) {
-    case Gradient_mode::linear:
+    case gradient_mode_linear:
         return coord.x;
-    case Gradient_mode::radial:
+    case gradient_mode_radial:
         return metal::length(coord);
     }
 }

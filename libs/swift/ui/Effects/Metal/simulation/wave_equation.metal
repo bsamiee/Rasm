@@ -15,8 +15,7 @@ static inline auto axial_heights(const metal::texture2d<float, metal::access::re
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void field_wave_seed(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void field_wave_seed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> elevation [[texture(1)]],
     const metal::texture2d<float> obstacles [[texture(2)]],
     const uint2 gid [[thread_position_in_grid]]) {

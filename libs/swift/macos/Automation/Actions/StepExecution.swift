@@ -125,40 +125,29 @@ extension ActionStep {
             let target = prepared.planned.window
             let process = session.instance.process.pid
             let front = try ProcessSerial.frontPID
-            let promotes =
-                !foreign && allowed.contains(.focused) && front != process && inputs.contains { input in input.contact.is(\.button) || input.contact.is(\.key) || input.contact.is(\.text) }
+            let focusing =
+                !foreign && (step.from ?? .accessibility) == .accessibility && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) } && front != process
                 && (target.flatMap { number in windowRecords.first { row in row.id == number } ?? session.connection.window(id: number, reading: []) }?.isTransientSurface != true)
             let candidates: [InputRoute] =
-                switch (lifted, step.from ?? .accessibility, entry, target) {
-                case (let lifted?, _, _, _): [lifted.route]
-                case (nil, .accessibility, .window, let number?) where promotes && number != 0: [.window(number: number), .focused(number: number), .system]
-                case (nil, .accessibility, .process(let receiver), let number?) where (receiver == nil || receiver == process) && promotes && number != 0:
-                    [.window(number: number), .focused(number: number), .system]
+                switch (lifted, entry, target) {
+                case (let lifted?, _, _): [lifted.route]
+                case (nil, .window, let number?) where focusing && number != 0: [.focused(number: number)]
+                case (nil, .process(let receiver), let number?) where focusing && number != 0 && (receiver == nil || receiver == process): [.focused(number: number)]
                 default: entry.escalation(window: target)
                 }
             let routes = candidates.filter { route in allowed.contains(route.kind) && !(foreign && route.kind == .focused) }
-            let retryable: [PartialCaseKeyPath<AutomationError.Reason>] = [\.refused, \.absent, \.systemShortcut, \.frontElsewhere, \.keyFocusElsewhere, \.covered, \.windowServer, \.readBack]
+            let unsent: [PartialCaseKeyPath<AutomationError.Reason>] = [\.refused, \.absent, \.windowServer]
             let start: (failed: [StepOutcome.Attempt], reached: Result<StepOutcome, AutomationError>?) = ([], nil)
             let choices = routes.prefix(inputs.allSatisfy { input in input.edges == ActionStep.everyEdge } ? routes.count : 1)
             let delivery = await choices.async.reduce(start) { state, route in
                 switch state.reached {
                 case .some: return state
                 case nil:
-                    let run = { (sent: [Input], failed: [StepOutcome.Attempt]) async -> Result<StepOutcome, AutomationError> in
-                        await Result { () async throws(AutomationError) in try await attempt(route, sent, readBack, prepared, lifted: lifted, barred: barred, after: failed) }
-                    }
-                    let first = await run(inputs, state.failed)
-                    let (failed, outcome): ([StepOutcome.Attempt], Result<StepOutcome, AutomationError>) =
-                        switch (first, route.kind, prepared.planned.focusClick) {
-                        case (.failure(let failure), .focused, let click?) where failure.reason == .readBack(nil):
-                            (state.failed + [.init(route: route.kind, failure: failure)], await run(click + inputs, state.failed + [.init(route: route.kind, failure: failure)]))
-                        default: (state.failed, first)
-                        }
-                    let canEscalate = route.kind == .window && !readBack.is(\.posting) && routes.contains { candidate in candidate.kind == .focused }
-                    return switch outcome {
-                    case .success(let step) where canEscalate && (step.proof == .unanswered || step.proof == .delivered): (failed + [.init(route: route.kind, failure: .init(.noChangeSeen))], nil)
-                    case .failure(let failure) where retryable.contains(where: { path in failure.reason.is(path) }): (failed + [.init(route: route.kind, failure: failure)], nil)
-                    case let reached: (failed, reached)
+                    return
+                        switch await Result(catching: { () async throws(AutomationError) in try await attempt(route, inputs, readBack, prepared, lifted: lifted, barred: barred, after: state.failed) })
+                    {
+                    case .failure(let failure) where unsent.contains(where: { path in failure.reason.is(path) }): (state.failed + [.init(route: route.kind, failure: failure)], nil)
+                    case let reached: (state.failed, reached)
                     }
                 }
             }
@@ -256,7 +245,7 @@ extension ActionStep {
                     }
                 let received = Atomic<Bool>(false)
                 let posted = try await route.post(
-                    consume delivery, for: process, connection: session.connection, timeout: session.policy.messagingTimeout, clock: environment.clock,
+                    consume delivery, for: process, connection: session.connection, clock: environment.clock,
                     beforeKeyboard: { () async throws(AutomationError) in
                         switch focus {
                         case let focus?:
@@ -287,7 +276,7 @@ extension ActionStep {
                     }
                 let failures = [posted.restored] + released.map { Optional.some($0) }
                 let restored = AutomationError.joined(failures)
-                let receipt = StepOutcome.InputDelivery(posted: posted.posted, processReceipt: received.load(ordering: .relaxed), sessionTapReceipt: posted.tapped)
+                let receipt = StepOutcome.InputDelivery(posted: posted.posted, processReceipt: received.load(ordering: .relaxed))
                 return switch posted.proof {
                 case .success(let confirmed):
                     StepOutcome(proof: confirmed.proof, route: route, inputDelivery: receipt, tried: failed + missed + confirmed.tried, evidence: confirmed.evidence, restored: restored)
@@ -606,17 +595,8 @@ extension ActionStep {
             switch prompted ? nil : try await session.menuItem(matching: KeyChord(key, modifiers)) {
             case let menuRef?:
                 let ready = try await ActionStep(action: .press(ref: menuRef, action: .press), from: from).targeting(menuRef, on: session, environment: environment)
-                let fallbackWindow: CGWindowID? = windows.first(where: shown) ?? ready.planned.window ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
-                let fallback: ExecutionPlan? =
-                    ready.planned.fallback
-                    ?? fallbackWindow.map { number in
-                        .posting(route: .focused(number: number), inputs: [Input(contact: contact, path: [], hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)], readBack: .change)
-                    }
                 return ready.with { step in
-                    step.planned = ready.planned.with { planned in
-                        planned.window = fallbackWindow
-                        planned.fallback = fallback
-                    }
+                    step.planned.window = windows.first(where: shown) ?? ready.planned.window ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
                 }
             case nil: ()
             }

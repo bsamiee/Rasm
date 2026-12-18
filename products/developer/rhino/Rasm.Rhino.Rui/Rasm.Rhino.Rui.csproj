@@ -2,22 +2,26 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <IsPackable>true</IsPackable>
         <Version>0.1.0</Version>
-        <Description>Build-time writer of Rhino toolbar files from the toolbars and menus a plug-in declares</Description>
+        <Description>Writes the Rhino toolbar file of a plug-in at build time from the toolbars and menus it declares</Description>
         <PackageTags>rhino;rhinocommon;toolbar;rui;msbuild</PackageTags>
     </PropertyGroup>
 
     <PropertyGroup Label="Application">
-        <RhinoHost>true</RhinoHost>
         <OutputType>Exe</OutputType>
-        <RollForward>Major</RollForward>
+        <RollForward>Major</RollForward> <!-- The writer runs on the dotnet host of the SDK building the plug-in -->
         <UseAppHost>false</UseAppHost>
     </PropertyGroup>
 
+    <PropertyGroup Label="Rhino Host">
+        <RhinoHost>true</RhinoHost>
+    </PropertyGroup>
+
     <PropertyGroup Label="Package Files">
+        <IsPackable>true</IsPackable>
+        <DevelopmentDependency>true</DevelopmentDependency>
         <IncludeBuildOutput>false</IncludeBuildOutput>
-        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+        <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking> <!-- The writer loads its dependencies from the references of the plug-in it reads -->
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackToolbarWriter</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
@@ -44,10 +48,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

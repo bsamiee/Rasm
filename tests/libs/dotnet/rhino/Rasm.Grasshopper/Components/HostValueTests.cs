@@ -15,7 +15,7 @@ internal sealed class Sampling : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x33eac3e4, 0x7341, 0x4366, 0x95, 0x79, 0x1e, 0x9c, 0xfa, 0x49, 0x2d, 0x51),
         static (BezierVolume volume) => {
-            var point = volume.At(new(0.25, 0.5, 0.75));
+            Vector3D<double> point = volume.At(new(0.25, 0.5, 0.75));
             return (Sample: new Point3d(point.X, point.Y, point.Z), Doubled: BezierVolume.Validated(
                 volume.UDegree, volume.VDegree, volume.WDegree, volume.Controls.Map(static control => control * 2d)).ThrowIfFail());
         });
@@ -30,7 +30,7 @@ internal sealed class ReverseRotation : IDefined<ObjectDefinition> {
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class HostValueTests {
     [Fact]
-    public Task AnAsymmetricCageKeepsItsQuadraticAxisOnBothSidesOfTheComponent() {
+    public async Task AnAsymmetricCageKeepsItsQuadraticAxisOnBothSidesOfTheComponent() {
         Cage cage = new(2, 3, 2, [
             [new(0, 0, 0), new(0, 0, 20)], [new(0, 0, 0), new(0, 0, 20)], [new(0, 12, 0), new(0, 12, 20)],
             [new(8, 0, 0), new(8, 0, 20)], [new(8, 0, 0), new(8, 0, 20)], [new(8, 12, 0), new(8, 12, 20)],
@@ -56,7 +56,7 @@ public sealed class HostValueTests {
             ]))
             from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => {
-                var problem = Assert.Single(solved.Messages, static row => row.Message.Level is MessageLevel.Error);
+                (IDocumentObject Object, Message Message) problem = Assert.Single(solved.Messages, static row => row.Message.Level is MessageLevel.Error);
                 Assert.Same(graph.Component, problem.Object);
                 Assert.Contains(RhinoReason.Mismatched.Message, problem.Message.Text, StringComparison.Ordinal);
                 Transform reverse = Assert.Single(Definition.Output<Transform>(graph.Component).NonNullItems);

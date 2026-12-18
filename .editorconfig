@@ -112,6 +112,9 @@ dotnet_naming_symbols.type_parameters.applicable_kinds = type_parameter
 dotnet_diagnostic.CA1515.severity = none # xUnit discovers public test classes alone
 dotnet_diagnostic.MA0004.severity = none # xUnit1030: test methods keep the runner's context, ConfigureAwait in tests allocates and breaks await using
 
+[tests/benchmarks/dotnet/**.cs]
+MA0053.public_class_should_be_sealed = false # BenchmarkDotNet derives its generated runner type from each benchmark class
+
 [products/developer/roslyn/**/Templates/**.cs]
 generated_code = true # Each row holds the code its rule rewrites
 

@@ -64,7 +64,7 @@ public sealed class ComponentTests {
     public async Task AnAttachedPinSuppliesTheAllowanceUntilTheAttachmentIsUndone() {
         (int pinned, int unpinned, int reattached) = await RhinoHost.RunAsync((
             from graph in Definition.With<CutLength>(Garden.TreeFromList([23]))
-            let pin = Assert.IsAssignableFrom<IParameter>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Allowance.Definition.Id)))
+            let pin = Assert.IsType<IParameter>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Allowance.Definition.Id)), exactMatch: false)
             from added in DocumentEdit.Apply(graph.Document, ("Place", nameof(Allowance)), new DocumentEdit.Place(new ObjectSource.Instance(pin), Eto.Drawing.PointF.Empty))
             from attached in DocumentEdit.Apply(graph.Document, ("Attach", nameof(Allowance)),
                 new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(pin.InstanceId)))
@@ -83,7 +83,7 @@ public sealed class ComponentTests {
     public async Task ACompletedSolutionKeepsEachRefusalWithTheComponentThatProducedIt() {
         (SolutionReport report, Guid header, Guid sill, string first, string second) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([3d]), Garden.TreeFromList([41d]))
-            let other = Assert.IsAssignableFrom<Component>(Activator.CreateInstance(graph.Component.GetType()))
+            let other = Assert.IsType<Component>(Activator.CreateInstance(graph.Component.GetType()), exactMatch: false)
             from placed in DocumentEdit.Apply(graph.Document, ("Measure", "Offcuts"),
                 new DocumentEdit.Place(new ObjectSource.Instance(other), new Eto.Drawing.PointF(0, 200)),
                 new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Named("Header")),
@@ -99,7 +99,7 @@ public sealed class ComponentTests {
         Assert.Equal((report.Id, SolutionPhase.Completed), error.Subject);
         Seq<(string Owner, string Reason)> refusals = Assert.Single(error.Inner.ToSeq()).Failures<Fault<RhinoReason>>()
             .Map(static leaf => Assert.IsType<(string, string)>(leaf.Subject));
-        Assert.NotEqual(first, second);
+        Assert.NotEqual(first, second, StringComparer.Ordinal);
         Assert.Equal([("Header", first), ("Sill", second)],
             refusals.OrderBy(static refusal => refusal.Owner, StringComparer.Ordinal));
     }

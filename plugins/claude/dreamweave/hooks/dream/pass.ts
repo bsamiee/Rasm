@@ -17,8 +17,8 @@ const LOCK_TTL = Duration.minutes(30);
 const DREAM_AGENT_PROMPT = [
     'You are the silent Dreamweave consolidation agent. Follow the preloaded dreamweave:memory skill and read references/consolidate.md before editing any file.',
     'Audit and restructure topic memories in the memory directory silently without prompting the owner. Never write MEMORY.md; use memory_remove for deletions.',
-    'Search tracked repo files with Read/Grep before deleting duplicates or flagging graduation candidates. Never edit repository or user instruction files.',
-    'Fix every index.py validation error reported in tool context. End with ONE concise summary line listing changed stems and any graduationCandidates (stem, target, rationale).',
+    'Search tracked repo files with Read/Grep before deleting duplicates. Promote each memory that states a standing owner rule with memory_promote, which adds one list item to the loaded instruction file and removes the memory; never edit an instruction file any other way.',
+    'Fix every index.py validation error reported in tool context. End with ONE concise summary line listing changed stems and promoted rules.',
 ].join('\n');
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -47,11 +47,11 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                 Effect.fnUntraced(function* () {
                     const since = yield* memories.head(folder);
                     const agentType = yield* engine.agent.register({
-                        name: 'dream',
+                        name: Memories.agents.dream,
                         description: 'Audits and consolidates auto-memory files silently',
                         prompt: DREAM_AGENT_PROMPT,
                         skills: [`${engine.plugin.name}:memory`],
-                        tools: ['Read', 'Write', 'Edit', 'Grep', 'Glob', ...Option.toArray(Record.get(engine.plugin.tools, 'memory_remove'))],
+                        tools: ['Read', 'Write', 'Edit', 'Grep', 'Glob', ...Record.values(engine.plugin.tools)],
                         permissionMode: 'acceptEdits',
                         model: 'inherit',
                         ...(config.dream_effort !== 'session' && { effort: config.dream_effort }),
@@ -71,7 +71,7 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                                 `Read ${path.join(engine.plugin.root, 'skills', 'memory', 'references', 'consolidate.md')} first before making any edits.`,
                                 'Deterministic diagnostics:',
                                 DreamProbes.format(probe),
-                                'Consolidate in place and reply with ONE concise summary line naming changes and any graduation candidates.',
+                                'Consolidate in place and reply with ONE concise summary line naming changes and promoted rules.',
                             ].join('\n'),
                             ...(config.dream_model !== 'session' && { model: config.dream_model }),
                         })
@@ -81,7 +81,7 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                     const failures = [...(reason === 'answer' ? [] : [`agent stopped on ${reason}`]), ...(indexed.failed ? Option.toArray(Memories.report(indexed)).map((report) => `index failed: ${report}`) : [])];
                     const summary = reason === 'answer' ? answer.replaceAll(/\s+/gv, ' ').trim() : '';
                     const notes = [...Option.toArray(changes), ...(summary === '' ? [] : [summary]), ...failures];
-                    return { text: `dream: ${Array.isReadonlyArrayNonEmpty(notes) ? notes.join(' — ') : 'corpus clean, no changes'}`, isNotable: Option.isSome(changes) || Array.isReadonlyArrayNonEmpty(failures) || /graduat/iv.test(summary) };
+                    return { text: `dream: ${Array.isReadonlyArrayNonEmpty(notes) ? notes.join(' — ') : 'corpus clean, no changes'}`, isNotable: Option.isSome(changes) || Array.isReadonlyArrayNonEmpty(failures) };
                 }),
             ),
         );
@@ -155,7 +155,7 @@ const dreamPass = {
                 const subcommand = e.args.trim().toLowerCase();
                 const folder = yield* Memories.use((m) => m.resolveRoot);
                 const text = yield* Option.match(folder, {
-                    onNone: () => Effect.succeed('dream: no memory directory resolved yet'),
+                    onNone: () => Engine.use((engine) => engine.autoMemory).pipe(Effect.map(({ isEnabled }) => (isEnabled ? 'dream: no memory directory resolved yet' : 'dream: auto memory is off in this session'))),
                     onSome: (dir) =>
                         Match.value(subcommand).pipe(
                             Match.whenOr(

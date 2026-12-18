@@ -5,5 +5,5 @@
     "singleQuote": true,
     "sortImports": { "newlinesBetween": false },
     "associations": [{ "files": ["**/.clang-format", "**/_clang-format", "**/.clang-tidy", "**/.clangd"], "language": "yaml" }],
-    "ignorePatterns": ["plugins/*/*/skills/*/assets/**", "**/packages*.lock.json", "vcpkg.json", "**/*.md", "**/*.toml", "**/*.xcassets/**", "**/*.icon/**"]
+    "ignorePatterns": ["plugins/*/*/skills/*/assets/**", "**/packages*.lock.json", "vcpkg.json", "**/*.css", "**/*.html", "**/*.md", "**/*.toml", "**/*.xcassets/**", "**/*.icon/**"]
 }

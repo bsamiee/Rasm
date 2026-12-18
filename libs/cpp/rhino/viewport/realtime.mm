@@ -37,6 +37,29 @@ namespace rhino::viewport {
 
 namespace {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr auto status_bar_components = values::Correspondence{
+    values::Row{.encoded = rhino_realtime_status_bar_component_all, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::All},
+    values::Row{.encoded = rhino_realtime_status_bar_component_play, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::Play},
+    values::Row{.encoded = rhino_realtime_status_bar_component_pause, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::Pause},
+    values::Row{.encoded = rhino_realtime_status_bar_component_stop, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::Stop},
+    values::Row{.encoded = rhino_realtime_status_bar_component_lock, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::Lock},
+    values::Row{.encoded = rhino_realtime_status_bar_component_unlock, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::Unlock},
+    values::Row{.encoded = rhino_realtime_status_bar_component_product_name, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::ProductName},
+    values::Row{.encoded = rhino_realtime_status_bar_component_status_text, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::StatusText},
+    values::Row{.encoded = rhino_realtime_status_bar_component_time, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::Time},
+    values::Row{.encoded = rhino_realtime_status_bar_component_pass_amount, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::PassAmount},
+    values::Row{.encoded = rhino_realtime_status_bar_component_post_effects_on, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::PostEffectsOn},
+    values::Row{.encoded = rhino_realtime_status_bar_component_post_effects_off, .decoded = RhRdk::Realtime::DisplayMode::StatusBarComponent::PostEffectsOff}
+};
+
+constexpr auto mouse_clicks = values::Correspondence{
+    values::Row{.encoded = rhino_realtime_mouse_click_left, .decoded = RhRdk::Realtime::DisplayMode::IHUDCallbacks3::MouseClickType::LeftClick},
+    values::Row{.encoded = rhino_realtime_mouse_click_right, .decoded = RhRdk::Realtime::DisplayMode::IHUDCallbacks3::MouseClickType::RightClick},
+    values::Row{.encoded = rhino_realtime_mouse_click_double, .decoded = RhRdk::Realtime::DisplayMode::IHUDCallbacks3::MouseClickType::DoubleClick}
+};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Mode_class {
@@ -285,10 +308,15 @@ private:
         auto SetPostEffectsOn(bool shown) const -> void override { request(rhino_realtime_event_kind_post_effects, shown); }
 
         auto OnStatusBarMouseEvent(StatusBarComponent component, MouseClickType click, int) const -> void override {
-            engine_.get().notify(rhino_realtime_event_kind_status_bar, [component, click](rhino_realtime_event& event) {
-                event.component = static_cast<std::uint32_t>(std::to_underlying(component));
-                event.click = static_cast<std::uint32_t>(std::to_underlying(click));
+            const auto pressed = status_bar_components.encode(component).and_then([&click](rhino_realtime_status_bar_component on) {
+                return mouse_clicks.encode(click).transform([on](rhino_realtime_mouse_click by) {
+                    return [on, by](rhino_realtime_event& event) {
+                        event.component = on;
+                        event.click = by;
+                    };
+                });
             });
+            std::ranges::for_each(pressed, [this](const auto& fill) { engine_.get().notify(rhino_realtime_event_kind_status_bar, fill); });
         }
 
         auto EVF(const wchar_t*, void*) -> void* override { return nullptr; }
@@ -357,8 +385,8 @@ private:
             .width = 0,
             .height = 0,
             .maximum_passes = 0,
-            .component = 0U,
-            .click = 0U,
+            .component = rhino_realtime_status_bar_component_all,
+            .click = rhino_realtime_mouse_click_left,
             .kind = kind,
             .enabled = false,
             .for_capture = false,

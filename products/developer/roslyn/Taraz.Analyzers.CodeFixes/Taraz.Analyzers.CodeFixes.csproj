@@ -2,6 +2,6 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Applies edits supplied by Taraz.Analyzers, including coordinated fixes across documents.</Description>
+        <Description>Code fixes applying the edits Taraz.Analyzers stores in each diagnostic, one document or many at once</Description>
     </PropertyGroup>
 </Project>

@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -30,9 +31,7 @@ TEST_CASE("An invalid gumball fails before the headless drag refusal and publish
     request.appearance.controls = controls;
     request.appearance.cut_axes = cuts;
     request.appearance.extend_axes = extensions;
-    request.frame.plane = {
-        .origin = {}, .xaxis = {1.0, 0.0, 0.0}, .yaxis = {0.0, 1.0, 0.0}, .zaxis = {0.0, 0.0, 1.0}, .equation = {0.0, 0.0, 1.0, 0.0}
-    };
+    request.frame.plane = {.origin = {}, .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0}, .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0}, .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0}, .equation = {0.0, 0.0, 1.0, 0.0}};
     request.frame.scale_grip_distance = {.x = 1.0, .y = 2.0, .z = 3.0};
     request.frame.scale_mode = 1;
     rhino_gumball_drag drag{};

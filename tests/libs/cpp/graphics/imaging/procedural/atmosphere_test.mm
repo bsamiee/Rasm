@@ -16,7 +16,10 @@
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
+
+extern "C" {
 #include "graphics/imaging/procedural/atmosphere.h"
+}
 
 namespace imaging {
 
@@ -33,7 +36,7 @@ TEST_CASE("Fog halves transmission per optical half distance only between the st
     const auto depth = image.plane(std::vector(width, std::array{static_cast<float>(distance), 0.0F, 0.0F, 1.0F}), width);
     const auto settings = [mask] {
         Fog_layer layer{};
-        layer.density = {{mask.gpuResourceID._impl}, 2, -1};
+        layer.density = {.coverage = {.handle = mask.gpuResourceID._impl}, .value = 2, .least = -1};
         layer.lens.kind = metal_projection_code_orthographic;
         layer.lens.width = width;
         layer.lens.height = height;

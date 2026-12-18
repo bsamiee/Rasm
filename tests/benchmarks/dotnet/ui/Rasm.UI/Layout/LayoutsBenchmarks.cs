@@ -30,7 +30,7 @@ public class LayoutsBenchmarks : IDisposable {
     private HashMap<Seq<Key>, LayoutNode> _prior;
     private ulong _expected;
 
-    [Params(400, 4_000)]
+    [Params(400, 2_000, 10_000)]
     public int Rows { get; init; }
 
     [ParamsAllValues]
@@ -41,7 +41,7 @@ public class LayoutsBenchmarks : IDisposable {
         try {
             MountedPanel panel = MountedPanel.Open(TextScript.MixedBidi, MountedPanel.Viewport);
             _panel = panel;
-            SolvedTheme theme = panel.Theme;
+            SolvedTheme theme = panel.SolvedTheme;
             _root = Cascade.Root(theme, theme.Over(Tier.Panel, None), Tier.Panel);
             ImmutableArray<View> rows = MountedPanel.RenderQueue(Rows, TextScript.MixedBidi);
             Seq<Key> keys = toSeq(Enumerable.Range(0, Rows)).Map(static Key (index) => new Key.Ordinal((uint)index)).Strict();
@@ -58,7 +58,7 @@ public class LayoutsBenchmarks : IDisposable {
                 VirtualListStep.Open => (HashMap<Seq<Key>, LayoutNode>(), openPass),
                 VirtualListStep.PageDown => PagePass(openPass, _root, _view, listPath, viewport),
             };
-            LayoutNode list = ListNode(ArrangeVirtualList());
+            LayoutNode list = ListNode(Arranged());
             bool windowed = list.Frame.Height >= Rows * RowExtent && list.Children.Count is > 0 and < 120;
             bool positioned = Step switch {
                 VirtualListStep.Open => list.Children.Head.Exists(static child => child.Path.Last == Some<Key>(new Key.Ordinal(0u))),
@@ -66,7 +66,7 @@ public class LayoutsBenchmarks : IDisposable {
                     && list.Children.Exists(static child => child.Frame.Top >= ScrollOffset && child.Frame.Bottom <= ScrollOffset + MountedPanel.Viewport.Height)
                     && list.Children.Exists(child => _prior.Find(child.Path).Exists(prior => ReferenceEquals(prior, child))),
             };
-            DigestValidator.Require(nameof(ArrangeVirtualList), windowed && positioned);
+            DigestValidator.Require(nameof(Arrange), windowed && positioned);
             _expected = FrameDigest(list);
         } catch {
             Dispose();
@@ -75,13 +75,15 @@ public class LayoutsBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public LayoutNode ArrangeVirtualList()
+    public object Arrange() => Arranged();
+
+    private LayoutNode Arranged()
         => Layouts.Arrange(DigestValidator.Required(_pass), DigestValidator.Required(_root), MountedPanel.Pane, DigestValidator.Required(_view), MountedPanel.Viewport);
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(nameof(ArrangeVirtualList), _expected, FrameDigest(ListNode(ArrangeVirtualList())));
+            DigestValidator.RequireEqual(nameof(Arrange), _expected, FrameDigest(ListNode(Arranged())));
         } finally {
             Dispose();
         }

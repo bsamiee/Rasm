@@ -41,9 +41,7 @@ public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, ID
 
     // --- [DEFINITION]
 
-    static EffectDefinition<EffectChain> IDefinesEffect<EffectChain>.DefineEffect() => DefineEffect();
-
-    protected static EffectDefinition<EffectChain> DefineEffect() => TSelf.Definition.Effect;
+    static EffectDefinition<EffectChain> IDefinesEffect<EffectChain>.DefineEffect() => TSelf.Definition.Effect;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -57,9 +55,13 @@ public static class StackEffect {
             Write: commit => Commits.Commit(doc, commit.Name,
                     from current in EffectList.State<TSelf, EffectChain>(doc)
                     from next in IO.lift(commit.Change(current))
-                    from edit in IO.lift(ListEdit.State<TSelf, EffectChain>(next))
-                    from edited in EffectList.Edit(doc, edit)
-                    from included in ChannelRequest.Include(doc, next.Channels)
+                    from written in Write<TSelf>(doc, next)
                     select unit, echo: true)
                 .Map(unit));
+
+    public static IO<Unit> Write<TSelf>(RhinoDoc doc, EffectChain stack) where TSelf : StackEffect<TSelf>, IDefined<StackDefinition>, new()
+        => from edit in IO.lift(ListEdit.State<TSelf, EffectChain>(stack))
+           from edited in EffectList.Edit(doc, edit)
+           from included in ChannelRequest.Include(doc, stack.Channels)
+           select unit;
 }

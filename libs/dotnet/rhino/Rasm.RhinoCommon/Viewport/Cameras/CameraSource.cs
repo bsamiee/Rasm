@@ -79,30 +79,29 @@ public closed record CameraFit {
 
     private IO<ViewportInfo> Fit(ViewportRef row)
         => this switch {
-                Dolly { Border: not (>= 0d and < double.PositiveInfinity) and var border } => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, border)),
-                Dolly dolly => Fitted(row.Viewport, camera => dolly.Shown switch {
-                    Seq<GeometryBase> geometry => camera.DollyExtents(geometry, dolly.Border),
-                    BoundingBox box => camera.DollyExtents(box, dolly.Border),
-                }),
-                Extents fit => Fitted(row.Viewport, camera => {
-                    double angle = fit.HalfAngle.IfNone(() => camera.CameraAngle);
-                    return fit.Bounds switch {
-                        BoundingBox box => camera.Extents(angle, box),
-                        Sphere sphere => camera.Extents(angle, sphere),
-                    };
-                }),
-                Window { Area: var area } when !Viewports.ContainsPixels(area) => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, area)),
-                Window { Area: var area } => Fitted(row.Viewport, camera => camera.ZoomToScreenRect(area)),
-                Standard { Direction: var direction } =>
-                    from copy in use(() => new RhinoViewport(row.Viewport))
-                    from set in Calls.Accepted(() => direction switch {
-                        DefinedViewportProjection projection => copy.SetProjection(projection, viewName: null, updateConstructionPlane: false),
-                        IsometricCamera orientation => copy.SetProjection(orientation, viewName: null, updateConstructionPlane: false),
-                    })
-                    from camera in use(() => new ViewportInfo(copy))
-                    select camera,
-                Photograph { Pairs.Count: < 6 and var count } => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, count)),
-                Photograph { Pairs: var pairs } => Matched(row.View, pairs),
+            Dolly { Border: not (>= 0d and < double.PositiveInfinity) and var border } => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, border)),
+            Dolly dolly => Fitted(row.Viewport, camera => dolly.Shown switch {
+                Seq<GeometryBase> geometry => camera.DollyExtents(geometry, dolly.Border),
+                BoundingBox box => camera.DollyExtents(box, dolly.Border),
+            }),
+            Extents fit => Fitted(row.Viewport, camera => {
+                double angle = fit.HalfAngle.IfNone(() => camera.CameraAngle);
+                return fit.Bounds switch {
+                    BoundingBox box => camera.Extents(angle, box),
+                    Sphere sphere => camera.Extents(angle, sphere),
+                };
+            }),
+            Window { Area: var area } when !Viewports.ContainsPixels(area) => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, area)),
+            Window { Area: var area } => Fitted(row.Viewport, camera => camera.ZoomToScreenRect(area)),
+            Standard { Direction: var direction } =>
+                from copy in use(() => new RhinoViewport(row.Viewport))
+                from set in Calls.Accepted(() => direction switch {
+                    DefinedViewportProjection projection => copy.SetProjection(projection, viewName: null, updateConstructionPlane: false),
+                    IsometricCamera orientation => copy.SetProjection(orientation, viewName: null, updateConstructionPlane: false),
+                })
+                from camera in use(() => new ViewportInfo(copy))
+                select camera,
+            Photograph { Pairs: var pairs } => Matched(row.View, pairs),
         };
 
     private IO<ViewportInfo> Fitted(RhinoViewport viewport, Func<ViewportInfo, bool> fit)

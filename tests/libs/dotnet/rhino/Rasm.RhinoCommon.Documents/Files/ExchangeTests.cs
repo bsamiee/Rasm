@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
+using Rhino.DocObjects;
 using Rhino.FileIO;
 using Xunit;
 
@@ -23,7 +24,7 @@ public sealed class ExchangeTests(Fixtures fixtures) {
             from chosen in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 3, 5)))
             from selected in Calls.Accepted(() => doc.Objects.Select(original))
             from exported in Exchange.Write(doc, new WriteTarget.Copy(path), ModelFormat.Default, new ObjectTarget.Ids([chosen]))
-            select (chosen, original, Assert.Single(doc.Objects.GetSelectedObjects(false, false)).Id)));
+            select (chosen, original, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id)));
 
         using File3dm saved = Assert.IsType<File3dm>(File3dm.Read(path));
         Assert.Equal(chosen, Assert.Single(saved.Objects).Id);
@@ -41,12 +42,38 @@ public sealed class ExchangeTests(Fixtures fixtures) {
             from selected in Calls.Accepted(() => doc.Objects.Select(before))
             from attempt in Exchange.Write(doc, new WriteTarget.Copy(path), format,
                 new ObjectTarget.Ids([other])).Try().Run().As()
-            select (before, Assert.Single(doc.Objects.GetSelectedObjects(false, false)).Id, attempt)));
+            select (before, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id, attempt)));
 
         Fault<RhinoReason> failure = Expect.FailedReason(result, RhinoReason.Missing);
         Assert.Equal(missing, Assert.IsType<FolderPath>(failure.Subject));
         Assert.Equal(before, after);
         Assert.False(File.Exists(path));
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task ExportingTheSelectionLeavesTheSourceDirtyAtItsOwnPathEvenWhenAskedToMoveIt() {
+        FilePath path = FilePath.From(await fixtures.PathAsync("模型.3dm")).ThrowIfFail();
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Point3d position = new(1.5, -7, 4);
+        (Guid kept, string? origin, FileWritten receipt, bool modified, string? after) = await RhinoHost.RunAsync(RhinoHost.Native(
+            from chosen in IO.lift(() => doc.Objects.AddPoint(position))
+            from other in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+            from selected in Calls.Accepted(() => doc.Objects.Select(chosen))
+            from dirty in IO.lift(() => doc.Modified = true)
+            from source in IO.lift(() => doc.Path)
+            from written in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = true, WriteSelectedObjectsOnly = true })
+                .Bind(options => DocumentSave.Written(doc, path, options, (rhino_write_flags.temporary_file, rhino_write_flags.temporary_file)))
+                .Bracket()
+            select (chosen, source, written, doc.Modified, doc.Path)));
+
+        Assert.True(receipt.Facts.Exists(static save => save.Selected && save.Destination is SaveDestination.Export && save.State == Some(WriteState.Succeeded)));
+        Assert.True(modified);
+        Assert.Equal(origin, after);
+        using File3dm saved = Assert.IsType<File3dm>(File3dm.Read(path));
+        File3dmObject copy = Assert.Single(saved.Objects);
+        Assert.Equal(kept, copy.Id);
+        Assert.Equal(position, Assert.IsType<Point>(copy.Geometry).Location);
     }
 
     [Fact]
@@ -136,11 +163,11 @@ public sealed class ExchangeTests(Fixtures fixtures) {
             Assert.True(model.Write(path, new File3dmWriteOptions()));
             (Guid prior, Guid imported, Point3d location) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from units in when(doc.ModelUnits != LengthUnit.Millimeters,
-                    Calls.Accepted(() => doc.AdjustLengthUnits(true, LengthUnit.Millimeters, scale: false))).As()
+                    Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, LengthUnit.Millimeters, scale: false))).As()
                 let prior = doc.Objects.AddPoint(Point3d.Origin)
                 from ids in Exchange.Read(doc, path)
                 let added = Assert.Single(ids)
-                select (prior, added, Assert.IsType<Point>(doc.Objects.FindId(added).Geometry).Location)));
+                select (prior, added, Assert.IsType<Point>(Assert.IsType<PointObject>(doc.Objects.FindId(added)).Geometry).Location)));
             Assert.NotEqual(prior, imported);
             RhinoHost.PointsClose(new Point3d(25.4d * x, 25.4d * y, 25.4d * z), location, RhinoMath.SqrtEpsilon);
         }, iter: 12);

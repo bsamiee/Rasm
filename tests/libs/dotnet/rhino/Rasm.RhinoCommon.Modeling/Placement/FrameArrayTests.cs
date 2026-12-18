@@ -11,6 +11,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class FrameArrayTests {
+
     // --- [GRID]
 
     [Fact]
@@ -19,8 +20,8 @@ public sealed class FrameArrayTests {
         FrameArray.Grid grid = new(Plane.WorldXY, [(new Vector3d(0, 4, 0), 3), (new Vector3d(-3, 0, 7), 2)]);
         using (Shapes<GeometryBase> copies = await RhinoHost.RunAsync(new Arrayed(grid, Plane.WorldXY).Run(ModelGrid.Model, original))) {
             Assert.Equal(6, copies.Values.Count);
-            Assert.All(copies.Values, (geometry, index) => {
-                Curve copy = Assert.IsAssignableFrom<Curve>(geometry);
+            Assert.All(copies.Values, static (geometry, index) => {
+                Curve copy = Assert.IsType<Curve>(geometry, exactMatch: false);
                 Point3d start = new(-3 * (index / 3), 4 * (index % 3), 7 * (index / 3));
                 RhinoHost.PointsClose(start, copy.PointAtStart, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(start + 2d * Vector3d.XAxis, copy.PointAtEnd, ModelGrid.Model.Absolute);
@@ -47,7 +48,7 @@ public sealed class FrameArrayTests {
                 Plane start = Plane.WorldXY with { Origin = axisOrigin + new Vector3d(7d, 0d, 4d) };
                 Line axis = new(axisOrigin, axisOrigin + Vector3d.ZAxis);
                 Seq<Station> stations = new FrameArray.Polar(start, axis, count, turns * double.Tau).Stations(ModelGrid.Model).ThrowIfFail();
-                double sector = turns * double.Tau / (double.Abs(turns) == 1d ? count : count - 1);
+                double sector = turns * double.Tau / (double.Abs(turns) is 1d ? count : count - 1);
 
                 Assert.Equal(count, stations.Count);
                 Assert.All(stations, (station, index) => {
@@ -76,7 +77,7 @@ public sealed class FrameArrayTests {
         Spacing spacing = new Spacing.Count(3);
         Fin<Unit> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddBrep(sheet))
-            let owner = Assert.IsType<Brep>(doc.Objects.FindId(id).Geometry)
+            let owner = Assert.IsType<Brep>(doc.Objects.FindGeometry(id))
             let rail = new Rail(path) { Alignment = new Alignment.Surface(owner.Trims[0]) }
             let work = morph
                 ? new Morph.Along(rail, rail, spacing) { Placement = placement }.Points(ModelGrid.Model, [mark.Location]).Map(unit)
@@ -93,11 +94,11 @@ public sealed class FrameArrayTests {
     [Fact]
     public void AClosedRailDistributesFrameTwistThroughItsSeam()
         => ModelGrid.Rigid.Select(Gen.Int[1, 4], Gen.Int[1, 3]).Sample(static (place, rise, waves) => {
-            using Curve path = Assert.IsAssignableFrom<Curve>(Curve.CreateInterpolatedCurve(Enumerable.Range(0, 25).Select(step => {
+            using Curve path = Assert.IsType<Curve>(Curve.CreateInterpolatedCurve(Enumerable.Range(0, 25).Select(step => {
                 double angle = step % 24 * double.Tau / 24d;
                 (double sin, double cos) = double.SinCos(angle);
                 return place * new Point3d(20d * cos, 12d * sin, rise * double.Sin(waves * angle));
-            }), 3, CurveKnotStyle.ChordPeriodic));
+            }), 3, CurveKnotStyle.ChordPeriodic), exactMatch: false);
             Seq<Plane> frames = new FrameArray.Along(new Rail(path), new Spacing.Count(96)).Stations(ModelGrid.Model).ThrowIfFail()
                 .Map(static station => station.Frame).Strict();
 

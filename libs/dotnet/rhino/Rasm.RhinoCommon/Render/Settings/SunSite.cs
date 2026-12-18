@@ -87,7 +87,7 @@ public sealed record SunSite {
             .Apply((place, clock) => new SunSite(place, Angle.FromDegrees(Quantities.Exact(sun.North)), clock.Standard, clock.Saving))
             .As();
 
-    public static IO<SunSite> Of(RhinoDoc doc) => RenderSettingsSource.Read(doc, static scope => use(() => scope.Settings.Sun).Bind(static sun => IO.lift(Read(sun))).Bracket());
+    public static IO<SunSite> Of(RhinoDoc doc) => RenderSettingsSource.Read(doc, static settings => use(() => settings.Sun).Bind(static sun => IO.lift(Read(sun))).Bracket());
 
     public static Fin<SunSite> Placed(GeoCoordinate place, Angle north, ZonedDateTime moment) {
         NodaTime.TimeZones.ZoneInterval interval = moment.GetZoneInterval();
@@ -117,7 +117,8 @@ public sealed record SunSite {
             .Bind(zoned => IO.lift(() => Fault.Unless(sun.IsValid, RhinoReason.Invalid, this).Map(_ => sun))));
 
     public static Step<Sun> Located(GeoCoordinate place, Angle north)
-        => Step.Then<Sun>(sun => IO.lift(() => ignore((sun.Latitude, sun.Longitude, sun.North) = (place.Latitude.Degrees.ToDouble(), place.Longitude.Degrees.ToDouble(), north.Degrees.ToDouble())))
+        => Step.Then<Sun>(sun => IO.lift(() => ignore((sun.Latitude, sun.Longitude, sun.North) =
+                (place.Latitude.Degrees.ToDouble(), place.Longitude.Degrees.ToDouble(), north.Degrees.ToDouble())))
             .Map(_ => sun));
 
     public Step<Sun> Dated(LocalDateTime local)
@@ -160,10 +161,12 @@ public sealed record SunSite {
            let riseAltitude = -0.833d
            let civilTwilight = -6d
            let peak = Enumerable.Range(0, NodaConstants.HoursPerDay + 1).Select(static hour => (double)hour).MaxBy(altitude)
-           from noon in Root(hour => (altitude(hour + SlopeStep) - altitude(hour - SlopeStep)) / (2d * SlopeStep), Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
+           from noon in Root(hour => (altitude(hour + SlopeStep) - altitude(hour - SlopeStep)) / (2d * SlopeStep),
+               Math.Max(peak - 1d, 0d), Math.Min(peak + 1d, NodaConstants.HoursPerDay))
            from daylight in Lit(altitude, noon, riseAltitude)
            from dusk in Lit(altitude, noon, twilight.Map(static angle => angle.Degrees.ToDouble()).IfNone(civilTwilight))
-           select new SunDay(At(date, noon), new NodaTime.Interval(At(date, daylight.Rise), At(date, daylight.Set)), new NodaTime.Interval(At(date, dusk.Rise), At(date, dusk.Set)));
+           select new SunDay(At(date, noon), new NodaTime.Interval(At(date, daylight.Rise), At(date, daylight.Set)),
+               new NodaTime.Interval(At(date, dusk.Rise), At(date, dusk.Set)));
 
     private Instant At(LocalDate date, double hour) => date.AtMidnight().WithOffset(Wall).ToInstant() + NodaTime.Duration.FromHours(hour);
 

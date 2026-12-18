@@ -139,22 +139,22 @@ describe('worker evaluate pool', () => {
                 "import { pathToFileURL } from 'node:url';",
                 'export async function handle({ entry, mutate }) {',
                 '    const { default: seen } = await import(pathToFileURL(entry).href);',
-                "    const leaked = process.env.RASM_WORKER_LEAK_TEST ?? 'clean';",
-                "    if (mutate) { process.env.RASM_WORKER_LEAK_TEST = 'leaked'; }",
+                "    const leaked = process.env.WORKER_LEAK_TEST ?? 'clean';",
+                "    if (mutate) { process.env.WORKER_LEAK_TEST = 'leaked'; }",
                 '    return { label: `${seen}:${leaked}`, value: 1 };',
                 '}',
             ].join('\n'),
-            'a/#100% ready.mjs': "export default process.env.RASM_WORKER_SYNC_TEST ?? 'unset';",
+            'a/#100% ready.mjs': "export default process.env.WORKER_SYNC_TEST ?? 'unset';",
         });
         const worker = pathToFileURL(join(workspace.root, 'env-worker.mjs')).href;
 
-        vi.stubEnv('RASM_WORKER_SYNC_TEST', 'first');
+        vi.stubEnv('WORKER_SYNC_TEST', 'first');
         const source = { workspaceRoot: workspace.root, file: 'a/#100% ready.mjs' };
         const first = await Effect.runPromise(evaluate({ worker, reply: Reply, source, task: { mutate: true } }));
-        vi.stubEnv('RASM_WORKER_SYNC_TEST', 'second');
+        vi.stubEnv('WORKER_SYNC_TEST', 'second');
         const second = await Effect.runPromise(evaluate({ worker, reply: Reply, source, task: { mutate: false } }));
 
-        expect([first.label, second.label, process.env['RASM_WORKER_LEAK_TEST']]).toStrictEqual(['first:clean', 'second:clean', undefined]);
+        expect([first.label, second.label, process.env['WORKER_LEAK_TEST']]).toStrictEqual(['first:clean', 'second:clean', undefined]);
     });
 
     it('isolates module-level worker state across evaluations when fresh is true', async ({ workspace }) => {

@@ -452,7 +452,8 @@ const plugin = Plugin({
                                   { files: cHeaders, filter: [], flags: ['-x', 'c-header', ...reachedHeaders, ...target.compilerFlags.c] },
                                   { files: cxxHeaders, filter: [headerFilter], flags: ['-x', 'c++-header', ...reachedHeaders, ...target.compilerFlags.cxx] },
                               ].filter(({ files }) => files.length > 0);
-                              const lint = (...extra: readonly string[]) => invocations.map(({ files, filter, flags }): Array.NonEmptyReadonlyArray<string> => ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', ...filter, ...extra, ...files, '--', ...flags, ...macosFlag]);
+                              const lint = (...extra: readonly string[]) =>
+                                  invocations.map(({ files, filter, flags }): Array.NonEmptyReadonlyArray<string> => ['clang-tidy', '--experimental-custom-checks', '--allow-enabling-analyzer-alpha-checkers', '--checks=custom-*', '--quiet', ...filter, ...extra, ...files, '--', ...flags, ...macosFlag]);
                               return invocations.length === 0
                                   ? []
                                   : [

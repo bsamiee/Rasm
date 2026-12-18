@@ -1,1 +1,18 @@
-{ "Back": "Back", "Next": "Next", "Done": "Done", "Cancel": "Cancel", "Recent": "Recent", "Zoom": "Zoom", "LogAlways": "Always", "Critical": "Critical", "Error": "Error", "Warning": "Warning", "Informational": "Information", "Verbose": "Verbose", "Show panel": "Show panel", "Hide panel": "Hide panel", "Limit.Above": "Up to {limit}. Enter takes it", "Limit.Below": "At least {limit}. Enter takes it" }
+{
+    "Back": "Back",
+    "Next": "Next",
+    "Done": "Done",
+    "Cancel": "Cancel",
+    "Recent": "Recent",
+    "Zoom": "Zoom",
+    "LogAlways": "Always",
+    "Critical": "Critical",
+    "Error": "Error",
+    "Warning": "Warning",
+    "Informational": "Information",
+    "Verbose": "Verbose",
+    "Show panel": "Show panel",
+    "Hide panel": "Hide panel",
+    "Limit.Above": "Up to {limit}. Enter takes it",
+    "Limit.Below": "At least {limit}. Enter takes it"
+}

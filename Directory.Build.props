@@ -14,19 +14,19 @@
         <RepositoryType>git</RepositoryType>
         <IsPackable>false</IsPackable>
         <IsPublishable>false</IsPublishable>
-        <DeterministicTimestamp>2000-01-01T00:00:00Z</DeterministicTimestamp> <!-- One instant for every entry of a package: NuGet otherwise stamps each entry with its file time, and two packs of one input differ -->
+        <DeterministicTimestamp>2000-01-01T00:00:00Z</DeterministicTimestamp> <!-- NuGet stamps each entry with its file time otherwise, so two packs of one input differ -->
     </PropertyGroup>
 
     <PropertyGroup Label="Source Control">
-        <SuppressImplicitGitSourceLink>true</SuppressImplicitGitSourceLink> <!-- Outputs follow their hashed inputs, so no assembly or package reads the commit, which a cached one would hold from an older run -->
-        <EmbedAllSources>true</EmbedAllSources> <!-- Debuggers read sources from the PDB in place of commit-pinned SourceLink URLs -->
-        <DebugType>embedded</DebugType> <!-- Every assembly carries its PDB, so a host loading it from an install folder binds breakpoints with no symbol file beside it -->
-        <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild> <!-- Every build writes /_/ in place of the repository root, so one cached output serves every machine -->
+        <SuppressImplicitGitSourceLink>true</SuppressImplicitGitSourceLink> <!-- Outputs follow their hashed inputs alone, so no assembly or package stamps a commit a cached output would hold from an older run -->
+        <EmbedAllSources>true</EmbedAllSources> <!-- Debuggers read sources from the PDB with no commit-pinned Source Link URL -->
+        <DebugType>embedded</DebugType> <!-- Hosts loading an assembly from an install folder bind breakpoints with no symbol file beside it -->
+        <UseRoslynCompilerCache>true</UseRoslynCompilerCache> <!-- Reuses compiler outputs across builds and maps the repository root to /_/, so one cached output serves every machine -->
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
-        <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Target framework of libraries that load into Rhino -->
-        <ToolTargetFramework>net11.0</ToolTargetFramework> <!-- MSBuild and NuGet run on the released SDK as well as the daily SDK -->
+        <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Runtime Rhino loads, which every library and plug-in targets -->
+        <ToolTargetFramework>net11.0</ToolTargetFramework> <!-- Newest released runtime, which server libraries and tools target, as the released and daily SDKs both run it -->
         <TargetFramework>$(RepoTargetFramework)</TargetFramework>
         <LangVersion>preview</LangVersion>
     </PropertyGroup>
@@ -34,7 +34,6 @@
     <PropertyGroup Label="Apple Deployment">
         <XcodeConfigFile>$(RepositoryRoot).config/xcode/xcode.xcconfig</XcodeConfigFile>
         <MacOSDeploymentTarget>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(XcodeConfigFile)')), '(?m)^MACOSX_DEPLOYMENT_TARGET *= *([^\s/]+)').Groups[1].Value)</MacOSDeploymentTarget>
-        <MetalIncludeRoot>$(RepositoryRoot)libs/cpp/</MetalIncludeRoot>
         <MetalConfigFile>$(RepositoryRoot).config/metal.cfg</MetalConfigFile>
     </PropertyGroup>
 
@@ -42,14 +41,13 @@
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <CheckForOverflowUnderflow>true</CheckForOverflowUnderflow>
-        <UseRoslynCompilerCache>true</UseRoslynCompilerCache>
     </PropertyGroup>
 
     <PropertyGroup Label="Diagnostics">
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <MSBuildTreatWarningsAsErrors>true</MSBuildTreatWarningsAsErrors>
-        <AnalysisLevel>latest</AnalysisLevel> <!-- SDKs ship CA severity files up to the released level, and preview loads none -->
-        <AnalysisLevelDesign>latest-all</AnalysisLevelDesign> <!-- Each category but Security enables every rule, as an `all` level enables Security rules the category's `none` file omits -->
+        <AnalysisLevel>latest</AnalysisLevel> <!-- SDKs carry CA severity files up to the released level and none for preview -->
+        <AnalysisLevelDesign>latest-all</AnalysisLevelDesign> <!-- Categories turn on one by one, as a whole-level all enables Security rules its none file leaves off -->
         <AnalysisLevelDocumentation>latest-all</AnalysisLevelDocumentation>
         <AnalysisLevelGlobalization>latest-all</AnalysisLevelGlobalization>
         <AnalysisLevelInteroperability>latest-all</AnalysisLevelInteroperability>
@@ -63,24 +61,24 @@
         <WarningLevel>9999</WarningLevel> <!-- Every compiler warning wave, past the one the target framework selects -->
         <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
         <Features>$(Features);strict</Features>
-        <GenerateDocumentationFile>true</GenerateDocumentationFile> <!-- Roslyn parses the comments IDE0005 reads only when it writes documentation -->
+        <GenerateDocumentationFile>true</GenerateDocumentationFile> <!-- Roslyn parses the comments IDE0005 reads only while it writes documentation -->
         <MeziantouAnalysisMode>all-errors</MeziantouAnalysisMode>
-        <CustomAfterDirectoryBuildTargets>$(RepositoryRoot).config/dotnet/Analyzers.targets</CustomAfterDirectoryBuildTargets> <!-- MSBuild imports it whether or not a project loads Directory.Build.targets, so file-based apps run the workspace analyzers too -->
-        <NoWarn>$(NoWarn);NU5104</NoWarn> <!-- Packages below 1.0 pin prerelease dependencies -->
+        <CustomAfterDirectoryBuildTargets>$(RepositoryRoot).config/dotnet/Analyzers.targets</CustomAfterDirectoryBuildTargets> <!-- MSBuild imports it with or without Directory.Build.targets, so file-based apps load the workspace analyzers too -->
+        <NoWarn>$(NoWarn);NU5104</NoWarn> <!-- Packages below 1.0 depend on prerelease packages -->
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations">
         <Configuration>Release</Configuration>
     </PropertyGroup>
 
-    <PropertyGroup Label="Configurations" Condition="$([MSBuild]::IsOSPlatform(`OSX`))">
-        <NativePreset Condition="'$(Configuration)' == 'xcode-asan'">xcode-asan</NativePreset>
-        <DebugSymbols Condition="'$(Configuration)' == 'xcode-asan'">true</DebugSymbols>
+    <PropertyGroup Label="Configurations" Condition="'$(Configuration)' == 'xcode-asan' and $([MSBuild]::IsOSPlatform(`OSX`))">
+        <NativePreset>$(Configuration)</NativePreset>
+        <DebugSymbols>true</DebugSymbols>
     </PropertyGroup>
 
     <PropertyGroup Label="Restore">
         <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-        <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode> <!-- Local restores rewrite locks after catalog edits and SDK moves; CI restores only what the locks hold -->
+        <RestoreLockedMode Condition="'$(CI)' == 'true'">true</RestoreLockedMode> <!-- Local restores rewrite locks after catalog edits and SDK moves, and CI restores what the locks hold -->
         <RestoreUseStaticGraphEvaluation>true</RestoreUseStaticGraphEvaluation>
         <RestoreEnableAnalyzerAssets>true</RestoreEnableAnalyzerAssets>
         <DisableImplicitAssetTargetFallback>true</DisableImplicitAssetTargetFallback>
@@ -89,14 +87,22 @@
 
     <PropertyGroup Label="Rhino SDK">
         <RhinoSdkLine>[9.4.26348.18001-daily, 9.5)</RhinoSdkLine>
-        <RhinoSdkVersion>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0])</RhinoSdkVersion>
-        <RhinoSdkBuild>$(RhinoSdkVersion.Split(`-`)[0])</RhinoSdkBuild>
+        <RhinoSdkBuild>$(RhinoSdkLine.TrimStart(`[`).Split(`,`)[0].Split(`-`)[0])</RhinoSdkBuild>
         <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>
     </PropertyGroup>
 
     <PropertyGroup Label="Runtime Lines">
         <DotNetRuntimeVersion>11.0.1</DotNetRuntimeVersion>
         <DotNetRuntimeLine>[10.0.16, 11)</DotNetRuntimeLine>
+        <DotNetRuntimeLineMinimum>$(DotNetRuntimeLine.TrimStart(`[`).Split(`,`)[0])</DotNetRuntimeLineMinimum> <!-- Runtime Line rows state a minimum, as a range would pass its upper bound to newer frameworks consuming the library -->
+    </PropertyGroup>
+
+    <PropertyGroup Label="Native Headers">
+        <NativeIncludeRoot>$(RepositoryRoot)libs/cpp/</NativeIncludeRoot>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Package Licenses">
+        <SixLaborsLicenseFile>$(RepositoryRoot).config/licenses/sixlabors.lic</SixLaborsLicenseFile>
     </PropertyGroup>
 
     <PropertyGroup Label="Build Output">

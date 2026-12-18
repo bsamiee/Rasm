@@ -29,9 +29,7 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         int[] cuts = [5, 2, 7];
 
         bool deleted = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(revised), store =>
-            from written in store.Run(Document.Put("Views", "North", cuts, codec, schemaVersion: 4))
-            from removed in store.Run(Document.Delete("Views", "Old"))
-            select removed));
+            store.Run(Document.Put("Views", "North", cuts, codec, schemaVersion: 4)).Bind(written => store.Run(Document.Delete("Views", "Old")))));
 
         using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
         Assert.True(deleted);
@@ -61,7 +59,7 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
 
         Seq<Stored<Unit>> page = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue),
             static store => store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: "plan-0", Limit: 2)))));
-        Assert.Equal(["plan-X", "plan-a"], page.Map(static row => row.Key).ToArray());
+        Assert.Equal(["plan-X", "plan-a"], [.. page.Map(static row => row.Key)]);
     }
 
     [Fact]

@@ -10,7 +10,7 @@ namespace test {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Tolerance {
-    double absolute;
+    double absolute{};
     double relative{};
 
     auto operator()(std::floating_point auto actual, std::floating_point auto expected) const -> bool {

@@ -21,7 +21,7 @@ TEST_CASE("MetalFX descriptor creation transfers exactly one owned reference to 
     __weak NSObject* observed = nil;
     @autoreleasepool {
         const metal_error* error = nullptr;
-        void* raw = nullptr;
+        const void* raw = nullptr;
         @autoreleasepool {
             raw = create(&error);
         }

@@ -11,15 +11,6 @@ using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Render.Engines;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-[SmartEnum]
-public sealed partial class MaterialButton {
-    public static readonly MaterialButton Assign = new();
-    public static readonly MaterialButton Edit = new();
-    public static readonly MaterialButton Create = new();
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record RenderWork(IO<Unit> Render) {
@@ -42,7 +33,9 @@ public sealed record RenderEngine(LocalizeStringPair Caption, Seq<RenderChannel>
     public Option<RenderChannel> InitialChannel { get; init; }
     public Seq<ContentSerializer> Serializers { get; init; }
     public Option<DecalEditor> Decals { get; init; }
-    public HashMap<MaterialButton, Func<RhinoDoc, Material, IO<Material>>> MaterialButtons { get; init; }
+    public Option<Func<RhinoDoc, Material, IO<Material>>> AssignMaterial { get; init; }
+    public Option<Func<RhinoDoc, Material, IO<Material>>> EditMaterial { get; init; }
+    public Option<Func<RhinoDoc, Material, IO<Material>>> CreateMaterial { get; init; }
     public IO<Unit> Entered { get; init; } = IO.pure(unit);
     public IO<Unit> Left { get; init; } = IO.pure(unit);
     public Func<Seq<FileType>, Seq<FileType>> OutputTypes { get; init; } = identity;

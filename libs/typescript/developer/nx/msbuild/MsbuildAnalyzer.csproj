@@ -2,8 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Incremental MSBuild evaluation, binary-log outcome reader, and upgrades of a solution's central package versions and pinned workload manifests to their newest releases for the .NET Nx plugin</Description>
-        <IsPublishable>true</IsPublishable>
+        <Description>Evaluates the MSBuild projects of a workspace for Nx plugins, reads build outcomes from binary logs, and moves central package versions and workload manifest pins to their newest releases</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
@@ -12,10 +11,11 @@
 
     <PropertyGroup Label="Application">
         <OutputType>Exe</OutputType>
-        <RollForward>LatestMajor</RollForward>
+        <RollForward>LatestMajor</RollForward> <!-- MSBuild Locator loads the MSBuild of the newest SDK, which runs on that SDK's runtime -->
         <ServerGarbageCollection>true</ServerGarbageCollection>
         <UseAppHost>false</UseAppHost>
-        <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir>
+        <IsPublishable>true</IsPublishable>
+        <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir> <!-- The @rasm/nx package includes the published files -->
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

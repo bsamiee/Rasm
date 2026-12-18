@@ -48,13 +48,14 @@ enum class Vector_path : std::uint8_t { compute, render };
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr std::uint32_t vector_seed = 0x5EC7'2026U;
-constexpr std::uint32_t tile_size = 16U;
 constexpr std::uint32_t clip_every = 4U;
 
 constexpr std::array<Extent, 3> resolutions{Extent{.width = 512U, .height = 512U}, Extent{.width = 1920U, .height = 1080U}, Extent{.width = 3840U, .height = 2160U}};
 constexpr std::array<Extent, 1> timing_resolutions{Extent{.width = 1920U, .height = 1080U}};
 constexpr std::array<std::int64_t, 3> path_counts{64, 256, 1024};
 constexpr std::array<std::int64_t, 1> timing_path_counts{256};
+constexpr std::array<std::int64_t, 3> tile_sizes{8, 16, 32};
+constexpr std::array<std::int64_t, 1> fixed_tile_sizes{16};
 constexpr simd_float4 background = {0.06F, 0.07F, 0.09F, 1.0F};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -72,6 +73,7 @@ struct Vector_row {
     std::string_view name;
     std::span<const Extent> sizes;
     std::span<const std::int64_t> paths;
+    std::span<const std::int64_t> tiles;
     Vector_path path;
     Commit_mode mode{Commit_mode::unmeasured};
 };
@@ -100,7 +102,7 @@ constexpr auto diamond_points() noexcept -> std::array<std::uint32_t, 12> {
     };
 }
 
-auto scene_of(Extent extent, std::uint32_t count, std::uint32_t frame) -> Scene_data {
+auto scene_of(Extent extent, std::uint32_t count, std::uint32_t tile_size, std::uint32_t frame) -> Scene_data {
     constexpr auto diamond = diamond_points();
     const vector_tile_uniforms uniforms{.background_color = background, .viewport_width = extent.width, .viewport_height = extent.height, .tile_size = tile_size, .primitive_count = count};
     Deterministic_lcg lcg{vector_seed ^ (frame * 0x9E37'79B9U) ^ count ^ extent.width};
@@ -143,7 +145,8 @@ auto scene_of(Extent extent, std::uint32_t count, std::uint32_t frame) -> Scene_
     constexpr auto diamond = diamond_points();
     const Extent extent = extent_of(state);
     const auto count = static_cast<std::uint32_t>(state.range(2));
-    const std::array scenes{scene_of(extent, count, 0U), scene_of(extent, count, 1U)};
+    const auto tile_size = static_cast<std::uint32_t>(state.range(3));
+    const std::array scenes{scene_of(extent, count, tile_size, 0U), scene_of(extent, count, tile_size, 1U)};
     const Scene_data& opening = scenes.front();
     const std::uint32_t tile_count = opening.tiles.x * opening.tiles.y;
     const std::uint32_t tile_hits = std::max({1U, scenes[0].tile_hits, scenes[1].tile_hits});
@@ -211,12 +214,14 @@ auto scene_of(Extent extent, std::uint32_t count, std::uint32_t frame) -> Scene_
                         }}
                     }};
                 };
+                const std::size_t base_bytes = (extent.pixels() * 4U * sizeof(_Float16)) + (count * sizeof(vector_primitive));
+                const std::size_t tiling_bytes = (count * sizeof(vector_tile_range)) + (tile_count * sizeof(vector_tile_bin) * 2U) + (tile_hits * sizeof(std::uint32_t) * 2U);
                 return Gpu_workload{
                     .frames = row.path == Vector_path::compute ? std::vector{compute_frame(primitives_a, ranges_a), compute_frame(primitives_b, ranges_b)}
                                                                : std::vector{render_frame(primitives_a), render_frame(primitives_b)},
                     .output = output,
                     .pixels = extent.pixels(),
-                    .bytes = (extent.pixels() * 4U * sizeof(_Float16)) + (count * sizeof(vector_primitive)),
+                    .bytes = row.path == Vector_path::compute ? base_bytes + tiling_bytes : base_bytes,
                     .complexity = extent.pixels() * count,
                     .mode = row.mode
                 };
@@ -242,14 +247,32 @@ auto scene_of(Extent extent, std::uint32_t count, std::uint32_t frame) -> Scene_
 auto register_benchmarks() -> void {
     record_gpu_context();
     constexpr std::array rows{
-        Vector_row{.name = "vector/compute", .sizes = resolutions, .paths = path_counts, .path = Vector_path::compute},
-        Vector_row{.name = "vector/render", .sizes = resolutions, .paths = path_counts, .path = Vector_path::render},
-        Vector_row{.name = "vector/pass_timing/compute", .sizes = timing_resolutions, .paths = timing_path_counts, .path = Vector_path::compute, .mode = Commit_mode::pass_timestamps},
-        Vector_row{.name = "vector/stage_timing/render", .sizes = timing_resolutions, .paths = timing_path_counts, .path = Vector_path::render, .mode = Commit_mode::stage_timestamps_precise}
+        Vector_row{.name = "vector/compute", .sizes = resolutions, .paths = path_counts, .tiles = tile_sizes, .path = Vector_path::compute},
+        Vector_row{.name = "vector/render", .sizes = resolutions, .paths = path_counts, .tiles = fixed_tile_sizes, .path = Vector_path::render},
+        Vector_row{
+            .name = "vector/pass_timing/compute",
+            .sizes = timing_resolutions,
+            .paths = timing_path_counts,
+            .tiles = fixed_tile_sizes,
+            .path = Vector_path::compute,
+            .mode = Commit_mode::pass_timestamps
+        },
+        Vector_row{
+            .name = "vector/stage_timing/render",
+            .sizes = timing_resolutions,
+            .paths = timing_path_counts,
+            .tiles = fixed_tile_sizes,
+            .path = Vector_path::render,
+            .mode = Commit_mode::stage_timestamps_precise
+        }
     };
     const auto context = open_context(VECTOR_METALLIB, std::ref(std::chrono::steady_clock::now));
-    std::ranges::for_each(
-        rows, [&](const Vector_row& row) { sized(*benchmark::RegisterBenchmark(std::string{row.name}, vector_case, context, row), row.sizes, Parameter{.name = "paths", .values = row.paths}); });
+    std::ranges::for_each(rows, [&](const Vector_row& row) {
+        sized(*benchmark::RegisterBenchmark(std::string{row.name}, vector_case, context, row),
+            row.sizes,
+            Parameter{.name = "paths", .values = row.paths},
+            Parameter{.name = "tile_size", .values = row.tiles});
+    });
 }
 
 }

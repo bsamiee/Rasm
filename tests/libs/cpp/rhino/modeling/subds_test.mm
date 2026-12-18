@@ -33,8 +33,10 @@ TEST_CASE("Splitting a SubD edge at its midpoint reports just the new components
     subd.GetMarkedComponents(false, 0, true, true, true, existing);
     std::vector<ON_COMPONENT_INDEX> added;
     const rhino_rows receive{.context = &added, .receive = [](void* context, const void* rows, std::size_t count) {
-                                 static_cast<decltype(added)*>(context)->append_range(rhino::values::elements_of(static_cast<const rhino_component_index*>(rows), count).value()
-                                                                                      | std::views::transform([](rhino_component_index row) static { return std::bit_cast<ON_COMPONENT_INDEX>(row); }));
+                                 const auto decoded = rhino::values::elements_of(static_cast<const rhino_component_index*>(rows), count);
+                                 REQUIRE(decoded.has_value());
+                                 static_cast<decltype(added)*>(context)->append_range(
+                                     *decoded | std::views::transform([](rhino_component_index row) static { return std::bit_cast<ON_COMPONENT_INDEX>(row); }));
                              }};
     REQUIRE(rhino_subd_edit_apply(&subd, &edit, receive) == rhino_status_done);
     REQUIRE(added.size() == 2U);

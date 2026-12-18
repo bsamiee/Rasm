@@ -88,7 +88,7 @@ function(test_consumer package)
     add_test(
         NAME exports
         COMMAND
-            "${CMAKE_COMMAND}" "-Dlibrary=$<TARGET_FILE:${imported}>" "-Dprefix=${prefix}" "-Dexpected_exports=${expected_exports}" "-Dsymbols=${consumer_SYMBOLS}"
-            "-Dcompiler=${CMAKE_C_COMPILER}" "-Dsdk=${CMAKE_OSX_SYSROOT}" "-Dsanitizers=${sanitizers}" "-Dapi=${api}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
+            "${CMAKE_COMMAND}" "-Dlibrary=$<TARGET_FILE:${imported}>" "-Dprefix=${prefix}" "-Dexpected_exports=${expected_exports}" "-Dsymbols=${consumer_SYMBOLS}" "-Dcompiler=${CMAKE_C_COMPILER}"
+            "-Dsdk=${CMAKE_OSX_SYSROOT}" "-Dsanitizers=${sanitizers}" "-Dapi=${api}" -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
     )
 endfunction()

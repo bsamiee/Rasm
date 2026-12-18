@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
-using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Media;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -18,7 +18,8 @@ namespace Rasm.RhinoCommon.Widgets;
 [SmartEnum]
 public sealed partial class WidgetRole {
     public static readonly WidgetRole Handle = new(ViewportStates.Combine(new WidgetStyle {
-        Point = PointStyle.RoundControlPoint, Extent = Some<Scalar>(8.4d), Fill = Some<WidgetPaint>(Ground), Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.75d), OccludedOpacity = 1d,
+        Point = PointStyle.RoundControlPoint, Extent = Some<Scalar>(8.4d), Fill = Some<WidgetPaint>(Ground), Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.75d),
+        OccludedOpacity = 1d,
         States = HashMap(
             (WidgetStyleState.Hover, new WidgetStyle { Extent = Some<Scalar>(10.8d), WidthFactor = 1d }),
             (WidgetStyleState.Pressed, new WidgetStyle { Extent = Some<Scalar>(12.4d), WidthFactor = 1d, Fill = Some<WidgetPaint>(Feedback) }),
@@ -36,8 +37,14 @@ public sealed partial class WidgetRole {
     public static readonly WidgetRole Travel = new(Along(3.2d, 1d));
     public static readonly WidgetRole Landmark = new(Along(1.7d, 1d) with { Stroke = Some<WidgetPaint>(Ink), Reveal = WidgetReveal.Engaged });
     public static readonly WidgetRole Caught = new(Along(2.6d, 1d) with {
-        Stroke = Some<WidgetPaint>(Captured), Ink = Some<WidgetPaint>(Captured), Fill = Tint(Ground, 0.80d), FontSize = Some<Scalar>(11.5d), Weight = Font.FontWeight.Semibold,
-        Corners = new Corners(3f, 3f, 3f, 3f), Inset = new Vector2d(4.5d, 2d), Gap = 11d,
+        Stroke = Some<WidgetPaint>(Captured),
+        Ink = Some<WidgetPaint>(Captured),
+        Fill = Tint(Ground, 0.80d),
+        FontSize = Some<Scalar>(11.5d),
+        Weight = Font.FontWeight.Semibold,
+        Corners = Corners.Round(3f).ThrowIfFail(),
+        Inset = new Vector2d(4.5d, 2d),
+        Gap = 11d,
     });
     public static readonly WidgetRole Axis = new(ViewportStates with { Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.75d), OccludedOpacity = 1d });
     public static readonly WidgetRole Line = new(ViewportStates with { Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.5d), Cover = 0.5d, OccludedOpacity = 0.30d });
@@ -59,7 +66,8 @@ public sealed partial class WidgetRole {
     }));
     public static readonly WidgetRole Readout = new(FloatingStates);
     public static readonly WidgetRole Snap = new(ViewportStates.Combine(new WidgetStyle {
-        Stroke = Some<WidgetPaint>(Tracking), Width = Some<Scalar>(1d), Dash = (3d, 3d), Point = PointStyle.RoundControlPoint, Extent = Some<Scalar>(3d), Opacity = Some<Scalar>(0.45d),
+        Stroke = Some<WidgetPaint>(Tracking), Width = Some<Scalar>(1d), Dash = (3d, 3d), Point = PointStyle.RoundControlPoint, Extent = Some<Scalar>(3d),
+        Opacity = Some<Scalar>(0.45d),
         States = HashMap((WidgetStyleState.Selected, new WidgetStyle {
             Fill = Some<WidgetPaint>(Captured), Stroke = Some<WidgetPaint>(Captured), Halo = Some<WidgetPaint>(GroundHalo), Extent = Some<Scalar>(6d), Opacity = Some<Scalar>(1d),
         })),
@@ -141,7 +149,9 @@ public closed record WidgetPaint {
             (Hsv painted, ColorModifier.Mix { Toward: var toward, Amount: var amount }) => new Ramp(amount, [new GradientStop(0d, painted), new GradientStop(1d, toward)]),
             (Hsv painted, _) => Fault.Of(RhinoReason.Unsupported, (painted, modifier)),
             (Ramp painted, _) => painted.Stops
-                .Traverse(stop => stop.Color.Match<Fin<GradientStop>>(Left: binding => stop with { Color = binding.With(modifier) }, Right: hsv => Fault.Of(RhinoReason.Unsupported, (hsv, modifier))))
+                .Traverse(stop => stop.Color.Match<Fin<GradientStop>>(
+                    Left: binding => stop with { Color = binding.With(modifier) },
+                    Right: hsv => Fault.Of(RhinoReason.Unsupported, (hsv, modifier))))
                 .As()
                 .Map(stops => (WidgetPaint)(painted with { Stops = stops })),
             (Shifted { By: var by }, _) => new Shifted(by.Add(modifier)),
@@ -326,13 +336,15 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
                 HaloWidth = 2d,
                 Transition = Over(120d),
             }),
-            (WidgetStyleState.Focused, new WidgetStyle { Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Halo = Some<WidgetPaint>(Ground), Transition = Over(100d) })),
+            (WidgetStyleState.Focused, new WidgetStyle {
+                Stroke = Some<WidgetPaint>(Focus), Width = Some<Scalar>(1.5d), Inner = Some<Scalar>(2d), Halo = Some<WidgetPaint>(Ground), Transition = Over(100d),
+            })),
     });
 
     internal static WidgetStyle FloatingStates { get; } = s_states.Combine(new WidgetStyle {
         Fill = Some<WidgetPaint>(PanelGround.With(Alpha(0.84d))),
         Ink = Some<WidgetPaint>(PanelInk),
-        Corners = new Corners(4f, 4f, 4f, 4f),
+        Corners = Corners.Round(4f).ThrowIfFail(),
         Inset = new Vector2d(9d, 5d),
         Gap = 12d,
         FontSize = Some<Scalar>(13d),
@@ -343,12 +355,15 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
     internal static WidgetStyle Along(double width, double opacity)
         => ViewportStates.Combine(new WidgetStyle {
             Width = Some<Scalar>(width), Opacity = Some<Scalar>(opacity), OccludedOpacity = 0.30d, Reveal = WidgetReveal.Held,
-            States = HashMap((WidgetStyleState.Hover, new WidgetStyle { WidthFactor = 1d, Opacity = Some<Scalar>(0.5d) }), (WidgetStyleState.Pressed, new WidgetStyle { WidthFactor = 1d })),
+            States = HashMap(
+                (WidgetStyleState.Hover, new WidgetStyle { WidthFactor = 1d, Opacity = Some<Scalar>(0.5d) }),
+                (WidgetStyleState.Pressed, new WidgetStyle { WidthFactor = 1d })),
         });
 
     internal static WidgetStyle Lettered(double size)
         => ViewportStates.Combine(new WidgetStyle {
-            Ink = Some<WidgetPaint>(Ink), FontSize = Some<Scalar>(size), Fill = Tint(Ground, 0.80d), Corners = new Corners(3f, 3f, 3f, 3f), Inset = new Vector2d(4.5d, 2d), OccludedOpacity = 1d,
+            Ink = Some<WidgetPaint>(Ink), FontSize = Some<Scalar>(size), Fill = Tint(Ground, 0.80d), Corners = Corners.Round(3f).ThrowIfFail(), Inset = new Vector2d(4.5d, 2d),
+            OccludedOpacity = 1d,
         });
 
     private static Rasm.UI.Styling.TimingCurve.Eased Over(double milliseconds) => new(NodaTime.Duration.FromMilliseconds(milliseconds), Rasm.UI.Styling.Easing.EaseOut);
@@ -363,10 +378,12 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     private static readonly Func<(double Length, double Width), WidgetStyleSheet> s_base = memoUnsafe<(double Length, double Width), WidgetStyleSheet>(static tip =>
         new(toHashMap(
-            toSeq(WidgetRole.Items).Map(role => Row(role, role == WidgetRole.Axis ? role.Style with { Extent = Some<Scalar>(tip.Length), Inner = Some<Scalar>(tip.Width) } : role.Style))
-            + toSeq(Enum.GetValues<WidgetColor>()).Map(static (member, index) => Row(WidgetRole.Handle, Stroked(new ColorBinding.Inherit(new ThemeKey.Widget(member), [Legible(3d)])), (uint)index))
-            + Seq<System.Linq.Expressions.Expression<Func<System.Drawing.Color>>>(() => GumballSettings.XAxisColor, () => GumballSettings.YAxisColor, () => GumballSettings.ZAxisColor)
-                .Map(static (member, index) => Row(WidgetRole.Axis, Stroked(Setting(member, Legible(3d))), (uint)index))
+            toSeq(WidgetRole.Items).Map(role => Row(role, role == WidgetRole.Axis
+                ? role.Style with { Extent = Some<Scalar>(tip.Length), Inner = Some<Scalar>(tip.Width) }
+                : role.Style))
+            + toSeq(Enum.GetValues<WidgetColor>())
+                .Map(static (member, index) => Row(WidgetRole.Handle, Stroked(new ColorBinding.Inherit(new ThemeKey.Widget(member), [Legible(3d)])), (uint)index))
+            + s_axes.Map(static (row, index) => Row(WidgetRole.Axis, Stroked(row.Color), (uint)index))
             + Seq(Row(WidgetRole.Marquee, Stroked(Setting(static () => AppearanceSettings.SelectionWindowCrossingStrokeColor)) with {
                 Fill = Some<WidgetPaint>(Setting(static () => AppearanceSettings.SelectionWindowCrossingFillColor)),
             }, 1u)))));
@@ -392,7 +409,8 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     public WidgetStyleSheet Tinted(ColorBinding paint)
         => Combine(new WidgetStyleSheet(toHashMap(
-            Seq(WidgetRole.Handle, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Tick, WidgetRole.Preview).Map(role => Row(role, Stroked(paint.With(Legible(3d)))))
+            Seq(WidgetRole.Handle, WidgetRole.Line, WidgetRole.Trace, WidgetRole.Guide, WidgetRole.Tick, WidgetRole.Preview)
+                .Map(role => Row(role, Stroked(paint.With(Legible(3d)))))
             + Seq(Row(WidgetRole.TickLabel, new WidgetStyle { Ink = Some<WidgetPaint>(paint.With(Legible(4.5d))) })))));
 
     private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, WidgetStyle style, Option<uint> series = default)

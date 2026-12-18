@@ -12,6 +12,7 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Hosting;
+using Rasm.UI.Media;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -358,8 +359,8 @@ internal sealed unsafe class DisplayList {
         });
         _header = new rhino_display_list {
             scale = double.Max(presence.Scale, 0.25d),
-            singular = Lowered(host.Named.Singular),
-            plural = Lowered(host.Named.Plural),
+            singular = host.Named.Map(name => Lowered(name.Singular)).IfNone(default(rhino_range)),
+            plural = host.Named.Map(name => Lowered(name.Plural)).IfNone(default(rhino_range)),
             frame = framed,
             presence = stated
                 | (presence.Visible ? rhino_presence_flags.none : rhino_presence_flags.hidden)
@@ -788,8 +789,10 @@ internal sealed unsafe class DisplayList {
         (rhino_state_style Shown, rhino_state_style Alternate) resting = Surface(idle, idle, marked: false, environment);
         rhino_style lowered = new() {
             preview = preview,
-            shadow = style.Shadow.Bind(cast => environment.Shadows.Find((cast.Blur, cast.Alpha, environment.ShadowColor(cast), style.Corners.IfNone(default(Corners))))
-                .Map(image => new rhino_shadow { image = image, offset = cast.Offset, blur = cast.Blur })).IfNone(default(rhino_shadow)),
+            shadow = (from cast in style.Shadow
+                      from box in Settled(environment.Shadowed(style))
+                      from image in environment.Shadows.Find(box)
+                      select new rhino_shadow { image = image, offset = cast.Offset, blur = cast.Blur }).IfNone(default(rhino_shadow)),
             leave = style.Leave.Map(timing => Settled(Motion.Timed(timing, environment.Choices.Contains(DisplayChoice.LessMotion)))).IfNone(default(rhino_transition)),
             font = Lettered(style, environment),
             inset = style.Inset.IfNone(Vector2d.Zero),

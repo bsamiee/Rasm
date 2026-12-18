@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <exception>
+#include <functional>
 #include <latch>
 #include <memory>
 #include <mutex>
@@ -20,6 +20,12 @@
 namespace rhino::values {
 
 namespace {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto stop_main_loop() noexcept -> void { CFRunLoopStop(CFRunLoopGetMain()); }
+
+auto keep_main_loop() noexcept -> void {}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -43,7 +49,7 @@ struct Retired : Protected_region::Retire_node {
         const std::scoped_lock guard{record->lock};
         record->on_main_thread = record->on_main_thread && CFRunLoopGetCurrent() == CFRunLoopGetMain();
         record->ids.push_back(id);
-        record->ids.size() == record->expected ? CFRunLoopStop(CFRunLoopGetMain()) : void();
+        std::invoke(record->ids.size() == record->expected ? &stop_main_loop : &keep_main_loop);
     }
 };
 
@@ -55,7 +61,7 @@ TEST_CASE("Concurrent retirements survive a nested run loop and release every ow
     const auto observed = std::make_shared<Retirement>();
     constexpr int producers = 4;
     constexpr int items = 32;
-    observed->expected = producers * items;
+    observed->expected = std::size_t{producers} * items;
     observed->ids.reserve(observed->expected);
     {
         const Protected_region outer;
@@ -92,7 +98,7 @@ TEST_CASE("A throwing main-loop task cannot strand the next posted task", "[rhin
             const std::scoped_lock guard{observed->lock};
             observed->on_main_thread = CFRunLoopGetCurrent() == CFRunLoopGetMain();
             observed->ids.push_back(29);
-            std::rethrow_exception(std::make_exception_ptr(std::runtime_error{"foreign failure"}));
+            throw std::runtime_error{"foreign failure"};
         });
         post([observed] {
             const std::scoped_lock guard{observed->lock};

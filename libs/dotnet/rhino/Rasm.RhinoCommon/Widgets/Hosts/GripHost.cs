@@ -4,9 +4,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
-using Rasm.UI.Interfaces;
 using Rhino;
-using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Custom;
 
@@ -33,19 +31,19 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
         (_source, _document, _defined, _shown) = (source, document, defined, shown);
         _grips = widget.Parts.Filter(static part => part.Input is PartInput.Hold).Map(part => (Grip: new CustomGripObject(), Part: part)).Strict();
         _grips.Iter(row => {
-            row.Grip.OriginalLocation = row.Part.Anchor(Scope);
+            row.Grip.OriginalLocation = row.Part.Anchor(ScalarScope.Still);
             AddGrip(row.Grip);
         });
     }
-
-    private static ScalarScope Scope => ScalarScope.Resting(static (_, _) => false, KeyModifiers.None, ModelAidSettings.MousePickboxRadius);
 
     // --- [HOSTING]
 
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open(
         WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, WidgetNeeds needs)
         => from painted in OverlayHost<TState>.Open(source with { Host = new WidgetHost.Drawn(document) }, document, defined, needs)
-           from owner in IO.lift(() => source.Host is WidgetHost.Grips { Object: var id } ? Conversions.Required(document.Objects.FindId(id), subject: id) : Fault.Of(RhinoReason.Mismatched, source.Host)).OnMainThread
+           from owner in IO.lift(() => source.Host is WidgetHost.Grips { Object: var id }
+               ? Conversions.Required(document.Objects.FindId(id), subject: id)
+               : Fault.Of(RhinoReason.Mismatched, source.Host)).OnMainThread
            from enabled in IO.lift(static () => s_enabled.Value).OnMainThread
            let key = (typeof(WidgetHost.Grips), owner.Id)
            let made = fun(() => Session.Run(defined.Map(held => new GripHost<TState>(source, document, defined, painted.Shown, held.Widget))).ThrowIfFail())
@@ -72,14 +70,17 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
 
     protected override GeometryBase NewGeometry()
         => Session.Run(
-                from written in _source.Together(_grips.Filter(static row => row.Grip.Moved).Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Preview)).As().Map(static _ => unit))
+                from written in _source.Together(_grips.Filter(static row => row.Grip.Moved)
+                    .Traverse(row => row.Part.Moved(ScalarScope.Still, row.Grip.CurrentLocation, EditPhase.Preview)).As().Map(static _ => unit))
                 from held in _defined
                 from built in _source.Responses.Replaced.Match(
                     Some: made => Scopes.Acquired(made(held.State.Value, Dragging() ? Fidelity.Draft : Fidelity.Final),
                             static replacement => IO.lift(() => replacement.Document is null ? fun(replacement.Dispose)() : unit))
                         .Bind(static replacement => Calls.Of(replacement.DuplicateGeometry)).Bracket(),
                     None: () => Calls.Of(() => _document.Objects.FindId(OwnerObject.Id)?.Geometry.Duplicate()))
-                from settled in Dragging() ? unitIO : _source.Together(_grips.Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Cancel)).As().Map(static _ => unit))
+                from settled in Dragging()
+                    ? unitIO
+                    : _source.Together(_grips.Traverse(row => row.Part.Moved(ScalarScope.Still, row.Grip.CurrentLocation, EditPhase.Cancel)).As().Map(static _ => unit))
                 select built)
             .IfFail(_ => OwnerObject.Geometry.Duplicate());
 

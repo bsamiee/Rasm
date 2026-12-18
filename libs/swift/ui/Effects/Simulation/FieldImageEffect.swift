@@ -38,7 +38,7 @@ public enum FieldImageEffect: ComputeEffect {
         from mask: any MTLTexture, threshold: Float, session: ComputeEffectSession, in graph: borrowing PassGraph, reach: Int? = nil
     ) throws(RenderingError) -> (labels: any MTLTexture, passes: [Pass]) {
         try RenderingError.require(mask.width <= Int(Int16.max) && mask.height <= Int(Int16.max), .parameters)
-        let (seedTarget, flood, field) = try EffectLibrary.jumpFlood(width: mask.width, height: mask.height, reach: reach, session: session, in: graph)
+        let (seedTarget, flood, field) = try EffectLibrary.jumpFlood(width: mask.width, height: mask.height, session: session, in: graph, reach: reach)
         let seed = EffectLibrary.pass("field_jump_flood_seed", textures: [seedTarget, mask], buffers: [.value(threshold), .value(mask.pixelFormat.defaultCoverageChannel)])
         return (field, [seed] + flood)
     }

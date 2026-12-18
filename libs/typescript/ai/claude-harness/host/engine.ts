@@ -1,5 +1,5 @@
 import type { AgentCallArgs, AgentInfo, AgentSpawnArgs, CommandSpec, ConfigSetArgs, EngineInterface, FsBytes, FsStatOptions, InvalidatableEventName, NotifyOptions, ProcessRunInit, SessionMessage, SessionUsageArgs, SettingsSource, ToastOptions, ToolSpec, TurnCompleteReason } from 'claude-code';
-import { Array, ByteSize, Cause, type Data, Deferred, Effect, Equivalence, Exit, FiberSet, Function, HashSet, Match, MutableRef, Number, Option, Record, Ref, Result, Semaphore, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Boolean, ByteSize, Cause, Config, ConfigProvider, type Data, Deferred, Effect, Equivalence, Exit, FiberSet, Function, HashSet, Match, MutableRef, Number, Option, Predicate, Record, Ref, Result, Semaphore, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { HarnessError } from '#/errors';
 import { HostCall } from '#/host/call';
 
@@ -11,6 +11,7 @@ type AgentSpec = Parameters<EngineInterface['agent']['register']>[0];
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SAME_ROWS = Record.makeEquivalence(Equivalence.strictEqual<string>());
+const ENV_FLAG = Config.Boolean();
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -65,6 +66,8 @@ function makeEngine(
         Effect.asVoid(
             HostCall.engine('session.append', Option.getOrElse(agent, Function.constant('main')), { run: () => $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] }, ...Option.match(agent, { onNone: () => ({}), onSome: (agentId) => ({ agentId }) }) }), refusal: Struct.get('deny') }),
         );
+    const readSetting = (key: string) => HostCall.engine('settings.read', key, () => $.settings.read({ key })).pipe(Effect.map(Option.fromUndefinedOr));
+    const readFlag = (value: string | undefined) => Effect.option(ENV_FLAG.parse(ConfigProvider.fromUnknown(value)));
     const isRunning = (agent: Option.Option<string>) => turns.pipe(SubscriptionRef.get, Effect.map(HashSet.has(agent)));
     const spawnAgent = (args: AgentSpawnArgs) => {
         const subject = args.subagentType ?? args.name ?? 'agent';
@@ -166,8 +169,22 @@ function makeEngine(
             settings: {
                 all: HostCall.engine('settings.read', 'all', () => $.settings.read()),
                 source: (source: SettingsSource) => HostCall.engine('settings.read', source, () => $.settings.read({ source })),
-                key: (key: string) => HostCall.engine('settings.read', key, () => $.settings.read({ key })).pipe(Effect.map(Option.fromUndefinedOr)),
+                key: readSetting,
             },
+            autoMemory: Effect.all(
+                [
+                    HostCall.engine('env.get', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY', () => $.env.get('CLAUDE_CODE_DISABLE_AUTO_MEMORY')).pipe(Effect.flatMap(readFlag)),
+                    HostCall.engine('env.get', 'CLAUDE_CODE_SAFE_MODE', () => $.env.get('CLAUDE_CODE_SAFE_MODE')).pipe(Effect.flatMap(readFlag)),
+                    readSetting('autoMemoryEnabled'),
+                    readSetting('autoMemoryDirectory'),
+                ],
+                { concurrency: 'unbounded' },
+            ).pipe(
+                Effect.map(([disabled, safeMode, enabled, directory]) => ({
+                    isEnabled: !Option.contains(safeMode, true) && Option.getOrElse(Option.map(disabled, Boolean.not), () => !Option.contains(enabled, false)),
+                    directory: Option.filter(directory, Predicate.isString),
+                })),
+            ),
             config: { list: HostCall.engine('config.list', 'config', () => $.config.list()), set: (args: ConfigSetArgs) => HostCall.engine('config.set', args.key, { run: () => $.config.set(args), refusal: Struct.get('deny') }) },
             files: {
                 stat: (path: string, options?: FsStatOptions) => HostCall.platform('fs.stat', path, () => $.fs.stat(path, options)),
@@ -175,9 +192,7 @@ function makeEngine(
                 writeIf: (path: string, data: string | FsBytes, ifVersion: number) => HostCall.platform('fs.write', path, () => $.fs.write(path, data, { ifVersion })),
                 removeIf: (path: string, ifVersion: number) => HostCall.platform('fs.remove', path, () => $.fs.remove(path, { ifVersion })),
             },
-            process: {
-                run: (argv: readonly [program: string, ...args: readonly string[]], init?: ProcessRunInit) => HostCall.platform('process.run', argv[0], () => $.process.run(argv, init)),
-            },
+            process: { run: (argv: readonly [program: string, ...args: readonly string[]], init?: ProcessRunInit) => HostCall.platform('process.run', argv[0], () => $.process.run(argv, init)) },
             agent: {
                 spawn: spawnAgent,
                 register: (spec: AgentSpec) =>

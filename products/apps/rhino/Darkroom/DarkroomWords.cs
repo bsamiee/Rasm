@@ -69,6 +69,9 @@ internal static class DarkroomWords {
 
     public static string AppliedLook(string name, CultureInfo culture) => Write(culture, "Undo.Look.Applied", ("name", name));
 
+    public static string Stage(EffectStage stage, CultureInfo culture)
+        => Write(culture, stage.Map(sceneLight: "Picture.StageLight", formation: "Picture.StageFormation", display: "Picture.StagePrint"));
+
     public static string Place(LookPlace place, CultureInfo culture)
         => Write(culture, place.Map(included: "Place.Included", document: "Place.Document", library: "Place.Library", studio: "Place.Studio"));
 

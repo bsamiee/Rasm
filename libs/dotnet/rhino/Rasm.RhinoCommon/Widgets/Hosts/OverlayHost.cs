@@ -56,7 +56,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 || (state == WidgetStyleState.Pressed && _pressed.Value.Exists(held => ReferenceEquals(held.Identity, part.Identity)))
                 || (state == WidgetStyleState.Disabled && !part.Enabled),
             KeyModifiers.None,
-            ModelAidSettings.MousePickboxRadius);
+            1d);
 
     // --- [HOSTING]
 
@@ -195,6 +195,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private Unit Paint(DisplayPipeline pipeline)
         => FrameStage.Completes(pipeline) && !Shown.Output ? unit
             : Painted(pipeline, WidgetStyleSheet.Base.Combine(Shown.StyleSheet), Scope with {
+                PointSize = pipeline.DisplayPipelineAttributes.PointRadius,
                 Proximity = part => Origin(part).Map(place => {
                     Eto.Drawing.PointF pointer = Eto.Forms.Mouse.Position;
                     System.Drawing.Rectangle rectangle = pipeline.Viewport.ParentView.ScreenRectangle;
@@ -300,7 +301,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private static Unit Dotted(DisplayPipeline pipeline, Point3d at, WidgetStyle style, Color stroke, ScalarScope scope)
         => fun(() => pipeline.DrawPoint(at, style.Point.IfNone(PointStyle.RoundControlPoint),
-            (float)(style.Extent.Map(held => held.Value(scope)).IfNone(3d) * pipeline.DpiScale), stroke))();
+            (float)style.Extent.Map(held => held.Value(scope)).IfNone(3d), stroke))();
 
     private Unit Pinned(DisplayPipeline pipeline, Point3d at, Primitive.Grip grip, WidgetStyle style, Color stroke, ScalarScope scope)
         => fun(() => pipeline.DrawPoint(
@@ -308,7 +309,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             grip.Point.IfNone(style.Point.IfNone(PointStyle.RoundControlPoint)),
             stroke,
             Colored(style.Fill, scope).IfNone(Color.White),
-            grip.Radius.IfNone((float)style.Extent.Map(held => held.Value(scope)).IfNone(3d)),
+            grip.Radius.Map(static radius => 2f * radius).IfNone((float)style.Extent.Map(held => held.Value(scope)).IfNone(3d)),
             grip.Stroke.IfNone(1f),
             0f,
             (float)grip.Rotation,

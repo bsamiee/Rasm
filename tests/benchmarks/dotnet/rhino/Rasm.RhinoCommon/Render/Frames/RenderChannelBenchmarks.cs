@@ -6,9 +6,11 @@ using Rasm.RhinoCommon.Render.Frames;
 
 namespace Rasm.RhinoCommon.Benchmarks.Render.Frames;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [BenchmarkCategory("Render")]
 public class RenderChannelBenchmarks {
-    private Seq<(Memory2D<float> Samples, int Width)> _planes;
+    private Seq<Memory2D<float>> _planes;
     private ulong _expected;
 
     [Params(64, 1_920, 3_840)]
@@ -28,20 +30,23 @@ public class RenderChannelBenchmarks {
                 return (new Vector4(red, green, blue, 0.25f + 0.75f * (index % 8 / 7f)), next);
             }).Items,
         ];
-        _planes = toSeq(Range(0, Channels)).Map(channel => (
-            new Memory2D<float>(System.Array.ConvertAll(plate, pixel => pixel[channel]), height, Width), Width)).Strict();
-        _expected = DigestValidator.HashSpan<Vector4>(System.Array.ConvertAll(plate, pixel =>
-            Channels is 1 ? new Vector4(pixel.X, pixel.X, pixel.X, 1f) : new Vector4(pixel.X, pixel.Y, pixel.Z, 1f)));
+        _planes = toSeq(Range(0, Channels))
+            .Map(channel => new Memory2D<float>(System.Array.ConvertAll(plate, pixel => pixel[channel]), height, Width))
+            .Strict();
+        _expected = DigestValidator.RequireNonZeroDigest(nameof(Interleaved), DigestValidator.HashSpan<Vector4>(System.Array.ConvertAll(plate, pixel =>
+            Channels is 1 ? new Vector4(pixel.X, pixel.X, pixel.X, 1f) : new Vector4(pixel.X, pixel.Y, pixel.Z, 1f))));
         Verify();
     }
 
     [Benchmark]
-    public Memory2D<float> Interleaved() => RenderChannel.Interleaved(_planes).ThrowIfFail();
+    public Memory2D<float> Interleaved() => RenderChannel.Interleaved(Width, _planes).ThrowIfFail();
 
     [GlobalCleanup]
     public void Verify() {
         Memory2D<float> image = Interleaved();
-        DigestValidator.Require(nameof(Interleaved), image.Width == Width * 4 && image.Height == _planes[0].Samples.Height
-            && image.TryGetMemory(out Memory<float> pixels) && DigestValidator.HashSpan<float>(pixels.Span) == _expected);
+        DigestValidator.Require(nameof(Interleaved), image.Width == Width * 4 && image.Height == _planes[0].Height);
+        DigestValidator.RequireEqual(nameof(Interleaved), _expected, image.TryGetMemory(out Memory<float> pixels)
+            ? DigestValidator.HashSpan<float>(pixels.Span)
+            : throw new InvalidDataException("The interleaved image is not contiguous."));
     }
 }

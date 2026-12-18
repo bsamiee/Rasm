@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Package Metadata">
-        <Description>SQLite persistence, transactions, queues, events, schema and search contracts</Description>
+        <Description>Records, queues, schemas, search, and transactions in SQLite databases</Description>
     </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
@@ -16,9 +20,11 @@
         <PackageReference Include="Microsoft.Data.Sqlite.Core" />
     </ItemGroup>
 
-    <ItemGroup Label="Testing">
-        <Compile Include="../Rasm.Data/Contracts/*.cs" Link="Contracts/%(Filename)%(Extension)" />
+    <ItemGroup Label="Application Hosting">
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     </ItemGroup>
@@ -28,5 +34,9 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Fixtures">
+        <Compile Include="../Rasm.Data/Contracts/*.cs" Link="Contracts/%(Filename)%(Extension)" />
     </ItemGroup>
 </Project>

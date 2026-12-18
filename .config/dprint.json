@@ -1,0 +1,10 @@
+{
+    "$schema": "https://dprint.dev/schemas/v0.json",
+    "lineWidth": 320,
+    "indentWidth": 4,
+    "includes": ["**/*.{css,html}"],
+    "excludes": ["**/fixtures/**", "../plugins/*/*/skills/*/assets/**"],
+    "malva": { "quotes": "preferSingle", "blockSelectorLinebreak": "wrap", "fontFamilyNames": "wrap", "preferSingleLine": true, "singleLineBlockThreshold": 320 },
+    "markup": { "whitespaceSensitivity": "strict", "closingBracketSameLine": true, "preferAttrsSingleLine": true },
+    "plugins": ["npm:dprint-plugin-malva", "npm:dprint-plugin-markup"]
+}

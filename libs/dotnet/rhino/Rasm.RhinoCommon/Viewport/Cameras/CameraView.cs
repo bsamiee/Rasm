@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Viewport.Cameras;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly record struct FrustumWindow(double Left, double Right, double Bottom, double Top, double Near, double Far) {
+public sealed record FrustumWindow(double Left, double Right, double Bottom, double Top, double Near, double Far) {
     public double Aspect
         => (Top - Bottom) switch {
             0d => 0d,
@@ -51,7 +51,8 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
                 CameraLens.Parallel => 1d,
                 CameraLens.Perspective or CameraLens.TwoPoint => distance / Window.Near,
             };
-            return new Rectangle3d(Pose.Frame with { Origin = Pose.Frame.Origin - distance * Pose.Frame.ZAxis }, new Interval(Window.Left * scale, Window.Right * scale), new Interval(Window.Bottom * scale, Window.Top * scale));
+            return new Rectangle3d(Pose.Frame with { Origin = Pose.Frame.Origin - distance * Pose.Frame.ZAxis },
+                new Interval(Window.Left * scale, Window.Right * scale), new Interval(Window.Bottom * scale, Window.Top * scale));
         }
     }
 
@@ -69,15 +70,15 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
             unit) { Blur = Blur.Map(blur => blur with { Distance = blur.Distance * scale, Aperture = blur.Aperture * scale }) };
     }
 
-    public CameraView Sized(Size pixels) {
-        using ViewportInfo camera = ViewportInfo.DefaultTop;
-        return (from valid in Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels)
-                from unlocked in Try.lift(fun(camera.UnlockFrustumSymmetry)).Run()
-                from framed in Window.Write(camera)
-                from scaled in Try.lift(() => { camera.FrustumAspect = (double)pixels.Width / pixels.Height; }).Run()
-                from window in FrustumWindow.Read(camera)
-                select this with { Pixels = pixels, Window = window }).ThrowIfFail();
-    }
+    public Fin<CameraView> Sized(Size pixels)
+        => Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels).Bind(_ => {
+            using ViewportInfo camera = ViewportInfo.DefaultTop;
+            return from unlocked in Try.lift(fun(camera.UnlockFrustumSymmetry)).Run()
+                   from framed in Window.Write(camera)
+                   from scaled in Try.lift(() => { camera.FrustumAspect = (double)pixels.Width / pixels.Height; }).Run()
+                   from window in FrustumWindow.Read(camera)
+                   select this with { Pixels = pixels, Window = window };
+        });
 
     public Fin<(CameraView Padded, Rectangle DataWindow)> Overscanned(double share)
         => from valid in Fault.Unless(Pixels is { Width: > 0, Height: > 0 } && share is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (Pixels, share))
@@ -95,7 +96,8 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
 
     public Fin<ViewInfo> Info()
         => Owned(static () => new ViewInfo(), view => Projected(view.Viewport).Map(_ => Blur.Iter(blur =>
-            (view.FocalBlurMode, view.FocalBlurDistance, view.FocalBlurAperture, view.FocalBlurJitter, view.FocalBlurSampleCount) = (blur.Mode, blur.Distance, blur.Aperture, blur.Jitter, blur.Samples))));
+            (view.FocalBlurMode, view.FocalBlurDistance, view.FocalBlurAperture, view.FocalBlurJitter, view.FocalBlurSampleCount)
+                = (blur.Mode, blur.Distance, blur.Aperture, blur.Jitter, blur.Samples))));
 
     public Fin<Camera> Imaging {
         get {
@@ -112,7 +114,8 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
                    }
                    from focus in metric.Blur.Filter(static blur => blur.Mode is not ViewInfoFocalBlurModes.None)
                        .Traverse(blur => metric.Pose.Lens.Focal(metric.Window.Aspect)
-                           .Bind(focal => focal.Traverse(length => LensFocus.Validated(length, UnitsNet.Length.FromMeters(blur.Distance), length.Meters.ToDouble() / blur.Aperture)).As()))
+                           .Bind(focal => focal.Traverse(length => LensFocus.Validated(length,
+                               UnitsNet.Length.FromMeters(blur.Distance), length.Meters.ToDouble() / blur.Aperture)).As()))
                        .As().Map(static found => found.Bind(static value => value))
                    select new Camera(MemoryMarshal.Cast<float, System.Numerics.Matrix4x4>(toWorld.ToFloatArray(rowDominant: false))[0], lens, focus);
         }

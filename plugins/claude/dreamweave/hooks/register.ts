@@ -1,9 +1,11 @@
 import { mount } from '@rasm/claude-harness/mount';
+import type { Element } from '@rasm/claude-harness/session/element';
 import type { On, PluginOptions } from 'claude-code';
-import { Effect, Layer, Option, Stream, Struct } from 'effect';
+import { Array, Effect, Layer, Option, Stream, Struct } from 'effect';
 import { dreamPass } from '#/hooks/dream/pass';
 import { indexGuard } from '#/hooks/index-guard';
 import { memoryFork } from '#/hooks/memory-fork';
+import { promotion } from '#/hooks/promotion';
 import { promptRecall } from '#/hooks/prompt-recall';
 import { Activity } from '#/hooks/state/activity';
 import { Memories } from '#/hooks/state/memories';
@@ -18,40 +20,46 @@ function register(on: On, options?: PluginOptions) {
         {
             options,
             layer: Layer.mergeAll(Layer.effect(Memories, Memories.make), Layer.effect(Activity, Activity.make), Layer.effect(Settings, Settings.make), Layer.effect(RecallIndex, RecallIndex.make)),
-            tools: indexGuard.tools,
+            tools: { ...indexGuard.tools, ...promotion.tools },
             commands: dreamPass.commands,
-            render: { state: Activity.pipe(Effect.map(Struct.get('stream')), Stream.unwrap), SessionMode: (e, active, next) => next({ modes: [...e.props.modes, ...active] }) },
+            render: {
+                state: Activity.pipe(Effect.map(Struct.get('stream')), Stream.unwrap),
+                SessionMode: (_e, marks, next) =>
+                    Array.match(marks, {
+                        onEmpty: () => next(),
+                        onNonEmpty: (held) => Effect.map(next(), (modes): Element => ({ _tag: 'Box', gap: 1, children: [modes, ...held.map(({ text, color }): Element => ({ _tag: 'Text', color, children: text }))] })),
+                    }),
+            },
             hooks: {
                 ...indexGuard.hooks,
                 ...dreamPass.hooks,
-                'config.set': { match: { key: /^dreamweave\./v }, run: (e, next) => Effect.tap(next(e), (answer) => (answer.deny === undefined ? Settings.use((settings) => settings.apply(e.key, answer.value)) : Effect.void)) },
-                'agent.offer': { match: { agent: /^dreamweave:(?:capture|dream)$/v }, run: () => Effect.succeed({ isOffered: false }) },
-                'agent.spawn': {
-                    match: { subagentType: /^dreamweave:(?:capture|dream)$/v },
-                    run: (e, next) =>
-                        Effect.tap(next(e), (result) =>
-                            Option.fromUndefinedOr(result.agentId).pipe(
-                                Option.map((agentId) => Memories.use((memories) => memories.registerAgent(agentId, e.subagentType.endsWith(':dream') ? 'dream' : 'fork'))),
+                'config.set': (e, next) => Effect.tap(next(e), (answer) => (answer.deny === undefined ? Settings.use((settings) => settings.apply(e.key, answer.value)) : Effect.void)),
+                'agent.offer': (e, next) => Effect.flatMap(Memories, (memories) => (Option.isSome(memories.roleOf(e.agent)) ? Effect.succeed({ isOffered: false }) : next(e))),
+                'agent.spawn': (e, next) =>
+                    Effect.tap(next(e), (result) =>
+                        Memories.use((memories) =>
+                            Option.all({ agentId: Option.fromUndefinedOr(result.agentId), role: memories.roleOf(e.subagentType) }).pipe(
+                                Option.map(({ agentId, role }) => memories.registerAgent(agentId, role)),
                                 Effect.transposeOption,
                             ),
                         ),
-                },
-                'agent.report': { match: { subagentType: /^dreamweave:(?:capture|dream)$/v }, run: (e) => Memories.use((memories) => memories.unregisterAgent(e.agentId)).pipe(Effect.as({ consumed: 'dreamweave' })) },
+                    ),
+                'agent.report': (e, next) => Effect.flatMap(Memories, (memories) => (Option.isSome(memories.roleOf(e.subagentType)) ? Effect.as(memories.unregisterAgent(e.agentId), { consumed: e.subagentType }) : next(e))),
                 'turn.complete': Effect.fnUntraced(function* (e, next) {
                     const answer = yield* next(e);
                     const answered = Effect.gen(function* () {
                         const memories = yield* Memories;
-                        const ownerPrompted = yield* memories.consumeOwnerPrompted;
+                        const ownerPrompt = yield* memories.consumeOwnerPrompt;
                         yield* indexGuard.syncDirty;
                         yield* Option.map(
                             yield* memories.resolveRoot,
                             Effect.fnUntraced(function* (folder) {
-                                yield* dreamPass.recordSession(folder);
-                                yield* (yield* dreamPass.shouldAutoDream(folder)) ? dreamPass.runAutoDream(folder) : memoryFork.maybeRun(folder, ownerPrompted);
+                                yield* (yield* memories.hasChanged) ? dreamPass.recordSession(folder) : Effect.void;
+                                yield* (yield* dreamPass.shouldAutoDream(folder)) ? dreamPass.runAutoDream(folder) : memoryFork.maybeRun(folder, ownerPrompt);
                             }),
                         ).pipe(Effect.transposeOption);
                     });
-                    const ended = e.reason === 'answer' ? answered : Memories.use((memories) => memories.consumeOwnerPrompted);
+                    const ended = e.reason === 'answer' ? answered : Memories.use((memories) => memories.consumeOwnerPrompt);
                     yield* e.agentId === undefined ? ended : Effect.void;
                     return answer;
                 }),

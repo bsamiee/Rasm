@@ -20,9 +20,7 @@ TEST_CASE("Refusing a session clears the incoming pointer without consuming the 
     REQUIRE(rhino_open(product, std::out_ptr(owner)) == rhino_status_done);
     REQUIRE(owner != nullptr);
     auto* incoming = owner.get();
-    SECTION("An anonymous product has no ownership identity") {
-        CHECK(rhino_open({}, &incoming) == rhino_status_invalid);
-    }
+    SECTION("An anonymous product has no ownership identity") { CHECK(rhino_open({}, &incoming) == rhino_status_invalid); }
     SECTION("A worker cannot open a host session") {
         auto result = rhino_status_done;
         std::jthread{[&] { result = rhino_open(product, &incoming); }}.join();
@@ -55,7 +53,7 @@ TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore th
     CHECK(rhino_release(first.get(), later) == rhino_status_mismatched);
     CHECK(rhino_hold_restore(first.get(), earlier) == rhino_status_mismatched);
     const bool newest = GENERATE(false, true);
-    auto& releasing = newest ? second : first;
+    const auto& releasing = newest ? second : first;
     auto& remaining = newest ? first : second;
     REQUIRE(rhino_release(releasing.get(), newest ? later : earlier) == rhino_status_done);
     CHECK(history->RecordSettingStackCount() > depth);

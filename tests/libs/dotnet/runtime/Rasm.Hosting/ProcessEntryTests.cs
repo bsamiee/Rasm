@@ -43,7 +43,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
             Assert.Same(parent, Activity.Current);
             Activity failed = Assert.Single(stopped);
             string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", $"{name}.log"), TestContext.Current.CancellationToken);
-            JsonElement row = Assert.Single(lines.Select(static line => JsonElement.Parse(line)), static entry => entry.GetProperty("severity_number").GetInt32() == 17);
+            JsonElement row = Assert.Single(lines.Select(static line => JsonElement.Parse(line)), static entry => entry.GetProperty("severity_number").GetInt32() is 17);
             Assert.Equal(failed.SpanId.ToHexString(), row.GetProperty("span_id").GetString());
             Assert.Equal("sheet number taken", row.GetProperty("attributes").GetProperty("error.message").GetString());
         } finally {

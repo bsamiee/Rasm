@@ -8,6 +8,7 @@
 #endif
 
 #include "../shading/color.h"
+#include "../shading/primitives.h"
 #include "../shading/scatter.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

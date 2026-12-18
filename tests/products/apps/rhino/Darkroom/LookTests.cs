@@ -1,27 +1,22 @@
 using System.Globalization;
 using System.Text.Json;
 using Darkroom.Interface;
-using Darkroom.Looks;
-using Darkroom.Output;
 using Darkroom.Queue;
 using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render.Effects;
-using Rasm.RhinoCommon.Render.Settings;
 using Rasm.UI;
-using Rasm.UI.Editing;
 using Rhino;
 using Xunit;
 
 namespace Darkroom.Tests;
 
-[Collection<RenderCollection>]
+using Darkroom.Looks;
+
+[Collection<Renders>]
 public sealed class LookTests(Fixtures fixtures) {
     [Fact]
     public void MovingALookHonorsTheDestinationNamespaceEvenWhenStudioAndPersonalLooksAreBothVisible() {
@@ -94,12 +89,13 @@ public sealed class LookTests(Fixtures fixtures) {
             FilmGrain.Default with { Intensity = 0.25f });
         Look.Stack next = new(Guid.NewGuid(), "Evening", LookPlace.Document, first.Effects.Applied(new EffectEdit.Insert(grain)).ThrowIfFail());
         string name = DarkroomWords.AppliedLook(next.Name, CultureInfo.InvariantCulture);
-        var changes = await RhinoHost.RunAsync((
+        (int count, int total, string latest, string echoed, bool undone, EffectChain priorStack, Seq<Option<Guid>> priorLook, bool redone,
+            EffectChain restoredStack, Seq<Option<Guid>> activeLook) = await RhinoHost.RunAsync((
             from enabled in IO.lift(() => doc.UndoRecordingEnabled = true)
             from saved in LookLibrary.Edit(doc, new LookEdit.Saved(first), first.Name)
             from added in LookLibrary.Edit(doc, new LookEdit.Saved(next), next.Name)
             from initial in LookLibrary.Apply(doc, first, first.Name)
-            let count = doc.GetUndoRecords().Length
+            let before = doc.GetUndoRecords().Length
             let offset = RhinoApp.CommandHistoryWindowText.Length
             from changed in LookLibrary.Apply(doc, next, name)
             let records = doc.GetUndoRecords()
@@ -110,17 +106,17 @@ public sealed class LookTests(Fixtures fixtures) {
             from redo in IO.lift(doc.Redo)
             from restored in EffectList.State<DarkroomEffect, EffectChain>(doc)
             from active in LookLibrary.ActiveLook(doc).Read
-            select (count, records, echo, undo, prior, previous, redo, restored, active)).OnMainThread);
+            select (before, records.Length, records[0].Description, echo, undo, prior, previous, redo, restored, active)).OnMainThread);
 
-        Assert.Equal(changes.count + 1, changes.records.Length);
-        Assert.Equal(name, changes.records[0].Description);
-        Assert.Single(changes.echo.Split('\n', StringSplitOptions.TrimEntries), line => line == name);
-        Assert.True(changes.undo);
-        Assert.Equal(Some(first.Id), Assert.Single(changes.previous));
-        Assert.Equal(first.Effects.Effects, changes.prior.Effects);
-        Assert.True(changes.redo);
-        Assert.Equal(Some(next.Id), Assert.Single(changes.active));
-        Assert.Equal(next.Effects.Effects, changes.restored.Effects);
+        Assert.Equal(count + 1, total);
+        Assert.Equal(name, latest);
+        Assert.Single(echoed.Split('\n', StringSplitOptions.TrimEntries), line => string.Equals(line, name, StringComparison.Ordinal));
+        Assert.True(undone);
+        Assert.Equal(Some(first.Id), Assert.Single(priorLook));
+        Assert.Equal(first.Effects.Effects, priorStack.Effects);
+        Assert.True(redone);
+        Assert.Equal(Some(next.Id), Assert.Single(activeLook));
+        Assert.Equal(next.Effects.Effects, restoredStack.Effects);
     }
 
     [Fact]
@@ -156,7 +152,7 @@ public sealed class LookTests(Fixtures fixtures) {
         await File.WriteAllBytesAsync(file.To(), JsonSerializer.SerializeToUtf8Bytes(stack, EffectCatalog.Standard.Info), TestContext.Current.CancellationToken);
         DarkroomState room = Studio.Room(doc);
 
-        var imported = await RhinoHost.RunAsync((
+        (object? subject, LookLibrary earlier, LookLibrary later) = await RhinoHost.RunAsync((
             from rejected in IO.lift(() => Expect.FailedReason(room.Taking([file, foreign]), UIReason.Unfit))
             from before in LookLibrary.Of(doc).Read
             from drop in IO.lift(room.Taking([file]))
@@ -164,9 +160,10 @@ public sealed class LookTests(Fixtures fixtures) {
             from after in LookLibrary.Of(doc).Read
             select (rejected.Subject, Before: Assert.Single(before), After: Assert.Single(after))).OnMainThread);
 
-        Assert.Equal(foreign, imported.Subject);
-        Assert.DoesNotContain(imported.Before.Stacks, static look => look.Place == LookPlace.Document);
-        Look.Stack loaded = Assert.Single(imported.After.Stacks, static look => look.Place == LookPlace.Document);
+        Assert.Equal(foreign, subject);
+        Assert.DoesNotContain(earlier.Stacks, static look => look.Place == LookPlace.Document);
+        Look.Stack loaded = Assert.Single(later.Stacks, static look => look.Place == LookPlace.Document);
         Assert.Equal(Path.GetFileNameWithoutExtension(file.To()), loaded.Name);
         Assert.Equal(stack.Effects, loaded.Effects.Effects);
     }
+}

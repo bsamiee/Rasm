@@ -52,9 +52,18 @@ extension ActionStep {
         }
 
         func click() throws(AutomationError) -> ExecutionPlan {
-            switch clicking {
-            case let plan?: plan
-            case nil: throw .init(.absent)
+            let revealed: ActionStep.Sample? =
+                switch sample {
+                case let sample?: sample
+                case nil:
+                    switch try element.offers(.scrollToVisibleAction) ? element.performAction(.scrollToVisibleAction) : nil {
+                    case .success?: ActionStep.Sample.aimed(within: element.frame, at: element.attributeBatch([.activationPoint]).values[.activationPoint]?.point)
+                    case .some, nil: nil
+                    }
+                }
+            return switch (revealed, located ?? element.drawingWindow(using: session.connection.windows())) {
+            case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), at: [sample])], readBack: .change)
+            case (nil, _), (.some, nil): throw .init(.absent)
             }
         }
 
@@ -85,10 +94,10 @@ extension ActionStep {
                             ? selection.map { selection in element.writeAttribute(.selectedTextRange, value: selection) } ?? .attributeUnsupported
                             : element.writeAttribute(.focused, value: true as NSNumber)
                     }
-                case .source, .process, .window, .focused, .system: nil
+                case .source, .process, .window, .focused: nil
                 }
             return switch written {
-            case .success: Planned(window: located, plan: keyed, tried: tried, focusRef: step.action.ref, focusClick: sample.map { sample in [Input(.button(.left), at: [sample])] })
+            case .success: Planned(window: located, plan: keyed, tried: tried, focusRef: step.action.ref)
             case .attributeUnsupported, .notImplemented, nil:
                 switch try click() {
                 case .posting(let route, let clicked, _): Planned(window: located, plan: .posting(route: route, inputs: clicked + typed, readBack: readBack), tried: tried, focusRef: step.action.ref)
@@ -112,8 +121,8 @@ extension ActionStep {
             case (.showMenu, _, _): planned(.opening(action: action))
             case (.press, .accessibility, _) where read.actions.contains(.press) && read.opensPopup: planned(.opening(action: action))
             case (.press, .accessibility, _) where read.role == .row && !read.actions.contains(.press): try selectRow()
-            case (.press, .source, _), (.press, .process, _), (.press, .window, _), (.press, .focused, _), (.press, .system, _): planned(try click())
-            case (_, .accessibility, _), (_, .source, _), (_, .process, _), (_, .window, _), (_, .focused, _), (_, .system, _): try perform(action)
+            case (.press, .source, _), (.press, .process, _), (.press, .window, _), (.press, .focused, _): planned(try click())
+            case (_, .accessibility, _), (_, .source, _), (_, .process, _), (_, .window, _), (_, .focused, _): try perform(action)
             }
         }
 
@@ -155,12 +164,23 @@ extension ActionStep {
         }
 
         func perform(_ action: NSAccessibility.Action) throws(AutomationError) -> Planned {
-            let answer = read.actions.contains(action) ? element.performAction(action) : .actionUnsupported
-            return switch (answer, action) {
-            case (.success, _): Planned(window: located, plan: .proven(changed(by: action) ? .value : .accepted), fallback: action == .press && read.subrole == .closeButton ? clicking : nil)
-            case (.actionUnsupported, .press): planned(try click(), [.accessibility(.init(answer, process: element.process, call: .action))])
-            case (.actionUnsupported, _): try namedAction(after: action)
-            case (let refused, _): throw .init(refused, process: element.process, call: .action)
+            let answer = element.performAction(action)
+            let pressing: AXUIElement? =
+                try answer == .actionUnsupported && action == .press
+                ? ActionStep.nearest(along: element.parentChain.dropFirst()) { ancestor throws(AutomationError) -> AXUIElement?? in
+                    switch ancestor.role {
+                    case .some(.window), .some(.application), .some(.webAreaRole): .some(nil)
+                    case _ where try ancestor.offers(.press): .some(ancestor)
+                    case .some, nil: nil
+                    }
+                }.flatMap(\.self) : nil
+            return switch (answer, action, pressing.map { ancestor in (ancestor, ancestor.performAction(.press)) }) {
+            case (.success, _, _): Planned(window: located, plan: .proven(changed(by: action) ? .value : .accepted), fallback: action == .press && read.subrole == .closeButton ? clicking : nil)
+            case (.actionUnsupported, .press, (_, .success)?): planned(.proven(.accepted), [.accessibility(.init(answer, process: element.process, call: .action))])
+            case (.actionUnsupported, .press, (let ancestor, let refused)?): throw .init(refused, process: ancestor.process, call: .action)
+            case (.actionUnsupported, .press, nil): planned(try click(), [.accessibility(.init(answer, process: element.process, call: .action))])
+            case (.actionUnsupported, _, _): try namedAction(after: action)
+            case (let refused, _, _): throw .init(refused, process: element.process, call: .action)
             }
         }
 
@@ -278,8 +298,7 @@ extension ActionStep {
                     }
                 case (nil, .number), (nil, .text), (nil, .date), (nil, .rect): throw tried.last?.failure ?? .init(.readBack(shown))
                 }
-            return awaiting.map { readBack in Planned(window: result.window ?? located, plan: .answered(readBack), focusRef: result.focusRef, focusClick: result.focusClick, fallback: result.plan) }
-                ?? result
+            return awaiting.map { readBack in Planned(window: result.window ?? located, plan: .answered(readBack), focusRef: result.focusRef, fallback: result.plan) } ?? result
         }
 
         func approach(_ goal: Double) throws(AutomationError) -> Planned {
@@ -459,15 +478,7 @@ extension ActionStep {
         let (read, handles) = try element.element()
         let window = read.values[.window]?.element.map { id in handles[id.rawValue] }
         let named: CGWindowID? = read.window ?? element.drawingWindowID ?? window?.drawingWindowID
-        let point: CGPoint? =
-            switch (read.frame, read.activation) {
-            case (let frame?, _) where frame.isEmpty: nil
-            case (let frame?, let activation?) where frame.contains(activation): activation
-            case (let frame?, _): CGPoint(x: frame.midX, y: frame.midY)
-            case (nil, let activation?): activation
-            case (nil, nil): nil
-            }
-        let sample: Sample? = point.map { point in Self.Sample(at: SIMD2(point.x, point.y)) }
+        let sample = Sample.aimed(within: read.frame, at: read.activation)
         let drawn: (number: CGWindowID, host: pid_t?)? =
             switch (named, element.process, sample) {
             case (nil, let process?, let sample?):

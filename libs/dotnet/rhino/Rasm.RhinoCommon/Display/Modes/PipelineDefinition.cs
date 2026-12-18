@@ -30,7 +30,7 @@ public enum StageAction {
 
 public readonly ref struct StageContext {
     internal unsafe StageContext(nint pipeline, PipelineStage stage, nint bounds) {
-        Pipeline = PipelineDefinition.Wrapped(pipeline);
+        Pipeline = Native.Pipeline(pipeline);
         Stage = stage;
         Bounds = bounds == 0 ? None : Some(*(BoundingBox*)bounds);
     }
@@ -85,7 +85,4 @@ public sealed record PipelineDefinition(Guid Id, string Name) {
                         None: static () => rhino_status.done))
                 : Fault.Of(RhinoReason.Mismatched, bit));
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    internal static extern DisplayPipeline Wrapped(nint pointer);
 }

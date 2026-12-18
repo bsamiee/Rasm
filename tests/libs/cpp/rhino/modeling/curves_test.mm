@@ -36,8 +36,9 @@ TEST_CASE("A signed height ramp follows the surface normal and has the hypotenus
     REQUIRE(ON_LineCurve{from, to}.GetNurbForm(path) != 0);
     REQUIRE(path.SetDomain(0.0, 1.0));
     const std::array heights{rhino_height{.parameter = 0.0, .distance = first}, rhino_height{.parameter = 1.0, .distance = last}};
-    const rhino_curve_edit edit{.kind = rhino_curve_edit_kind_offset_normal, .reserved = 0U,
-        .data = {.offset = {.surface = &surface, .heights = heights.data(), .height_count = heights.size(), .tolerance = tolerance}}};
+    const rhino_curve_edit edit{
+        .kind = rhino_curve_edit_kind_offset_normal, .reserved = 0U, .data = {.offset = {.surface = &surface, .heights = heights.data(), .height_count = heights.size(), .tolerance = tolerance}}
+    };
     std::unique_ptr<ON_Geometry> result;
     REQUIRE(rhino_curve_edit_apply(&path, &edit, std::out_ptr(result)) == rhino_status_done);
     const auto* lifted = ON_Curve::Cast(result.get());
@@ -50,7 +51,7 @@ TEST_CASE("A signed height ramp follows the surface normal and has the hypotenus
 }
 
 TEST_CASE("Refining a path on a curved surface preserves every fixed anchor in world space and traversal order", "[modeling][curve]") {
-    const auto levels = GENERATE(1, 2, 3);
+    const auto [levels, refined] = GENERATE(table<int, std::size_t>({{1, 5UZ}, {2, 9UZ}, {3, 17UZ}}));
     ON_NurbsSurface surface{3, false, 3, 2, 3, 2};
     REQUIRE(surface.MakeClampedUniformKnotVector(0, 1.0));
     REQUIRE(surface.MakeClampedUniformKnotVector(1, 1.0));
@@ -69,10 +70,10 @@ TEST_CASE("Refining a path on a curved surface preserves every fixed anchor in w
     };
     std::vector<rhino_surface_node> path;
     const rhino_rows solved{.context = &path, .receive = [](void* context, const void* rows, std::size_t count) {
-        static_cast<decltype(path)*>(context)->append_range(std::views::counted(static_cast<const rhino_surface_node*>(rows), static_cast<std::ptrdiff_t>(count)));
-    }};
+                                static_cast<decltype(path)*>(context)->append_range(std::views::counted(static_cast<const rhino_surface_node*>(rows), static_cast<std::ptrdiff_t>(count)));
+                            }};
     REQUIRE(rhino_surface_curve_solve(&surface, nodes.data(), nodes.size(), nullptr, levels, false, solved) == rhino_status_done);
-    CHECK(path.size() == 1UZ + ((nodes.size() - 1UZ) << (levels - 1)));
+    CHECK(path.size() == refined);
     CHECK(std::ranges::adjacent_find(path, std::ranges::greater_equal{}, &rhino_surface_node::parameter) == path.end());
     auto fixed = path | std::views::filter(&rhino_surface_node::fixed);
     CHECK(std::ranges::equal(fixed, nodes | std::views::filter(&rhino_surface_node::fixed), [&](const auto& actual, const auto& given) {
@@ -81,9 +82,8 @@ TEST_CASE("Refining a path on a curved surface preserves every fixed anchor in w
 }
 
 TEST_CASE("A surface solve cannot publish partial rows for a folded parameter interval or an uncountable subdivision", "[modeling][curve]") {
-    const auto [middle, levels, reason] = GENERATE(table<double, int, rhino_status>({
-        {0.0, 2, rhino_status_invalid}, {1.5, 2, rhino_status_invalid}, {0.5, std::numeric_limits<int>::digits, rhino_status_out_of_range}
-    }));
+    const auto [middle, levels, reason] =
+        GENERATE(table<double, int, rhino_status>({{0.0, 2, rhino_status_invalid}, {1.5, 2, rhino_status_invalid}, {0.5, std::numeric_limits<int>::digits, rhino_status_out_of_range}}));
     ON_PlaneSurface surface{ON_Plane::World_xy};
     const std::array nodes{
         rhino_surface_node{.uv = {.x = 0.0, .y = 0.0}, .parameter = 0.0, .fixed = true, .reserved = {}},

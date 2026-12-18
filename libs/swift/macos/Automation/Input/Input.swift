@@ -130,12 +130,12 @@ extension Input {
     ]
 
     func timeline(
-        doubleClick interval: Duration, keyRepeat: (delay: Duration, interval: Duration)?, frame: (SIMD2<Double>?) throws(AutomationError) -> Duration, layout: (Character, Set<Modifier>) -> [Stroke]?,
+        doubleClick interval: Duration, keyRepeat: (delay: Duration, interval: Duration)?, frame: (SIMD2<Double>) throws(AutomationError) -> Duration, layout: (Character, Set<Modifier>) -> [Stroke]?,
         clickState first: Int64, using generator: inout some RandomNumberGenerator, source: CGEventSource? = nil, timing: ActionPolicy.InputTiming = .standard
     ) throws(AutomationError) -> [TimedEvent] {
         let walked: [Double] = path.adjacentPairs().map { from, to in simd_distance(from.at, to.at) }.reductions(+)
         let (travelled, traced, pacing) = (walked.last ?? 0, walked.isEmpty ? [] : path.map(\.at), min(interval / 4, timing.maximumCadence))
-        let (travel, framed, least, cadence, strokes, spacing): (Double, [SIMD2<Double>?], Int, Duration, [Stroke], Duration) =
+        let (travel, framed, least, cadence, strokes, spacing): (Double, [SIMD2<Double>], Int, Duration, [Stroke], Duration) =
             switch contact {
             case .button:
                 (
@@ -146,7 +146,7 @@ extension Input {
                     [], .zero
                 )
             case .hover: (travelled, traced, walked.count, pacing, [], .zero)
-            case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), path.isEmpty ? [nil] : path.map(\.at), 1, pacing, [], .zero)
+            case .wheel(let by, _): (max(by.x.magnitude, by.y.magnitude), path.map(\.at), 1, pacing, [], .zero)
             case .key(let key):
                 (
                     0, [], 0, keyRepeat?.interval ?? .zero,

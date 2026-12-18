@@ -3,7 +3,7 @@
 
     <PropertyGroup Label="Package Metadata">
         <Version>0.1.0</Version>
-        <Description>Ordered, stack-safe LanguageExt IO traversals and folds, asynchronous cleanup on success, failure and cancellation, and QuikGraph strong components, cycle reporting, topological ordering and breadth-first search</Description>
+        <Description>Stack-safe LanguageExt IO traversals and folds that release resources on success, failure, and cancellation, with QuikGraph strong components, cycles, topological order, and breadth-first search</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

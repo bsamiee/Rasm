@@ -53,10 +53,10 @@ internal sealed class MountedPanel : IDisposable {
 
     // --- [LIFETIME]
 
-    private MountedPanel(Shaping shaping, SolvedTheme theme, Mount mount) => (Shaping, Theme, Mount) = (shaping, theme, mount);
+    private MountedPanel(Shaping shaping, SolvedTheme theme, Mount mount) => (Shaping, SolvedTheme, Mount) = (shaping, theme, mount);
 
     internal Shaping Shaping { get; }
-    internal SolvedTheme Theme { get; }
+    internal SolvedTheme SolvedTheme { get; }
     internal Mount Mount { get; }
 
     internal static MountedPanel Open(TextScript script, SKSize size) {
@@ -65,7 +65,10 @@ internal sealed class MountedPanel : IDisposable {
             HostAppearance appearance = new(
                 new Palette(new Unicolour("#FFFFFF"), new Unicolour("#111111"), new Unicolour("#005FCC")),
                 new TextFace { Family = s_typeface.FamilyName }, 13f, 22f, Rounding.Standard.Share, NodaTime.Duration.FromMilliseconds(50),
-                new QuantityFormat(CultureInfo.GetCultureInfo(script is TextScript.Latin ? "en-US" : "fa-IR")), shaping);
+                new QuantityFormat(CultureInfo.GetCultureInfo(script switch {
+                    TextScript.Latin => "en-US",
+                    TextScript.MixedBidi => "fa-IR",
+                })), shaping);
             SKRect bounds = SKRect.Create(size);
             Stage stage = new(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) };
             SolvedTheme theme = Theme.Of(appearance).Solved(appearance).ThrowIfFail();
@@ -96,7 +99,7 @@ internal sealed class MountedPanel : IDisposable {
                 MaxLines = 1,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             },
-            new View.Text(string.Create(CultureInfo.InvariantCulture, $"{((uint)index * 17u + revision) % 100u}%")) {
+            new View.Text($"{((uint)index * 17u + revision) % 100u}%") {
                 Style = new Look(StyleRole.Caption),
                 MaxLines = 1,
             }))];
@@ -115,10 +118,10 @@ internal sealed class MountedPanel : IDisposable {
         => mount.Spoken.Find(Pane).Bind(tree => tree.Flattened.Find(node => node.Path.Last == Some<Key>(new Key.Ordinal(index))))
             .IfNone(static () => throw new InvalidDataException("The queue row has no accessible node."));
 
-    internal static ulong LayoutDigest((Mount Next, Output Output) step)
+    internal static ulong LayoutDigest((Mount Next, Dispatch Dispatch) step)
         => DigestValidator.HashSpan<SKRect>([
             .. toSeq(step.Next.Spoken.Values).Bind(static tree => tree.Flattened).Map(static node => node.Frame),
-            .. toSeq(step.Output.Changes.OfType<PaneChange.Painted>()).Bind(static paint => paint.Damage),
+            .. toSeq(step.Dispatch.Changes.OfType<PaneChange.Painted>()).Bind(static paint => paint.Damage),
         ]);
 
     private static string? FontPath(DirectoryInfo? directory)

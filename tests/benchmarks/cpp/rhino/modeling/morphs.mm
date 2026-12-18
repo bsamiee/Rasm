@@ -18,7 +18,7 @@
 #include "deformation.hpp"
 #include "rhino/runtime.hpp"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
 
 namespace bench::modeling {
 

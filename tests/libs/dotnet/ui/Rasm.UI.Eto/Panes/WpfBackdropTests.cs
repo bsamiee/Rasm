@@ -52,7 +52,7 @@ public sealed partial class WpfBackdropTests {
                 host.Apply([
                     new PaneChange.Opened(pane, PanePlane.Above),
                     new PaneChange.Moved(pane, None, frame, frame, 1f),
-                    new PaneChange.Backed(pane, [new BackdropShape(behind, SKRect.Create(frame.Size), Corners.Create(radius, radius, radius, radius),
+                    new PaneChange.Backed(pane, [new BackdropShape(behind, SKRect.Create(frame.Size), Corners.Round(radius).ThrowIfFail(),
                         CornerCurve.Continuous, new Unicolour("#202020"))]),
                 ]).Run();
                 FloatingForm popup = Assert.Single(Application.Instance.Windows.OfType<FloatingForm>(), window => window.Owner == owner);

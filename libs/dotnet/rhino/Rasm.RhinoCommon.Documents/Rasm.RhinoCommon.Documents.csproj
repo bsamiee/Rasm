@@ -11,7 +11,6 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Native Library">
-        <_NativeLibrary>rasm-rhino</_NativeLibrary>
         <NativeMember>libs/cpp/rhino/session/</NativeMember>
     </PropertyGroup>
 
@@ -74,7 +73,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Native Library">
-        <NativeLibrary Include="$(_NativeLibrary)" />
+        <NativeLibrary Include="$(RhinoInterfaceLibrary)" />
         <BindingHeader Include="$(RhinoInterface)values/*.h;$(RhinoInterface)document/*.h;$(RhinoInterface)events/*.h;$(RhinoInterface)session/library.h"
             MethodClassName="DocumentNative" Access="Public" />
     </ItemGroup>

@@ -1,0 +1,81 @@
+#include <CoreFoundation/CFRunLoop.h>
+#include <benchmark/benchmark_api.h>
+#include <benchmark/state.h>
+#include <dispatch/dispatch.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <ranges>
+#include <utility>
+#include <vector>
+
+#include "bench/oracle.hpp"
+#include "bench/runner.hpp"
+#include "rhino/events/events.h"
+#include "rhino/runtime.hpp"
+#include "rhino/session/library.h"
+
+namespace bench::events {
+
+namespace {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr std::uint64_t selection_changes = 256U;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::aligned(128)]] auto deliver_to(benchmark::State& state) -> void {
+    constexpr auto mask = std::uint64_t{1} << std::to_underlying(rhino_event_kind_change_object_select_state);
+    constexpr auto headless = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
+    const auto subscribers = static_cast<std::size_t>(state.range(0));
+    with_document(state, [&](CRhinoDoc& document, std::uint32_t) {
+        const ON_3dPoint start{0.0, 0.0, 0.0};
+        const CRhinoCurveObject* const curve = document.AddCurveObject(ON_Line{start, start + ON_3dVector{1.0, 2.0, 0.75}});
+        std::vector<std::uint64_t> received(subscribers);
+        const auto session = open_session();
+        const rhino_watch watch{.kinds = mask, .subject = {}, .headless = headless, .answers = false, .reserved = {}};
+        const auto subscribe = [&](std::uint64_t& total) {
+            const rhino_watch_callbacks callbacks{
+                .on =
+                    [](void* context, const rhino_event* event) {
+                        *static_cast<std::uint64_t*>(context) += event->kind == rhino_event_kind_change_object_select_state ? event->number_count : 0U;
+                        return rhino_status_done;
+                    },
+                .released = [](void*) {},
+                .context = &total
+            };
+            rhino_handle subscription{};
+            return rhino_watch_register(session.get(), &watch, callbacks, &subscription) == rhino_status_done;
+        };
+        const bool watching = curve != nullptr && session != nullptr && std::ranges::all_of(received, subscribe);
+        ON_SimpleArray<const CRhinoObject*> selected;
+        selected.Append(curve);
+        const ON_SimpleArray<const CRhinoObject*> cleared;
+        const auto drain = [&] {
+            std::ranges::for_each(std::views::indices(selection_changes / 2U), [&](std::uint64_t) {
+                document.SetSelectedObjects(selected, false);
+                document.SetSelectedObjects(cleared, false);
+            });
+            dispatch_async_f(dispatch_get_main_queue(), nullptr, [](void*) noexcept { CFRunLoopStop(CFRunLoopGetMain()); });
+            return CFRunLoopRunInMode(kCFRunLoopDefaultMode, 5.0, Boolean{0U}) == kCFRunLoopRunStopped;
+        };
+        const auto complete = [&](std::uint64_t batches) { return std::ranges::all_of(received, [&](std::uint64_t total) { return total == batches * selection_changes; }); };
+        verify_oracle(state, watching && drain() && complete(1U), "a document selection watcher missed the first batch of selection changes");
+        const auto last = measure_batch(state, static_cast<benchmark::IterationCount>(selection_changes), drain);
+        verify_oracle(state, last && complete((static_cast<std::uint64_t>(state.iterations()) / selection_changes) + 1U), "a subscriber missed or repeated an object selection notification");
+        processed(state, state.range(0), subscribers * (sizeof(rhino_event) + sizeof(std::uint32_t)));
+    });
+}
+
+}
+
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+auto bench::register_benchmarks() -> void {
+    ON::Begin();
+    benchmark::RegisterBenchmark("events/deliver_to", events::deliver_to)->ArgName("subscribers")->RangeMultiplier(4)->Range(1, 64)->Complexity(benchmark::oN);
+}

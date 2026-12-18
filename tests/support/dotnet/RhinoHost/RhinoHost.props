@@ -1,11 +1,13 @@
 <Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Rhino Host" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true'">
         <RhinoInProcess Condition="'$(RhinoInProcess)' == ''">true</RhinoInProcess>
         <CustomBeforeMicrosoftCSharpTargets>$(MSBuildThisFileDirectory)RhinoHost.targets</CustomBeforeMicrosoftCSharpTargets>
     </PropertyGroup>
 
-    <PropertyGroup Label="Target Framework" Condition="'$(RhinoInProcess)' == 'true'">
+    <PropertyGroup Label="Rhino In Process" Condition="'$(RhinoInProcess)' == 'true'">
+        <RhinoHost>true</RhinoHost>
         <TargetFramework />
         <TargetFrameworks>$(RepoTargetFramework);$(RepoTargetFramework)-windows</TargetFrameworks>
         <EnableWindowsTargeting>true</EnableWindowsTargeting>
@@ -27,7 +29,6 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations" Condition="'$(RhinoInProcess)' == 'true'">
-        <RhinoHost>true</RhinoHost>
         <Configurations>Interface;Headless;Debug</Configurations>
         <Configurations Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$(Configurations);guard-malloc</Configurations>
         <Configuration>Headless</Configuration>
@@ -43,17 +44,25 @@
         <NxBenchSuite>$(RhinoMode)</NxBenchSuite>
     </PropertyGroup>
 
+    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
+
     <ItemDefinitionGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true' and ('$(Configuration)' == '$(RhinoMode)' or '$(Configuration)' == 'guard-malloc')">
         <ProjectReference SetConfiguration="Configuration=Release" />
     </ItemDefinitionGroup>
 
-    <ItemGroup Label="Rhino Runtime Assets" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true'">
-        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref;System.Drawing.Common" />
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rhino SDK" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true'">
         <PackageReference Include="RhinoCommon" GeneratePathProperty="true" PrivateAssets="all">
             <ExcludeAssets Condition="$([MSBuild]::IsOSUnixLike())">compile;runtime</ExcludeAssets>
         </PackageReference>
         <Reference Include="$(PkgRhinoCommon)/lib/net48/*.dll" Private="true" Condition="$([MSBuild]::IsOSUnixLike()) and '$(PkgRhinoCommon)' != ''" />
         <Reference Include="$(MonoGac)/System.Windows.Forms/*/System.Windows.Forms.dll" Private="true" Condition="'$(MonoGac)' != ''" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platform References" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true'">
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
+        <PackageReference Include="System.Drawing.Common" />
     </ItemGroup>
 
     <ItemGroup Label="Background Library" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">

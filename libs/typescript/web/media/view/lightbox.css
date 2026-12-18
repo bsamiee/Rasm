@@ -1,29 +1,15 @@
 /* --- [LIGHTBOX] --------------------------------------------------------------------- */
 
 @layer components {
-    [data-media-lightbox] {
-        display: grid;
-        grid-template-rows: minmax(0, 1fr) auto auto;
-        gap: var(--space-2xs);
-        min-block-size: 0;
-    }
+    [data-media-lightbox] { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: var(--space-2xs); min-block-size: 0; }
 
     [data-media-lightbox-stage] {
         container-type: size;
 
-        img {
-            display: block;
-            inline-size: 100cqi;
-            block-size: 100cqb;
-            object-fit: contain;
-            background-size: contain;
-        }
+        img { display: block; inline-size: 100cqi; block-size: 100cqb; object-fit: contain; background-size: contain; }
     }
 
-    [data-media-lightbox-filmstrip] {
-        min-block-size: calc(var(--hero-width, 0px) * 2 / 3 + var(--space-xs));
-        overflow: clip;
-    }
+    [data-media-lightbox-filmstrip] { min-block-size: calc(var(--hero-width, 0px) * 2 / 3 + var(--space-xs)); overflow: clip; }
 
     [data-media-lightbox-thumb] {
         inline-size: var(--hero-width, 0);
@@ -32,15 +18,9 @@
         cursor: pointer;
         border: 1px solid var(--color-border);
 
-        &[data-active] {
-            border-color: var(--color-accent);
-        }
+        &[data-active] { border-color: var(--color-accent); }
 
-        img {
-            inline-size: 100%;
-            block-size: 100%;
-            object-fit: cover;
-        }
+        img { inline-size: 100%; block-size: 100%; object-fit: cover; }
     }
 
     [data-media-lightbox-controls] {
@@ -50,9 +30,6 @@
         align-items: center;
         justify-content: center;
 
-        > [role='group'] {
-            display: flex;
-            gap: var(--space-3xs);
-        }
+        > [role='group'] { display: flex; gap: var(--space-3xs); }
     }
 }

@@ -5,21 +5,16 @@
     "files": [
         "dist/**/*.js",
         "dist/**/*.d.ts",
-        "analyzer/dist/*.dll",
-        "analyzer/dist/*.deps.json",
-        "analyzer/dist/*.runtimeconfig.json",
         "executors.json",
         "executors/*/schema.json"
     ],
     "type": "module",
     "sideEffects": false,
     "imports": {
-        "#/*.dll": "./*.dll",
         "#/*": "./*.ts"
     },
     "exports": {
         ".": "./plugin.ts",
-        "./analyzer": "./analyzer.ts",
         "./executors.json": "./executors.json",
         "./executors/*/executor": "./executors/*/executor.ts",
         "./executors/bench/decode": "./executors/bench/decode.ts",
@@ -30,31 +25,14 @@
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
-        "effect": "catalog:",
-        "which": "catalog:"
+        "effect": "catalog:"
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@types/node": "catalog:",
-        "@types/which": "catalog:"
+        "@types/node": "catalog:"
     },
     "peerDependencies": {
         "@nx/devkit": "catalog:peers"
     },
-    "executors": "./executors.json",
-    "nx": {
-        "targets": {
-            "pack": {
-                "dependsOn": [
-                    "...",
-                    {
-                        "projects": [
-                            "MsbuildAnalyzer"
-                        ],
-                        "target": "build"
-                    }
-                ]
-            }
-        }
-    }
+    "executors": "./executors.json"
 }

@@ -102,6 +102,8 @@ public sealed partial record Mount {
 
     public Option<SKSize> Preferred(Key pane, SKSize offered) => Laid.Preferred(pane, offered);
 
+    public Painting Painted(Key pane, View view, NodaTime.Duration now) => Laid.Painted(pane, view, now);
+
     internal Fin<Mount> Arranged(NodaTime.Duration now) => Laid.Arranged(Pointers, Live, now).Map(Arranging);
 
     // --- [COMPLETION]

@@ -22,23 +22,20 @@ public class StandardNameBenchmarks {
     [Params(1, 12)]
     public int Series { get; init; }
 
-    [GlobalSetup]
-    public void Prepare() {
-        (int Sheet, StandardName Number)[] issued = [
-            .. Enumerable.Range(0, Sheets).Select(sheet => (
-                sheet, StandardName.From(NamingStandard.Iso19650,
-                    string.Create(CultureInfo.InvariantCulture, $"CAMPUS-DES-ZZ-L01-DR-{Discipline.Items[sheet % Series].Key}-{FirstNumber + 3 * (sheet / Series):D4}"))
-                    .ThrowIfFail())),
-        ];
-        _sheets = toSeq(new DeterministicLcg(DeterministicLcg.DefaultSeed).Shuffle<(int Sheet, StandardName Number)>(issued).Shuffled);
+    [GlobalSetup(Target = nameof(Renumber))]
+    public void PrepareRenumber() {
+        Seq<(int Sheet, StandardName Number)> issued = IssuedSheets();
         int edited = Sheets / 2;
-        _selected = _sheets.Filter(entry => entry.Sheet < edited).Strict();
-        _unchanged = _sheets.Filter(entry => entry.Sheet >= edited).Map(static entry => entry.Number).Strict();
-        Seq<(int Sheet, StandardName Number)> renumbered = Renumber();
-        _renumberedDigest = DigestValidator.HashSpan<int>([.. renumbered.Map(static entry => entry.Sheet), .. renumbered.Map(static entry => entry.Number.Text.Length)]);
-        Seq<(int Sheet, int Ordinal, int Count)> positions = Positions();
-        _positionsDigest = DigestValidator.HashSpan<int>([.. positions.Bind(static entry => Seq(entry.Sheet, entry.Ordinal, entry.Count))]);
+        _selected = issued.Filter(entry => entry.Sheet < edited).Strict();
+        _unchanged = issued.Filter(entry => entry.Sheet >= edited).Map(static entry => entry.Number).Strict();
+        _renumberedDigest = RenumberedDigest(Renumber());
         VerifyRenumber();
+    }
+
+    [GlobalSetup(Target = nameof(Order))]
+    public void PreparePositions() {
+        _sheets = IssuedSheets();
+        _positionsDigest = PositionsDigest(Order());
         VerifyPositions();
     }
 
@@ -46,7 +43,7 @@ public class StandardNameBenchmarks {
     public Seq<(int Sheet, StandardName Number)> Renumber() => StandardName.Renumber(_selected, _unchanged).ThrowIfFail().Strict();
 
     [Benchmark]
-    public Seq<(int Sheet, int Ordinal, int Count)> Positions() => StandardName.Positions(_sheets).Strict();
+    public Seq<(int Sheet, int Ordinal, int Count)> Order() => StandardName.Positions(_sheets).Strict();
 
     [GlobalCleanup(Target = nameof(Renumber))]
     public void VerifyRenumber() {
@@ -61,18 +58,35 @@ public class StandardNameBenchmarks {
                 .Select(entry => entry.Number.Find(sequence))
                 .SequenceEqual(Enumerable.Range(FirstNumber, _selected.Count / Series)
                     .Select(static number => Some(number.ToString("D4", CultureInfo.InvariantCulture))))));
-        DigestValidator.RequireEqual(nameof(Renumber), _renumberedDigest,
-            DigestValidator.HashSpan<int>([.. renumbered.Map(static entry => entry.Sheet), .. renumbered.Map(static entry => entry.Number.Text.Length)]));
+        DigestValidator.RequireEqual(nameof(Renumber), _renumberedDigest, RenumberedDigest(renumbered));
     }
 
-    [GlobalCleanup(Target = nameof(Positions))]
+    [GlobalCleanup(Target = nameof(Order))]
     public void VerifyPositions() {
-        Seq<(int Sheet, int Ordinal, int Count)> positions = Positions();
-        DigestValidator.RequireEqual(nameof(Positions), Sheets, positions.Count);
-        DigestValidator.RequireEqual(nameof(Positions), Sheets, positions.Map(static entry => entry.Sheet).Distinct().Count());
-        DigestValidator.Require(nameof(Positions), positions.ForAll(entry =>
+        Seq<(int Sheet, int Ordinal, int Count)> positions = Order();
+        DigestValidator.RequireEqual(nameof(Order), Sheets, positions.Count);
+        DigestValidator.RequireEqual(nameof(Order), Sheets, positions.Map(static entry => entry.Sheet).Distinct().Count());
+        DigestValidator.Require(nameof(Order), positions.ForAll(entry =>
             entry.Sheet >= 0 && entry.Sheet < Sheets && entry.Ordinal == entry.Sheet / Series + 1 && entry.Count == Sheets / Series));
-        DigestValidator.RequireEqual(nameof(Positions), _positionsDigest,
-            DigestValidator.HashSpan<int>([.. positions.Bind(static entry => Seq(entry.Sheet, entry.Ordinal, entry.Count))]));
+        DigestValidator.RequireEqual(nameof(Order), _positionsDigest, PositionsDigest(positions));
     }
+
+    private Seq<(int Sheet, StandardName Number)> IssuedSheets() {
+        (int Sheet, StandardName Number)[] issued = [
+            .. Enumerable.Range(0, Sheets).Select(sheet => (
+                sheet, StandardName.From(NamingStandard.Iso19650,
+                    string.Create(CultureInfo.InvariantCulture, $"CAMPUS-DES-ZZ-L01-DR-{Discipline.Items[sheet % Series].Key}-{FirstNumber + 3 * (sheet / Series):D4}"))
+                    .ThrowIfFail())),
+        ];
+        return toSeq(new DeterministicLcg(DeterministicLcg.DefaultSeed).Shuffle<(int Sheet, StandardName Number)>(issued).Shuffled);
+    }
+
+    private static ulong RenumberedDigest(Seq<(int Sheet, StandardName Number)> renumbered)
+        => DigestValidator.HashSpan<int>([
+            .. renumbered.Map(static entry => entry.Sheet),
+            .. renumbered.SelectMany(static entry => entry.Number.Text.Select(static ch => (int)ch)),
+        ]);
+
+    private static ulong PositionsDigest(Seq<(int Sheet, int Ordinal, int Count)> positions)
+        => DigestValidator.HashSpan<int>([.. positions.Bind(static entry => Seq(entry.Sheet, entry.Ordinal, entry.Count))]);
 }

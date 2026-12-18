@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Package Metadata">
-        <Description>Apple Silicon Metal GPU BenchmarkDotNet suites for Rasm.Metal</Description>
+        <Description>Metal pass encoding, pass graphs, filter, Fourier, sorting, statistics, and quantization passes, and denoising on an Apple silicon GPU</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">
@@ -11,36 +13,45 @@
         <BenchHost>metal</BenchHost>
     </PropertyGroup>
 
-    <PropertyGroup Label="Telemetry" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <MetricsSupport>true</MetricsSupport>
-    </PropertyGroup>
+    <Import Project="../../../../support/dotnet/MacOSHost/MacOSHost.props" />
 
-    <Import Project="$(RepositoryRoot)tests/support/dotnet/MacOSHost/MacOSHost.props" />
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Host">
         <SupportedPlatform Remove="@(SupportedPlatform)" />
         <SupportedPlatform Include="macOS" />
     </ItemGroup>
 
-    <ItemGroup Label="Fixtures" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <Compile Include="../PlateFixtures.cs" Link="PlateFixtures.cs" />
-        <Compile Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Testing/PixelSamples.cs" Link="PixelSamples.cs" />
+    <ItemGroup Label="Platform References" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <PackageReference Include="System.Drawing.Common" IncludeAssets="runtime" />
     </ItemGroup>
 
-    <ItemGroup Label="Benchmark Runtime" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <PackageReference Include="Microsoft.Bcl.HashCode;System.Drawing.Common;System.Formats.Nrbf;System.Security.Permissions" IncludeAssets="runtime" />
-    </ItemGroup>
-
-    <ItemGroup Label="Functional Programming" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+    <ItemGroup Label="Functional Programming" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+    <ItemGroup Label="Runtime Diagnostics" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <PackageReference Include="Microsoft.Bcl.HashCode" IncludeAssets="runtime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Runtime Compatibility" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <PackageReference Include="System.Formats.Nrbf" IncludeAssets="runtime" />
+        <PackageReference Include="System.Security.Permissions" IncludeAssets="runtime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
     </ItemGroup>
 
-    <Target Name="DeduplicatePreparedAssemblies" AfterTargets="_PrepareAssembliesForPreparation" BeforeTargets="_ExecutePrepareAssemblies" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+    <ItemGroup Label="Fixtures" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <Compile Include="../Plates.cs" Link="Plates.cs" />
+        <Compile Include="../../../../support/dotnet/Rasm.Testing/PixelSamples.cs" Link="PixelSamples.cs" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="DeduplicatePreparedAssemblies" AfterTargets="_PrepareAssembliesForPreparation" BeforeTargets="_ExecutePrepareAssemblies" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
         <ItemGroup>
             <_UniquePreparedAssemblies Include="@(_AssembliesToPrepare->Distinct())" />
             <_AssembliesToPrepare Remove="@(_AssembliesToPrepare)" />

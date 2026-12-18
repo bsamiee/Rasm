@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of the Darkroom Rhino plug-in</Description>
+        <Description>Looks, pictures, queues, output, and panels of the Darkroom plug-in inside the installed Rhino</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
@@ -11,40 +11,45 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Rhino Plug-In">
-        <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
+    <ItemGroup Label="Host">
         <SupportedPlatform Remove="Windows" />
-    </ItemGroup>
-
-    <ItemGroup Label="Testing">
-        <FrameworkReference Include="Microsoft.AspNetCore.App" />
-        <PackageReference Include="CsCheck" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 
     <ItemGroup Label="Time">
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
-    <ItemGroup Label="Color">
+    <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+    </ItemGroup>
+
+    <ItemGroup Label="Imaging">
         <PackageReference Include="TinyEXR.NET" />
-        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
+    <ItemGroup Label="Application Hosting">
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
     </ItemGroup>
 
     <ItemGroup Label="User Interface">
         <PackageReference Include="SkiaSharp" />
     </ItemGroup>
 
+    <ItemGroup Label="Testing">
+        <PackageReference Include="CsCheck" />
+    </ItemGroup>
+
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Plug-In">
+        <ProjectReference Include="../../../../../products/apps/rhino/Darkroom/Darkroom.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
     </ItemGroup>
 </Project>

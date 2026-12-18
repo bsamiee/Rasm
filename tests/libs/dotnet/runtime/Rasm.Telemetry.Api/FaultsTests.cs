@@ -35,7 +35,7 @@ public sealed class FaultsTests {
     public void MissingInputBypassesTheReaderWhileAnEmptyStringCanBeRejected() {
         Func<string, Fin<string>> read = static text => Fault.Of(ValidationReason.Unreadable, text);
 
-        Assert.Equal((null, null), Fault.Validate(null, read, ValidationReason.Unreadable));
+        Assert.Equal((null, null), Fault.Validate(value: null, read, ValidationReason.Unreadable));
         (Fault<ValidationReason>? failure, string? item) = Fault.Validate("", read, ValidationReason.Unreadable);
 
         Assert.Null(item);

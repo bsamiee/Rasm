@@ -17,12 +17,10 @@ extension ActionStep {
         let policy: ActionPolicy
         let clock: Timing
         let held = Mutex<OrderedDictionary<Input.Contact, HeldContact>>([:])
-        private let cursor: CursorController
 
-        init(connection: ServerConnection, policy: ActionPolicy, clock: Timing) {
+        init(policy: ActionPolicy, clock: Timing) {
             self.policy = policy
             self.clock = clock
-            cursor = CursorController(connection: connection)
         }
 
         func timeline(for inputs: [Input], clickState: Int64, using held: CGEventSourceStateID?) async throws(AutomationError) -> sending Input.Timeline {
@@ -83,12 +81,7 @@ extension ActionStep {
             return Input.Timeline(source: source, events: events, partials: partials)
         }
 
-        private func frame(at sample: SIMD2<Double>?, intervals: [CGDirectDisplayID: Duration]) throws(AutomationError) -> Duration {
-            let at =
-                switch sample ?? cursor.cursorLocation().map({ point in SIMD2<Double>(point.x, point.y) }) {
-                case let at?: at
-                case nil: throw .init(.absent)
-                }
+        private func frame(at: SIMD2<Double>, intervals: [CGDirectDisplayID: Duration]) throws(AutomationError) -> Duration {
             let classify: (DesktopError) -> AutomationError.Reason = { failure in
                 switch failure.reason {
                 case .graphics(_, let status): .windowServer(status)

@@ -60,6 +60,7 @@ struct Fixture_spec {
     metal_denoise_kind kind;
     metal_denoise_quality quality;
     metal_denoise_flags flags;
+    bool guided;
 };
 
 struct Denoise_row {
@@ -109,6 +110,7 @@ struct Queue_timing {
     Gpu_interval gpu;
     Gpu_interval schedule;
     double stall_seconds;
+    std::size_t passes;
 };
 
 struct Timing_fold {
@@ -124,6 +126,7 @@ struct Submission_timing {
     double schedule_ns;
     double wait_ns;
     double stall_ns;
+    std::size_t passes;
 
     auto operator+(const Submission_timing& other) const noexcept -> Submission_timing {
         return {
@@ -131,7 +134,8 @@ struct Submission_timing {
             .encode_ns = encode_ns + other.encode_ns,
             .schedule_ns = schedule_ns + other.schedule_ns,
             .wait_ns = wait_ns + other.wait_ns,
-            .stall_ns = stall_ns + other.stall_ns
+            .stall_ns = stall_ns + other.stall_ns,
+            .passes = other.passes
         };
     }
 };
@@ -238,14 +242,12 @@ struct Fixture {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto beauty(metal_denoise_quality quality, metal_pixel_format format) noexcept -> Fixture_spec {
-    return {.format = format, .kind = metal_denoise_kind_beauty, .quality = quality, .flags = metal_denoise_flags_clean_aux};
+    return {.format = format, .kind = metal_denoise_kind_beauty, .quality = quality, .flags = metal_denoise_flags_clean_aux, .guided = true};
 }
 
 constexpr auto unguided(metal_denoise_kind kind) noexcept -> Fixture_spec {
-    return {.format = metal_pixel_format_float4, .kind = kind, .quality = metal_denoise_quality_fast, .flags = metal_denoise_flags_none};
+    return {.format = metal_pixel_format_float4, .kind = kind, .quality = metal_denoise_quality_fast, .flags = metal_denoise_flags_none, .guided = false};
 }
-
-constexpr auto guided(Fixture_spec spec) noexcept -> bool { return spec.kind == metal_denoise_kind_beauty; }
 
 auto nanoseconds(std::chrono::steady_clock::duration elapsed) noexcept -> double { return std::chrono::duration<double, std::nano>{elapsed}.count(); }
 
@@ -380,8 +382,8 @@ auto request_of(const Scene& scene, const Frame& frame) noexcept -> metal_denois
     return metal_denoise_request{
         .image_buffer = (__bridge void*)frame.color,
         .output_buffer = (__bridge void*)scene.output,
-        .albedo_buffer = guided(scene.spec) ? (__bridge void*)scene.albedo : nullptr,
-        .normal_buffer = guided(scene.spec) ? (__bridge void*)scene.normal : nullptr,
+        .albedo_buffer = scene.spec.guided ? (__bridge void*)scene.albedo : nullptr,
+        .normal_buffer = scene.spec.guided ? (__bridge void*)scene.normal : nullptr,
         .width = scene.width,
         .height = scene.height,
         .input_scale = 0.0F,
@@ -445,7 +447,7 @@ auto timing_of(NSArray<id<MTLCommandBuffer>>* _Nonnull commands, double previous
             .stall = held.stall + gap
         };
     });
-    return complete ? std::expected<Queue_timing, std::string>{Queue_timing{.gpu = folded.gpu, .schedule = folded.schedule, .stall_seconds = folded.stall}}
+    return complete ? std::expected<Queue_timing, std::string>{Queue_timing{.gpu = folded.gpu, .schedule = folded.schedule, .stall_seconds = folded.stall, .passes = commands.count}}
                     : std::unexpected{std::string{"OIDN command buffers failed, are missing, or reported no GPU interval"}};
 }
 
@@ -494,7 +496,8 @@ auto fixture_of(const benchmark::State& state, Fixture_spec spec) -> std::expect
                                          .encode_ns = finished.encode_ns,
                                          .schedule_ns = queue.schedule.seconds() * 1.0e9,
                                          .wait_ns = nanoseconds(now() - waiting),
-                                         .stall_ns = queue.stall_seconds * 1.0e9
+                                         .stall_ns = queue.stall_seconds * 1.0e9,
+                                         .passes = queue.passes
                                      }}
                                    : std::unexpected{std::string{"OIDN command buffers of consecutive frames overlapped, so their GPU intervals stretch each other"}};
                 });
@@ -516,24 +519,24 @@ auto fixture_of(const benchmark::State& state, Fixture_spec spec) -> std::expect
             })
             .transform([&] {
                 const std::size_t last_index = (fixture.submitted - 1U) % fixture.scene.frames.size();
-                const auto actual = sync(fixture.session).and_then([&] { return oracle_of(fixture.scene, fixture.scene.frames[last_index]); }).transform(&Oracle::digest);
+                const auto actual =
+                    sync(fixture.session).and_then([&] { return oracle_of(fixture.scene, fixture.scene.frames[last_index]); }).transform([](const Oracle& oracle) static { return oracle.digest; });
                 verify_oracle(state, fixture.expected[last_index].digest, actual);
                 const auto publish = state.skipped() ? std::nullopt : std::make_optional(totals);
                 std::ranges::for_each(publish, [&](const Submission_timing& recorded) {
                     const double mse =
                         std::ranges::fold_left(fixture.expected, 0.0, [](double held, const Oracle& oracle) { return held + oracle.denoised_mse; }) / static_cast<double>(fixture.expected.size());
                     const std::size_t alloc_after = fixture.scene.device.currentAllocatedSize;
-                    const std::size_t bytes_per_frame = fixture.scene.pixels() * fixture.scene.bytes_per_pixel * (guided(fixture.scene.spec) ? 4UZ : 2UZ);
+                    const std::size_t bytes_per_frame = fixture.scene.pixels() * fixture.scene.bytes_per_pixel * (fixture.scene.spec.guided ? 4UZ : 2UZ);
                     state.counters["encode_ns"] = benchmark::Counter{recorded.encode_ns, benchmark::Counter::kAvgIterations};
                     state.counters["schedule_ns"] = benchmark::Counter{recorded.schedule_ns, benchmark::Counter::kAvgIterations};
                     state.counters["cpu_wait_ns"] = benchmark::Counter{recorded.wait_ns, benchmark::Counter::kAvgIterations};
                     state.counters["gpu_stall_ns"] = benchmark::Counter{recorded.stall_ns, benchmark::Counter::kAvgIterations};
-                    state.counters["mpix_per_sec"] = benchmark::Counter{static_cast<double>(state.iterations()) * static_cast<double>(fixture.scene.pixels()) / 1.0e6, benchmark::Counter::kIsRate};
+                    state.counters["gpu_passes"] = benchmark::Counter{static_cast<double>(recorded.passes)};
                     state.counters["denoised_mse"] = benchmark::Counter{mse};
                     state.counters["resource_bytes"] = benchmark::Counter{static_cast<double>(fixture.scene.resource_bytes)};
                     state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(alloc_after > alloc_before ? alloc_after - alloc_before : 0UZ)};
-                    state.SetBytesProcessed(static_cast<std::int64_t>(state.iterations()) * static_cast<std::int64_t>(bytes_per_frame));
-                    state.SetComplexityN(static_cast<benchmark::ComplexityN>(fixture.scene.pixels()));
+                    record_throughput(state, fixture.scene.pixels(), bytes_per_frame, fixture.scene.pixels());
                 });
             });
     });
@@ -552,6 +555,7 @@ auto register_benchmarks() -> void {
         Denoise_row{.name = "denoising/beauty/balanced", .spec = beauty(metal_denoise_quality_balanced, metal_pixel_format_float4)},
         Denoise_row{.name = "denoising/beauty/high", .spec = beauty(metal_denoise_quality_high, metal_pixel_format_float4)},
         Denoise_row{.name = "denoising/beauty/half4", .spec = beauty(metal_denoise_quality_fast, metal_pixel_format_half4)},
+        Denoise_row{.name = "denoising/beauty/unguided", .spec = unguided(metal_denoise_kind_beauty)},
         Denoise_row{.name = "denoising/lightmap", .spec = unguided(metal_denoise_kind_lightmap)},
         Denoise_row{.name = "denoising/albedo", .spec = unguided(metal_denoise_kind_albedo)}
     };

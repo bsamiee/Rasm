@@ -40,6 +40,12 @@
         <Project Path="libs/dotnet/ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
         <Project Path="libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
     </Folder>
+    <Folder Name="/libs/typescript/" />
+    <Folder Name="/libs/typescript/developer/" />
+    <Folder Name="/libs/typescript/developer/nx/" />
+    <Folder Name="/libs/typescript/developer/nx/msbuild/">
+        <Project Path="libs/typescript/developer/nx/msbuild/MsbuildAnalyzer.csproj" />
+    </Folder>
     <Folder Name="/products/" />
     <Folder Name="/products/apps/" />
     <Folder Name="/products/apps/rhino/">
@@ -47,11 +53,6 @@
         <Project Path="products/apps/rhino/Darkroom/Darkroom.csproj" />
     </Folder>
     <Folder Name="/products/developer/" />
-    <Folder Name="/products/developer/nx/" />
-    <Folder Name="/products/developer/nx/dotnet/" />
-    <Folder Name="/products/developer/nx/dotnet/analyzer/">
-        <Project Path="products/developer/nx/dotnet/analyzer/MsbuildAnalyzer.csproj" />
-    </Folder>
     <Folder Name="/products/developer/rhino/">
         <Project Path="products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.csproj" />
     </Folder>
@@ -149,6 +150,11 @@
         <Project Path="tests/libs/dotnet/ui/Rasm.UI.Eto/Rasm.UI.Eto.Tests.csproj" />
         <Project Path="tests/libs/dotnet/ui/Rasm.UI/Rasm.UI.Tests.csproj" />
     </Folder>
+    <Folder Name="/tests/libs/typescript/" />
+    <Folder Name="/tests/libs/typescript/developer/" />
+    <Folder Name="/tests/libs/typescript/developer/nx/">
+        <Project Path="tests/libs/typescript/developer/nx/MsbuildAnalyzer.Tests/MsbuildAnalyzer.Tests.csproj" />
+    </Folder>
     <Folder Name="/tests/products/" />
     <Folder Name="/tests/products/ai/" />
     <Folder Name="/tests/products/ai/derang/" />
@@ -162,13 +168,12 @@
             <BuildType Solution="Debug|*" Project="Debug" />
             <BuildType Solution="Release|*" Project="Interface" />
         </Project>
-        <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj" />
+        <Project Path="tests/products/apps/rhino/Darkroom/Darkroom.Tests.csproj">
+            <BuildType Solution="Debug|*" Project="Debug" />
+            <BuildType Solution="Release|*" Project="Interface" />
+        </Project>
     </Folder>
     <Folder Name="/tests/products/developer/" />
-    <Folder Name="/tests/products/developer/nx/" />
-    <Folder Name="/tests/products/developer/nx/dotnet/">
-        <Project Path="tests/products/developer/nx/dotnet/MsbuildAnalyzer.Tests/MsbuildAnalyzer.Tests.csproj" />
-    </Folder>
     <Folder Name="/tests/products/developer/rhino/">
         <Project Path="tests/products/developer/rhino/Rasm.Rhino.Rui/Rasm.Rhino.Rui.Tests.csproj" />
     </Folder>

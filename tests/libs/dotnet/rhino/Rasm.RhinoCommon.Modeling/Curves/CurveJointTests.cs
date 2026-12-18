@@ -2,7 +2,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

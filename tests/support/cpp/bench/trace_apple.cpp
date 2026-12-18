@@ -12,30 +12,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
-#include <new>
 #include <ranges>
 #include <span>
 
 #include "bench/ledger.h"
 #include "bench/trace.hpp"
-
-namespace bench {
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Objc_traffic {
-    static std::atomic<std::uint64_t> retain __asm__("_bench_objc_retain");
-    static std::atomic<std::uint64_t> release __asm__("_bench_objc_release");
-    static std::atomic<std::uint64_t> autorelease __asm__("_bench_objc_autorelease");
-    static std::atomic<std::uint64_t> msg_send __asm__("_bench_objc_msg_send");
-};
-
-alignas(128) constinit std::atomic<std::uint64_t> Objc_traffic::retain{};
-alignas(128) constinit std::atomic<std::uint64_t> Objc_traffic::release{};
-alignas(128) constinit std::atomic<std::uint64_t> Objc_traffic::autorelease{};
-alignas(128) constinit std::atomic<std::uint64_t> Objc_traffic::msg_send{};
-
-}
 
 namespace {
 
@@ -117,8 +98,13 @@ auto unlogged(std::uint32_t, std::uintptr_t, std::uintptr_t, std::uintptr_t, std
 // --- [LINKAGE] -------------------------------------------------------------------------
 
 extern "C" std::atomic<decltype(&logged)> malloc_logger;
-static_assert(
-    sizeof(std::atomic<decltype(&logged)>) == sizeof(&logged) && alignof(std::atomic<decltype(&logged)>) == alignof(decltype(&logged)) && std::atomic<decltype(&logged)>::is_always_lock_free);
+static_assert(sizeof(std::atomic<decltype(&logged)>) == sizeof(decltype(&logged)) && alignof(std::atomic<decltype(&logged)>) == alignof(decltype(&logged))
+              && std::atomic<decltype(&logged)>::is_always_lock_free);
+
+alignas(128) constinit std::atomic<std::uint64_t> bench::Objc_traffic::retain{};
+alignas(128) constinit std::atomic<std::uint64_t> bench::Objc_traffic::release{};
+alignas(128) constinit std::atomic<std::uint64_t> bench::Objc_traffic::autorelease{};
+alignas(128) constinit std::atomic<std::uint64_t> bench::Objc_traffic::msg_send{};
 
 // --- [RECORDING] -----------------------------------------------------------------------
 

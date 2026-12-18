@@ -24,7 +24,7 @@ public sealed class QueryTests {
             let behind = new Relay()
             let bypass = new Relay()
             from wired in IO.lift(() => {
-                Assert.All(new[] { gate, behind, bypass }, item => Assert.True(graph.Document.Objects.Add(item)));
+                Assert.All([gate, behind, bypass], item => Assert.True(graph.Document.Objects.Add(item)));
                 Assert.True(Connections.Connect(outlet, gate, ActionList.Empty));
                 Assert.True(Connections.Connect(outlet, bypass, ActionList.Empty));
                 Assert.True(Connections.Connect(gate, behind, ActionList.Empty));
@@ -42,12 +42,13 @@ public sealed class QueryTests {
             })
             select unit).Bracket().OnMainThread);
 
-    public static TheoryData<SelectionMode, int, int[]> Transitions => new() {
-        { SelectionMode.Promote, 2, [1, 2] },
-        { SelectionMode.Include, 1, [0, 1, 2] },
-        { SelectionMode.Exclude, 1, [0] },
-        { SelectionMode.Inverse, 2, [0, 2] },
-    };
+    public static TheoryData<SelectionMode, int, int[]> Transitions
+        => new() {
+            { SelectionMode.Promote, 2, [1, 2] },
+            { SelectionMode.Include, 1, [0, 1, 2] },
+            { SelectionMode.Exclude, 1, [0] },
+            { SelectionMode.Inverse, 2, [0, 2] },
+        };
 
     [Theory]
     [MemberData(nameof(Transitions))]
@@ -88,8 +89,8 @@ public sealed class QueryTests {
             let start = new PointF(box.Left - 1, box.Top - 1)
             let end = new PointF(box.Center.X, box.Bottom + 1)
             from observed in IO.lift(() => {
-                Assert.Empty(new ObjectQuery.Region(new WindowSelection(start, end)).Find(document));
-                Assert.Same(relay, Assert.Single(new ObjectQuery.Region(new WindowSelection(end, start)).Find(document)));
+                Assert.Empty(new ObjectQuery.Region(new WindowSelection(start).Adapt(end)).Find(document));
+                Assert.Same(relay, Assert.Single(new ObjectQuery.Region(new WindowSelection(end).Adapt(start)).Find(document)));
             })
             select unit).Bracket().OnMainThread);
 }

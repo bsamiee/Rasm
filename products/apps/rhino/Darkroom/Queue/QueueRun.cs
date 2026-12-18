@@ -53,7 +53,7 @@ internal sealed record QueueSettings : IDomains<QueueSettings> {
     public NoticeSettings Notices { get; init; } = NoticeSettings.Default;
     public long DiskReserve { get; init; } = 256L << 20;
     [Range(1, int.MaxValue)] public int KeptSide { get; init; } = 1920;
-    public TakeFailure Failure { get; init; } = new TakeFailure.Last { Retries = 1 };
+    public TakeFailure Failure { get; init; } = new TakeFailure.Last();
 }
 
 internal closed record RunAct {
@@ -432,7 +432,7 @@ internal static partial class QueueRun {
                            select next).As()
                        from delivered in when(lease.Data.DeliverOnComplete, lease.Data.Deliver(doc, completed)).As()
                        select unit;
-            }, cancelOnEscape: false));
+            }));
 
     private static Func<BatchEvent, IO<Unit>> Reported(Store store, Lease<QueueJob, QueueProgress> lease, Atom<QueueProgress> held, WorkProgress<Unit> meter) {
         TakeProgress Complete(TakeProgress take, int index)

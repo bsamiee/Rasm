@@ -136,7 +136,7 @@ public static class Contents {
                 }),
             ContentSource.Type or ContentSource.Library or ContentSource.Xml or ContentSource.Copy or ContentSource.Instance or ContentSource.Basic or ContentSource.Physical
                 or ContentSource.Image or ContentSource.Raster or ContentSource.Environment or ContentSource.Sky =>
-                    Scopes.Acquired(Create(doc, source), content => Discard(content, source is ContentSource.Xml)),
+                    Scopes.Acquired(Create(doc, source), content => Discard(source, content)),
         }
             from covered in IO.lift(() => Fault.Unless(Covers(kinds, top), RhinoReason.Mismatched, (kinds, top.Id)))
             from found in IO.lift(() => slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As())
@@ -172,8 +172,8 @@ public static class Contents {
                 select created),
         };
 
-    private static IO<Unit> Discard(RenderContent content, bool fromXml)
-        => IO.lift(Fin<Unit> () => (content.TopLevel, content.DocumentOwner, fromXml) switch {
+    private static IO<Unit> Discard(ContentSource source, RenderContent content)
+        => IO.lift(Fin<Unit> () => (content.TopLevel, content.DocumentOwner, source is ContentSource.Xml) switch {
             (true, null, true) when !Custom(content) => DiscardXml(content),
             (true, null, _) => fun(content.Dispose)(),
             _ => unit,
@@ -200,7 +200,7 @@ public static class Contents {
     }
 
     private static IO<RenderContent> Made(ContentSource source, Option<string> name, Func<RenderContent?> make, Func<RenderContent, IO<RenderContent>> then)
-        => (from made in Scopes.Acquired(IO.lift(() => Conversions.Required(make(), subject: source)), content => Discard(content, source is ContentSource.Xml))
+        => (from made in Scopes.Acquired(IO.lift(() => Conversions.Required(make(), subject: source)), content => Discard(source, content))
             from named in name.Traverse(title => IO.lift(() => made.SetName(title, renameEvents: false, ensureNameUnique: false))).As()
             from finished in then(made)
             select finished).BracketFail();
@@ -249,10 +249,7 @@ public static class Contents {
 
     public static IO<RenderContent> Edit(RenderContent content, RenderContent.ChangeContexts context, params Seq<Step<RenderContent>> steps)
         => IO.lift(() => Optional(content.DocumentOwner)).Bind(owner => owner.Match(
-            Some: doc => iff(
-                doc.UndoRecordingEnabled,
-                Commits.Commit(doc, content.Name, Recorded(doc, content, Changed(content, context, steps))).Map(static committed => committed.Value),
-                Changing(doc, Changed(content, context, steps))).As(),
+            Some: doc => Commits.Commit(doc, content.Name, Recorded(doc, content, Changed(content, context, steps))).Map(static committed => committed.Value),
             None: () => Changed(content, context, steps)));
 
     private static IO<RenderContent> Recorded(RhinoDoc doc, RenderContent content, IO<RenderContent> edit)
@@ -280,7 +277,7 @@ public static class Contents {
 
     public static Step<RenderContent> Child(ContentSource source, string slot)
         => new(target => (from doc in IO.lift(() => Conversions.Required(target.DocumentAssoc, subject: (target.Id, slot)))
-                          from child in Scopes.Acquired(Create(doc, source), content => Discard(content, source is ContentSource.Xml))
+                          from child in Scopes.Acquired(Create(doc, source), content => Discard(source, content))
                           from set in Calls.Accepted(() => target.SetChild(child, slot))
                           select target).BracketFail(), (Source: source, Slot: slot));
 

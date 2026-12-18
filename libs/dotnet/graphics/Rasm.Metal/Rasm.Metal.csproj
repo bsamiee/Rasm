@@ -46,13 +46,13 @@
         <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
     <ItemGroup Label="Mathematics">
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="System.Numerics.Tensors" />
-    </ItemGroup>
-
-    <ItemGroup Label="Quantities">
-        <PackageReference Include="UnitsNet" />
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">
@@ -75,21 +75,21 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal">
-        <MetalSource Include="$(MetalIncludeRoot)graphics/imaging/**/*.metal" />
-        <MetalHeader Include="$(MetalIncludeRoot)graphics/imaging/**/*.h" />
-        <BindingHeader Include="$(MetalIncludeRoot)graphics/shading/*.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(MetalIncludeRoot)" Access="Public" />
-        <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(MetalIncludeRoot)" />
+        <MetalSource Include="$(NativeIncludeRoot)graphics/imaging/**/*.metal" />
+        <MetalHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
+        <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" />
     </ItemGroup>
 
     <ItemGroup Label="Native Library">
         <NativeLibrary Include="$(_NativeLibrary)" />
         <NativeLibrary Include="oidn-metal;oidn-metal_core;oidn-metal_device_metal" Port="oidn" />
-        <BindingHeader Include="$(RepositoryRoot)$(NativeMember)denoiser.h" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(MetalIncludeRoot)" />
+        <BindingHeader Include="$(RepositoryRoot)$(NativeMember)denoiser.h" Namespace="$(RootNamespace).Pipelines" LibraryPath="$(_NativeLibrary)" IncludeDirectory="$(NativeIncludeRoot)" />
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
-        <None Include="$(MetalIncludeRoot)graphics/effects/**/*.h" Pack="true" PackagePath="include/graphics/effects/%(RecursiveDir)" />
-        <None Include="$(MetalIncludeRoot)graphics/shading/**/*.h" Pack="true" PackagePath="include/graphics/shading/%(RecursiveDir)" />
+        <None Include="$(NativeIncludeRoot)graphics/effects/**/*.h" Pack="true" PackagePath="include/graphics/effects/%(RecursiveDir)" />
+        <None Include="$(NativeIncludeRoot)graphics/shading/**/*.h" Pack="true" PackagePath="include/graphics/shading/%(RecursiveDir)" />
         <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
         <None Include="$(MetalConfigFile)" Pack="true" PackagePath="buildTransitive/metal.cfg" />
     </ItemGroup>

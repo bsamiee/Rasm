@@ -13,8 +13,8 @@ public sealed class WidgetStyleTests {
             WidgetStyleState hover = WidgetStyleState.Hover;
             (WidgetRole, Option<uint>) specific = (WidgetRole.Handle, Some(2u));
             (WidgetRole, Option<uint>) general = (WidgetRole.Handle, None);
-            WidgetStyle baseRule = new() { Gap = (double)gap, States = HashMap((hover, new WidgetStyle { WidthFactor = (double)width, HaloWidth = 0d })) };
-            WidgetStyle overrideRule = new() { States = HashMap((hover, new WidgetStyle { HaloWidth = (double)halo })) };
+            WidgetStyle baseRule = new() { Gap = gap, States = HashMap((hover, new WidgetStyle { WidthFactor = width, HaloWidth = 0d })) };
+            WidgetStyle overrideRule = new() { States = HashMap((hover, new WidgetStyle { HaloWidth = halo })) };
             WidgetStyleSheet first = new(HashMap((general, baseRule), (specific, baseRule)));
             WidgetStyleSheet second = new(HashMap((specific, overrideRule)));
             WidgetStyleSheet combined = first.Combine(second);

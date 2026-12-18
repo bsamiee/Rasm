@@ -217,18 +217,17 @@ auto solve(const ON_Surface& surface, std::span<const rhino_surface_node> nodes,
                                && std::ranges::all_of(tolerances, [](double tolerance) static { return ON_IsValid(tolerance); })
                                && std::ranges::adjacent_find(nodes, std::ranges::greater_equal{}, &rhino_surface_node::parameter) == nodes.end(),
         values::Rhino_error::invalid)
-        .and_then([&] {
-            constexpr std::size_t segment_limit{std::numeric_limits<int>::max() - 1};
-            return values::require(levels >= 1 && levels < std::numeric_limits<int>::digits && nodes.size() - 1U <= (segment_limit >> (levels - 1)), values::Rhino_error::out_of_range);
+        .and_then([&] { return values::require(levels >= 1 && levels < std::numeric_limits<int>::digits, values::Rhino_error::out_of_range); })
+        .and_then([&] { return values::product_of(std::views::repeat(2UZ, levels - 1), nodes.size() - 1U); })
+        .and_then([](std::size_t segments) {
+            return values::require(std::cmp_less(segments, std::numeric_limits<int>::max()), values::Rhino_error::out_of_range).transform([segments] { return segments + 1U; });
         })
-        .and_then([&] {
-            const auto count = 1U + ((nodes.size() - 1U) << (levels - 1));
+        .and_then([&](std::size_t count) {
             const auto fixed = std::views::indices(static_cast<int>(nodes.size()))
                                | std::views::filter([nodes](int position) { return nodes[static_cast<std::size_t>(position)].fixed; })
                                | std::ranges::to<std::vector>();
             return values::build_from(
                 [&](ON_SimpleArray<ON_2dPoint> points, ON_SimpleArray<int> indices, ON_SimpleArray<double> parameters, ON_SimpleArray<double> accuracy) {
-                    // Rhino subdivides both arrays in place without growing their capacity.
                     return values::require(points.Reserve(count) != nullptr && parameters.Reserve(count) != nullptr, values::Rhino_error::out_of_memory)
                         .and_then([&] { return values::require(RhinoCurveOnSurfaceSolver(surface, points, indices, parameters, accuracy, periodic, levels), values::Rhino_error::declined); })
                         .and_then([&] {

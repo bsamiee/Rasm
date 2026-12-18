@@ -537,8 +537,7 @@ const Plugin = Object.assign(
                 const own = Record.toEntries(stated.projects ?? {}).map(([root, project]) => {
                     const { clean, release, metadata } = project;
                     const rows = (Array.isArray<ProjectDefinition['targets']>(project.targets) ? project.targets : Record.toEntries(project.targets ?? {}).map(([name, target]): TargetRow => ({ name, target }))).map((row) => {
-                        const stated: unknown = row.target.options;
-                        const target = row.verb === 'check' && row.target.executor === `${NxWorkspace.library.name}:run` && Predicate.isObject(stated) ? { ...row.target, options: { keepGoing: true, ...stated } } : row.target;
+                        const target = row.verb === 'check' && row.target.executor === `${NxWorkspace.library.name}:run` && Predicate.isObject(row.target.options) ? { ...row.target, options: { keepGoing: true, ...row.target.options } } : row.target;
                         const base = row.merge === true ? spreadTarget(target) : target;
                         const annotated = { ...(row.technology !== undefined && row.technology !== null && { technologies: [row.technology] }), ...base.metadata };
                         return { name: row.verb === undefined ? row.name : resolveTargetName(raw, row.verb, row.tool), target: { ...base, ...(Struct.keys(annotated).length > 0 && { metadata: annotated }) }, release: row.release === true, suppressed: row.technology === null };

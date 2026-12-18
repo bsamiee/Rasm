@@ -390,7 +390,7 @@ extern "C" metal_status metal_denoiser_create(
     return graphics::denoising::boundary(graphics::denoising::borrowed(error), [&] -> std::expected<void, Failure> {
         std::ranges::fill(graphics::denoising::borrowed(denoiser), nullptr);
         const auto create = [&] -> std::expected<void, Failure> {
-            const id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)command_queue;
+            const auto queue = (__bridge id<MTLCommandQueue>)command_queue;
             const id<MTLDevice> metal_device = queue.device;
             oidn::getError();
             const auto open = [&] -> std::expected<void, Failure> {

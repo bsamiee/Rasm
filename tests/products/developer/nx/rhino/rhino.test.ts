@@ -29,7 +29,9 @@ const csproj = ({ version, targetExt = '.rhp', extra = '' }: { readonly version?
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Workflow = Schema.Struct({ jobs: Schema.Struct({ packages: Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), with: Schema.optionalKey(Schema.Struct({ runs: Schema.optionalKey(Schema.String) })), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) }) }) });
+const Workflow = Schema.Struct({
+    jobs: Schema.Struct({ packages: Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), with: Schema.optionalKey(Schema.Struct({ runs: Schema.optionalKey(Schema.String) })), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) }) }),
+});
 const PublishOptions = Schema.Struct({ commands: Schema.Array(Schema.Union([Schema.String, Schema.Array(Schema.String)])), credentials: Schema.Array(Schema.String) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

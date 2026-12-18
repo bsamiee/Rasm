@@ -30,10 +30,13 @@ struct Profile {
     NSString* const directory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSString* const domain = [directory stringByAppendingPathComponent:@"preferences"];
     NSString* const alerts = [directory stringByAppendingPathComponent:@"alerts.log"];
-    NSUserDefaults* const original = NSUserDefaults.standardUserDefaults;
+    NSUserDefaults* const original;
     NSUserDefaults* const suite = [[NSUserDefaults alloc] initWithSuiteName:domain];
 
-    Profile() { REQUIRE([NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:NO attributes:nil error:nil]); }
+    explicit Profile(NSUserDefaults* const defaults)
+        : original{defaults} {
+        REQUIRE([NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:NO attributes:nil error:nil]);
+    }
 
     Profile(Profile&&) = delete;
     auto operator=(Profile&&) -> Profile& = delete;
@@ -54,7 +57,7 @@ struct Profile {
 
 TEST_CASE("Malformed profile arguments leave the first installation available", "[host]") {
     @autoreleasepool {
-        const Profile profile;
+        const Profile profile{NSUserDefaults.standardUserDefaults};
         const std::array<const char*, 3> malformed{nullptr, "", "\xC3\x28"};
         std::ranges::for_each(malformed, [&](const char* invalid) {
             CHECK_FALSE(background_install(invalid, profile.alerts.UTF8String));
@@ -67,8 +70,8 @@ TEST_CASE("Malformed profile arguments leave the first installation available", 
 
 TEST_CASE("Concurrent profiles elect one owner for both defaults and refused alerts", "[host][concurrency]") {
     @autoreleasepool {
-        const Profile first;
-        const Profile second;
+        const Profile first{NSUserDefaults.standardUserDefaults};
+        const Profile second{NSUserDefaults.standardUserDefaults};
         std::latch start{2};
         bool accepted = false;
         std::jthread worker{[&] {
@@ -101,8 +104,8 @@ TEST_CASE("Concurrent profiles elect one owner for both defaults and refused ale
 
 TEST_CASE("Batch edits from the host share the isolated domain with individual preferences and spare unrelated applications", "[host]") {
     @autoreleasepool {
-        const Profile profile;
-        const Profile foreign;
+        const Profile profile{NSUserDefaults.standardUserDefaults};
+        const Profile foreign{NSUserDefaults.standardUserDefaults};
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
         const auto domain = (__bridge CFStringRef)profile.domain;
         const auto application = (__bridge CFStringRef)NSProcessInfo.processInfo.processName;
@@ -127,7 +130,7 @@ TEST_CASE("Batch edits from the host share the isolated domain with individual p
 
 TEST_CASE("A multiline alert cannot split a refusal or overwrite its predecessor", "[host]") {
     @autoreleasepool {
-        const Profile profile;
+        const Profile profile{NSUserDefaults.standardUserDefaults};
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
         NSAlert* const alert = [NSAlert new];
         const auto messages = @[ profile.domain, profile.alerts ];
@@ -148,7 +151,7 @@ TEST_CASE("A multiline alert cannot split a refusal or overwrite its predecessor
 
 TEST_CASE("Only the thread refreshing a license can suppress a modal refusal", "[host][concurrency]") {
     @autoreleasepool {
-        const Profile profile;
+        const Profile profile{NSUserDefaults.standardUserDefaults};
         REQUIRE(background_install(profile.domain.UTF8String, profile.alerts.UTF8String));
         NSApplication* const app = NSApplication.sharedApplication;
         NSWindow* const window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 64, 48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
@@ -160,7 +163,7 @@ TEST_CASE("Only the thread refreshing a license can suppress a modal refusal", "
 
         std::latch enabled{1};
         std::latch observed{1};
-        std::jthread worker{[&] {
+        const std::jthread worker{[&] {
             background_license_progress_set(1);
             enabled.count_down();
             observed.wait();

@@ -113,15 +113,10 @@ public closed record RenderRegion {
             Fraction.Clamped(Edge(pixels, right) < first + width ? float.BitIncrement(right) : right));
     }
 
-    private static Seq<Point3d> Clipped(Line edge, BoundingBox box) {
-        if (!Intersection.LineBox(edge, box, 0d, out Interval span))
-            return [];
-
-        (double low, double high) = (span.Min, span.Max);
-        return RhinoMath.IsValidDouble(low) && RhinoMath.IsValidDouble(high) && high >= 0d && low <= 1d
-            ? [edge.PointAt(double.Max(0d, low)), edge.PointAt(double.Min(1d, high))]
+    private static Seq<Point3d> Clipped(Line edge, BoundingBox box)
+        => Intersection.LineBox(edge, box, 0d, out Interval span) && Interval.FromIntersection(span, new Interval(0d, 1d)) is { IsValid: true } inside
+            ? [edge.PointAt(inside.Min), edge.PointAt(inside.Max)]
             : [];
-    }
 
     private static Seq<Point3d> Clipped(Line edge, Transform toClip) {
         static Seq<double> Distances(Point4d point) => [point.W + point.X, point.W - point.X, point.W + point.Y, point.W - point.Y, point.W + point.Z, point.W - point.Z];

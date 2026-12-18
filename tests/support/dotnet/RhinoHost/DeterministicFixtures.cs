@@ -20,8 +20,7 @@ public sealed record SceneSummary(int ObjectCount, BoundingBox Bounds);
 
 public static class DeterministicFixtures {
     extension(DeterministicLcg rng) {
-        public (Point3d Value, DeterministicLcg Next) NextPoint(double span)
-            => rng.NextTriple(-span, span, static (x, y, z) => new Point3d(x, y, z));
+        public (Point3d Value, DeterministicLcg Next) NextPoint(double span) => rng.NextTriple(-span, span, static (x, y, z) => new Point3d(x, y, z));
 
         public (Vector3d Value, DeterministicLcg Next) NextVector(double amplitude)
             => rng.NextTriple(-1d, 1d, (x, y, z) => new Vector3d(x * amplitude, y * amplitude, z * amplitude));
@@ -62,7 +61,8 @@ public static class DeterministicFixtures {
         return PreparedMesh(() => Mesh.CreateFromPlane(Plane.WorldXY, range, range, xCount, yCount), new DeterministicLcg(seed), perturbation).Mesh;
     }
 
-    public static ImmutableArray<Mesh> CreateClosedMeshBoxes(int count, int subdivisions = 4, double cellSize = 10d, double perturbation = 0.25d, uint seed = DeterministicLcg.DefaultSeed) {
+    public static ImmutableArray<Mesh> CreateClosedMeshBoxes(
+        int count, int subdivisions = 4, double cellSize = 10d, double perturbation = 0.25d, uint seed = DeterministicLcg.DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(subdivisions);
         return new DeterministicLcg(seed)
@@ -97,7 +97,8 @@ public static class DeterministicFixtures {
                 : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to perturb grid vertex {index}."));
         });
 
-    public static ImmutableArray<BoundingBox> CreateBoundingBoxes(int count, double spread = 500d, double minSize = 1d, double maxSize = 25d, uint seed = DeterministicLcg.DefaultSeed) {
+    public static ImmutableArray<BoundingBox> CreateBoundingBoxes(
+        int count, double spread = 500d, double minSize = 1d, double maxSize = 25d, uint seed = DeterministicLcg.DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(minSize);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxSize, minSize);
@@ -142,7 +143,7 @@ public static class DeterministicFixtures {
                     using ObjectAttributes attributes = layers.IsEmpty ? new() : new() { LayerIndex = layers[(firstObject + index) % layers.Count] };
                     return add(item, attributes) != Guid.Empty
                         ? (next, BoundingBox.Union(state.Bounds, item.GetBoundingBox(accurate: false)))
-                        : throw new InvalidOperationException($"Rhino declined fixture {typeof(T).Name} {index}.");
+                        : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Rhino declined fixture {typeof(T).Name} {index}."));
                 }
             }).Bounds;
 
@@ -167,18 +168,20 @@ public static class DeterministicFixtures {
             (cursor, _) => (CreateGridMesh(spec.MeshResolution, spec.MeshResolution, perturbation: 0.75d, seed: cursor.State), cursor), doc.Objects.AddMesh, direct);
 
         _ = Enumerable.Range(0, spec.BlockDefinitionCount).Aggregate(new DeterministicLcg(unchecked(spec.Seed + 5u)), (cursor, definition) => {
-            (ImmutableArray<Brep> boxes, DeterministicLcg next) = cursor.Generate(Parts, static (state, part) => BuildBrepBox(state, part, Parts, 4d, 0.5d));
+            (ImmutableArray<Brep> boxes, DeterministicLcg shaped) = cursor.Generate(Parts, static (state, part) => BuildBrepBox(state, part, Parts, 4d, 0.5d));
+            (ImmutableArray<Transform> poses, DeterministicLcg next) = shaped.Generate(spec.InstancesPerBlock, (state, _) => {
+                (Point3d origin, DeterministicLcg point) = state.NextPoint(120d);
+                (double angle, DeterministicLcg after) = point.NextRange(0d, double.Tau);
+                return (Transform.Translation(origin.X, origin.Y, origin.Z + definition * 2d) * Transform.Rotation(angle, Vector3d.ZAxis, Point3d.Origin), after);
+            });
+            string name = string.Create(CultureInfo.InvariantCulture, $"Block_{definition:D4}");
             try {
-                string name = string.Create(CultureInfo.InvariantCulture, $"Block_{definition:D4}");
-                int id = doc.InstanceDefinitions.Add(name, string.Empty, Point3d.Origin, boxes);
-                return id < 0 ? throw new InvalidOperationException($"Failed to add block '{name}'.")
-                    : Enumerable.Range(0, spec.InstancesPerBlock).Aggregate(next, (state, instance) => {
-                        (Point3d origin, DeterministicLcg point) = state.NextPoint(120d);
-                        (double angle, DeterministicLcg after) = point.NextRange(0d, double.Tau);
-                        Transform pose = Transform.Translation(origin.X, origin.Y, origin.Z + definition * 2d) * Transform.Rotation(angle, Vector3d.ZAxis, Point3d.Origin);
-                        return doc.Objects.AddInstanceObject(id, pose) != Guid.Empty ? after
-                            : throw new InvalidOperationException($"Failed to add instance {instance} of '{name}'.");
-                    });
+                int id = doc.InstanceDefinitions.Add(name, "", Point3d.Origin, boxes) is var added and >= 0
+                    ? added
+                    : throw new InvalidOperationException($"Failed to add block '{name}'.");
+                return poses.All(pose => doc.Objects.AddInstanceObject(id, pose) != Guid.Empty)
+                    ? next
+                    : throw new InvalidOperationException($"Failed to add an instance of '{name}'.");
             } finally {
                 toSeq(boxes).Iter(static box => box.Dispose());
             }

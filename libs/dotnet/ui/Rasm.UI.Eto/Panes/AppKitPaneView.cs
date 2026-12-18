@@ -153,12 +153,16 @@ internal sealed class AppKitPaneView : NSView {
             (node.Key, _elements.Find(node.Key).IfNone(() => new AppKitAccessibility(act => Sent(new InputEvent.Perform(act, new Target.Element(node.Key))))))));
         Func<AccessibilityNode, NSObject> element = node => _placed.Controls.Find(node.Key).Map(static NSObject (slot) => slot.Control.View).IfNone(() => kept[node.Key]);
         HashMap<Key, AccessibilityNode> parents = tree.Parents;
+        HashMap<Key, AccessibilityNode> keyed = toHashMap(nodes.Map(static node => (node.Key, node)));
+        HashMap<Key, Seq<AccessibilityNode>> titled = toHashMap(nodes.Choose(static node => node.Spoken.LabelledBy.Map(label => (Label: label, Node: node)))
+            .GroupBy(static held => held.Label).Select(static group => (group.Key, toSeq(group.Select(static held => held.Node)))));
         Option<TextSession> entering = _entering.Bind(static held => held.Client.Session);
         _elements.Filter((key, _) => !kept.ContainsKey(key)).Iter(static (_, gone) => gone.Dispose());
         (_tree, _elements, _spoken) = (tree, kept, tree.Roots.Map(element));
         nodes.Iter(node => {
             (NSObject parent, SKPoint origin) = parents.Find(node.Key).Map(held => (element(held), held.Frame.Location)).IfNone((this, SKPoint.Empty));
-            kept[node.Key].Voiced(node, parent, origin, node.Children.Map(element), entering, tree.Format);
+            kept[node.Key].Voiced(node, parent, origin, node.Children.Map(element), node.Spoken.LabelledBy.Bind(keyed.Find).Map(element),
+                titled.Find(node.Key).IfNone([]).Map(element), entering, tree.Format);
         });
         return notices.Iter(notice => ignore(AppKitAccessibility.Posted(notice, this, key => kept.Find(key).Map(static NSObject (held) => held))));
     }

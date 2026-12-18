@@ -164,7 +164,8 @@ internal sealed class EnginePipeline : RenderPipeline {
            from feed in SceneFeed.Of(new FeedSource.Document(_document, view), _engine.Feed)
            from world in feed.World
            from camera in Source.Read(_document)
-           from work in _engine.Open(new EngineStart(_document, _start, _preview, frame, Narrowed(camera).Sized(size), feed) { Quiet = quiet })
+           from sized in IO.lift(Narrowed(camera).Sized(size))
+           from work in _engine.Open(new EngineStart(_document, _start, _preview, frame, sized, feed) { Quiet = quiet })
            select work;
 
     private CameraSource Source

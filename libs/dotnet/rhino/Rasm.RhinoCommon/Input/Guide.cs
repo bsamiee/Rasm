@@ -72,20 +72,20 @@ public sealed record Guide {
 
     internal IO<Unit> Applied(GetPoint getter, Option<Point3d> start)
         => from configured in IO.lift(() => {
-               s_permits.Iter(row => row.Set(getter, Permits.HasFlag(row.Permit)));
-               start.Filter(_ => Permits.HasFlag(GuidePermits.TrackingLine)).Iter(point => getter.DrawLineFromPoint(point, showDistanceInStatusBar: true));
-               getter.PermitElevatorMode((int)Elevator);
-               getter.SetCursor(Cursor);
-               Conversions.Present(CurveMarks is not CurveSnapMarks.None, CurveMarks).Iter(marks => {
-                   getter.EnableCurveSnapTangentBar(marks.HasFlag(CurveSnapMarks.TangentBar), drawEndPoints: false);
-                   getter.EnableCurveSnapPerpBar(marks.HasFlag(CurveSnapMarks.PerpendicularBar), drawEndPoints: false);
-                   getter.EnableCurveSnapArrow((marks & (CurveSnapMarks.Arrow | CurveSnapMarks.ReversedArrow)) is not CurveSnapMarks.None,
-                       reverseArrow: marks.HasFlag(CurveSnapMarks.ReversedArrow));
-               });
-               SnapCursors.Iter(getter.EnableObjectSnapCursors);
-               SnapsToCurves.Iter(getter.EnableSnapToCurves);
-               RedrawsOnExit.Iter(redraws => getter.EnableNoRedrawOnExit(!redraws));
-           })
+            s_permits.Iter(row => row.Set(getter, Permits.HasFlag(row.Permit)));
+            start.Filter(_ => Permits.HasFlag(GuidePermits.TrackingLine)).Iter(point => getter.DrawLineFromPoint(point, showDistanceInStatusBar: true));
+            getter.PermitElevatorMode((int)Elevator);
+            getter.SetCursor(Cursor);
+            Conversions.Present(CurveMarks is not CurveSnapMarks.None, CurveMarks).Iter(marks => {
+                getter.EnableCurveSnapTangentBar(marks.HasFlag(CurveSnapMarks.TangentBar), drawEndPoints: false);
+                getter.EnableCurveSnapPerpBar(marks.HasFlag(CurveSnapMarks.PerpendicularBar), drawEndPoints: false);
+                getter.EnableCurveSnapArrow((marks & (CurveSnapMarks.Arrow | CurveSnapMarks.ReversedArrow)) is not CurveSnapMarks.None,
+                    reverseArrow: marks.HasFlag(CurveSnapMarks.ReversedArrow));
+            });
+            SnapCursors.Iter(getter.EnableObjectSnapCursors);
+            SnapsToCurves.Iter(getter.EnableSnapToCurves);
+            RedrawsOnExit.Iter(redraws => getter.EnableNoRedrawOnExit(!redraws));
+        })
            let native = Constraint.Filter(held => held is GuideConstraint.OnGeometry { Geometry: SubD }
                or GuideConstraint.OnGeometry { Offset: not 0d } or GuideConstraint.OnGeometry { Geometry: BrepFace, WireDensity.IsSome: true }
                || (ProjectsSnaps && held is GuideConstraint.OnConstructionPlane))
@@ -186,7 +186,8 @@ public closed record GuideConstraint {
             OnCylinder { Cylinder: var cylinder } => Calls.Accepted(() => getter.Constrain(cylinder)),
             OnGeometry { Geometry: Curve curve } held => Calls.Accepted(() => getter.Constrain(curve, held.PicksOffGeometry)),
             OnGeometry { Geometry: Brep brep, Face: var face } when face.Exists(index => index >= brep.Faces.Count) => IO.fail<Unit>(Fault.Of(RhinoReason.OutOfRange, face)),
-            OnGeometry { Geometry: Brep brep } held => Calls.Accepted(() => getter.Constrain(brep, Conversions.Unset(held.WireDensity), Conversions.Unset(held.Face), held.PicksOffGeometry)),
+            OnGeometry { Geometry: Brep brep } held
+                => Calls.Accepted(() => getter.Constrain(brep, Conversions.Unset(held.WireDensity), Conversions.Unset(held.Face), held.PicksOffGeometry)),
             OnGeometry { Geometry: Surface surface } held => Calls.Accepted(() => getter.Constrain(surface, held.PicksOffGeometry)),
             OnGeometry { Geometry: Mesh mesh } held => Calls.Accepted(() => getter.Constrain(mesh, held.PicksOffGeometry)),
             OnGeometry { Geometry: var other } => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, other.ObjectType)),

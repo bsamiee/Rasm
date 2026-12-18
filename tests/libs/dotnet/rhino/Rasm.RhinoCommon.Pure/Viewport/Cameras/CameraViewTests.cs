@@ -12,16 +12,14 @@ namespace Rasm.RhinoCommon.Pure.Tests.Viewport.Cameras;
 
 public sealed class CameraViewTests {
 
-    // --- [OVERSCAN]
-
     private static readonly CameraView s_view = new(
         new CameraPose(Plane.WorldXY, new Point3d(0, 0, -10), new CameraLens.Perspective(Math.PI / 4)),
-        new FrustumWindow(-1, 4, -2, 1, 1, 50), new Size(5, 3), default);
+        new FrustumWindow(-1, 4, -2, 1, 1, 50), new(5, 3), default);
 
     [Fact]
     public void OverscanRoundsHalfPixelMarginsOutwardAndKeepsTheOriginalCropRays()
         => Gen.Int[0, 100].Select(Gen.Int[0, 100]).Sample(static (halfWidth, halfHeight) => {
-            Size pixels = new(2 * halfWidth + 1, 2 * halfHeight + 1);
+            System.Drawing.Size pixels = new(2 * halfWidth + 1, 2 * halfHeight + 1);
             (CameraView padded, Rectangle crop) = (s_view with { Pixels = pixels }).Overscanned(0.5d).ThrowIfFail();
             FrustumWindow source = s_view.Window;
             FrustumWindow expanded = padded.Window;
@@ -29,7 +27,7 @@ public sealed class CameraViewTests {
             double dy = (expanded.Top - expanded.Bottom) / padded.Pixels.Height;
 
             Assert.Equal(new Rectangle(halfWidth + 1, halfHeight + 1, pixels.Width, pixels.Height), crop);
-            Assert.Equal(new Size(crop.Left + crop.Right, crop.Top + crop.Bottom), padded.Pixels);
+            Assert.Equal(new System.Drawing.Size(crop.Left + crop.Right, crop.Top + crop.Bottom), padded.Pixels);
             Assert.Equal(source.Left, expanded.Left + crop.Left * dx, precision: 12);
             Assert.Equal(source.Right, expanded.Left + crop.Right * dx, precision: 12);
             Assert.Equal(source.Top, expanded.Top - crop.Top * dy, precision: 12);
@@ -40,5 +38,11 @@ public sealed class CameraViewTests {
     [InlineData(int.MaxValue, 1)]
     [InlineData(1, int.MaxValue)]
     public void BothMarginsMustFitAlongsideTheDataWindow(int width, int height)
-        => Expect.FailedReason((s_view with { Pixels = new Size(width, height) }).Overscanned(0.25d), RhinoReason.OutOfRange);
+        => Expect.FailedReason((s_view with { Pixels = new(width, height) }).Overscanned(0.25d), RhinoReason.OutOfRange);
+
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(5, -1)]
+    public void SizingToAPictureWithoutPixelsIsRefusedRatherThanThrown(int width, int height)
+        => Expect.FailedReason(s_view.Sized(new System.Drawing.Size(width, height)), RhinoReason.OutOfRange);
 }

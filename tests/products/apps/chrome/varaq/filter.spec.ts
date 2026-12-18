@@ -78,5 +78,5 @@ it('shows zero-shift overflow counters and pages cleanly across more than 5 tabs
     await expect(prev).toBeEnabled();
     await expect(prev).toHaveText(/^‹ \d+$/v);
     const afterRect = await panel.locator('.search-bar').boundingBox();
-    expect(afterRect).toEqual(beforeRect);
+    expect(afterRect).toStrictEqual(beforeRect);
 });

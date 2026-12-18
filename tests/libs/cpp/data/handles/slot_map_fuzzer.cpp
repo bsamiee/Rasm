@@ -1,3 +1,5 @@
+#include "slot_map_fuzzer.hpp"
+
 #include <fuzzer/FuzzedDataProvider.h>
 #include <magic_enum/magic_enum.hpp>
 
@@ -60,7 +62,7 @@ auto contain(Work work) -> std::invoke_result_t<Work> try {
 struct Model;
 
 struct Resource {
-    Model& model;
+    std::reference_wrapper<Model> model;
     std::shared_ptr<Handle<std::uint8_t>> owner;
     std::optional<Handle<std::uint8_t>> key;
 
@@ -91,11 +93,11 @@ struct Model {
         const auto foreign = static_cast<std::uint8_t>(slots.serial() ^ 1U);
         return std::array{
             key,
-            Handle<std::uint8_t>{key.index, key.generation, foreign},
-            Handle<std::uint8_t>{key.index, static_cast<std::uint8_t>(key.generation + 1U), key.pool},
-            Handle<std::uint8_t>{key.index, static_cast<std::uint8_t>(key.generation - 1U), key.pool},
-            Handle<std::uint8_t>{past, key.generation, key.pool},
-            Handle<std::uint8_t>{past, key.generation, foreign},
+            Handle<std::uint8_t>{.index = key.index, .generation = key.generation, .pool = foreign},
+            Handle<std::uint8_t>{.index = key.index, .generation = static_cast<std::uint8_t>(key.generation + 1U), .pool = key.pool},
+            Handle<std::uint8_t>{.index = key.index, .generation = static_cast<std::uint8_t>(key.generation - 1U), .pool = key.pool},
+            Handle<std::uint8_t>{.index = past, .generation = key.generation, .pool = key.pool},
+            Handle<std::uint8_t>{.index = past, .generation = key.generation, .pool = foreign},
             Handle<std::uint8_t>{}
         };
     }
@@ -149,7 +151,7 @@ struct Model {
     auto issue(Outcome outcome, std::size_t nested) -> void {
         const auto room = available;
         std::optional<Handle<std::uint8_t>> reserved;
-        const auto factory = [&](Handle<std::uint8_t>&& key) -> std::expected<Resource, Failure> {
+        const auto factory = [&](auto&& key) -> std::expected<Resource, Failure> {
             check(room != 0UZ && !reserved && key.pool == slots.serial() && key.generation != 0U, key);
             check(slots.size() == live.size() && slots.empty() == live.empty(), key);
             check(std::ranges::none_of(live | std::views::keys, [key](auto held) noexcept { return held.index == key.index; }), key);
@@ -161,14 +163,13 @@ struct Model {
             check(slots.remove(key) == std::unexpected{Failure::missing}, key);
             key = {};
             std::ranges::for_each(std::views::indices(nested), [&](std::size_t) { issue(Outcome::accept, 0UZ); });
-            const auto throw_alloc = [] [[noreturn]] () -> std::expected<Resource, Failure> { throw std::bad_alloc{}; };
             switch (outcome) {
             case Outcome::accept:
                 return resource;
             case Outcome::decline:
                 return std::unexpected{Failure::declined};
             case Outcome::fail:
-                return std::invoke(throw_alloc);
+                return std::invoke([] [[noreturn]] -> std::expected<Resource, Failure> { throw std::bad_alloc{}; });
             }
         };
         const auto result = contain([&] { return slots.add(factory); });
@@ -216,39 +217,48 @@ struct Model {
         });
     }
 
-    auto apply(Command command, FuzzedDataProvider& input) -> void {
+    auto apply(Command command, FuzzedDataProvider& input) -> void { std::invoke(effect(command), *this, command, input); }
+
+    template <Outcome outcome, std::size_t nested>
+    static auto issuing(Model& model, Command, FuzzedDataProvider&) -> void {
+        model.issue(outcome, nested);
+    }
+
+    static auto effect(Command command) noexcept -> void (*)(Model&, Command, FuzzedDataProvider&) {
         switch (command) {
         case Command::remove:
-        case Command::take: {
-            const auto selected = issued.empty() ? Handle<std::uint8_t>{.generation = 1U, .pool = slots.serial()}
-                                                 : std::next(issued.begin(), static_cast<std::ptrdiff_t>(input.ConsumeIntegralInRange<std::size_t>(0UZ, issued.size() - 1UZ)))->first;
-            return retire(command, input.PickValueInArray(candidates(selected)));
-        }
+        case Command::take:
+            return [](Model& model, Command chosen, FuzzedDataProvider& input) static {
+                const auto selected = model.issued.empty()
+                                          ? Handle<std::uint8_t>{.generation = 1U, .pool = model.slots.serial()}
+                                          : std::next(model.issued.begin(), static_cast<std::ptrdiff_t>(input.ConsumeIntegralInRange<std::size_t>(0UZ, model.issued.size() - 1UZ)))->first;
+                model.retire(chosen, input.PickValueInArray(model.candidates(selected)));
+            };
         case Command::release_peer:
-            return release_peer();
+            return [](Model& model, Command, FuzzedDataProvider&) static { model.release_peer(); };
         case Command::accept:
-            return issue(Outcome::accept, 0UZ);
+            return &issuing<Outcome::accept, 0UZ>;
         case Command::nested:
-            return issue(Outcome::accept, 1UZ);
+            return &issuing<Outcome::accept, 1UZ>;
         case Command::decline:
-            return issue(Outcome::decline, 0UZ);
+            return &issuing<Outcome::decline, 0UZ>;
         case Command::refused_outer:
-            return issue(Outcome::decline, 1UZ);
+            return &issuing<Outcome::decline, 1UZ>;
         case Command::throwing:
-            return issue(Outcome::fail, 0UZ);
+            return &issuing<Outcome::fail, 0UZ>;
         case Command::throwing_outer:
-            return issue(Outcome::fail, 1UZ);
+            return &issuing<Outcome::fail, 1UZ>;
         case Command::emplace:
-            return place([this] { return slots.emplace(*this); });
+            return [](Model& model, Command, FuzzedDataProvider&) static { model.place([&model] { return model.slots.emplace(model); }); };
         case Command::accept_zero:
-            return place([this] { return slots.add([this] { return Resource{*this}; }); });
+            return [](Model& model, Command, FuzzedDataProvider&) static { model.place([&model] { return model.slots.add([&model] { return Resource{model}; }); }); };
         }
     }
 };
 
 Resource::Resource(Model& state)
     : model{state}, owner{std::make_shared<Handle<std::uint8_t>>()}, key{std::nullopt} {
-    model.check(model.slots.size() == model.live.size() && model.slots.empty() == model.live.empty(), {});
+    model.get().check(model.get().slots.size() == model.get().live.size() && model.get().slots.empty() == model.get().live.empty(), {});
 }
 
 Resource::Resource(Model& state, Handle<std::uint8_t> handle)
@@ -258,19 +268,19 @@ Resource::Resource(Model& state, Handle<std::uint8_t> handle)
 
 Resource::Resource(Resource&& source) noexcept
     : model{source.model}, owner{std::move(source.owner)}, key{source.key} {
-    std::ranges::for_each(key, [this](Handle<std::uint8_t> handle) noexcept { model.hidden(handle); });
+    std::ranges::for_each(key, [this](Handle<std::uint8_t> handle) noexcept { model.get().hidden(handle); });
 }
 
 Resource::~Resource() {
-    std::ranges::for_each(key, [this](Handle<std::uint8_t> handle) noexcept { model.hidden(handle); });
+    std::ranges::for_each(key, [this](Handle<std::uint8_t> handle) noexcept { model.get().hidden(handle); });
     std::ranges::for_each(std::views::indices(static_cast<std::size_t>(owner != nullptr)),
-        [this](std::size_t) { std::ranges::for_each(std::exchange(model.peer, std::nullopt), [this](Handle<std::uint8_t> target) { model.retire(Command::remove, target); }); });
+        [this](std::size_t) { std::ranges::for_each(std::exchange(model.get().peer, std::nullopt), [this](Handle<std::uint8_t> target) { model.get().retire(Command::remove, target); }); });
 }
 
 auto Resource::bind(Handle<std::uint8_t> handle) -> void {
     key = handle;
     *owner = handle;
-    model.check(model.issued.emplace(handle, owner).second, handle);
+    model.get().check(model.get().issued.emplace(handle, owner).second, handle);
 }
 
 }
@@ -278,8 +288,6 @@ auto Resource::bind(Handle<std::uint8_t> handle) -> void {
 namespace data::handles {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string>;
 
 auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string> {
     FuzzedDataProvider input{bytes.data(), bytes.size()};

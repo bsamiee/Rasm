@@ -30,7 +30,7 @@ TEST_CASE("A ramp follows an open rail while a closed path keeps its gradient in
     Rows rows{};
     rows.strings = {{key_of({}), ON_wString{}}};
     rows.geometries.emplace_back(std::make_shared<const ON_LineCurve>(ON_3dPoint{-2.0, 0.0, 0.0}, ON_3dPoint{4.0, 0.0, 0.0}));
-    rows.scalars = {{-2.0, {}}, {}, {}, {}, {3.0, {}}, {}, {4.0, {}}, {}, {}};
+    rows.scalars = {{.constant = -2.0, .program = {}}, {}, {}, {}, {.constant = 3.0, .program = {}}, {}, {.constant = 4.0, .program = {}}, {}, {}};
     auto& rail = rows.rails.emplace_back();
     rail.to.constant = 1.0;
     rail.places = {.first = 0U, .count = static_cast<std::uint32_t>(rows.scalars.size())};
@@ -41,7 +41,10 @@ TEST_CASE("A ramp follows an open rail while a closed path keeps its gradient in
     path.flags = closed ? rhino_path_flags_closed : rhino_path_flags_none;
     rhino_ruler ruler{};
     ruler.drawn_to = rail.to;
-    rows.stops = {{{0.0, {}}, {}, {0xFF002040U}, 0U}, {{1.0, {}}, {}, {0x40FF8000U}, 0U}};
+    rows.stops = {
+        {.position = {.constant = 0.0, .program = {}}, .color_components = {}, .color = {.argb = 0xFF002040U}, .reserved = 0U},
+        {.position = {.constant = 1.0, .program = {}}, .color_components = {}, .color = {.argb = 0x40FF8000U}, .reserved = 0U}
+    };
     auto& gradient = rows.gradients.emplace_back();
     gradient.type = static_cast<rhino_gradient_type>(type);
     gradient.repeat.constant = 2.5;

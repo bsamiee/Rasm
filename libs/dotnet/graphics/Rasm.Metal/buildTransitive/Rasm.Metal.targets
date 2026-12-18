@@ -2,11 +2,10 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Metal">
-        <_MetalIncludeRoot Condition="'$(MetalIncludeRoot)' != ''">$([MSBuild]::NormalizeDirectory('$(MetalIncludeRoot)'))</_MetalIncludeRoot>
-        <_MetalIncludeRoot Condition="'$(MetalIncludeRoot)' == ''">$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..', 'include'))</_MetalIncludeRoot>
-        <_MetalShading>$(_MetalIncludeRoot)graphics/shading</_MetalShading>
+        <_NativeIncludeRoot>$([MSBuild]::NormalizeDirectory($([MSBuild]::ValueOrDefault('$(NativeIncludeRoot)', '$(MSBuildThisFileDirectory)../include'))))</_NativeIncludeRoot>
+        <_MetalShading>$(_NativeIncludeRoot)graphics/shading</_MetalShading>
         <MetalConfigFile Condition="'$(MetalConfigFile)' == ''">$(MSBuildThisFileDirectory)metal.cfg</MetalConfigFile>
-        <_MetalCompiler>xcrun -sdk macosx metal --config &quot;$(MetalConfigFile)&quot; -mmacosx-version-min=$(SupportedOSPlatformVersion) -I &quot;$(_MetalIncludeRoot)&quot;</_MetalCompiler>
+        <_MetalCompiler>xcrun -sdk macosx metal --config &quot;$(MetalConfigFile)&quot; -mmacosx-version-min=$(SupportedOSPlatformVersion) -I &quot;$(_NativeIncludeRoot)&quot;</_MetalCompiler>
         <_MetalDebugInfo Condition="'$(DebugSymbols)' == 'true'">-gline-tables-only -frecord-sources -fmetal-enable-logging</_MetalDebugInfo>
         <_MetalLibrary>$(IntermediateOutputPath)$(AssemblyName).metallib</_MetalLibrary>
         <_MetalVersion>xcrun -sdk macosx metal --version | head -n 1</_MetalVersion>
@@ -33,7 +32,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal Types" Condition="'$(EmbedMetalLibrary)' == 'true' and '$(EnableDefaultItems)' == 'true' and '@(MetalSource)' != ''">
-        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(BindingHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(_MetalIncludeRoot)" Using="Rasm.Metal.Pipelines" />
+        <BindingHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(BindingHeader)" MethodClassName="MetalTypes" IncludeDirectory="$(_NativeIncludeRoot)" Using="Rasm.Metal.Pipelines" />
     </ItemGroup>
 
     <ItemGroup Label="Packed Types">
@@ -50,11 +49,11 @@
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="RefuseMetalPack" BeforeTargets="GenerateNuspec" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' != 'true'">
-        <Error Text="$(MSBuildProjectName): a package without its @(MetalSource->Count()) Metal sources compiled, which need xcrun, absent on $(NETCoreSdkRuntimeIdentifier)" />
+        <Error Text="$(MSBuildProjectName) cannot pack on $(NETCoreSdkRuntimeIdentifier), as its @(MetalSource->Count()) Metal sources compile through xcrun on macOS alone" />
     </Target>
 
     <Target Name="ListMetalInputs" Condition="'@(MetalSource)' != '' and '$(DesignTimeBuild)' != 'true'">
-        <Error Condition="'$(SupportedOSPlatformVersion)' == ''" Text="$(MSBuildProjectName): SupportedOSPlatformVersion missing for Metal deployment" />
+        <Error Condition="'$(SupportedOSPlatformVersion)' == ''" Text="$(MSBuildProjectName) sets no SupportedOSPlatformVersion, which the Metal compiler takes as its minimum macOS version" />
         <Exec Command="$(_MetalVersion)" ConsoleToMSBuild="true" StandardOutputImportance="low">
             <Output TaskParameter="ConsoleOutput" ItemName="_MetalVersionLine" />
         </Exec>

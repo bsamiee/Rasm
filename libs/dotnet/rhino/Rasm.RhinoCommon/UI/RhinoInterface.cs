@@ -53,14 +53,8 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
             from placed in when(expand, shown.Dock.Change(static _ => PanelState.Docked)).As()
             select shown).OnMainThread;
 
-    public IO<Unit> Toggle(RhinoDoc doc) => Fold(doc);
-
-    public IO<Unit> Fold(RhinoDoc doc) => Change(doc, PanelState.Collapsed);
-
-    public IO<Unit> Switch(RhinoDoc doc) => Change(doc, PanelState.Closed);
-
-    private IO<Unit> Change(RhinoDoc doc, PanelState fromDocked)
-        => Show(doc).Bind(shown => shown.Dock.Change(panel => panel == PanelState.Docked ? fromDocked : PanelState.Docked)).OnMainThread;
+    public IO<Unit> Toggle(RhinoDoc doc, PanelState hidden)
+        => Show(doc).Bind(shown => shown.Dock.Change(panel => panel == PanelState.Docked ? hidden : PanelState.Docked)).OnMainThread;
 
     private (Type Session, Type Panel) Registration => (typeof(ShownInterface<TState>), Identity);
 
@@ -122,6 +116,6 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
     internal IO<Unit> Apply(PanelState next)
         => from prior in presence.ValueIO
            from placed in when(prior != next, presence.SwapIO(_ => next).Bind(_ => panel.Traverse(host =>
-               host.Change(doc, next == PanelState.Docked ? new PanelChange.Placed(new DockPlacement.Last()) : new PanelChange.Closed())).As().Map(unit))).As()
+               next == PanelState.Docked ? host.Place(new DockPlacement.Last()) : host.Close(doc)).As().Map(unit))).As()
            select unit;
 }

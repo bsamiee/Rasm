@@ -2,14 +2,14 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of Rasm.UI.Eto pane hosting over AppKit and WPF</Description>
+        <Description>Rasm.UI.Eto panes, backdrops, and interface sessions on AppKit and WPF</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Host" Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <PropertyGroup Label="Host" Condition="!$([MSBuild]::IsOSPlatform(`Windows`))">
         <TestHost>appkit</TestHost>
     </PropertyGroup>
 
-    <PropertyGroup Label="Host" Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <PropertyGroup Label="Host" Condition="$([MSBuild]::IsOSPlatform(`Windows`))">
         <TestHost>wpf</TestHost>
         <TargetFramework>$(RepoTargetFramework)-windows</TargetFramework>
         <UseWPF>true</UseWPF>
@@ -19,7 +19,7 @@
         <RestoreLockedMode>false</RestoreLockedMode>
     </PropertyGroup>
 
-    <Import Project="$(RepositoryRoot)tests/support/dotnet/MacOSHost/MacOSHost.props" Condition="!$([MSBuild]::IsOSPlatform('Windows'))" />
+    <Import Project="../../../../support/dotnet/MacOSHost/MacOSHost.props" Condition="!$([MSBuild]::IsOSPlatform(`Windows`))" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
@@ -28,35 +28,38 @@
         <SupportedPlatform Include="macOS;Windows" />
     </ItemGroup>
 
-    <ItemGroup Label="Host" Condition="$([MSBuild]::IsOSPlatform('Windows'))">
+    <ItemGroup Label="Host" Condition="$([MSBuild]::IsOSPlatform(`Windows`))">
         <Compile Remove="TestHost.cs;Panes/AppKit*.cs;Panes/GraphiteDeviceTests.cs" />
     </ItemGroup>
 
-    <ItemGroup Label="Host" Condition="!$([MSBuild]::IsOSPlatform('Windows'))">
+    <ItemGroup Label="Host" Condition="!$([MSBuild]::IsOSPlatform(`Windows`))">
         <Compile Remove="WpfHost.cs;**/Wpf*Tests.cs" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino SDK" Condition="'$(IsTestApplication)' == 'true'">
+        <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
+        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Platform References" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" AdditionalReference="true" />
+        <_WpfPeerBase Include="PresentationCore.dll;PresentationFramework.dll;System.Xaml.dll;UIAutomationProvider.dll;UIAutomationTypes.dll" />
+        <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/WindowsBase.dll" Private="false" />
+        <Reference Include="@(_WpfPeerBase->'$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/%(Identity)')" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming" Condition="'$(IsTestApplication)' == 'true'">
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
+    <ItemGroup Label="Color" Condition="'$(IsTestApplication)' == 'true'">
+        <PackageReference Include="Wacton.Unicolour" />
+    </ItemGroup>
+
     <ItemGroup Label="User Interface" Condition="'$(IsTestApplication)' == 'true'">
-        <PackageReference Include="Eto.Forms;Eto.Platform.macOS" ExcludeAssets="compile" Condition="!$([MSBuild]::IsOSPlatform('Windows'))" />
-        <PackageReference Include="Eto.Forms;Eto.Platform.Wpf" ExcludeAssets="compile" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+        <PackageReference Include="Eto.Forms;Eto.Platform.macOS" ExcludeAssets="compile" Condition="!$([MSBuild]::IsOSPlatform(`Windows`))" />
+        <PackageReference Include="Eto.Forms;Eto.Platform.Wpf" ExcludeAssets="compile" Condition="$([MSBuild]::IsOSPlatform(`Windows`))" />
         <PackageReference Include="SkiaSharp" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rhino SDK" Condition="'$(IsTestApplication)' == 'true'">
-        <PackageReference Include="RhinoCommon" ExcludeAssets="all" GeneratePathProperty="true" PrivateAssets="all" />
-        <PackageVersion Update="Microsoft.Win32.SystemEvents;System.Drawing.Common" Version="$(DotNetRuntimeLine)" />
-        <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" />
-    </ItemGroup>
-
-    <ItemGroup Label="Platform References" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" AdditionalReference="true" />
-        <_WpfPeerBase Include="PresentationCore.dll;PresentationFramework.dll;System.Xaml.dll;UIAutomationProvider.dll;UIAutomationTypes.dll" />
-        <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/WindowsBase.dll" Private="false" />
-        <Reference Include="@(_WpfPeerBase->'$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/%(Identity)')" />
     </ItemGroup>
 
     <ItemGroup Label="Testing" Condition="'$(IsTestApplication)' == 'true'">
@@ -65,8 +68,8 @@
 
     <ItemGroup Label="Workspace Projects" Condition="'$(IsTestApplication)' == 'true'">
         <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 

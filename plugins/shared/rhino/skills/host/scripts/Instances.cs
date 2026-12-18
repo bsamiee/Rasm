@@ -75,17 +75,20 @@ internal static class Listing {
 
 internal static class Program {
     public static async Task Main()
-        => Console.WriteLine(await (Report | @catch(Unanswered, static error => IO.pure($"Rhino state unknown. {error.Message}"))).RunAsync(CancellationToken.None).ConfigureAwait(false));
+        => Console.WriteLine(await (Report | @catch(Unanswered, static error => IO.pure($"Rhino state unknown. {error.Message}")))
+            .RunAsync(CancellationToken.None).ConfigureAwait(false));
 
     private static IO<string> Report
-        => from text in IO.liftAsync(static env => File.ReadAllTextAsync(Path.Combine($"{AppContext.GetData("EntryPointFileDirectoryPath")}", "..", "..", "..", ".mcp.json"), env.Token))
+        => from text in IO.liftAsync(static env => File.ReadAllTextAsync(
+               Path.Combine($"{AppContext.GetData("EntryPointFileDirectoryPath")}", "..", "..", "..", ".mcp.json"), env.Token))
            from plugin in Read(text, Wire.Default.Plugin)
            from slots in Call(plugin.McpServers["rhino-mcp-platform"].Url, "list_slots", [with(StringComparer.Ordinal)], Wire.Default.Slots)
            from applications in toSeq(slots.Payload.GroupBy(static slot => slot.Pid)).Traverse(Ask).As()
            select applications.IsEmpty ? "No Rhino serves a document" : string.Join('\n', applications);
 
     private static IO<string> Ask(IGrouping<int, Slot> application)
-        => Call(application.First().Endpoint, "run_csharp", new(StringComparer.Ordinal) { ["script"] = Loader(application) }, Wire.Default.Output).Map(static output => output.Stdout)
+        => Call(application.First().Endpoint, "run_csharp", new(StringComparer.Ordinal) { ["script"] = Loader(application) }, Wire.Default.Output)
+            .Map(static output => output.Stdout)
             | @catch(Unanswered, error => IO.pure(string.Create(CultureInfo.InvariantCulture, $"Process ID {application.Key} listing failed. {error.Message}")));
 
     private static IO<T> Call<T>(Uri endpoint, string tool, Dictionary<string, object?> arguments, JsonTypeInfo<T> answer)
@@ -107,7 +110,12 @@ internal static class Program {
         try {
             context.LoadFromStream(new System.IO.MemoryStream(System.IO.File.ReadAllBytes({{JsonSerializer.Serialize(typeof(Listing).Assembly.Location)}})))
                 .ManifestModule.ResolveMethod({{((Action<IReadOnlyDictionary<int, string>>)Listing.Print).Method.MetadataToken}})
-                .Invoke(null, System.Reflection.{{nameof(BindingFlags)}}.{{nameof(BindingFlags.DoNotWrapExceptions)}}, null, new object[] { new Dictionary<int, string> { {{string.Join(", ", slots.Select(static slot => string.Create(CultureInfo.InvariantCulture, $"[{slot.Port}] = \"{slot.SlotId}\"")))}} } }, null);
+                .Invoke(null, System.Reflection.{{nameof(BindingFlags)}}.{{nameof(BindingFlags.DoNotWrapExceptions)}},
+                    null,
+                    new object[] { new Dictionary<int, string> {
+                        {{string.Join(", ", slots.Select(static slot => string.Create(CultureInfo.InvariantCulture, $"[{slot.Port}] = \"{slot.SlotId}\"")))}}
+                    } },
+                    null);
         } finally {
             context.Unload();
         }

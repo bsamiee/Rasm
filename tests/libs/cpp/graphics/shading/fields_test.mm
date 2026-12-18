@@ -22,7 +22,10 @@
 
 #include "catch2/tolerance.hpp"
 #include "dispatch.hpp"
+
+extern "C" {
 #include "graphics/shading/fields.h"
+}
 
 namespace {
 
@@ -125,21 +128,21 @@ TEST_CASE("Smoothed field boundaries minimize the weighted distances while prese
     const auto amounts = rows | std::views::elements<2> | std::ranges::to<std::vector<float>>();
     const auto actual = probe<std::array<float, 2>, csg_cases>("csg_probe", fields.size(), fields, amounts);
     std::ranges::for_each(std::views::indices(fields.size()), [&](std::size_t index) {
-        const auto [a, first, b, second] = fields[index];
-        const auto k = amounts[index];
-        CAPTURE(a, b, k);
-        const auto envelope = [k](float left, float right) {
+        const auto [first_distance, first_width, second_distance, second_width] = fields[index];
+        const auto smoothing = amounts[index];
+        CAPTURE(first_distance, second_distance, smoothing);
+        const auto envelope = [smoothing](float left, float right) {
             return std::ranges::min(std::views::indices(9) | std::views::transform([=](int step) {
                 const float t = float(step) / 8;
-                return std::lerp(left, right, t) - k * t * (1 - t);
+                return std::lerp(left, right, t) - smoothing * t * (1 - t);
             }));
         };
         const auto results = std::span{actual}.subspan(index * csg_cases.size(), csg_cases.size());
-        CHECK(results[shading_csg_case_inverted] == std::array{-a, inf});
-        CHECK(results[shading_csg_case_union] == std::array{envelope(a, b), second});
-        CHECK(results[shading_csg_case_difference] == std::array{-envelope(-a, b), first});
-        CHECK(results[shading_csg_case_intersection] == std::array{-envelope(-a, -b), first});
-        CHECK(results[shading_csg_case_morph] == std::array{std::lerp(a, b, k), std::lerp(first, second, k)});
+        CHECK(results[shading_csg_case_inverted] == std::array{-first_distance, inf});
+        CHECK(results[shading_csg_case_union] == std::array{envelope(first_distance, second_distance), second_width});
+        CHECK(results[shading_csg_case_difference] == std::array{-envelope(-first_distance, second_distance), first_width});
+        CHECK(results[shading_csg_case_intersection] == std::array{-envelope(-first_distance, -second_distance), first_width});
+        CHECK(results[shading_csg_case_morph] == std::array{std::lerp(first_distance, second_distance, smoothing), std::lerp(first_width, second_width, smoothing)});
     });
 }
 

@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Headless Skia and state-machine tests of Rasm.UI</Description>
+        <Description>Rasm.UI controls, editing, layout, mounting, plotting, rendering, and typesetting on Skia without a window</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -26,10 +26,6 @@
     <ItemGroup Label="Color">
         <PackageReference Include="Wacton.Unicolour" />
         <PackageReference Include="Wacton.Unicolour.Datasets" />
-    </ItemGroup>
-
-    <ItemGroup Label="Typography">
-        <PackageReference Include="Topten.RichTextKit" />
     </ItemGroup>
 
     <ItemGroup Label="User Interface">

@@ -586,7 +586,7 @@ auto handle_mouse_move(Overlay& overlay, std::optional<Part>& hovered, const CRh
         const ON_2dVector travel = ON_2dPoint{mouse.MousePositionDP()} - held.down.screen;
         const bool transverse = frame && magic_enum::enum_flags_test(list->rows->parts[held.part.part].flags, rhino_part_flags_transverse);
         const double threshold = frame.transform([](const scene::Evaluation& view) { return RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol * view.dpi; }).value_or(0.0);
-        const auto begin = [&]() -> std::optional<Solving> {
+        const auto begin = [&] -> std::optional<Solving> {
             const rhino_part& row = list->rows->parts[held.part.part];
             const ON_Xform model = frame->screen * frame->placements[held.part.part].frame.sized;
             const ON_2dPoint origin{model * ON_3dPoint::Origin};
@@ -772,7 +772,10 @@ auto handle_key(Overlay& overlay, CRhinoDoc& document, const CRhinoMouseEventArg
     };
     const auto stops = stroke.navigation ? stops_of(overlay) : std::vector<Part>{};
     const auto menu = stops | std::views::filter(menu_item) | std::ranges::to<std::vector>();
-    const bool activate = stroke.navigation && std::holds_alternative<Activate>(*stroke.navigation);
+    const bool activate =
+        stroke.navigation
+            .transform([](const Key& key) { return key.visit(values::Overloaded{[](Activate) { return true; }, [](const values::One_of<Cancel, Traverse, Adjust> auto&) { return false; }}); })
+            .value_or(false);
     const auto pointed = [&] {
         const auto hovered = std::ranges::find_if(menu, [&](Part part) { return overlay.list_of(part.list)->interaction.hovered == part.part; });
         return hovered == menu.end() ? std::nullopt : std::optional{*hovered};

@@ -17,7 +17,7 @@ const decodeAxeViolations = Schema.decodeUnknownSync(Schema.Struct({ violations:
 
 const parseColor = (css: string) => Color.parse(css).pipe(Result.getOrThrow);
 
-const expectAccessible = ({ violations }: ReturnType<typeof decodeAxeViolations>) => expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
+const expectAccessible = ({ violations }: ReturnType<typeof decodeAxeViolations>) => expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toStrictEqual([]);
 
 const auditPage = (page: Page) =>
     new AxeBuilder({ page })
@@ -79,7 +79,7 @@ const auditOverlayAndFrame = async (page: Page, frame: Frame, translucent: reado
                     }),
                 );
             }, INK);
-            expect(bounds.map(Struct.get('selector'))).toEqual(INK);
+            expect(bounds.map(Struct.get('selector'))).toStrictEqual(INK);
 
             const screenshot = await surface.screenshot({ animations: 'disabled', scale: 'css', style: '.monolith * { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }' });
             const measured = await panel.evaluate(

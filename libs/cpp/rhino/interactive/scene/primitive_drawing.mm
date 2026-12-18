@@ -32,6 +32,10 @@ namespace rhino::interactive::scene {
 
 namespace {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr auto skip = [] static noexcept {};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Halo {
@@ -150,7 +154,7 @@ auto heads_of(Scene& state, const CRhinoDisplayPipeline& pipeline, const Stroke&
 
 auto shaft_of(Stroke& stroke, const std::array<std::optional<Head>, 2>& heads) -> std::optional<Shaft_span> {
     const auto trim = [](const std::optional<Head>& head) static { return static_cast<float>(head.value_or(Head{}).trim); };
-    const auto trimmed_shaft = [&]() -> std::optional<Shaft_span> {
+    const auto trimmed_shaft = [&] -> std::optional<Shaft_span> {
         const std::array trims{trim(heads[0]), trim(heads[1])};
         const double length = *stroke.length;
         const ON_Interval fraction{static_cast<double>(trims[0]) / length, 1.0 - (static_cast<double>(trims[1]) / length)};
@@ -241,7 +245,7 @@ auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const In
 
 auto draw_gradient_fallback(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Shaft_span& shaft, const Ink& ink, const Primitive_cache::Gradient& grad, double opacity) -> bool {
     const std::span<const ON_Line> segments = stroke.lines(shaft.span);
-    const auto render = [&]() -> bool {
+    const auto render = [&] -> bool {
         ON_SimpleArray<ON_ColorStop> stops{grad.stops};
         std::ranges::for_each(stops, [opacity](ON_ColorStop& stop) { stop.m_color = with_opacity(stop.m_color, opacity); });
         const auto draw_flat = [&] {
@@ -314,10 +318,11 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
                 const bool shaded = layer.spread == 0.0F && (additive || gradient || tapered)
                                     && (draw_stroke(state, stroke.lines(shaft.span), shaft.fraction, ink.color, look, gradient, view, pipeline)
                                         || (gradient && draw_gradient_fallback(pipeline, stroke, shaft, ink, *gradient, look.opacity)));
-                std::ranges::for_each(std::span{&shaft, 1U}.first(shaded ? 0UZ : 1UZ), [&](const Shaft_span& held) {
-                    held.span == domain ? draw_curve(pipeline, *stroke.curve, ink, gradient ? std::nullopt : std::optional<CRhinoCacheHandle&>{stroke.cache})
-                                        : draw_curve(pipeline, ON_CurveProxy{stroke.curve.get(), held.span}, ink, std::nullopt);
-                });
+                const auto plain = [&] {
+                    shaft.span == domain ? draw_curve(pipeline, *stroke.curve, ink, gradient ? std::nullopt : std::optional<CRhinoCacheHandle&>{stroke.cache})
+                                         : draw_curve(pipeline, ON_CurveProxy{stroke.curve.get(), shaft.span}, ink, std::nullopt);
+                };
+                shaded ? skip() : plain();
             });
         };
         std::ranges::for_each(ruler_ticks, [&](const Marks& held) {
@@ -342,8 +347,8 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
                         const double length = ON_2dPoint{screen * line.from}.DistanceTo(ON_2dPoint{screen * line.to});
                         const auto segments = static_cast<int>(std::clamp(std::ceil(length / (ruler->tick_spacing * look.dpi)), 1.0, 64.0));
                         std::ranges::for_each(major ? layer.stroke : layer.accent, [&](const ON_Color& color) {
-                            std::ranges::for_each(std::views::indices(segments), [&](int i) {
-                                const ON_Line piece{line.PointAt(static_cast<double>(i) / segments), line.PointAt(static_cast<double>(i + 1) / segments)};
+                            std::ranges::for_each(std::views::indices(segments), [&](int index) {
+                                const ON_Line piece{line.PointAt(static_cast<double>(index) / segments), line.PointAt(static_cast<double>(index + 1) / segments)};
                                 const double distance = pointer.transform([&](const ON_2dPoint& at) { return at.DistanceTo(ON_2dPoint{screen * piece.PointAt(0.5)}) / radius; }).value_or(0.0);
                                 std::ranges::for_each(painted(color, std::exp(-distance * distance)), [&](const ON_Color& tint) { engine.DrawLinesNoClip(1, &piece, tint, width); });
                             });
@@ -385,10 +390,11 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
                                    ? std::optional{reader.rows().primitives[primitive].hatch_pitch * look.dpi / (pixels * scale)}
                                    : std::nullopt;
             std::ranges::for_each(pitch, [&](double spacing) {
-                std::ranges::for_each(std::span{&spacing, 1U}.first(equal(spacing, built.fill->PatternScale()) ? 0UZ : 1UZ), [&](double next) {
+                const auto rescale = [&] {
                     built.filled.Reset();
-                    built.fill->SetPatternScale(next);
-                });
+                    built.fill->SetPatternScale(spacing);
+                };
+                equal(spacing, built.fill->PatternScale()) ? skip() : rescale();
                 std::ranges::for_each(fill.or_else([&] { return base.stroke; }),
                     [&](const ON_Color& color) { engine.DrawHatch(*built.fill, built.hatch.get(), static_cast<float>(look.width * look.dpi), color, ON_Color::UnsetColor, &built.filled); });
             });
@@ -495,8 +501,7 @@ auto draw(const List_snapshot& list, Scene& state, const Reader& reader, std::ui
         },
         [&](const values::One_of<rhino_field, rhino_burst> auto& effect) { draw_effect(state, reader, effect, look, view, pipeline); },
         [&](const rhino_inset& inset) {
-            auto candidates = accepted(reader, primitive, Claim::inset);
-            std::ranges::for_each(candidates | std::views::filter([copy](const Candidate& held) { return held.run == copy; }),
+            std::ranges::for_each(accepted(reader, primitive, Claim::inset) | std::views::filter([copy](const Candidate& held) { return held.run == copy; }),
                 [&](const Candidate& held) { draw_effect(state, reader, inset, held, look, view, pipeline); });
         },
         [&](const rhino_image& image) {

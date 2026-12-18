@@ -1,19 +1,9 @@
 /* --- [READER] ----------------------------------------------------------------------- */
 
 @layer components {
-    [data-pdf-reader] {
-        display: flex;
-        flex: 1;
-        flex-direction: column;
-        gap: var(--space-3xs);
-        min-block-size: 0;
-    }
+    [data-pdf-reader] { display: flex; flex: 1; flex-direction: column; gap: var(--space-3xs); min-block-size: 0; }
 
-    [data-pdf-reader-frame] {
-        position: relative;
-        flex: 1;
-        min-block-size: 0;
-    }
+    [data-pdf-reader-frame] { position: relative; flex: 1; min-block-size: 0; }
 
     [data-pdf-reader-stage] {
         position: absolute;
@@ -25,38 +15,23 @@
             touch-action: none;
             cursor: grab;
 
-            &:active {
-                cursor: grabbing;
-            }
+            &:active { cursor: grabbing; }
 
-            .textLayer {
-                pointer-events: none;
-            }
+            .textLayer { pointer-events: none; }
         }
 
-        [data-pdf-reader][data-mode='preview'] & {
-            overflow: clip;
-        }
+        [data-pdf-reader][data-mode='preview'] & { overflow: clip; }
     }
 
     /* --- [CONTROLS] */
 
-    [data-pdf-reader-header] {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-2xs);
-        align-items: center;
-        justify-content: center;
-    }
+    [data-pdf-reader-header] { display: flex; flex-wrap: wrap; gap: var(--space-2xs); align-items: center; justify-content: center; }
 
     [data-pdf-reader-toolbar] {
         flex-wrap: wrap;
         max-inline-size: 100%;
 
-        > [role='group'] {
-            display: inline-flex;
-            gap: var(--space-3xs);
-        }
+        > [role='group'] { display: inline-flex; gap: var(--space-3xs); }
 
         button {
             display: inline-flex;
@@ -69,16 +44,9 @@
             border: 1px solid transparent;
             border-radius: var(--radius);
 
-            &[aria-pressed='true'] {
-                color: if(media(forced-colors: active): HighlightText; else: var(--color-inverse));
-                background: if(media(forced-colors: active): Highlight; else: var(--color-foreground));
-            }
+            &[aria-pressed='true'] { color: if(media(forced-colors: active): HighlightText; else: var(--color-inverse)); background: if(media(forced-colors: active): Highlight; else: var(--color-foreground)); }
 
-            @media (hover: hover) {
-                &:hover:not([aria-pressed='true']) {
-                    background: var(--color-highlight);
-                }
-            }
+            @media (hover: hover) { &:hover:not([aria-pressed='true']) { background: var(--color-highlight); } }
         }
     }
 
@@ -89,12 +57,7 @@
         padding-inline: var(--space-2xs);
         font-variant-numeric: tabular-nums;
 
-        > input {
-            inline-size: auto;
-            padding-block: var(--space-3xs);
-            padding-inline: var(--space-2xs);
-            text-align: center;
-        }
+        > input { inline-size: auto; padding-block: var(--space-3xs); padding-inline: var(--space-2xs); text-align: center; }
     }
 
     [data-pdf-reader-find] {
@@ -105,23 +68,10 @@
         align-self: center;
         max-inline-size: min(100%, var(--measure));
 
-        > [data-pdf-reader-query] {
-            flex: 1;
-        }
+        > [data-pdf-reader-query] { flex: 1; }
 
-        > button {
-            display: inline-flex;
-            align-items: center;
-            padding: var(--space-2xs);
-            color: inherit;
-            background: transparent;
-            border: 1px solid var(--color-control-border);
-            border-radius: var(--radius);
-        }
+        > button { display: inline-flex; align-items: center; padding: var(--space-2xs); color: inherit; background: transparent; border: 1px solid var(--color-control-border); border-radius: var(--radius); }
     }
 
-    [data-pdf-reader-matches] {
-        flex-basis: 100%;
-        color: var(--color-muted);
-    }
+    [data-pdf-reader-matches] { flex-basis: 100%; color: var(--color-muted); }
 }

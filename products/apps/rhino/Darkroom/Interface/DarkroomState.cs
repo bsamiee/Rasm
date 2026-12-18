@@ -77,6 +77,9 @@ internal sealed record DarkroomView {
     internal Option<Guid> DisplayMode => Held<PictureTool.Compare>().Bind(static compare => compare.Against is CompareSide.Model model ? Some(model.Mode) : None);
 
     public Option<TTool> Held<TTool>() where TTool : PictureTool => Tool.Bind(static tool => tool is TTool held ? Some(held) : None);
+
+    public DarkroomView Kept(HashSet<Guid> ready, Seq<QueuedRender> prints)
+        => this with { LeftOut = LeftOut.Except(ready).Union(toHashSet(prints.Filter(print => !print.Active && ready.Contains(print.Id)).Map(static print => print.Id))) };
 }
 
 internal sealed record DarkroomState(
@@ -192,6 +195,10 @@ internal sealed record DarkroomState(
                     : area),
             },
         };
+
+    public Fin<DarkroomState> Edited(Guid effect, Func<Effect, Fin<Effect>> edit)
+        => Stack.Find(effect).ToFin(Fault.Of(DarkroomReason.Missing, effect)).Bind(edit)
+            .Bind(next => Stack.Applied(new EffectEdit.Replace(next))).Map(stack => this with { Stack = stack });
 
     public Option<IO<Unit>> Cancelled(SessionView session, Option<IO<Unit>> unhide, Func<Func<DarkroomView, DarkroomView>, IO<Unit>> writeView)
         => View switch {

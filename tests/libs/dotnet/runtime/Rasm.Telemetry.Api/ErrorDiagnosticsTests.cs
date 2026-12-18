@@ -46,7 +46,7 @@ public sealed class ErrorDiagnosticsTests {
         Assert.Same(parent, Activity.Current);
         Activity span = Assert.Single(stopped);
         Assert.Equal(status, span.Status);
-        Assert.Equal<string>(status == ActivityStatusCode.Error ? ["exception"] : [], span.Events.Select(static entry => entry.Name));
+        Assert.Equal(status is ActivityStatusCode.Error ? ["exception"] : [], span.Events.Select(static entry => entry.Name), StringComparer.Ordinal);
     }
 
     [Fact]

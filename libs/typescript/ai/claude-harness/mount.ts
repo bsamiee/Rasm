@@ -539,7 +539,6 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
             .flatMap(({ hooks }) => Array.fromNullishOr(hooks?.['turn.step']))
             .map((entry) => () => {
                 const { match = {}, run }: TurnStepSpec<Env> = Predicate.isFunction(entry) ? { run: entry } : entry;
-                // @effect-diagnostics-next-line asyncFunction:off
                 on('turn.step', match, async function* ($, e, next) {
                     const failed = (stage: string) => (cause: unknown) => (Cause.isUnknownError(cause) ? cause : new Cause.UnknownError(cause, `${next.event} ${stage} failed`));
                     const { runtime } = startRuntime($, state);

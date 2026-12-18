@@ -1,55 +1,58 @@
-internal import Benchmark
-internal import BenchmarkSupport
 internal import CoreGraphics
 internal import Effects
-internal import Foundation
-@unsafe @preconcurrency internal import Metal
 internal import Rendering
-internal import SwiftUI
-internal import simd
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private struct ImageTransitionRow: Sendable {
-    let label: String
-    let scaleTag: String
-    let transition: ImageTransition
+private let sweptTaps = [8, 32]
+
+private let tileColumns = [8, 24]
+
+private let sweptTransitions: [ImageTransition] =
+    sweptTaps.flatMap { taps in [ImageTransition.crossZoom(taps: taps), .whipPan(taps: taps)] } + tileColumns.map { columns in ImageTransition.tileFlip(columns: columns) }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+private func transitions(_ resolution: Resolution) -> [ImageTransition] {
+    let extent = CGSize(width: resolution.width, height: resolution.height)
+    let region = { (origin: CGFloat, share: CGFloat) in CGRect(x: origin * extent.width, y: origin * extent.height, width: share * extent.width, height: share * extent.height) }
+    let catalog: [ImageTransition] = [
+        .liquidWipe(), .genie(), .crosswarp(), .swirl(), .pixelate(), .radialSweep(), .windDissolve(), .geometricGrid(), .fluidDust(), .linearCrossfade(highlightWeight: 0.3),
+        .mapWipe(.noise(), softness: 0.08), .containerMorph(from: region(0.1, 0.4), to: region(0.35, 0.55)), .displaceCrossfade(), .pageCurl(), .panelFold()
+    ]
+    return catalog + sweptTransitions
 }
 
-private let imageTransitionRows: [ImageTransitionRow] = [
-    ImageTransitionRow(label: "linearCrossfade", scaleTag: "default", transition: .linearCrossfade(highlightWeight: 0.3)),
-    ImageTransitionRow(label: "mapWipe", scaleTag: "noise", transition: .mapWipe(.noise(), softness: 0.08)),
-    ImageTransitionRow(
-        label: "containerMorph", scaleTag: "default", transition: .containerMorph(from: CGRect(x: 0.1, y: 0.1, width: 0.4, height: 0.4), to: CGRect(x: 0.35, y: 0.35, width: 0.55, height: 0.55))),
-    ImageTransitionRow(label: "displaceCrossfade", scaleTag: "s24", transition: .displaceCrossfade(.noise(), strength: 24)),
-    ImageTransitionRow(label: "crossZoom", scaleTag: "t8", transition: .crossZoom(taps: 8)), ImageTransitionRow(label: "crossZoom", scaleTag: "t32", transition: .crossZoom(taps: 32)),
-    ImageTransitionRow(label: "whipPan", scaleTag: "t8", transition: .whipPan(taps: 8)), ImageTransitionRow(label: "whipPan", scaleTag: "t32", transition: .whipPan(taps: 32)),
-    ImageTransitionRow(label: "pageCurl", scaleTag: "r28", transition: .pageCurl(radius: 28)), ImageTransitionRow(label: "tileFlip", scaleTag: "c8", transition: .tileFlip(columns: 8)),
-    ImageTransitionRow(label: "tileFlip", scaleTag: "c24", transition: .tileFlip(columns: 24)), ImageTransitionRow(label: "panelFold", scaleTag: "f6", transition: .panelFold(folds: 6))
-]
+private func transitionTags(_ transition: ImageTransition) -> [String: String] {
+    let work: [String: String] =
+        switch transition {
+        case .crossZoom(_, _, _, let taps, _), .whipPan(_, _, _, let taps, _): ["taps": "\(taps)"]
+        case .tileFlip(let columns, _, _, _, _, _, _, _): ["columns": "\(columns)"]
+        case .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .geometricGrid, .fluidDust, .linearCrossfade, .mapWipe, .containerMorph, .displaceCrossfade, .pageCurl,
+            .panelFold:
+            [:]
+        }
+    return work.merging(["transition": caseName(of: transition)]) { _, newest in newest }
+}
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal enum TransitionsSuite {
     internal static func register() {
-        imageTransitionRows.forEach { row in
-            BenchScales.mediumResolutions.forEach { width, height in
-                let resolution = "\(width)x\(height)"
-                registerMetalWorkload("ImageTransition.encode", tags: ["transition": row.label, "scale": row.scaleTag, "resolution": resolution]) { () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(width: width, height: height)
-                    return WorkloadDescriptor(label: "Transition.\(row.label)", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
-                        try row.transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
+        Resolution.sweep.forEach { resolution in
+            transitions(resolution).forEach { transition in
+                registerMetalWorkload("ImageTransition.encode", tags: transitionTags(transition).merging(["resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
+                    let surfaces = try sharedSurfaces(resolution)
+                    return WorkloadDescriptor(label: "Transition.\(caseName(of: transition))", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) {
+                        frame, graph throws(RenderingError) in
+                        try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
                     }
                 }
             }
-        }
 
-        BenchScales.mediumResolutions.forEach { width, height in
-            let resolution = "\(width)x\(height)"
-
-            [CGFloat(16), CGFloat(40)].forEach { radius in
-                registerMetalWorkload("RenderedImageTransition.bokehDissolve", tags: ["radius": "\(Int(radius))", "resolution": resolution]) { () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(width: width, height: height)
+            [CGFloat(16), 40].forEach { radius in
+                registerMetalWorkload("RenderedImageTransition.bokehDissolve", tags: ["radius": "\(Int(radius))", "resolution": resolution.label]) { () async throws(RenderingError) in
+                    let surfaces = try sharedSurfaces(resolution)
                     let transition = RenderedImageTransition.bokehDissolve(radius: radius)
                     return WorkloadDescriptor(label: "Transition.bokehDissolve", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations) { frame, graph throws(RenderingError) in
                         try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
@@ -57,23 +60,23 @@ internal enum TransitionsSuite {
                 }
             }
 
-            registerMetalWorkload("RenderedImageTransition.flowMorph", tags: ["resolution": resolution]) { () async throws(RenderingError) in
-                let surfaces = try sharedSurfaces(width: width, height: height)
-                let fwd = try motionTexture(device: surfaces.device, width: width, height: height, frame: 0)
-                let bwd = try motionTexture(device: surfaces.device, width: width, height: height, frame: 1)
-                let conf = try scalarR16Texture(device: surfaces.device, width: width, height: height, frame: 0)
-                let transition = RenderedImageTransition.flowMorph(forward: fwd, backward: bwd, confidence: conf)
-                return WorkloadDescriptor(label: "Transition.flowMorph", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [fwd, bwd, conf]) {
+            registerMetalWorkload("RenderedImageTransition.flowMorph", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
+                let surfaces = try sharedSurfaces(resolution)
+                let forward = try motionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                let backward = try motionTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
+                let confidence = try scalarR16Texture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                let transition = RenderedImageTransition.flowMorph(forward: forward, backward: backward, confidence: confidence)
+                return WorkloadDescriptor(label: "Transition.flowMorph", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [forward, backward, confidence]) {
                     frame, graph throws(RenderingError) in
                     try transition.encode(from: surfaces.naturalA, progress: frame == 0 ? 0.35 : 0.65, into: surfaces.output, graph: &graph, to: surfaces.naturalB)
                 }
             }
 
             [8, 32].forEach { steps in
-                registerMetalWorkload("RenderedImageTransition.depthPush", tags: ["steps": "\(steps)", "resolution": resolution]) { () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(width: width, height: height)
-                    let depthA = try depthFloatTexture(device: surfaces.device, width: width, height: height, frame: 0)
-                    let depthB = try depthFloatTexture(device: surfaces.device, width: width, height: height, frame: 1)
+                registerMetalWorkload("RenderedImageTransition.depthPush", tags: ["steps": "\(steps)", "resolution": resolution.label]) { () async throws(RenderingError) in
+                    let surfaces = try sharedSurfaces(resolution)
+                    let depthA = try depthFloatTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 0)
+                    let depthB = try depthFloatTexture(device: surfaces.device, width: resolution.width, height: resolution.height, frame: 1)
                     let transition = RenderedImageTransition.depthPush(from: depthA, to: depthB, steps: steps)
                     return WorkloadDescriptor(label: "Transition.depthPush", outputTexture: surfaces.output, trackedAllocations: surfaces.allocations + [depthA, depthB]) {
                         frame, graph throws(RenderingError) in
@@ -83,8 +86,8 @@ internal enum TransitionsSuite {
             }
 
             [32, 192].forEach { count in
-                registerMetalWorkload("RenderedImageTransition.shardBreak", tags: ["shards": "\(count)", "resolution": resolution]) { () async throws(RenderingError) in
-                    let surfaces = try sharedSurfaces(width: width, height: height)
+                registerMetalWorkload("RenderedImageTransition.shardBreak", tags: ["shards": "\(count)", "resolution": resolution.label]) { () async throws(RenderingError) in
+                    let surfaces = try sharedSurfaces(resolution)
                     let library = try EffectLibrary.pipelineLibrary(on: surfaces.device)
                     let prepared = try await ShardTransition(count: count, seed: 7).prepare(in: library, pixelFormat: surfaces.output.pixelFormat)
                     let transition = RenderedImageTransition.shardBreak(prepared)

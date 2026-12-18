@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of MsbuildAnalyzer over temporary workspaces, ported from the specs of Nx's own .NET analyzer</Description>
+        <Description>Project facts, inputs, output paths, and test detection MsbuildAnalyzer reads from temporary workspaces</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
@@ -11,8 +11,11 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Dependencies">
+    <ItemGroup Label="Processes and Platform">
         <PackageReference Include="CliWrap" />
-        <ProjectReference Include="../../../../../../products/developer/nx/dotnet/analyzer/MsbuildAnalyzer.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../../../../../libs/typescript/developer/nx/msbuild/MsbuildAnalyzer.csproj" />
     </ItemGroup>
 </Project>

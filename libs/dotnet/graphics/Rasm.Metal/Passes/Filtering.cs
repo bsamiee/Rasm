@@ -425,14 +425,17 @@ internal static class Filtering {
                     tensor, [reduced.Image], inlineWeights: s_structure)
                 from smoothed in Blur(new Target(target.Scope, tensor, structure, reduced.Extent), sectors.Uniformity * ratio, WrapMode.Clamp)
                 from side in IO.lift(Gaussian.Taps(radius.Magnitude * double.Max(1d + sectors.Eccentricity, 1d / (1d + sectors.Eccentricity))))
-                from paint in levels is 0 ? IO.pure(target.Destination) : target.Scope.Scratch(reduced.Extent).Map<MPSImage>(static image => image)
+                from paint in target.Scope.Scratch(reduced.Extent)
                 from filtered in target.Scope.Dispatch(
                     Parameters.Of(bind => new Kuwahara_sectors_parameters {
                         radius = radius.Parameters(plane => bind(plane)), sharpness = sectors.Sharpness, eccentricity = sectors.Eccentricity,
-                        finish = levels is 0 ? Finish(sectors.Finish) : default,
                     }).Called(ShaderCalls.Named(sectors)) with { WorkUnits = side * (side + 1L) / 2L }, paint, [reduced.Image, structure])
-                from resolved in levels is 0 ? IO.pure(filtered)
-                    : target.Dispatch(Parameters.Of(Finish(sectors.Finish)).Called("brush_resolve"), [target.Source, paint])
+                from resolved in target.Dispatch(
+                    Parameters.Of(new Brush_resolve_parameters {
+                        finish = Finish(sectors.Finish), impasto = sectors.Impasto,
+                        length = 2f * (float)sectors.Radius.Magnitude, bristle = float.Max(1f, (float)sectors.Radius.Magnitude / 4f),
+                    }).Called("brush_resolve") with { WorkUnits = 19L },
+                    [target.Source, paint, structure])
                 select resolved).Bracket();
     }
 

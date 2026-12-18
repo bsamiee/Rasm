@@ -5,7 +5,7 @@ using Xunit.v3;
 namespace Rasm.Testing.Tests;
 
 public sealed class FixturesTests {
-    private static IXunitTest Current => Assert.IsAssignableFrom<IXunitTest>(TestContext.Current.Test);
+    private static IXunitTest Current => Assert.IsType<IXunitTest>(TestContext.Current.Test, exactMatch: false);
 
     [Fact]
     public Task FinishSettlesNewestFirstExactlyOnceAndRetainsEveryFailure()

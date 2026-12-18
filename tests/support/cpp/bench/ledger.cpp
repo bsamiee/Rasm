@@ -67,7 +67,7 @@ auto record_allocation(std::size_t taken, const std::array<const void*, bench_st
     constexpr std::size_t capacity = bench_site_capacity;
     Ledger::process.count.fetch_add(1U, std::memory_order_relaxed);
     Ledger::process.bytes.fetch_add(taken, std::memory_order_relaxed);
-    const auto attributed = [&]() noexcept -> std::size_t {
+    const auto attributed = [&] noexcept -> std::size_t {
         const auto bytes = std::as_bytes(std::span{stack});
         const std::uint64_t key = XXH3_64bits(bytes.data(), bytes.size()) | 1U;
         const auto probes = std::views::indices(capacity) | std::views::transform([key](std::size_t step) { return ((key >> 1U) + step) % capacity; });
@@ -89,7 +89,7 @@ auto bench::moved(std::size_t taken, std::size_t released, const std::array<cons
     const auto growth = static_cast<std::int64_t>(taken) - static_cast<std::int64_t>(released);
     const std::int64_t next = Ledger::process.live.fetch_add(growth, std::memory_order_relaxed) + growth;
     auto current = Ledger::process.peak.load(std::memory_order_relaxed);
-    repeat_until([&]() noexcept { return current >= next || Ledger::process.peak.compare_exchange_weak(current, next, std::memory_order_relaxed, std::memory_order_relaxed); });
+    repeat_until([&] noexcept { return current >= next || Ledger::process.peak.compare_exchange_weak(current, next, std::memory_order_relaxed, std::memory_order_relaxed); });
     (taken > 0U ? &record_allocation : &ignore_allocation)(taken, stack);
 }
 

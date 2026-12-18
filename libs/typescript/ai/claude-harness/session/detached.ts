@@ -80,7 +80,17 @@ exec rm -rf -- "$1"`,
             copy,
             start: Effect.fnUntraced(function* ({ key, name, command }: { readonly key: string; readonly name: string; readonly command: ChildProcess.StandardCommand }) {
                 const [session, data, id, claude, start] = yield* Effect.all([engine.id, Config.String('CLAUDE_PLUGIN_DATA'), random.uuidV7(), Config.Int('CLAUDE_PID'), DateTime.now]);
-                const owner = { pid: claude, start: yield* started([claude]).pipe(Effect.flatMap((starts) => Option.fromUndefinedOr(starts.get(claude)).pipe(Effect.fromOption, Effect.mapError(() => HarnessError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${claude}`))))) };
+                const owner = {
+                    pid: claude,
+                    start: yield* started([claude]).pipe(
+                        Effect.flatMap((starts) =>
+                            Option.fromUndefinedOr(starts.get(claude)).pipe(
+                                Effect.fromOption,
+                                Effect.mapError(() => HarnessError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${claude}`)),
+                            ),
+                        ),
+                    ),
+                };
                 const folder = path.join(data, 'detached', id);
                 const { stdout } = yield* shell(
                     `folder=$1; shift
@@ -106,7 +116,14 @@ printf '%s %s\\n' "$child" "$!"`,
                 return child;
             }),
             find: (key: string) => Effect.flatMap(engine.id, (session) => store.get(Child.entry(session, key), Child)),
-            claim: (child: Child) => store.update(child.entry, Child, Option.map((held) => Child.make({ ...held, copy }))).pipe(Effect.flatMap(Effect.fromOption)),
+            claim: (child: Child) =>
+                store
+                    .update(
+                        child.entry,
+                        Child,
+                        Option.map((held) => Child.make({ ...held, copy })),
+                    )
+                    .pipe(Effect.flatMap(Effect.fromOption)),
             children: Effect.all([engine.id, store.keys]).pipe(Effect.flatMap(([session, keys]) => read(keys.filter(String.startsWith(Child.entry(session, '')))))),
             reconcile: Effect.gen(function* () {
                 const held = yield* Effect.flatMap(store.keys, (keys) => read(keys.filter(String.startsWith(`${ENTRY}/`))));
@@ -127,7 +144,12 @@ exec cat "$1/status"`,
                             onSome: (code) =>
                                 fs.stat(child.status).pipe(
                                     Effect.option,
-                                    Effect.flatMap((info) => info.pipe(Option.flatMap(({ mtime }) => mtime), Option.match({ onNone: () => DateTime.now, onSome: (date) => Effect.succeed(DateTime.fromDateUnsafe(date)) }))),
+                                    Effect.flatMap((info) =>
+                                        info.pipe(
+                                            Option.flatMap(({ mtime }) => mtime),
+                                            Option.match({ onNone: () => DateTime.now, onSome: (date) => Effect.succeed(DateTime.fromDateUnsafe(date)) }),
+                                        ),
+                                    ),
                                     Effect.map((end) => Ending.Exited({ code, end })),
                                 ),
                         }),

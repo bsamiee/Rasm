@@ -2,6 +2,7 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
@@ -11,7 +12,7 @@ public sealed class SurfacePointTests {
     [Fact]
     public void AFaceCannotReportDraftFromASeedOutsideEitherParameterDomain()
         => Gen.Bool.Select(Gen.Bool, Gen.Int[1, 20]).Sample(static (alongU, before, offset) => {
-            using Brep solid = new Box(new BoundingBox(-3, -1, 0, 7, 6, 4)).ToBrep();
+            using Brep solid = new Box(new BoundingBox(-3, -1, 0, 7, 6, 4)).ToBrep() ?? throw NotNullException.ForNullValue();
             BrepFace face = solid.Faces[0];
             Interval u = face.Domain(0);
             Interval v = face.Domain(1);

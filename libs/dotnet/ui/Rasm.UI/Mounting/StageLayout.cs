@@ -65,14 +65,12 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
            from tree in Trees.Find(pane)
            select (frame, tree);
 
-    internal Option<Seq<Key>> Resolved(Key key) => Trees.Values.ToSeq().Bind(static tree => tree.Index.Keys.ToSeq()).Find(path => Named(path, key));
+    internal Option<Seq<Key>> Resolved(Key key) => Trees.Values.ToSeq().Bind(static tree => tree.Index.Keys.ToSeq()).Find(key.Ends);
 
     private Option<(SKRect At, Option<Key> Region)> Located(Key key)
         => Stage.Targets.Find(key).Map(static point => (At: SKRect.Create(point, SKSize.Empty), Region: Option<Key>.None)) | Resolved(key).Bind(Staged);
 
     private Option<(SKRect At, Option<Key> Region)> Staged(Seq<Key> path) => Map.Staged(path).Map(at => (At: at, Region: Map.Region(path)));
-
-    internal static bool Named(Seq<Key> path, Key key) => new Key.Path(path) == key || path.Last == Some(key);
 
     private Option<LayoutNode> Node(Seq<Key> path) => path.Head.Bind(Trees.Find).Bind(tree => tree.Index.Find(path));
 
@@ -334,7 +332,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     internal StageLayout Animating(Key pane, HashSet<Key> nodes)
         => this with {
             Animated = Animated.Filter(path => path.Head != Some(pane))
-                .Union(Trees.Find(pane).Map(tree => toHashSet(tree.Index.Keys.Filter(path => nodes.Exists(node => Named(path, node))))).IfNone([])),
+                .Union(Trees.Find(pane).Map(tree => toHashSet(tree.Index.Keys.Filter(path => nodes.Exists(node => node.Ends(path))))).IfNone([])),
         };
 
     // --- [MOTION]

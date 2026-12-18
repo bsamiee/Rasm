@@ -25,7 +25,8 @@ public sealed record EdgeSlide : IDomains<EdgeSlide> {
     internal rhino_edge_slide Lowered => new() { across = Across, absolute = Absolute, smoothness = Smoothness, amount = Amount };
 }
 
-public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<ComponentIndex> Components) : Request<(TGeometry Geometry, EdgeSlide Slide)> where TGeometry : GeometryBase {
+public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<ComponentIndex> Components) : Request<(TGeometry Geometry, EdgeSlide Slide)>
+    where TGeometry : GeometryBase {
     public EdgeSlide Slide { get; init; } = new();
     public Option<double> MinimumEdgeLength { get; init; }
 
@@ -34,7 +35,9 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
             Mesh or SubD => Fin.Succ(Geometry),
             var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType),
         })
-            from minimum in MinimumEdgeLength.Match(Some: static length => IO.pure(length), None: () => Tolerances.Read(doc, Space.Model).Map(static tolerances => tolerances.Absolute))
+            from minimum in MinimumEdgeLength.Match(
+                Some: static length => IO.pure(length),
+                None: () => Tolerances.Read(doc, Space.Model).Map(static tolerances => tolerances.Absolute))
             from slider in Scopes.Acquired(IO.lift(() => EdgeSlider.Of(slid, Components, minimum)))
             from bounds in IO.lift(() => Conversions.Present(slid.GetBoundingBox(accurate: true)))
             from answer in new Stages<EdgeSlide, T>(Slide, slide => Staged(asked.Bind(static value => Done(value)), slider, bounds, slide, answered)) {
@@ -51,7 +54,8 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
         }, pick => IO.lift(() => slider.Tracked<TGeometry>(slide, pick.Point)).Bind(answered).Bind(static value => Done(value))) with {
             Options = asked.Options,
             Accepts = asked.Accepts with {
-                Nothing = asked.Accepts.Nothing || Some(new NothingEntry<StageStep<EdgeSlide, T>>(Some(string.Create(LocalText.Culture, $"{slide.Amount}")), Applied(slider, slide, answered))),
+                Nothing = asked.Accepts.Nothing
+                    || Some(new NothingEntry<StageStep<EdgeSlide, T>>(Some(string.Create(LocalText.Culture, $"{slide.Amount}")), Applied(slider, slide, answered))),
                 Values = asked.Accepts.Values.Add(AcceptedValue.Of(new Domain<double>.Measured(Scale.Free), amount => Applied(slider, slide with { Amount = amount }, answered))),
             },
             TransparentCommands = asked.TransparentCommands,

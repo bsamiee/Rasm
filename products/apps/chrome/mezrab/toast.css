@@ -71,16 +71,7 @@
         translate: 0 calc(var(--toast-travel) * (var(--open) - 1));
         transition: if(media(prefers-reduced-motion: reduce): none; else: translate var(--move) var(--ease), scale var(--move) var(--ease), color var(--tint), opacity var(--fade), display var(--move) allow-discrete, overlay var(--move) allow-discrete);
 
-        &::before {
-            flex: none;
-            inline-size: var(--icon-size);
-            block-size: var(--icon-size);
-            margin-inline-end: var(--icon-gap);
-            forced-color-adjust: preserve-parent-color;
-            content: '';
-            background: currentcolor;
-            mask: url('@material-symbols/svg-400/outlined/link.svg') center / contain no-repeat;
-        }
+        &::before { flex: none; inline-size: var(--icon-size); block-size: var(--icon-size); margin-inline-end: var(--icon-gap); forced-color-adjust: preserve-parent-color; content: ''; background: currentcolor; mask: url('@material-symbols/svg-400/outlined/link.svg') center / contain no-repeat; }
 
         &:has(button) {
             --hold: calc(2 * var(--duration-hold));
@@ -88,10 +79,7 @@
             padding-inline-end: 0;
         }
 
-        span {
-            overflow: hidden;
-            text-overflow: ellipsis;
-        }
+        span { overflow: hidden; text-overflow: ellipsis; }
 
         button {
             all: unset;
@@ -102,32 +90,15 @@
             pointer-events: auto;
             cursor: default;
 
-            &::before,
-            &::after {
-                position: absolute;
-                inset-block: var(--action-inset-block);
-                inset-inline: var(--action-inset-start) var(--action-inset-end);
-                content: '';
-            }
+            &::before, &::after { position: absolute; inset-block: var(--action-inset-block); inset-inline: var(--action-inset-start) var(--action-inset-end); content: ''; }
 
-            &::before {
-                border-radius: var(--action-radius);
-                transition: if(media(prefers-reduced-motion: reduce): none; else: background-color var(--duration-hover) var(--ease-hover));
-            }
+            &::before { border-radius: var(--action-radius); transition: if(media(prefers-reduced-motion: reduce): none; else: background-color var(--duration-hover) var(--ease-hover)); }
 
-            &::after {
-                forced-color-adjust: preserve-parent-color;
-                background: currentcolor;
-                mask: var(--glyph) center / var(--icon-size) no-repeat;
-            }
+            &::after { forced-color-adjust: preserve-parent-color; background: currentcolor; mask: var(--glyph) center / var(--icon-size) no-repeat; }
 
-            &:focus-visible::before {
-                outline: var(--ring-width) solid if(media(forced-colors: active): ButtonText; else: var(--ring));
-            }
+            &:focus-visible::before { outline: var(--ring-width) solid if(media(forced-colors: active): ButtonText; else: var(--ring)); }
 
-            &:active::before {
-                background-image: linear-gradient(var(--action-active) 0 0);
-            }
+            &:active::before { background-image: linear-gradient(var(--action-active) 0 0); }
         }
 
         &:popover-open {
@@ -141,37 +112,21 @@
             align-items: center;
             animation: hold var(--hold) linear;
 
-            &:focus-within {
-                animation-play-state: paused;
-            }
+            &:focus-within { animation-play-state: paused; }
 
-            @starting-style {
-                --open: 0;
-            }
+            @starting-style { --open: 0; }
         }
 
         @media (hover: hover) {
-            &:popover-open:hover {
-                animation-play-state: paused;
-            }
+            &:popover-open:hover { animation-play-state: paused; }
 
-            button:hover::before {
-                background-color: var(--action-hover);
-            }
+            button:hover::before { background-color: var(--action-hover); }
         }
 
-        @media (hover: hover) and (forced-colors: active) {
-            button:hover::before {
-                outline: var(--ring-width) solid ButtonText;
-            }
-        }
+        @media (hover: hover) and (forced-colors: active) { button:hover::before { outline: var(--ring-width) solid ButtonText; } }
     }
 }
 
 /* --- [HOLD] ------------------------------------------------------------------------- */
 
-@keyframes hold {
-    100% {
-        visibility: visible;
-    }
-}
+@keyframes hold { 100% { visibility: visible; } }

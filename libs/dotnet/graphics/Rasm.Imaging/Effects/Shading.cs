@@ -21,10 +21,10 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
     public static AmbientOcclusion Default { get; } = new();
 
     [Description("Farthest surface that can cast occlusion")]
-    public UnitsNet.Length Radius { get; init; } = UnitsNet.Length.FromMeters(2.5m);
+    public UnitsNet.Length Radius { get; init; } = UnitsNet.Length.FromMeters(1.5m);
 
     [Description("Thickness assigned to a surface along the view ray")]
-    public UnitsNet.Length Thickness { get; init; } = UnitsNet.Length.FromMeters(0.5m);
+    public UnitsNet.Length Thickness { get; init; } = UnitsNet.Length.FromMeters(0.35m);
 
     [Range(1, 16)] public int Slices { get; init; } = 3;
     [Range(1, 32)] public int Steps { get; init; } = 8;
@@ -34,7 +34,7 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
     public UnitsNet.Length Smoothing { get; init; } = UnitsNet.Length.FromMeters(0.35m);
 
     [Range(0f, 64f)] public float NormalPower { get; init; } = 8f;
-    [Range(1, 8)] public int FilterStride { get; init; } = 1;
+    [Range(1, 8)] public int FilterStride { get; init; } = 2;
 
     public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : new() { Guides = [GuideRole.Depth, GuideRole.Normal] };
 

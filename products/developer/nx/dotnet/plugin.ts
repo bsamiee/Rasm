@@ -63,8 +63,8 @@ const plugin = Plugin({
     dependencies: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { options, workspaceRoot } = context;
-        const [{ Analyzer }, { bench }] = yield* Effect.all([Effect.promise(() => import('#/analyzer')), Effect.promise(() => import('#/executors/bench/executor'))], { concurrency: 'unbounded' });
-        const evaluation = yield* Analyzer.evaluate(workspaceRoot, missed);
+        const [{ MSBuild }, { bench }] = yield* Effect.all([Effect.promise(() => import('@rasm/nx/msbuild')), Effect.promise(() => import('#/executors/bench/executor'))], { concurrency: 'unbounded' });
+        const evaluation = yield* MSBuild.evaluate(workspaceRoot, missed);
         const results = yield* Result.match(evaluation, {
             onFailure: (reason) => {
                 const error = new Cause.UnknownError(reason, `no MSBuild project: ${reason}`);
@@ -72,7 +72,7 @@ const plugin = Plugin({
                     missed.some((file) => PROJECTS.includes(posix.extname(file).toLowerCase()))
                         ? Config.option(Config.Boolean('NX_DOTNET_REQUIRE_PROJECT_GRAPH')).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.logWarning(error.message), onSome: (required) => (required ? Effect.fail(error) : Effect.void) })))
                         : Effect.void
-                ).pipe(Effect.as(Record.fromIterableWith(missed, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(Analyzer.packaged))], executables: ['dotnet'], environment: ['NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));
+                ).pipe(Effect.as(Record.fromIterableWith(missed, (file) => [file, () => ({ sources: [escapeGlob(file), escapeGlob(context.relativize(MSBuild.packaged))], executables: ['dotnet'], environment: ['NX_DOTNET_REQUIRE_PROJECT_GRAPH'] })])));
             },
             onSuccess: Effect.fnUntraced(function* ({ analyzer, stdout, installed, sources }) {
                 const report = yield* decodeReport(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(analyzer)} report unreadable: ${error.message}`)));
@@ -113,7 +113,7 @@ const plugin = Plugin({
                     ...stamps,
                     environment: Array.dedupe([...stamps.environment, ...extraEnv]),
                     sources: Array.dedupe([
-                        ...NxWorkspace.ancestorsOrSelf(atRoot).map((at) => posix.join(escapeGlob(at), Analyzer.settings)),
+                        ...NxWorkspace.ancestorsOrSelf(atRoot).map((at) => posix.join(escapeGlob(at), MSBuild.settings)),
                         ...[...files, ...absent.filter((at) => NxWorkspace.isContained(posix.relative(atRoot, at)) || NxWorkspace.ancestorsOrSelf(atRoot).includes(posix.dirname(at)))].map(escapeGlob),
                         ...sources,
                     ]),
@@ -151,7 +151,7 @@ const plugin = Plugin({
                                             },
                                         },
                                         context.upgrade({
-                                            options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: Analyzer.environment }, { apply: ['dotnet', 'build-server', 'shutdown'] }, { apply: clear.command }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }], cacheCommands: purge },
+                                            options: { cwd: root, commands: [{ apply: move, preview: [...move, '--dry-run'], env: MSBuild.environment }, { apply: ['dotnet', 'build-server', 'shutdown'] }, { apply: clear.command }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }], cacheCommands: purge },
                                             inputs: Array.dedupe([...declared, ...[...upgrade, ...rolled].map((at) => NxWorkspace.fileset(at))]),
                                             description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${Array.match(rolled, { onEmpty: () => '', onNonEmpty: ([at]) => ` and the workload manifests ${at} pins to the newest releases of their feature bands` })}, then restores the moved versions into an emptied package folder, updates lock files, and purges the Roslyn compiler cache whose every key the moved compiler and analyzers changed`,
                                         }),

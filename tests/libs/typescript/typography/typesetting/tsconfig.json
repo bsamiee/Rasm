@@ -1,6 +1,5 @@
 {
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": { "noEmit": true, "types": ["node"] },
+    "extends": "../../../../tsconfig.base.json",
     "references": [
         { "path": "../../../../../libs/typescript/graphics/vector" },
         { "path": "../../../../../libs/typescript/typography/typesetting" },

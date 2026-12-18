@@ -26,19 +26,19 @@ public sealed class NoticeTests {
         await using WebApplication server = builder.Build();
         ConcurrentQueue<(string Method, string? Target, IHeaderDictionary Headers, byte[] Body)> requests = new();
         server.Run(async context => {
-            using MemoryStream body = new();
+            await using MemoryStream body = new();
             await context.Request.Body.CopyToAsync(body, context.RequestAborted);
             requests.Enqueue((context.Request.Method, context.Features.Get<IHttpRequestFeature>()?.RawTarget,
-                new HeaderDictionary(context.Request.Headers.ToDictionary()), body.ToArray()));
+                new HeaderDictionary(context.Request.Headers.ToDictionary(StringComparer.OrdinalIgnoreCase)), body.ToArray()));
         });
         await server.StartAsync(TestContext.Current.CancellationToken);
-        string topic = "Courtyard/A #2";
+        const string topic = "Courtyard/A #2";
         NoticeSettings settings = new(new Uri(Assert.Single(server.Urls)), Some(topic)) { Here = false };
         using SKBitmap swatch = new(3, 2);
         swatch.Erase(SKColors.OrangeRed);
         using SKData encoded = swatch.Encode(SKEncodedImageFormat.Jpeg, 87);
         ReadOnlyMemory<byte> bytes = encoded.ToArray();
-        string file = "Courtyard.jpg";
+        const string file = "Courtyard.jpg";
         QueueNotice.Complete finished = new(3, 3, 92, NodaTime.Duration.FromMinutes(8), [], None, None);
 
         _ = await RhinoHost.RunAsync(NoticeSender.Notify(settings, finished));
@@ -93,7 +93,7 @@ public sealed class NoticeTests {
     [Fact]
     public void AStopIdentifiesTheFirstUnsavedViewAndTheSizeOfTheUnfinishedRun() {
         CultureInfo culture = CultureInfo.GetCultureInfo("en-US");
-        string next = "North & West";
+        const string next = "North & West";
         QueueNotice.Stopped stop = new(17, 43, Some(next));
         string summary = stop.Description(DateTimeZone.Utc, culture);
 

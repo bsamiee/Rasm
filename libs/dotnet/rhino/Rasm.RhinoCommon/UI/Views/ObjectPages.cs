@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.Styling;
@@ -81,7 +82,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
         => Session.Run(IO.lift(() => _page.Subject switch {
             PageSubject.Objects => base.ShouldDisplay(e),
             PageSubject.Viewport { ViewportTypes: var types } => Optional(e.Viewport).Exists(port => types.Exists(held => held == port.ViewportType)),
-        }).Bind(subject => subject ? RowRule.Applies(_page.Visible, Scope(e.Document)) : IO.pure(value: false))).IfFail(alternative: false);
+        }).Bind(subject => subject ? Condition.Applies(_page.Visible, Scope(e.Document)) : IO.pure(value: false))).IfFail(alternative: false);
 
     public override void UpdatePage(ObjectPropertiesPageEventArgs e) => _frame.Reread();
 

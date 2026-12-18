@@ -329,9 +329,7 @@ extension SurfaceKeyframeEffect where Input == EmptyAnimatableData {
     public init<Value: Sendable>(
         initialValue: Value, start: Double = 0, plays: Double = .infinity, @EffectChain effects: @escaping @Sendable (Value) -> EffectChain,
         @KeyframesBuilder<Value> keyframes: @escaping @Sendable () -> some Keyframes<Value> & SendableMetatype
-    ) {
-        self.init(input: EmptyAnimatableData(), initialValue: initialValue, start: start, plays: plays, effects: effects) { _ in keyframes() }
-    }
+    ) { self.init(input: EmptyAnimatableData(), initialValue: initialValue, start: start, plays: plays, effects: effects) { _ in keyframes() } }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -345,10 +343,9 @@ extension VisualEffect {
             case .gaussianBlur(let radius) where isEnabled: radius
             case .gaussianBlur, .color, .distortion, .layer: 0
             }
-        return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect && configuration != nil)
-            .distortionEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect)
-            .layerEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect)
-            .blur(radius: radius)
+        return colorEffect(shader, isEnabled: isEnabled && usage == .colorEffect && configuration != nil).distortionEffect(
+            shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .distortionEffect
+        ).layerEffect(shader, maxSampleOffset: reach, isEnabled: isEnabled && usage == .layerEffect).blur(radius: radius)
     }
 }
 
@@ -380,9 +377,8 @@ struct EffectPassModifier: ViewModifier {
         }
         return ZStack {
             ForEach(layers, id: \.id) { layer in
-                let surface = ProceduralSurface(
-                    configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode
-                ).renderActivity(layer.enabled ? .active : .paused).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
+                let surface = ProceduralSurface(configuration: layer.configuration, cadence: layer.cadence, pipelines: layer.pipelines, context: context, clock: clock, encode: layer.encode)
+                    .renderActivity(layer.enabled ? .active : .paused).opacity(layer.enabled ? layer.limit?.mix ?? 1 : 0)
                 switch layer.limit?.coverage {
                 case nil: surface
                 case let coverage?: surface.mask { Rectangle().visualEffect { [context] view, proxy in view.surfaceEffect(coverage, in: proxy, context: context) } }

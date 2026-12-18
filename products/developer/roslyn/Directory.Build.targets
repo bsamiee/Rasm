@@ -3,43 +3,45 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
+    <PropertyGroup Label="Test Access">
+        <TestAssemblyName Condition="!$(FixesRules)">Taraz.Analyzers.Tests</TestAssemblyName> <!-- One suite covers both analyzers, and fix projects grant it nothing, as their copies of analyzer internals collide there -->
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rule Pages">
+        <PackageProjectUrl>$(RepositoryUrl)/blob/$(RuleProjectName)@$(Version)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(RuleProject)/rules/').Replace('\', '/'))</PackageProjectUrl>
+    </PropertyGroup>
+
     <PropertyGroup Label="Package Files" Condition="'$(IsPackable)' == 'true'">
         <DevelopmentDependency>true</DevelopmentDependency>
         <IncludeBuildOutput>false</IncludeBuildOutput>
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackAnalyzers</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rule Pages">
-        <RulePages>$(RepositoryUrl)/blob/$([System.IO.Path]::GetFileName('$(RuleProject)'))@$(Version)/$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(RuleProject)/rules/').Replace('\', '/'))</RulePages>
-        <PackageProjectUrl>$(RulePages)</PackageProjectUrl>
-    </PropertyGroup>
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Rule Pages">
+        <Compile Include="$(MSBuildThisFileDirectory)RulePages.cs" />
+        <AssemblyMetadata Include="Help" Value="$(PackageProjectUrl)" />
+    </ItemGroup>
 
     <ItemGroup Label="Analyzer Authoring" Condition="'$(IsPackable)' == 'true'">
         <Compile Include="$(MSBuildThisFileDirectory)Analysis/*.cs" />
         <Using Include="Taraz.Analyzers.Semantics" Static="true" />
     </ItemGroup>
 
+    <ItemGroup Label="Templates" Condition="'$(IsPackable)' == 'true'">
+        <EmbeddedResource Include="Templates/**/*.cs;$(MSBuildThisFileDirectory)Analysis/Templates/*.cs" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
+    </ItemGroup>
+
+    <ItemGroup Label="Packed Fixes" Condition="'$(IsPackable)' == 'true'">
+        <ProjectReference Include="$(RuleProject).CodeFixes/$(RuleProjectName).CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" PrivateAssets="all" />
+    </ItemGroup>
+
     <ItemGroup Label="Code Fixes" Condition="$(FixesRules)">
         <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
         <Compile Include="$(RuleProject)/Descriptors.cs;$(MSBuildThisFileDirectory)RuleCodeFix.cs;$(MSBuildThisFileDirectory)Analysis/Changes.cs" />
         <AdditionalFiles Include="$(RuleProject)/AnalyzerReleases.Shipped.md;$(RuleProject)/AnalyzerReleases.Unshipped.md" />
-        <UpToDateCheckInput Include="$(RuleProject)/$([System.IO.Path]::GetFileName('$(RuleProject)')).csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Packed Fixes" Condition="'$(IsPackable)' == 'true'">
-        <ProjectReference Include="$(RuleProject).CodeFixes/$(MSBuildProjectName).CodeFixes.csproj" ReferenceOutputAssembly="false" OutputItemType="CodeFix" PrivateAssets="all" />
-    </ItemGroup>
-
-    <ItemGroup Label="Templates" Condition="'$(IsPackable)' == 'true'"> <!-- An analyzer parses the rows and binds them in the consumer's compilation -->
-        <Compile Remove="Templates/**/*.cs" />
-        <EmbeddedResource Include="$(RuleProject)/Templates/**/*.cs;$(MSBuildThisFileDirectory)Analysis/Templates/*.cs" LogicalName="%(Filename)%(Extension)" WithCulture="false" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rule Pages">
-        <Compile Include="$(MSBuildThisFileDirectory)RulePages.cs" />
-        <AssemblyMetadata Include="Help" Value="$(RulePages)" />
+        <UpToDateCheckInput Include="$(RuleProject)/$(RuleProjectName).csproj" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

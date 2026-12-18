@@ -28,7 +28,7 @@ public sealed class PreferencesTests {
         Preference<int> gain = Preference.Of(first.ValueIO, value => writeIO(first, value).Map(unit));
         Error rejected = Fault.Of(RhinoReason.Declined, last);
         Error rollback = Fault.Of(RhinoReason.Unwritable, last);
-        Preference<int> iso = Preference.Of(last.ValueIO, value => writeIO(last, value).Map(unit) >> IO.fail<Unit>(value == 2 ? rollback : rejected));
+        Preference<int> iso = Preference.Of(last.ValueIO, value => writeIO(last, value).Map(unit) >> IO.fail<Unit>(value is 2 ? rollback : rejected));
 
         Error failure = await Preference.Swap(gain.Swap(5), iso.Swap(7)).RequireFailureAsync();
 

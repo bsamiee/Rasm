@@ -8,6 +8,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Planar;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlanarRegionTests {
+
     // --- [RINGS]
 
     [Theory]
@@ -26,18 +27,25 @@ public sealed class PlanarRegionTests {
     // --- [PLANAR_TOLERANCE]
 
     [Fact]
-    public Task APointProjectsInsideThePlaneToleranceAndIdentifiesItsInputBeyondIt()
-        => Gen.Bool.Select(Gen.Bool, Gen.Int[2, 10]).SampleAsync(static async (positive, outside, factor) => {
-            Plane plane = new(new Point3d(5, -7, 3), Vector3d.YAxis, Vector3d.ZAxis);
-            double offset = (positive ? 1d : -1d) * ModelGrid.Model.Absolute * (outside ? factor : 1d / factor);
-            Point3d planar = plane.PointAt(7d, -3d);
-            PlanarSubject input = new(plane) { Points = [planar, planar + offset * plane.ZAxis] };
+    public Task APointWithinThePlaneToleranceProjectsOntoThePlane()
+        => Gen.Bool.Select(Gen.Int[2, 10]).SampleAsync(static async (positive, factor) => {
+            (Point3d planar, PlanarSubject input) = Offset(positive, 1d / factor);
             Fin<PlanarEnclosure> result = await RhinoHost.RunSafeAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input));
-            if (outside) {
-                Assert.Equal(Some(1), Expect.FailedReason(result, RhinoReason.OutOfRange).Index);
-            } else {
-                PlanarEnclosure.Single point = Assert.IsType<PlanarEnclosure.Single>(result.ThrowIfFail());
-                RhinoHost.PointsClose(planar, point.Location, ModelGrid.Model.Absolute);
-            }
-        }, iter: 24);
+            RhinoHost.PointsClose(planar, Assert.IsType<PlanarEnclosure.Single>(result.ThrowIfFail()).Location, ModelGrid.Model.Absolute);
+        }, iter: 12);
+
+    [Fact]
+    public Task APointBeyondThePlaneToleranceIdentifiesItsInput()
+        => Gen.Bool.Select(Gen.Int[2, 10]).SampleAsync(static async (positive, factor) => {
+            (_, PlanarSubject input) = Offset(positive, factor);
+            Fin<PlanarEnclosure> result = await RhinoHost.RunSafeAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input));
+            Assert.Equal(Some(1), Expect.FailedReason(result, RhinoReason.OutOfRange).Index);
+        }, iter: 12);
+
+    private static (Point3d Planar, PlanarSubject Input) Offset(bool positive, double tolerances) {
+        Plane plane = new(new Point3d(5, -7, 3), Vector3d.YAxis, Vector3d.ZAxis);
+        Point3d planar = plane.PointAt(7d, -3d);
+        double offset = (positive ? 1d : -1d) * ModelGrid.Model.Absolute * tolerances;
+        return (planar, new PlanarSubject(plane) { Points = [planar, planar + offset * plane.ZAxis] });
+    }
 }

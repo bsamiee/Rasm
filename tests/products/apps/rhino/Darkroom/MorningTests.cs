@@ -19,6 +19,19 @@ namespace Darkroom.Tests;
 
 public sealed class MorningTests(Fixtures fixtures) {
     [Fact]
+    public void UncheckingAReadyPrintLeavesItOutWhileRecheckedAndMissingPrintsKeepTheirOwnChoice() {
+        QueuedRender pool = QueuedRender.Of(new RenderView.Named("Pool")) with { Active = false };
+        QueuedRender gate = QueuedRender.Of(new RenderView.Named("Gate"));
+        QueuedRender court = QueuedRender.Of(new RenderView.Named("Court"));
+        QueuedRender lobby = QueuedRender.Of(new RenderView.Named("Lobby")) with { Active = false };
+        DarkroomView view = new() { LeftOut = [court.Id, lobby.Id] };
+
+        DarkroomView kept = view.Kept([pool.Id, gate.Id, court.Id], [pool, gate, court, lobby]);
+
+        Assert.Equal(toHashSet(Seq(pool.Id, lobby.Id)), kept.LeftOut);
+    }
+
+    [Fact]
     public async Task MorningRejectsAStalePrintByShotIdentityEvenAfterTheQueueChangesOrder() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender gate = QueuedRender.Of(new RenderView.Named("Gate"));
@@ -86,7 +99,7 @@ public sealed class MorningTests(Fixtures fixtures) {
             Queue = new RenderQueue([view], OutputCapture.Default),
             View = new DarkroomView { Entry = Some(view.Id), Plain = true, Preview = Some<PicturePreview>(new PicturePreview.Look(hover.Id)) },
         };
-        SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, DarkroomInterface.Picture, false);
+        SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, DarkroomInterface.Picture, Hidden: false);
         DarkroomState released = room with { View = room.View with { Plain = false } };
         DarkroomState left = released with { View = released.View with { Preview = None } };
 
@@ -116,12 +129,12 @@ public sealed class MorningTests(Fixtures fixtures) {
             Run = room.Run with { Work = Some(Studio.Work(WorkStatus.Leased, [shot])), Alive = true },
         };
         Atom<DarkroomView> current = Atom(view);
-        Atom<bool> hidden = Atom(true);
+        Atom<bool> hidden = Atom(value: true);
         Stage stage = new(SKRect.Create(1280, 800), 1f);
         IO<Unit> reveal = hidden.SwapIO(static _ => false).Map(unit);
-        Option<IO<Unit>> Escape() => (running with { View = current.Value }).Cancelled(
-            new SessionView(stage, PanelState.Docked, DarkroomInterface.Picture, hidden.Value),
-            hidden.Value ? Some(reveal) : None, change => current.SwapIO(change).Map(unit));
+        Option<IO<Unit>> Escape()
+            => (running with { View = current.Value }).Cancelled(new SessionView(stage, PanelState.Docked, DarkroomInterface.Picture, hidden.Value),
+                hidden.Value ? Some(reveal) : None, change => current.SwapIO(change).Map(unit));
 
         Seq<(DarkroomView View, bool Hidden)> steps = await RhinoHost.RunAsync(toSeq(Enumerable.Range(0, 7)).MapM(_ =>
             from action in IO.lift(() => Assert.Single(Escape().ToSeq()))

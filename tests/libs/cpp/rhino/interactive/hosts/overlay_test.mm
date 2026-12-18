@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -28,6 +29,10 @@
 namespace rhino::interactive::hosts {
 
 namespace {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr auto since = scene::Clock::time_point{std::chrono::seconds{10}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -124,7 +129,7 @@ TEST_CASE("A hidden or disabled grip yields the hit to the one behind it", "[rhi
     scene::Rows hidden_rows = *list.rows;
     hidden_rows.presence = rhino_presence_flags_hidden;
     list.rows = std::make_shared<const scene::Rows>(std::move(hidden_rows));
-    CHECK_FALSE(scene::pick(list, viewport, ON_2dPoint{100.0, 100.0}, {}).has_value());
+    CHECK(scene::pick(list, viewport, ON_2dPoint{100.0, 100.0}, {}) == std::nullopt);
 }
 
 TEST_CASE("Picking a repeated grip applies its rotation before the translation", "[rhino][interactive]") {
@@ -161,9 +166,9 @@ TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns n
     rows->facts.front().responsive = true;
     list->rows = std::move(rows);
     const Binding binding{.owner = ON_CreateId(), .document = ownership.get(), .viewport = 0U};
-    const auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, binding, scene::Clock::now());
+    const auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, binding, since);
     REQUIRE(overlay->attach(list).has_value());
-    take_focus(*overlay, *document, {.list = list->handle, .part = 0U}, CRhinoUserInterfaceObject::FocusReason::Pointer, scene::Clock::now());
+    take_focus(*overlay, *document, {.list = list->handle, .part = 0U}, CRhinoUserInterfaceObject::FocusReason::Pointer, since);
     REQUIRE(overlay->canvas->HasKeyboardFocus());
     auto flags = rhino_input_state_flags_none;
     REQUIRE(rhino_input_state_read(ownership.get(), &flags) == rhino_status_done);
@@ -187,7 +192,7 @@ TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action
     rows->parts[secondary ? 0U : 1U].secondary.count = 1U;
     std::ranges::for_each(rows->facts, [](scene::Part_facts& facts) { facts.responsive = true; });
     list->rows = std::move(rows);
-    const auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, Binding{}, scene::Clock::now());
+    const auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, Binding{}, since);
     REQUIRE(overlay->attach(list).has_value());
     const CRhinoMouseEventArgs primary{100, 100, CRhinoMouseCallback::left_mouse_button, &viewport};
     const CRhinoMouseEventArgs orbit{100, 100, CRhinoMouseCallback::right_mouse_button, &viewport};

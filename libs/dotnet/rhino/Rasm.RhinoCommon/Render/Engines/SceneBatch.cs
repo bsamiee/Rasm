@@ -70,7 +70,7 @@ public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Trans
 
 public sealed record SceneAncestor(Guid ReferenceId, Guid DefinitionId, Option<ObjectAttributes> ReferenceAttributes, Transform Transform);
 
-public readonly record struct SceneEnvironment(Guid Id, uint RenderHash);
+public sealed record SceneEnvironment(Guid Id, uint RenderHash);
 
 public sealed record SceneGround(
     bool Enabled, double Altitude, bool IsShadowOnly, bool ShowUnderside, Option<uint> MaterialId, Vector2d TextureScale, Vector2d TextureOffset, double TextureRotation);

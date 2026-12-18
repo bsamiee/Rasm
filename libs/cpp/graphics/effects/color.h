@@ -8,7 +8,7 @@
 #endif
 
 #include "../imaging/color/luts.h"
-#include "../shading/blend.h"
+#include "../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

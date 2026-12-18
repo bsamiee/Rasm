@@ -4,10 +4,13 @@ using Rasm.RhinoCommon.Modeling.Meshes;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Meshes;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [BenchmarkCategory("Meshes")]
 public class MeshFieldBenchmarks {
     private const double Extent = 512d;
     private const double Slope = 0.25d;
+
     private Mesh? _site;
     private IO<Seq<(double Level, Seq<Curve> Curves)>>? _contours;
     private Seq<(double Level, Seq<Curve> Curves)> _cuts;
@@ -20,11 +23,19 @@ public class MeshFieldBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        _site = DeterministicFixtures.CreateGridMesh(Divisions, Divisions, extent: Extent);
-        Seq<double> elevations = toSeq(_site.Vertices.Select(static point => point.X + Slope * double.Abs(point.Y - Extent / 2d))).Strict();
-        MeshField field = MeshField.Validated(_site, MeshVertexSpace.Vertex, elevations).ThrowIfFail();
-        Seq<double> levels = toSeq(Range(0, Contours)).Map(index => Extent * (0.25d + (index + 1d / 3d) / (2 * Contours))).Strict();
-        _contours = field.Levels(ModelingFixtures.Tolerances, _site, levels);
+        Mesh site = DeterministicFixtures.CreateGridMesh(Divisions, Divisions, extent: Extent);
+        _site = site;
+        try {
+            Seq<double> elevations = toSeq(site.Vertices.Select(static point => point.X + Slope * double.Abs(point.Y - Extent / 2d))).Strict();
+            MeshField field = MeshField.Validated(site, MeshVertexSpace.Vertex, elevations).ThrowIfFail();
+            Seq<double> levels = toSeq(Range(0, Contours)).Map(index => Extent * (0.25d + (index + 1d / 3d) / (2 * Contours))).Strict();
+            _contours = field.Levels(ModelingFixtures.Tolerances, site, levels);
+            Seq<(double Level, Seq<Curve> Curves)> probe = RhinoBenchHost.Run(_contours);
+            ValidateAndDispose(probe);
+        } catch {
+            Release();
+            throw;
+        }
     }
 
     [Benchmark]
@@ -32,15 +43,27 @@ public class MeshFieldBenchmarks {
 
     [IterationCleanup]
     public void Verify() {
-        try {
-            double length = double.Hypot(Extent, Extent * Slope);
-            DigestValidator.Require(nameof(Levels), _cuts.Count == Contours && _cuts.ForAll(row =>
-                row.Curves is [var contour] && double.Abs(contour.GetLength() - length) <= ModelingFixtures.Tolerances.Absolute));
-        } finally {
-            _cuts.Iter(static row => row.Curves.Iter(static curve => curve.Dispose()));
-        }
+        Seq<(double Level, Seq<Curve> Curves)> cuts = _cuts;
+        _cuts = [];
+        ValidateAndDispose(cuts);
     }
 
     [GlobalCleanup]
-    public void Release() => _site?.Dispose();
+    public void Release() {
+        using Mesh? site = Interlocked.Exchange(ref _site, value: null);
+    }
+
+    private void ValidateAndDispose(Seq<(double Level, Seq<Curve> Curves)> cuts) {
+        try {
+            double length = double.Hypot(Extent, Extent * Slope);
+            double tolerance = ModelingFixtures.Tolerances.Absolute;
+            DigestValidator.Require(nameof(Levels), cuts.Count == Contours && cuts.ForAll(row =>
+                row.Curves is [var contour]
+                && double.Abs(contour.GetLength() - length) <= tolerance
+                && double.Min(contour.PointAtStart.Y, contour.PointAtEnd.Y) <= tolerance
+                && double.Abs(double.Max(contour.PointAtStart.Y, contour.PointAtEnd.Y) - Extent) <= tolerance));
+        } finally {
+            cuts.Iter(static row => row.Curves.Iter(static curve => curve.Dispose()));
+        }
+    }
 }

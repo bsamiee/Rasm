@@ -375,13 +375,14 @@ describe('Bash session', () => {
 
 describe(Ledger, () => {
     it.effect.each([
-        { input: { tool: 'Write', tool_use_id: 'write-1', file_path: '/fixture/one.txt', content: 'blue' }, result: { result: { filePath: '/fixture/one.txt' } }, changes: [{ path: '/fixture/one.txt', removed: false }], commit: Option.none() },
-        { input: { tool: 'Edit', tool_use_id: 'edit-1', file_path: '/fixture/two.txt', old_string: 'blue', new_string: 'green' }, result: { result: { filePath: '/fixture/two.txt', staged: true } }, changes: [], commit: Option.none() },
-        { input: { tool: 'Write', tool_use_id: 'write-2', file_path: '/fixture/three.txt', content: 'cyan' }, result: { result: { filePath: '/fixture/three.txt' }, isError: true }, changes: [], commit: Option.none() },
-        { input: { tool: 'Bash', tool_use_id: 'bash-1', command: 'echo sample' }, result: { result: { gitOperation: { commit: { sha: 'abc123' } } } }, changes: [], commit: Option.some('abc123') },
-    ] satisfies readonly { readonly input: ToolCallInput; readonly result: ToolCallResult; readonly changes: readonly { readonly path: string; readonly removed: boolean }[]; readonly commit: Option.Option<string> }[])(
-        'records facts from successful tool answers only: $input.tool_use_id',
-        ({ input, result, changes, commit }) =>
+        { input: { tool: 'Write', tool_use_id: 'write-1', file_path: '/fixture/one.txt', content: 'blue' }, result: { result: { filePath: '/fixture/one.txt' } }, changes: [{ path: '/fixture/one.txt', removed: false }], commit: Option.none(), background: Option.none(), end: 'Some' },
+        { input: { tool: 'Edit', tool_use_id: 'edit-1', file_path: '/fixture/two.txt', old_string: 'blue', new_string: 'green' }, result: { result: { filePath: '/fixture/two.txt', staged: true } }, changes: [], commit: Option.none(), background: Option.none(), end: 'Some' },
+        { input: { tool: 'Write', tool_use_id: 'write-2', file_path: '/fixture/three.txt', content: 'cyan' }, result: { result: { filePath: '/fixture/three.txt' }, isError: true }, changes: [], commit: Option.none(), background: Option.none(), end: 'Some' },
+        { input: { tool: 'Bash', tool_use_id: 'bash-1', command: 'echo sample' }, result: { result: { gitOperation: { commit: { sha: 'abc123' } } } }, changes: [], commit: Option.some('abc123'), background: Option.none(), end: 'Some' },
+        { input: { tool: 'Bash', tool_use_id: 'bash-2', command: 'sleep 600' }, result: { result: { backgroundTaskId: 'task-1', backgroundedByUser: true } }, changes: [], commit: Option.none(), background: Option.some({ task: 'task-1', byUser: true }), end: 'None' },
+    ] satisfies readonly { readonly input: ToolCallInput; readonly result: ToolCallResult; readonly changes: readonly { readonly path: string; readonly removed: boolean }[]; readonly commit: Option.Option<string>; readonly background: Option.Option<{ readonly task: string; readonly byUser: boolean }>; readonly end: Option.Option<unknown>['_tag'] }[])(
+        'records facts from successful tool answers only, and leaves a backgrounded call running: $input.tool_use_id',
+        ({ input, result, changes, commit, background, end }) =>
             Effect.gen(function* () {
                 const ledger = yield* Ledger.make;
                 yield* ledger.track(input, Effect.succeed(result));
@@ -389,7 +390,7 @@ describe(Ledger, () => {
                 const uses = yield* SubscriptionRef.get(ledger.uses);
 
                 expect(HashMap.size(uses)).toBe(1);
-                expect(Option.getOrUndefined(HashMap.get(uses, input.tool_use_id))).toMatchObject({ tool: input.tool, changes, commit, end: { _tag: 'Some' } });
+                expect(Option.getOrUndefined(HashMap.get(uses, input.tool_use_id))).toMatchObject({ tool: input.tool, changes, commit, background, end: { _tag: end } });
             }),
     );
 

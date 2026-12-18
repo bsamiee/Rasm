@@ -20,8 +20,8 @@
 #include "rhino/modeling/deformation/cages.h"
 #include "rhino/modeling/deformation/morphs.h"
 
-extern "C" auto TL_Begin() -> int;
-extern "C" auto TL_End() -> int;
+extern "C" auto geometry_kernel_begin() -> void __asm__("_TL_Begin");
+extern "C" auto geometry_kernel_end() -> void __asm__("_TL_End");
 
 namespace {
 
@@ -38,9 +38,9 @@ class Geometry_kernel_run final : public Catch::EventListenerBase {
 public:
     using Catch::EventListenerBase::EventListenerBase;
 
-    auto testRunStarting(const Catch::TestRunInfo&) -> void override { static_cast<void>(TL_Begin()); }
+    auto testRunStarting(const Catch::TestRunInfo&) -> void override { geometry_kernel_begin(); }
 
-    auto testRunEnded(const Catch::TestRunStats&) -> void override { static_cast<void>(TL_End()); }
+    auto testRunEnded(const Catch::TestRunStats&) -> void override { geometry_kernel_end(); }
 };
 
 }

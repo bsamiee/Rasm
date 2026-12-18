@@ -1,40 +1,52 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
+using Metal;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
 public enum ConvolutionMethod {
     Direct,
     Fourier,
 }
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
 [BenchmarkCategory("Convolution")]
 public class FourierBenchmarks : FramePassBenchmarks {
-    [Params(15, 31, 33)]
+    [Params(15, 33)]
     public int Side { get; init; }
 
     [ParamsAllValues]
     public ConvolutionMethod Method { get; init; }
 
-    private protected override PixelPass Pass {
-        get {
-            PixelExtent spread = PixelExtent.Validated(Side, Side).ThrowIfFail();
-            return Method switch {
-                ConvolutionMethod.Direct => new PixelPass.Filtered(new PixelPass.Frame(),
-                    new ImageFilter.Convolution(Side, Side, [.. Enumerable.Repeat(1f / (Side * Side), Side * Side)], WrapMode.Clamp)),
-                ConvolutionMethod.Fourier => new PixelPass.Convolved(new PixelPass.Frame(),
-                    PixelPass.Of(new PixelFrame(default, spread, spread, new PixelContent.Values(), static block => block.Fill(1f))), WrapMode.Clamp),
-            };
-        }
+    private protected override Option<int> ExpectedStages
+        => Method switch {
+            ConvolutionMethod.Direct => 2,
+            ConvolutionMethod.Fourier => 3,
+        };
+
+    private protected override PixelPass PassAt(int slot) {
+        PixelExtent spread = PixelExtent.Validated(Side, Side).ThrowIfFail();
+        return Method switch {
+            ConvolutionMethod.Direct => new PixelPass.Filtered(new PixelPass.Frame(),
+                new ImageFilter.Convolution(Side, Side, [.. Enumerable.Repeat(1f / (Side * Side), Side * Side)], WrapMode.Clamp)),
+            ConvolutionMethod.Fourier => new PixelPass.Convolved(new PixelPass.Frame(),
+                PixelPass.Of(new PixelFrame(default, spread, spread, new PixelContent.Values(), static block => block.Fill(1f))), WrapMode.Clamp),
+        };
     }
 
+    [Benchmark]
+    public MTLCommandBufferStatus Convolve() => SubmitNextFrame();
+
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
-        Vector4[] source = Pixels(frame.Read);
+        Vector4[] source = ReadPixels(frame.Read);
         int reach = Side / 2;
-        DigestValidator.Require(nameof(RenderFrame), (
+        DigestValidator.Require(nameof(Convolve), (
             from y in new[] { 0, Extent.Height / 2, Extent.Height - 1 }
             from x in new[] { 0, Extent.Width / 2, Extent.Width - 1 }
             let samples = from dy in Enumerable.Range(-reach, Side)

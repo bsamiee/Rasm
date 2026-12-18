@@ -369,9 +369,10 @@ auto validate(const Rows& rows) -> std::expected<void, Refusal> {
 }
 
 auto check_bitmap(const decltype(viewport::Displays::drawings)& drawings, rhino_handle image) -> std::expected<void, values::Rhino_error> {
-    return image == rhino_handle{}
-               ? std::expected<void, values::Rhino_error>{}
-               : drawings.find(image).and_then([](const auto& drawing) { return values::require(std::holds_alternative<viewport::Bitmap>(drawing.get()), values::Rhino_error::mismatched); });
+    return image == rhino_handle{} ? std::expected<void, values::Rhino_error>{} : drawings.find(image).and_then([](const auto& drawing) {
+        return values::require(
+            drawing.get().visit(values::Overloaded{[](const viewport::Bitmap&) static { return true; }, [](const viewport::Path&) static { return false; }}), values::Rhino_error::mismatched);
+    });
 }
 
 auto check_image(const decltype(viewport::Displays::drawings)& drawings, const rhino_style& style) -> std::expected<void, values::Rhino_error> { return check_bitmap(drawings, style.shadow.image); }
@@ -404,17 +405,16 @@ constexpr Pool_column column{
     .validate = validate<Pool, Column>
 };
 
-template <auto Member, auto Resource = [](const auto&) static -> const void* { return nullptr; }>
+template <auto Field>
+constexpr auto retained = [](const auto& shape) static {
+    const void* const held = shape.*Field;
+    return held != nullptr ? std::shared_ptr<const void>{CFRetain(held), &CFRelease} : nullptr;
+};
+
+template <auto Member, auto Resource = [](const auto&) static { return std::shared_ptr<const void>{}; }>
 auto shaped(const rhino_primitive& raw) -> Primitive {
     const auto& shape = raw.data.*Member;
-    const void* pointer = std::invoke(Resource, shape);
-    return {
-        .hatch_pitch = raw.hatch_pitch,
-        .hatch_angle = raw.hatch_angle,
-        .fill = raw.fill,
-        .shape = shape,
-        .resource = pointer != nullptr ? std::shared_ptr<const void>{CFRetain(pointer), &CFRelease} : nullptr
-    };
+    return {.hatch_pitch = raw.hatch_pitch, .hatch_angle = raw.hatch_angle, .fill = raw.fill, .shape = shape, .resource = std::invoke(Resource, shape)};
 }
 
 constexpr std::array shapes{
@@ -427,9 +427,9 @@ constexpr std::array shapes{
     Shape_row{.kind = rhino_primitive_kind_label, .decode = &shaped<&rhino_primitive_data::label>},
     Shape_row{.kind = rhino_primitive_kind_image, .decode = &shaped<&rhino_primitive_data::image>},
     Shape_row{.kind = rhino_primitive_kind_object, .decode = &shaped<&rhino_primitive_data::object>},
-    Shape_row{.kind = rhino_primitive_kind_field, .decode = &shaped<&rhino_primitive_data::field, &rhino_field::program>},
+    Shape_row{.kind = rhino_primitive_kind_field, .decode = &shaped<&rhino_primitive_data::field, retained<&rhino_field::program>>},
     Shape_row{.kind = rhino_primitive_kind_burst, .decode = &shaped<&rhino_primitive_data::burst>},
-    Shape_row{.kind = rhino_primitive_kind_inset, .decode = &shaped<&rhino_primitive_data::inset, &rhino_inset::texture>}
+    Shape_row{.kind = rhino_primitive_kind_inset, .decode = &shaped<&rhino_primitive_data::inset, retained<&rhino_inset::texture>>}
 };
 static_assert(indexed(shapes, &Shape_row::kind));
 

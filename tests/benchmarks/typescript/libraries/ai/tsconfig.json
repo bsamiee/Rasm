@@ -1,5 +1,1 @@
-{
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": { "noEmit": true, "types": ["node"] },
-    "references": [{ "path": "../../../../support/typescript/bench" }, { "path": "../../../../../libs/typescript/ai/automation-tools" }, { "path": "../../../../../libs/typescript/ai/mcp" }, { "path": "../../../../../libs/typescript/macos/automation" }]
-}
+{ "extends": "../../../../tsconfig.base.json", "references": [{ "path": "../../../../support/typescript/bench" }, { "path": "../../../../../libs/typescript/ai/automation-tools" }, { "path": "../../../../../libs/typescript/ai/mcp" }, { "path": "../../../../../libs/typescript/macos/automation" }] }

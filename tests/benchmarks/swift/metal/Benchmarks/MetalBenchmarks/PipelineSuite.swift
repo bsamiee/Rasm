@@ -9,33 +9,38 @@ internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-/// Frames alternate seeded points and terrain through the same density and hillshade targets, and `digests` hold each frame's output after setup ran it.
-private struct PassTimingFixture: Sendable {
+private struct PassTimingScene: Sendable {
     let renderer: Renderer
     let density: any MTLTexture
     let hillshade: any MTLTexture
     let frames: [[Pass]]
-    let digests: [Int]
+    let digests: [UInt64]
+    let bytes: Int
 
-    init(width: Int, height: Int) async throws(any Error) {
+    init(resolution: Resolution) async throws(any Error) {
         renderer = try Renderer.shared
         let device = renderer.device
-        let density = try makeTexture(device: device, width: width, height: height, usage: [.shaderRead, .shaderWrite])
-        let hillshade = try makeTexture(device: device, width: width, height: height, usage: [.shaderRead, .shaderWrite])
+        let density = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
+        let hillshade = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
         let grid = ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(64, 64), cellSize: 1 / 64)
         let region = PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
         let ramp = defaultVisualizationRamp()
         let lights = [RasterVisualization.TerrainLight(toward: simd_normalize(SIMD3(0.5, 0.5, 1)))]
         self.density = density
         self.hillshade = hillshade
-        frames = try [UInt32(0), 1].map { frame throws(RenderingError) in
-            var lcg = DeterministicLCG(seed: BenchScales.seedBase ^ 0xA101 ^ frame)
+        let built = try [UInt32(0), 1].map { frame throws(RenderingError) -> (passes: [Pass], bytes: Int) in
+            var lcg = DeterministicLCG(seed: workloadSeed ^ 0xA101 ^ frame)
             let points = (0..<8_192).map { _ in SIMD2<Float>(lcg.nextUnit(), lcg.nextUnit()) }
-            let terrain = try scalarR16Texture(device: device, width: width, height: height, frame: frame)
-            return try ChartVisualization.density(makeBuffer(points, device: device), count: points.count, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8) + [
-                RasterVisualization.hillshade(terrain, into: hillshade, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
-            ]
+            let pointBuffer = try makeBuffer(points, device: device)
+            let terrain = try scalarR16Texture(device: device, width: resolution.width, height: resolution.height, frame: frame)
+            let passes =
+                try ChartVisualization.density(pointBuffer, count: points.count, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8) + [
+                    RasterVisualization.hillshade(terrain, into: hillshade, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
+                ]
+            return (passes, density.allocatedSize + hillshade.allocatedSize + terrain.allocatedSize + pointBuffer.allocatedSize)
         }
+        frames = built.map(\.passes)
+        bytes = built.first?.bytes ?? 0
         _ = try await renderer.run(frames[0], bundle: EffectLibrary.bundle)
         let first = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
         _ = try await renderer.run(frames[1], bundle: EffectLibrary.bundle)
@@ -44,20 +49,17 @@ private struct PassTimingFixture: Sendable {
     }
 
     func verify(frame: Int) async throws(any Error) {
-        switch try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer) == digests[frame] {
-        case true: ()
-        case false: throw WorkloadFailure.frameChanged("Pipeline.passTimings")
-        }
+        let actual = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
+        try requireWorkload(actual == digests[frame], or: .frameChanged("Pipeline.passTimings"))
     }
 
-    private static func outputDigest(density: any MTLTexture, hillshade: any MTLTexture, on renderer: Renderer) async throws(any Error) -> Int {
-        try await [digest(of: .texture(density), for: "Pipeline.passTimings", on: renderer), digest(of: .texture(hillshade), for: "Pipeline.passTimings", on: renderer)].hashValue
+    private static func outputDigest(density: any MTLTexture, hillshade: any MTLTexture, on renderer: Renderer) async throws(any Error) -> UInt64 {
+        let first = try await digest(of: .texture(density), for: "Pipeline.passTimings", on: renderer)
+        let second = try await digest(of: .texture(hillshade), for: "Pipeline.passTimings", on: renderer)
+        return foldDigest(first, word: second)
     }
 }
 
-/// Metal keys its in-process and system shader caches on the specialized function name beside the AIR and constant values, so a name unique to each
-/// iteration of a run compiles the unchanged production kernel past both caches, where a repeated name answers from them. Metal refuses a name that is
-/// no identifier, so each joins the function, a token drawn once per run, and the iteration.
 private struct ColdCompiler: Sendable {
     let library: any MTLLibrary
     let compiler: any MTL4Compiler
@@ -88,26 +90,28 @@ internal enum PipelineSuite {
         let measurement = Measurement.current
 
         let passMetrics = ["clear", "accumulate", "resolve", "hillshade"].map(MetalMetrics.passNs)
-        BenchScales.singleHD.forEach { width, height in
-            let last = Mutex<(fixture: PassTimingFixture, frame: Int)?>(nil)
-            Benchmark("Pipeline.passTimings", configuration: measurement.configuration(tags: ["resolution": "\(width)x\(height)"], timing: [MetalMetrics.gpuNs] + passMetrics)) {
-                (benchmark: Benchmark, fixture: PassTimingFixture) in
-                let frame = benchmark.currentIteration % fixture.frames.count
-                let metrics = try await fixture.renderer.run(fixture.frames[frame], bundle: EffectLibrary.bundle, measurePasses: true)
+        Resolution.hdOnly.forEach { resolution in
+            let last = Mutex<(scene: PassTimingScene, frame: Int)?>(nil)
+            let metrics = [MetalMetrics.gpuNs, MetalMetrics.gpuBytes, MetalMetrics.gpuPasses] + passMetrics
+            Benchmark("Pipeline.passTimings", configuration: measurement.configuration(tags: ["resolution": resolution.label], timing: metrics)) { (benchmark: Benchmark, scene: PassTimingScene) in
+                let frame = benchmark.currentIteration % scene.frames.count
+                let result = try await scene.renderer.run(scene.frames[frame], bundle: EffectLibrary.bundle, measurePasses: true)
                 benchmark.stopMeasurement()
-                last.withLock { held in held = (fixture, frame) }
+                last.withLock { held in held = (scene, frame) }
                 let durations =
-                    switch metrics.passTimings.compactMap(\.duration) {
-                    case let values where values.count == passMetrics.count && values.count == metrics.passTimings.count: values
-                    case let values: throw WorkloadFailure.intervalMissing("\(values.count) durations for \(metrics.passTimings.count) passes, expected \(passMetrics.count)")
+                    switch result.passTimings.compactMap(\.duration) {
+                    case let values where values.count == passMetrics.count && values.count == result.passTimings.count: values
+                    case let values: throw WorkloadFailure.intervalMissing("\(values.count) durations for \(result.passTimings.count) passes, expected \(passMetrics.count)")
                     }
                 zip(passMetrics, durations).forEach { metric, duration in benchmark.measurement(metric, elapsedNanoseconds(duration)) }
-                benchmark.measurement(MetalMetrics.gpuNs, Int(((metrics.gpuEndTime - metrics.gpuStartTime) * 1e9).rounded()))
+                benchmark.measurement(MetalMetrics.gpuNs, Int(((result.gpuEndTime - result.gpuStartTime) * 1e9).rounded()))
+                benchmark.measurement(MetalMetrics.gpuBytes, scene.bytes)
+                benchmark.measurement(MetalMetrics.gpuPasses, result.passTimings.count)
             } setup: {
-                try await PassTimingFixture(width: width, height: height)
+                try await PassTimingScene(resolution: resolution)
             } teardown: {
                 switch last.withLock({ held in held.take() }) {
-                case let held?: try await held.fixture.verify(frame: held.frame)
+                case let held?: try await held.scene.verify(frame: held.frame)
                 case nil: ()
                 }
             }
@@ -117,8 +121,10 @@ internal enum PipelineSuite {
         Benchmark("Pipeline.compileCold", configuration: measurement.configuration(tags: ["function": function])) { (benchmark: Benchmark, cold: ColdCompiler) in
             let descriptor = cold.descriptor(specializing: function, iteration: benchmark.currentIteration)
             benchmark.startMeasurement()
-            blackHole(try await cold.compiler.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: nil, compilerTaskOptions: nil))
+            let pipeline = try await cold.compiler.makeComputePipelineState(descriptor: descriptor, dynamicLinkingDescriptor: nil, compilerTaskOptions: nil)
             benchmark.stopMeasurement()
+            blackHole(pipeline)
+            try requireWorkload(pipeline.maxTotalThreadsPerThreadgroup > 0, or: .pixelsInvalid("Pipeline.compileCold"))
         } setup: {
             try ColdCompiler(device: Renderer.shared.device)
         }

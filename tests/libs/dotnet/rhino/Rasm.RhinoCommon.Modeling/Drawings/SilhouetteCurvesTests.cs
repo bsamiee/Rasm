@@ -1,8 +1,7 @@
 using Rasm.RhinoCommon.Modeling.Drawings;
-using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Drawings;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,5 +25,4 @@ public sealed class SilhouetteCurvesTests {
             Assert.Equal(height, bounds.Max.Z, ModelGrid.Model.Absolute);
         });
     }
-}
 }

@@ -142,6 +142,16 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
 
         public init(at: SIMD2<Double>, pressure: Double? = nil, tilt: SIMD2<Double>? = nil) { (self.at, self.pressure, self.tilt) = (at, pressure, tilt) }
 
+        static func aimed(within frame: CGRect?, at activation: CGPoint?) -> Self? {
+            let point: CGPoint? =
+                switch (frame, activation) {
+                case (let frame?, let activation?) where !frame.isEmpty && frame.contains(activation): activation
+                case (let frame?, _) where !frame.isEmpty: CGPoint(x: frame.midX, y: frame.midY)
+                case (_, _): nil
+                }
+            return point.map { point in Self(at: SIMD2(point.x, point.y)) }
+        }
+
         public var description: String { at.coordinates }
     }
 
@@ -299,7 +309,6 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         public struct InputDelivery: Encodable, Equatable, Sendable {
             public let posted: Int
             public let processReceipt: Bool
-            public let sessionTapReceipt: Bool
         }
 
         public struct Attempt: Encodable, Equatable, Sendable, ErrorFactFormattable {
@@ -428,7 +437,6 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let plan: ExecutionPlan
         var tried: [StepOutcome.Attempt] = []
         var focusRef: Int?
-        var focusClick: [Input]?
         var fallback: ExecutionPlan?
         var frame: CGRect?
         var restored: AutomationError?
@@ -441,9 +449,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         func reading(_ readBack: ReadBack, after earlier: [StepOutcome.Attempt]) -> Self? {
             switch plan {
             case .posting(let route, let inputs, _):
-                Self(
-                    window: window, plan: .posting(route: route, inputs: inputs, readBack: readBack), tried: earlier + tried, focusRef: focusRef, focusClick: focusClick, fallback: fallback,
-                    frame: frame, restored: restored)
+                Self(window: window, plan: .posting(route: route, inputs: inputs, readBack: readBack), tried: earlier + tried, focusRef: focusRef, fallback: fallback, frame: frame, restored: restored)
             case .proven, .answered: Self(window: window, plan: .answered(readBack), tried: earlier + tried, fallback: fallback, frame: frame, restored: restored)
             case .opening: nil
             }

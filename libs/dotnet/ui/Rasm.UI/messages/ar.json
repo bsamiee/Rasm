@@ -1,1 +1,18 @@
-{ "Back": "رجوع", "Next": "التالي", "Done": "تم", "Cancel": "إلغاء", "Recent": "الأخيرة", "Zoom": "تكبير", "LogAlways": "دائمًا", "Critical": "حرج", "Error": "خطأ", "Warning": "تحذير", "Informational": "معلومات", "Verbose": "تفصيلي", "Show panel": "إظهار اللوحة", "Hide panel": "إخفاء اللوحة", "Limit.Above": "الحد الأقصى {limit}. اضغط Enter لاعتماده", "Limit.Below": "الحد الأدنى {limit}. اضغط Enter لاعتماده" }
+{
+    "Back": "رجوع",
+    "Next": "التالي",
+    "Done": "تم",
+    "Cancel": "إلغاء",
+    "Recent": "الأخيرة",
+    "Zoom": "تكبير",
+    "LogAlways": "دائمًا",
+    "Critical": "حرج",
+    "Error": "خطأ",
+    "Warning": "تحذير",
+    "Informational": "معلومات",
+    "Verbose": "تفصيلي",
+    "Show panel": "إظهار اللوحة",
+    "Hide panel": "إخفاء اللوحة",
+    "Limit.Above": "الحد الأقصى {limit}. اضغط Enter لاعتماده",
+    "Limit.Below": "الحد الأدنى {limit}. اضغط Enter لاعتماده"
+}

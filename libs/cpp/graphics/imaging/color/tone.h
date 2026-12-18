@@ -1,8 +1,11 @@
 #pragma once
 
 #include "../../shading/primitives.h"
-#include "luts.h"
 #include "transfers.h"
+
+#ifdef __METAL_VERSION__
+#include "luts.h"
+#endif
 
 // --- [MODELS] --------------------------------------------------------------------------
 

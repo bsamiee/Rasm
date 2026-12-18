@@ -6,10 +6,6 @@
         <Description>Color-managed image processing in scene-linear light</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Package Licenses">
-        <SixLaborsLicenseFile>$(RepositoryRoot).config/licenses/sixlabors.lic</SixLaborsLicenseFile>
-    </PropertyGroup>
-
     <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
@@ -37,19 +33,17 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
     </ItemGroup>
 
-    <ItemGroup Label="Data Formats">
-        <PackageReference Include="Sep" />
-    </ItemGroup>
-
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="BitFaster.Caching" />
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="System.IO.Hashing" />
-    </ItemGroup>
-
     <ItemGroup Label="Time">
         <PackageReference Include="NodaTime" />
         <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
+    </ItemGroup>
+
+    <ItemGroup Label="Identifiers and Hashing">
+        <PackageReference Include="System.IO.Hashing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
     </ItemGroup>
 
     <ItemGroup Label="Quantities">
@@ -60,6 +54,10 @@
     <ItemGroup Label="Mathematics">
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="System.Numerics.Tensors" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="BitFaster.Caching" />
     </ItemGroup>
 
     <ItemGroup Label="Color">
@@ -73,6 +71,10 @@
         <PackageReference Include="TinyEXR.NET" />
     </ItemGroup>
 
+    <ItemGroup Label="Data Formats">
+        <PackageReference Include="Sep" />
+    </ItemGroup>
+
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
@@ -80,7 +82,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(MetalIncludeRoot)graphics/imaging/procedural/shapes.h;$(MetalIncludeRoot)graphics/shading/fields.h;$(MetalIncludeRoot)graphics/shading/gradient_noise.h;$(MetalIncludeRoot)graphics/shading/hash.h;$(MetalIncludeRoot)graphics/shading/noise.h;$(MetalIncludeRoot)graphics/shading/primitives.h;$(MetalIncludeRoot)graphics/shading/scatter.h;$(MetalIncludeRoot)graphics/shading/varying.h" MethodClassName="ProceduralNative" Namespace="$(RootNamespace).Procedural" IncludeDirectory="$(MetalIncludeRoot)" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/imaging/procedural/shapes.h;$(NativeIncludeRoot)graphics/shading/fields.h;$(NativeIncludeRoot)graphics/shading/gradient_noise.h;$(NativeIncludeRoot)graphics/shading/hash.h;$(NativeIncludeRoot)graphics/shading/noise.h;$(NativeIncludeRoot)graphics/shading/primitives.h;$(NativeIncludeRoot)graphics/shading/scatter.h;$(NativeIncludeRoot)graphics/shading/varying.h" MethodClassName="ProceduralNative" Namespace="$(RootNamespace).Procedural" IncludeDirectory="$(NativeIncludeRoot)" />
     </ItemGroup>
 
     <ItemGroup Label="Tables">

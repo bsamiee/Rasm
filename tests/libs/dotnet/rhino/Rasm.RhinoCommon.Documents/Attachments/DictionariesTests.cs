@@ -27,11 +27,12 @@ public sealed class DictionariesTests(Fixtures fixtures) {
     private static readonly IO<Instant> s_now = IO.pure(s_written);
     private static readonly StoreCodec<int> s_integer = DictionaryCodec.Info<int>();
 
-    public static TheoryData<CodecKind, string, byte[]> Payloads => new() {
-        { CodecKind.Json, nameof(CodecKind.Json), "37"u8.ToArray() },
-        { CodecKind.MsgPack, nameof(CodecKind.MsgPack), [0x25] },
-        { CodecKind.Cbor, nameof(CodecKind.Cbor), [0x18, 0x25] },
-    };
+    public static TheoryData<CodecKind, string, byte[]> Payloads
+        => new() {
+            { CodecKind.Json, nameof(CodecKind.Json), "37"u8.ToArray() },
+            { CodecKind.MsgPack, nameof(CodecKind.MsgPack), [0x25] },
+            { CodecKind.Cbor, nameof(CodecKind.Cbor), [0x18, 0x25] },
+        };
 
     [Theory]
     [MemberData(nameof(Payloads), DisableDiscoveryEnumeration = true)]
@@ -47,7 +48,8 @@ public sealed class DictionariesTests(Fixtures fixtures) {
         Assert.True(model.Write(path, new File3dmWriteOptions { SaveUserData = true }));
 
         using File3dm saved = Assert.IsType<File3dm>(File3dm.Read(path));
-        ArchivableDictionary root = saved.Objects.FindId(id).Geometry.UserDictionary;
+        Assert.NotNull(saved);
+        ArchivableDictionary root = Assert.IsType<File3dmObject>(saved.Objects.FindId(id)).Geometry.UserDictionary;
         Assert.True(root.TryGetString("Custodian", out string sibling));
         Assert.Equal("Design", sibling);
         Assert.True(root.TryGetDictionary("Schedules", out ArchivableDictionary schedules));
@@ -55,14 +57,16 @@ public sealed class DictionariesTests(Fixtures fixtures) {
         Assert.True(doors.TryGetDictionary("West", out ArchivableDictionary entry));
         Assert.True(entry.TryGetInteger("Schema", out int version));
         Assert.Equal(3, version);
-        Assert.Equal(s_written.ToUnixTimeTicks(), Assert.IsType<long>(entry["At"]));
-        Assert.Equal(bytes, Assert.IsType<byte[]>(entry[key]));
+        Assert.True(entry.TryGetValue("At", out object at));
+        Assert.True(entry.TryGetValue(key, out object stored));
+        Assert.Equal(s_written.ToUnixTimeTicks(), Assert.IsType<long>(at));
+        Assert.Equal(bytes, Assert.IsType<byte[]>(stored));
     }
 
     [Fact]
     public async Task RevisingACopiedAttachmentCannotChangeTheOriginalsArchivedRecord() {
         string path = await fixtures.PathAsync("copies.3dm");
-        (Guid first, Guid second) = await RhinoHost.RunAsync(RhinoHost.Bound(
+        (Guid kept, Guid revised) = await RhinoHost.RunAsync(RhinoHost.Bound(
             from original in use(static () => new Point(Point3d.Origin))
             from placed in new AttachmentAddress.Attached(original, "Schedules", static () => new SurveyData()).Use(s_now,
                 static store => store.Run(Document.Put("Doors", "West", 37, s_integer)))
@@ -80,8 +84,8 @@ public sealed class DictionariesTests(Fixtures fixtures) {
             select (first, second)));
 
         using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
-        Assert.All(new[] { (Id: first, Count: 37), (Id: second, Count: 41) }, row =>
-            Assert.True(reopened.Objects.FindId(row.Id).TryReadUserData(typeof(SurveyData).GUID, false, (_, reader) => {
+        Assert.All(Seq((Id: kept, Count: 37), (Id: revised, Count: 41)), row =>
+            Assert.True(Assert.IsType<File3dmObject>(reopened.Objects.FindId(row.Id)).TryReadUserData(typeof(SurveyData).GUID, readFromAttributes: false, (_, reader) => {
                 Assert.True(reader.ReadDictionary().TryGetDictionary("Schedules", out ArchivableDictionary schedules));
                 Assert.True(schedules.TryGetDictionary("Doors", out ArchivableDictionary doors));
                 Assert.True(doors.TryGetDictionary("West", out ArchivableDictionary entry));
@@ -151,7 +155,7 @@ public sealed class DictionariesTests(Fixtures fixtures) {
         using Point point = new(Point3d.Origin);
         ArchivableDictionary entry = new();
         Assert.True(entry.Set(nameof(CodecKind.Json), "37"u8.ToArray()));
-        Assert.True(entry.Set(nameof(CodecKind.MsgPack), new byte[] { 0x29 }));
+        Assert.True(entry.Set(nameof(CodecKind.MsgPack), ")"u8.ToArray()));
         Assert.True(entry.Set("At", s_written.ToUnixTimeTicks()));
         ArchivableDictionary doors = new();
         Assert.True(doors.Set("West", entry));

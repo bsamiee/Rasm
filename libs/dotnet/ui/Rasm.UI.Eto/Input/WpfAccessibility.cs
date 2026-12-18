@@ -42,12 +42,14 @@ internal static class WpfAccessibility {
 
     // --- [PROVIDER]
 
-    internal static Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashSet<Key>, Unit> Spoke, Action Released)> Provided(PixelLayout layout, Func<InputEvent, bool> sent, Func<Unit> focused)
-        => Optional(layout.ControlObject as System.Windows.Controls.Panel).Map<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashSet<Key>, Unit> Spoke, Action Released)>(panel => {
-            Surface surface = new(sent, focused) { IsHitTestVisible = false, Focusable = false };
-            ignore(panel.Children.Add(surface));
-            return (surface.Spoke, () => panel.Children.Remove(surface));
-        });
+    internal static Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashSet<Key>, Unit> Spoke, Action Released)> Provided(
+        PixelLayout layout, Func<InputEvent, bool> sent, Func<Unit> focused)
+        => Optional(layout.ControlObject as System.Windows.Controls.Panel)
+            .Map<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashSet<Key>, Unit> Spoke, Action Released)>(panel => {
+                Surface surface = new(sent, focused) { IsHitTestVisible = false, Focusable = false };
+                ignore(panel.Children.Add(surface));
+                return (surface.Spoke, () => panel.Children.Remove(surface));
+            });
 
     // --- [SURFACE]
 
@@ -65,7 +67,8 @@ internal static class WpfAccessibility {
             System.Windows.Controls.Canvas.SetLeft(this, seat.Left);
             System.Windows.Controls.Canvas.SetTop(this, seat.Top);
             (Width, Height) = (seat.Width, seat.Height);
-            HashMap<Key, NodePeer> kept = toHashMap(tree.Flattened.Map(node => (node.Key, _peers.Find(node.Key).Map(peer => peer.Updated(node)).IfNone(() => new NodePeer(this, node)))));
+            HashMap<Key, NodePeer> kept = toHashMap(tree.Flattened.Map(node =>
+                (node.Key, _peers.Find(node.Key).Map(peer => peer.Updated(node)).IfNone(() => new NodePeer(this, node)))));
             (_tree, _parents, _peers, _placed, Entering) = (tree, tree.Parents, kept, placed, entering);
             return notices.Iter(notice => ignore(Posted(notice)));
         }
@@ -100,7 +103,8 @@ internal static class WpfAccessibility {
                     announced.Text,
                     nameof(AccessibilityNotice.Announced))),
                 AccessibilityNotice.Changed changed => _peers.Find(changed.Element).Iter(peer => ignore(peer.Changed(changed.Change))),
-                AccessibilityNotice.FocusChanged focus => Raised(focus.Element, AutomationEvents.AutomationFocusChanged, static peer => peer.RaiseAutomationEvent(AutomationEvents.AutomationFocusChanged)),
+                AccessibilityNotice.FocusChanged focus => Raised(focus.Element, AutomationEvents.AutomationFocusChanged,
+                    static peer => peer.RaiseAutomationEvent(AutomationEvents.AutomationFocusChanged)),
                 AccessibilityNotice.LayoutChanged => Raised(Option<Key>.None, AutomationEvents.StructureChanged, static peer => {
                     peer.ResetChildrenCache();
                     peer.RaiseAutomationEvent(AutomationEvents.StructureChanged);
@@ -130,7 +134,8 @@ internal static class WpfAccessibility {
     }
 
     private sealed class NodePeer(Surface surface, AccessibilityNode node)
-        : AutomationPeer, IInvokeProvider, IToggleProvider, IRangeValueProvider, IValueProvider, IExpandCollapseProvider, ISelectionProvider, ISelectionItemProvider, IScrollProvider {
+        : AutomationPeer, IInvokeProvider, IToggleProvider, IRangeValueProvider, IValueProvider, IExpandCollapseProvider, ISelectionProvider, ISelectionItemProvider,
+        IScrollProvider {
 
         // --- [STATE]
 
@@ -196,12 +201,13 @@ internal static class WpfAccessibility {
 
         protected override string GetItemTypeCore() => "";
 
-        protected override AutomationPeer? GetLabeledByCore() => null;
+        protected override AutomationPeer? GetLabeledByCore() => _node.Spoken.LabelledBy.Bind(_surface.Peer).Map(static AutomationPeer (peer) => peer).ValueUnsafe();
 
-        protected override string? GetNameCore() => _node.Spoken.Label.ValueUnsafe();
+        protected override string? GetNameCore() => _node.Spoken.Label.ValueUnsafe() ?? (_node.Role == AccessRole.Text ? Texted(_node) : null);
 
         protected override AutomationOrientation GetOrientationCore()
-            => _node.Spoken.Orientation.Map(static along => along.Map(horizontal: AutomationOrientation.Horizontal, vertical: AutomationOrientation.Vertical)).IfNone(AutomationOrientation.None);
+            => _node.Spoken.Orientation.Map(static along => along.Map(horizontal: AutomationOrientation.Horizontal, vertical: AutomationOrientation.Vertical))
+                .IfNone(AutomationOrientation.None);
 
         protected override AutomationLiveSetting GetLiveSettingCore()
             => _node.Spoken.Live.Map(inherited: AutomationLiveSetting.Off, polite: AutomationLiveSetting.Polite, assertive: AutomationLiveSetting.Assertive);

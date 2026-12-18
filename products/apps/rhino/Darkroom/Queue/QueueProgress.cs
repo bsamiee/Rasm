@@ -270,7 +270,7 @@ internal static class KeptFrames {
             (from kept in use(() => frame)
              from proxy in kept.Proxy(1280)
              from run in DarkroomEffect.Definition.Run(Some(doc), stack)
-             from pixels in proxy.Rendered(run with { Depth = Some(OutputDepth.UInt8), Camera = Some(frame.Camera) })
+             from pixels in (run with { Depth = Some(OutputDepth.UInt8), Camera = Some(frame.Camera) }).Rendered(proxy)
              from codec in IO.lift(RasterCodec.Jpeg.Validated(82, JpegColor.Ratio420))
              from metadata in OutputTarget.Metadata(doc, Some(frame.Camera))
              from bytes in use(static () => new MemoryStream())

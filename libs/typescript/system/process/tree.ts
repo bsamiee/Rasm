@@ -36,7 +36,17 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
             onNonEmpty: (some) =>
                 run(['ps', '-o', 'pid=,lstart=', '-p', some.join(',')], { env: { LC_ALL: 'C' } }).pipe(
                     Effect.catchReason('ExitError', 'Exited', (reason, exited) => (reason.code === 1 && exited.stdout === '' ? Effect.succeed(exited) : exited)),
-                    Effect.map(({ stdout }): ReadonlyMap<number, DateTime.Utc> => new Map(stdout.matchAll(PS_STARTS).flatMap(({ groups: { pid = '', start = '' } = {} }) => DateTime.make(start).pipe(Option.map((at) => [Number(pid), at] as const), Option.toArray)))),
+                    Effect.map(
+                        ({ stdout }): ReadonlyMap<number, DateTime.Utc> =>
+                            new Map(
+                                stdout.matchAll(PS_STARTS).flatMap(({ groups: { pid = '', start = '' } = {} }) =>
+                                    DateTime.make(start).pipe(
+                                        Option.map((at) => [Number(pid), at] as const),
+                                        Option.toArray,
+                                    ),
+                                ),
+                            ),
+                    ),
                 ),
         });
     });

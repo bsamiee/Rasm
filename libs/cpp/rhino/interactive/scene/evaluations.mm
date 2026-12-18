@@ -36,6 +36,10 @@ namespace rhino::interactive::scene {
 
 namespace {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr auto skip = [] static noexcept {};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Step {
@@ -745,13 +749,17 @@ auto sight(const List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
     const std::uint64_t revision = evaluation.revision;
     const bool fresh = std::exchange(evaluation.sighted, frame.serial) != frame.serial;
     const bool due = fresh && !evaluation.complete;
-    std::ranges::for_each(std::span{rows.sighted}.first(due ? rows.sighted.size() : 0UZ), [&](std::uint32_t part) {
-        Placement& placement = evaluation.placements[part];
-        const bool seen = viewport::seen(pipeline, placement.frame.origin);
-        evaluation.revision += std::exchange(placement.seen, seen) == seen ? 0U : 1U;
-    });
-    std::ranges::for_each(std::span{&frame.view, 1U}.first(fresh ? 1UZ : 0UZ), [&](const View& view) { take(list, evaluation, view); });
-    std::ranges::for_each(std::span{&rows.sighting, 1U}.first(evaluation.revision != revision ? 1UZ : 0UZ), [&](const Refresh_rows& step) { resolve(list, evaluation, frame.view, step, frame.at); });
+    const auto look = [&] {
+        std::ranges::for_each(rows.sighted, [&](std::uint32_t part) {
+            Placement& placement = evaluation.placements[part];
+            const bool seen = viewport::seen(pipeline, placement.frame.origin);
+            evaluation.revision += std::exchange(placement.seen, seen) == seen ? 0U : 1U;
+        });
+    };
+    const auto resight = [&] { resolve(list, evaluation, frame.view, rows.sighting, frame.at); };
+    due ? look() : skip();
+    fresh ? take(list, evaluation, frame.view) : skip();
+    evaluation.revision != revision ? resight() : skip();
 }
 
 auto evaluate(const Reader& reader, const rhino_scalar& scalar) noexcept [[clang::nonallocating]] -> double {

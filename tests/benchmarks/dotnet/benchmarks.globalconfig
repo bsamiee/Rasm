@@ -1,4 +1,0 @@
-is_global    = true
-global_level = 101
-
-MA0053.public_class_should_be_sealed = false # BenchmarkDotNet derives its generated runner type from each benchmark class

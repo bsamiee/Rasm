@@ -33,13 +33,13 @@
         <PackageReference Include="SQLitePCLRaw.provider.dynamic_cdecl" />
     </ItemGroup>
 
-    <ItemGroup Label="Native Assets" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'win-arm64'">
-        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/llvm/vcpkg_installed/llvm/bin/vec0.dll" RuntimeIdentifier="win-arm64" NxImplicitDependency="sqlite-vec" /> <!-- Overlay port sqlite-vec builds vec0 for the one runtime the vec0 package omits -->
-    </ItemGroup>
-
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../Rasm.Data/Rasm.Data.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Native Assets" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'win-arm64'">
+        <NativeAsset Include="$(RepositoryRoot).artifacts/cmake/llvm/vcpkg_installed/llvm/bin/vec0.dll" RuntimeIdentifier="win-arm64" NxImplicitDependency="sqlite-vec" /> <!-- Overlay port sqlite-vec builds vec0 for the one runtime the vec0 package omits -->
     </ItemGroup>
 </Project>

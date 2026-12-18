@@ -7,6 +7,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class BrepTopologyTests {
+
     // --- [TRIM_LOOPS]
 
     [Fact]
@@ -39,7 +40,7 @@ public sealed class BrepTopologyTests {
     public async Task AnAbsentTrimReferenceReportsTheOwningFace(BrepTrimType kind) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
         using LineCurve trim = new(Point3d.Origin, new Point3d(8, 0, 0));
-        TopologyTrim reference = kind == BrepTrimType.Singular
+        TopologyTrim reference = kind is BrepTrimType.Singular
             ? new TopologyTrim.Singular(5, trim, IsoStatus.South)
             : new TopologyTrim.Along(5, Rev3d: false, trim, None);
         BrepTopology input = new([surface], [], [], [], [

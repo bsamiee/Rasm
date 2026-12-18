@@ -147,7 +147,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     public IO<Unit> Apply(Seq<PaneChange> changes)
         => from routed in _routed.SwapIO(held => changes.Fold(held with { Docked = [], Tagged = [] }, Route))
-           from tagged in area.Traverse(held => held.Frames.Apply(routed.Tagged, held)).As()
+           from tagged in area.Traverse(held => held.Frames.Apply(routed.Tagged)).As()
            from passed in docked.Hosted.Apply(routed.Docked)
            select unit;
 

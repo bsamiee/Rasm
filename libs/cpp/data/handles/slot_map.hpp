@@ -59,6 +59,8 @@ public:
         count_ = 0UZ;
     }
 
+    Slot_map(const Slot_map&) = delete("a slot map owns its serial and all issued keys");
+    auto operator=(const Slot_map&) -> Slot_map& = delete("a slot map owns its serial and all issued keys");
     Slot_map(Slot_map&&) = delete("a slot map owns its serial and all issued keys");
     auto operator=(Slot_map&&) -> Slot_map& = delete("a slot map owns its serial and all issued keys");
 
@@ -96,7 +98,7 @@ public:
     auto find(this auto& self [[clang::lifetimebound]], Key key) noexcept {
         const bool owned = key.pool == self.serial_;
         auto* const slot = owned && self.open_ && key.generation != 0U && key.index < self.slots_.size() ? &self.slots_[key.index] : nullptr;
-        auto* const value = slot != nullptr && slot->generation == key.generation && slot->live() ? std::addressof(*slot->value) : nullptr;
+        auto* const value = slot != nullptr && slot->generation == key.generation && slot->value.has_value() ? std::addressof(*slot->value) : nullptr;
         return value != nullptr ? std::expected<std::reference_wrapper<std::remove_reference_t<decltype(*value)>>, Error>{std::in_place, *value}
                                 : std::unexpected{owned ? Error::missing : Error::mismatched};
     }

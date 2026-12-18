@@ -8,13 +8,14 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Native Interface">
-        <RhinoInterface>$(RepositoryRoot)libs/cpp/rhino/</RhinoInterface>
+        <RhinoInterface>$(NativeIncludeRoot)rhino/</RhinoInterface>
+        <RhinoInterfaceLibrary>rasm-rhino</RhinoInterfaceLibrary>
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Native Interface">
-        <BindingHeader LibraryPath="rasm-rhino" IncludeDirectory="$(RepositoryRoot)libs/cpp"
+        <BindingHeader LibraryPath="$(RhinoInterfaceLibrary)" IncludeDirectory="$(NativeIncludeRoot)"
             DigestEntry="Rasm.RhinoCommon.Documents.DocumentNative.rhino_interface_verify" />
         <BindingRemap DeclarationPrefix="rhino_" />
     </ItemDefinitionGroup>

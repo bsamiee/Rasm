@@ -35,11 +35,7 @@ typedef enum rhino_variant_kind : uint32_t {
     rhino_variant_kind_point4
 } rhino_variant_kind;
 
-typedef enum rhino_requirement_context : uint32_t {
-    rhino_requirement_context_interface,
-    rhino_requirement_context_drop,
-    rhino_requirement_context_program
-} rhino_requirement_context;
+typedef enum rhino_requirement_context : uint32_t { rhino_requirement_context_interface, rhino_requirement_context_drop, rhino_requirement_context_program } rhino_requirement_context;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -85,7 +81,6 @@ typedef struct rhino_bake_need {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// Uninitializes and deletes a caller-owned content hierarchy that has not been attached.
 [[gnu::nothrow]] rhino_status rhino_content_discard(void* content);
 
 // --- [DATA]
@@ -98,8 +93,7 @@ typedef struct rhino_bake_need {
 
 // --- [REQUIREMENTS]
 
-[[gnu::nothrow]] rhino_status rhino_content_requirement_write(
-    void* content, rhino_text parameter, rhino_text requirement, const rhino_variant* value, rhino_requirement_context context);
+[[gnu::nothrow]] rhino_status rhino_content_requirement_write(void* content, rhino_text parameter, rhino_text requirement, const rhino_variant* value, rhino_requirement_context context);
 
 // --- [SERIALIZERS]
 
@@ -116,6 +110,10 @@ typedef struct rhino_bake_need {
 [[gnu::nothrow]] rhino_status rhino_texture_bake_need_read(const rhino_bake_surface* surface, uint32_t functions, rhino_uuid renderer, rhino_bake_need* need);
 
 [[gnu::nothrow]] rhino_status rhino_texture_bake(const rhino_bake_request* request, rhino_rows filename, rhino_bake_state* state);
+
+// --- [ENGINES]
+
+[[gnu::nothrow]] rhino_status rhino_universal_render_engine_read(rhino_uuid* id);
 
 #pragma clang assume_nonnull end
 

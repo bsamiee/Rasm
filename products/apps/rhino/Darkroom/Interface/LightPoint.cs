@@ -28,7 +28,6 @@ namespace Darkroom.Interface;
 internal static class LightPoint {
     private const double ShortRadius = 30d;
     private const double LongRadius = 117d;
-    private static readonly Notation.Number s_stops = new(1) { Signed = true, Suffix = " stops" };
     private static readonly ColorBinding s_ground = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 24d / 255d));
     private static readonly ColorBinding s_casing = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.4d));
     private static readonly ColorBinding s_white = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d));
@@ -109,10 +108,10 @@ internal static class LightPoint {
             Style = part.Style with { PickboxRadius = 11d },
         });
         Scalar pixels = new Scalar.PointAt(center.Grip);
-        Handle light = Arrow(room, Light, plane, plane.YAxis, pixels, 72d, 46d, ExposureMarks(state, sample), s_ground, s_white, s_stops)
+        Handle light = Arrow(room, Light, plane, plane.YAxis, pixels, 72d, 46d, ExposureMarks(state, sample), s_ground, s_white, PicturePart.Stops)
             with {
             Follows = sample.Map(read => (Readout)DarkroomWords.Write(LocalText.Culture, "Light.NowReads",
-                ("stops", RhinoQuantities.Of(room.Document).Write(s_stops, read.Stops + Light.Read(state).IfNone(0f))))).IfNone(new Readout()),
+                ("stops", RhinoQuantities.Of(room.Document).Write(PicturePart.Stops, read.Stops + Light.Read(state).IfNone(0f))))).IfNone(new Readout()),
         };
         Handle warmth = Arrow(room, Kelvin, plane, plane.XAxis, pixels, 72d, 46d / 900d, BalanceMarks(sample, state),
             new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0.56d, 0.8d, 1d)),
@@ -201,7 +200,7 @@ internal static class LightPoint {
 
     private static Widget Reading(DarkroomState room, Rhino.Geometry.Plane plane, FrameSample sample, Bound<Fraction> mix) {
         QuantityFormat format = RhinoQuantities.Of(room.Document);
-        string stops = format.Write(s_stops, sample.Stops + Light.Read(room).IfNone(0f));
+        string stops = format.Write(PicturePart.Stops, sample.Stops + Light.Read(room).IfNone(0f));
         string surface = DarkroomWords.FormatList(
             sample.Object.Map(room.OwnerName).ToSeq()
             + sample.Material.Map(room.OwnerName).ToSeq()

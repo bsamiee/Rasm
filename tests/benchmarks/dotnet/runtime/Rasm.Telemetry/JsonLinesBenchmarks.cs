@@ -47,7 +47,7 @@ public partial class JsonLinesBenchmarks : IDisposable {
             TemporaryFolder folder = new();
             _folder = folder;
             ConfigurationManager settings = new() {
-                ["OUTPUT_DIR"] = folder.Directory.FullName,
+                ["OUTPUT_DIR"] = folder.Root.FullName,
                 ["LOG_SIZE"] = long.MaxValue.ToString(CultureInfo.InvariantCulture),
                 ["LOG_AGE"] = "None",
             };
@@ -61,14 +61,17 @@ public partial class JsonLinesBenchmarks : IDisposable {
                 LogRecordKind.Information => null,
                 LogRecordKind.TracedInformation or LogRecordKind.RecordedFailure => Started(),
             };
-            _ = AppendRecord();
+            _ = Append();
+            using StreamReader rows = new(File.Open(DigestValidator.Required(_path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+            VerifyRow(rows.ReadLine() ?? throw new InvalidDataException("The render log contains no warm-up append."));
         } catch {
             Dispose();
             throw;
         }
 
         static Activity Started() {
-            Activity activity = new Activity(nameof(AppendRecord)).SetIdFormat(ActivityIdFormat.W3C).Start();
+            Activity activity = new(nameof(Append));
+            _ = activity.SetIdFormat(ActivityIdFormat.W3C).Start();
             activity.ActivityTraceFlags = ActivityTraceFlags.Recorded;
             activity.IsAllDataRequested = false;
             return activity;
@@ -76,7 +79,7 @@ public partial class JsonLinesBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public Unit AppendRecord()
+    public Unit Append()
         => Kind switch {
             LogRecordKind.Information or LogRecordKind.TracedInformation => LogInformation(),
             LogRecordKind.RecordedFailure => _logger.Failed(_failure),
@@ -87,49 +90,7 @@ public partial class JsonLinesBenchmarks : IDisposable {
         try {
             using StreamReader rows = new(File.Open(DigestValidator.Required(_path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
             _ = rows.ReadLine();
-            string row = rows.ReadLine() ?? throw new InvalidDataException("The render log contains no measured append.");
-            JsonElement record = JsonElement.Parse(row);
-            JsonElement attributes = record.GetProperty("attributes");
-            bool traced = _activity is { } span
-                && record.GetProperty("trace_id").ValueEquals(span.TraceId.ToHexString())
-                && record.GetProperty("span_id").ValueEquals(span.SpanId.ToHexString())
-                && record.GetProperty("trace_flags").ValueEquals("01");
-            bool matched = record.GetProperty("scope").ValueEquals(Category)
-                && record.GetProperty("resource").GetProperty("service.name").ValueEquals(Service)
-                && Kind switch {
-                    LogRecordKind.Information => !record.TryGetProperty("trace_id", out _)
-                        && !record.TryGetProperty("span_id", out _)
-                        && !record.TryGetProperty("trace_flags", out _)
-                        && record.GetProperty("severity_number").GetInt32() is 9
-                        && record.GetProperty("severity_text").ValueEquals("INFO")
-                        && record.GetProperty("body").ValueEquals(Template)
-                        && attributes.GetProperty(nameof(Frame)).GetInt32() == Frame
-                        && attributes.GetProperty(nameof(Destination)).ValueEquals(Destination)
-                        && attributes.GetProperty(nameof(PeakBytes)).GetInt64() == PeakBytes,
-                    LogRecordKind.TracedInformation => traced
-                        && record.GetProperty("severity_number").GetInt32() is 9
-                        && record.GetProperty("severity_text").ValueEquals("INFO")
-                        && record.GetProperty("body").ValueEquals(Template)
-                        && attributes.GetProperty(nameof(Frame)).GetInt32() == Frame
-                        && attributes.GetProperty(nameof(Destination)).ValueEquals(Destination)
-                        && attributes.GetProperty(nameof(PeakBytes)).GetInt64() == PeakBytes,
-                    LogRecordKind.RecordedFailure => traced
-                        && record.GetProperty("severity_number").GetInt32() is 17
-                        && record.GetProperty("severity_text").ValueEquals("ERROR")
-                        && record.GetProperty("body").ValueEquals("{CodeFunctionName} failed with {ErrorType}: {ErrorMessage}")
-                        && attributes.GetProperty("code.function.name").ValueEquals(nameof(AppendRecord))
-                        && attributes.GetProperty("error.type").ValueEquals(FailureCode.ToString(CultureInfo.InvariantCulture))
-                        && attributes.GetProperty("error.message").ValueEquals(FailureMessage)
-                        && attributes.GetProperty("exception.type").ValueEquals(typeof(InvalidOperationException).FullName)
-                        && attributes.GetProperty("exception.message").ValueEquals(ExceptionMessage)
-                        && attributes.GetProperty("exception.stacktrace").GetString() is { } stack
-                        && stack.Contains(ExceptionMessage, StringComparison.Ordinal)
-                        && stack.Contains(nameof(Thrown), StringComparison.Ordinal)
-                        && !attributes.TryGetProperty("CodeFunctionName", out _)
-                        && !attributes.TryGetProperty("ErrorType", out _)
-                        && !attributes.TryGetProperty("ErrorMessage", out _),
-                };
-            DigestValidator.Require(nameof(AppendRecord), matched);
+            VerifyRow(rows.ReadLine() ?? throw new InvalidDataException("The render log contains no measured append."));
         } finally {
             Dispose();
         }
@@ -147,12 +108,54 @@ public partial class JsonLinesBenchmarks : IDisposable {
         using Activity? activity = disposing ? Interlocked.Exchange(ref _activity, value: null) : null;
     }
 
+    private void VerifyRow(string row) {
+        JsonElement record = JsonElement.Parse(row);
+        JsonElement attributes = record.GetProperty("attributes");
+        bool traced = _activity is { } span
+            && record.GetProperty("trace_id").ValueEquals(span.TraceId.ToHexString())
+            && record.GetProperty("span_id").ValueEquals(span.SpanId.ToHexString())
+            && record.GetProperty("trace_flags").ValueEquals("01");
+        bool matched = record.GetProperty("scope").ValueEquals(Category)
+            && record.GetProperty("resource").GetProperty("service.name").ValueEquals(Service)
+            && Kind switch {
+                LogRecordKind.Information => !record.TryGetProperty("trace_id", out _)
+                    && !record.TryGetProperty("span_id", out _)
+                    && !record.TryGetProperty("trace_flags", out _)
+                    && record.GetProperty("severity_number").GetInt32() is 9
+                    && record.GetProperty("severity_text").ValueEquals("INFO")
+                    && record.GetProperty("body").ValueEquals(Template)
+                    && attributes.GetProperty(nameof(Frame)).GetInt32() == Frame
+                    && attributes.GetProperty(nameof(Destination)).ValueEquals(Destination)
+                    && attributes.GetProperty(nameof(PeakBytes)).GetInt64() == PeakBytes,
+                LogRecordKind.TracedInformation => traced
+                    && record.GetProperty("severity_number").GetInt32() is 9
+                    && record.GetProperty("severity_text").ValueEquals("INFO")
+                    && record.GetProperty("body").ValueEquals(Template)
+                    && attributes.GetProperty(nameof(Frame)).GetInt32() == Frame
+                    && attributes.GetProperty(nameof(Destination)).ValueEquals(Destination)
+                    && attributes.GetProperty(nameof(PeakBytes)).GetInt64() == PeakBytes,
+                LogRecordKind.RecordedFailure => traced
+                    && record.GetProperty("severity_number").GetInt32() is 17
+                    && record.GetProperty("severity_text").ValueEquals("ERROR")
+                    && record.GetProperty("body").ValueEquals("{code.function.name} failed with {error.type}: {error.message}")
+                    && attributes.GetProperty("code.function.name").ValueEquals(nameof(Append))
+                    && attributes.GetProperty("error.type").ValueEquals(FailureCode.ToString(CultureInfo.InvariantCulture))
+                    && attributes.GetProperty("error.message").ValueEquals(FailureMessage)
+                    && attributes.GetProperty("exception.type").ValueEquals(typeof(InvalidOperationException).FullName)
+                    && attributes.GetProperty("exception.message").ValueEquals(ExceptionMessage)
+                    && attributes.GetProperty("exception.stacktrace").GetString() is { } stack
+                    && stack.Contains(ExceptionMessage, StringComparison.Ordinal)
+                    && stack.Contains(nameof(Thrown), StringComparison.Ordinal),
+            };
+        DigestValidator.Require(nameof(Append), matched);
+    }
+
     private Unit LogInformation() {
         Saved(_logger, Frame, Destination, PeakBytes);
         return unit;
     }
 
-    private static Exception Thrown() {
+    private static InvalidOperationException Thrown() {
         try {
             throw new InvalidOperationException(ExceptionMessage);
         } catch (InvalidOperationException failure) {

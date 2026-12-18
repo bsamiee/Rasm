@@ -18,8 +18,11 @@
 
 #include "catch2/tolerance.hpp"
 #include "dispatch.hpp"
+
+extern "C" {
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/projections.h"
+}
 
 namespace {
 

@@ -56,7 +56,7 @@ TEST_CASE("Flare spectra honor unequal color ranges and midpoint samples", "[gpu
                 .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{settings}))}, {.index = 1, .buffer = checked(image.gpu.upload(std::array{metal_grid_origin{}}))}},
                 .textures = {{.index = 1, .texture = image.plane(table, table.size())}, {.index = 2, .texture = image.plane(unmasked, 1)}}});
         constexpr float gain = 0.75F * 0.75F;
-        CHECK_THAT(pixels.at(0), Catch::Matchers::RangeEquals(std::array{0.0F, gain * green, gain * blue, 1.0F}, test::Tolerance{2e-6}));
+        CHECK_THAT(pixels.front(), Catch::Matchers::RangeEquals(std::array{0.0F, gain * green, gain * blue, 1.0F}, test::Tolerance{2e-6}));
     }
 }
 

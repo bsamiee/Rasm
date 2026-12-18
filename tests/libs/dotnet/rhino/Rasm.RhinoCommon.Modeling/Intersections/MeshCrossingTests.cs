@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.Modeling.Intersections;
 using Rhino.Geometry.Intersect;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,7 +16,8 @@ public sealed class MeshCrossingTests {
         using Mesh crossing = Mesh.CreateFromBox(new BoundingBox(5, 4, 3, 15, 14, 13), 1, 1, 1);
         using Mesh apart = Mesh.CreateFromBox(new BoundingBox(30, 30, 30, 40, 40, 40), 1, 1, 1);
         using Mesh contained = Mesh.CreateFromBox(new BoundingBox(1, 1, 1, 2, 2, 2), 1, 1, 1);
-        IntersectingMeshPair pair = Assert.Single(await RhinoHost.RunAsync(new MeshPairs { Fast = fast }.Run(ModelGrid.Model, new Sets<Mesh>.Between([apart, first], [crossing, contained]))));
+        IntersectingMeshPair pair = Assert.Single(await RhinoHost.RunAsync(
+            new MeshPairs { Fast = fast }.Run(ModelGrid.Model, new Sets<Mesh>.Between([apart, first], [crossing, contained]))));
         Assert.Equal((1, 0), (pair.MeshIndexA, pair.MeshIndexB));
     }
 

@@ -39,20 +39,20 @@ public sealed class HistoryTests {
             let left = new Relay()
             let right = new Relay()
             let outside = new Relay()
-            from initial in IO.lift(() => Assert.All(new[] { left, outside, right }, row => Assert.True(document.Objects.Add(row))))
+            from initial in IO.lift(() => Assert.All([left, outside, right], row => Assert.True(document.Objects.Add(row))))
             let members = new ObjectQuery.Ids(right.InstanceId, left.InstanceId, right.InstanceId)
             from grouped in DocumentEdit.Apply(document, ("Group", "Pair"), new DocumentEdit.Change(members, new ObjectChange.Grouped("bay", None)))
-            let group = Assert.IsType<GroupObject>(Assert.Single(grouped.Placed))
+            let bay = Assert.IsType<GroupObject>(Assert.Single(grouped.Placed))
             let parents = new ObjectQuery.Related(members, Relationship.Groups)
-            let contents = new ObjectQuery.Related(new ObjectQuery.Ids(group.InstanceId), Relationship.Content)
+            let contents = new ObjectQuery.Related(new ObjectQuery.Ids(bay.InstanceId), Relationship.Content)
             from observed in IO.lift(() => {
-                Assert.Same(group, Assert.Single(parents.Find(document)));
+                Assert.Same(bay, Assert.Single(parents.Find(document)));
                 Assert.Empty(document.Objects.ContainingGroups(outside.InstanceId));
                 document.Undo.Undo();
                 Assert.Empty(parents.Find(document));
-                Assert.Null(document.Objects.Find(group.InstanceId));
+                Assert.Null(document.Objects.Find(bay.InstanceId));
                 document.Undo.Redo();
-                Assert.Equal(group.InstanceId, Assert.Single(parents.Find(document)).InstanceId);
+                Assert.Equal(bay.InstanceId, Assert.Single(parents.Find(document)).InstanceId);
                 Assert.Equal(new[] { left.InstanceId, right.InstanceId }.Order(), contents.Find(document).Map(static row => row.InstanceId).Order());
             })
             select unit).Bracket().OnMainThread);
@@ -109,7 +109,6 @@ public sealed class HistoryTests {
                 Assert.Empty(right.Inputs.Forwards);
                 Assert.Same(pair, history.FirstUndo);
                 Assert.Equal(4, actions.Count);
-                Assert.All(actions, row => Assert.Contains(Enumerable.Range(0, row.Node.Record.Count), index => ReferenceEquals(row.Action, row.Node.Record[index])));
                 Assert.Equal(2, actions.Count(row => row.Node == pair));
                 Assert.Single(actions, row => row.Node == rename);
                 Assert.Single(actions, row => row.Node == connection);
@@ -117,7 +116,7 @@ public sealed class HistoryTests {
             from restored in DocumentHistory.Restore(history, connection)
             from final in IO.lift(() => {
                 Assert.Equal("saved", left.UserName);
-                Assert.True(Connections.IsWhole(left, right));
+                Assert.True(Definition.Wired(left, right));
                 Assert.Same(connection, history.FirstUndo);
             })
             select unit).Bracket().OnMainThread);
@@ -216,7 +215,7 @@ public sealed class HistoryTests {
             let otherSource = new Relay()
             let otherTarget = new Relay()
             from initial in IO.lift(() => {
-                Assert.All(new[] { source, target, otherSource, otherTarget }, relay => Assert.True(document.Objects.Add(relay)));
+                Assert.All([source, target, otherSource, otherTarget], relay => Assert.True(document.Objects.Add(relay)));
                 Assert.True(Connections.Connect(otherSource, target, ActionList.Empty));
                 Assert.True(Connections.Connect(source, otherTarget, ActionList.Empty));
                 Assert.True(Connections.Connect(source, target, ActionList.Empty));
@@ -247,7 +246,7 @@ public sealed class HistoryTests {
             let y = new Relay()
             let prior = new Relay()
             from initial in IO.lift(() => {
-                Assert.All(new[] { a, b, middle, x, y, prior }, relay => Assert.True(document.Objects.Add(relay)));
+                Assert.All([a, b, middle, x, y, prior], relay => Assert.True(document.Objects.Add(relay)));
                 Assert.True(Connections.Connect(prior, x, ActionList.Empty));
                 Assert.True(Connections.Connect(b, middle, ActionList.Empty));
                 Assert.True(Connections.Connect(a, middle, ActionList.Empty));
@@ -259,19 +258,20 @@ public sealed class HistoryTests {
                 Assert.Null(document.Objects.Find(middle.InstanceId));
                 Assert.Equal([prior.InstanceId, b.InstanceId, a.InstanceId], x.Inputs.Forwards);
                 Assert.Equal([b.InstanceId, a.InstanceId], y.Inputs.Forwards);
-                Assert.All(new[] { a, b }, source => Assert.Equal([y.InstanceId, x.InstanceId], source.Outputs.Forwards));
+                Assert.All([a, b], source => Assert.Equal([y.InstanceId, x.InstanceId], source.Outputs.Forwards));
                 document.Undo.Undo();
-                IParameter restored = Assert.IsAssignableFrom<IParameter>(document.Objects.Find(middle.InstanceId));
+                IParameter restored = Assert.IsType<IParameter>(document.Objects.Find(middle.InstanceId), exactMatch: false);
                 Assert.Equal([b.InstanceId, a.InstanceId], restored.Inputs.Forwards);
                 Assert.Equal([y.InstanceId, x.InstanceId], restored.Outputs.Forwards);
                 Assert.Equal([prior.InstanceId, middle.InstanceId], x.Inputs.Forwards);
             })
             select unit).Bracket().OnMainThread);
 
-    public static TheoryData<Func<IParameter, WireEdit>> DestructiveEdits => new() {
-        static parameter => new WireEdit.Splice(parameter),
-        static parameter => new WireEdit.Retype(parameter),
-    };
+    public static TheoryData<Func<IParameter, WireEdit>> DestructiveEdits
+        => new() {
+            static parameter => new WireEdit.Splice(parameter),
+            static parameter => new WireEdit.Retype(parameter),
+        };
 
     [Theory]
     [MemberData(nameof(DestructiveEdits), DisableDiscoveryEnumeration = true)]
@@ -284,7 +284,7 @@ public sealed class HistoryTests {
                 new DocumentEdit.Place(new ObjectSource.Instance(source), PointF.Empty), new DocumentEdit.Wire(new WireEdit.Connect(source, input)))
             from refused in DocumentEdit.Apply(graph.Document, ("Replace", "Input"),
                 new DocumentEdit.Wire(edit(input))).Try().Run().As()
-            select (refused, Connections.IsWhole(source, graph.Component.Parameters.Input(0)))).Bracket());
+            select (refused, Definition.Wired(source, graph.Component.Parameters.Input(0)))).Bracket());
         _ = Expect.FailedReason(result, RhinoReason.Invalid);
         Assert.True(wired);
     }

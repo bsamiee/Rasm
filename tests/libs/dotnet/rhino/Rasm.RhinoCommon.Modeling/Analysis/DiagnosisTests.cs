@@ -1,6 +1,7 @@
 using CsCheck;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
 
@@ -11,7 +12,7 @@ public sealed class DiagnosisTests {
     // --- [CLOSURE]
 
     [Fact]
-    public Task ClosureRepairRespectsModelToleranceAndPreservesTheOriginalCurve()
+    public Task OnlyAGapWithinModelToleranceIsDiagnosedAsAnOpenCurve()
         => ModelGrid.Size.Select(ModelGrid.Size, Gen.Int[1, 999], Gen.Bool).SampleAsync(static async (width, depth, deviation, beyond) => {
             double gap = ModelGrid.Model.Absolute * (1d + (beyond ? deviation : -deviation) / 1000d);
             using PolylineCurve open = new([
@@ -21,12 +22,19 @@ public sealed class DiagnosisTests {
             Diagnosis<Curve> diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, open));
 
             Assert.Equal(!beyond, diagnosis.Defects.Exists(static defect => defect.Kind == DefectKind.OpenCurve));
-            if (!beyond) {
-                using Curve closed = await RhinoHost.RunAsync(diagnosis.Repair.Run(ModelGrid.Model, open).Bind(static made => made.Only));
-                Assert.True(closed.IsClosed);
-                Assert.False(open.IsClosed);
-                Assert.Equal(2d * (width + depth), closed.GetLength(), 2d * ModelGrid.Model.Absolute);
-            }
+        }, iter: 16);
+
+    [Fact]
+    public Task ClosureRepairClosesAGapWithinToleranceAndLeavesTheOriginalOpen()
+        => ModelGrid.Size.Select(ModelGrid.Size, Gen.Int[1, 999]).SampleAsync(static async (width, depth, deviation) => {
+            using PolylineCurve open = new([
+                Point3d.Origin, new(width, 0, 0), new(width, depth, 0), new(0, depth, 0), new(0, 0, ModelGrid.Model.Absolute * (1d - deviation / 1000d)),
+            ]);
+            Diagnosis<Curve> diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, open));
+            using Curve closed = await RhinoHost.RunAsync(diagnosis.Repair.Run(ModelGrid.Model, open).Bind(static made => made.Only));
+            Assert.True(closed.IsClosed);
+            Assert.False(open.IsClosed);
+            Assert.Equal(2d * (width + depth), closed.GetLength(), 2d * ModelGrid.Model.Absolute);
         }, iter: 16);
 
     // --- [SHEET_BOUNDARY]
@@ -48,7 +56,7 @@ public sealed class DiagnosisTests {
     [Fact]
     public Task RemovingUnusedVerticesPreservesEveryVertexUsedByTheFaces()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Point.Array[1, 12]).SampleAsync(static async (x, y, z, strays) => {
-            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1);
+            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1) ?? throw NotNullException.ForNullValue();
             mesh.TextureCoordinates.Clear();
             mesh.VertexColors.Clear();
             Point3d[] used = [.. mesh.Vertices.ToPoint3dArray()];

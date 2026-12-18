@@ -7,6 +7,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class FlatteningTests {
+
     // --- [SQUISH_MAPPING]
 
     [Fact]
@@ -42,7 +43,7 @@ public sealed class FlatteningTests {
             .Run(ModelGrid.Model, new FlatteningSubject(sheet) { Marks = [pin, seam] }));
         (GeometryBase mark, Option<int> source) = Assert.Single(flat.Marks, static row => row.Mark is Curve);
         Assert.Equal(Some(1), source);
-        Assert.Equal(5d, Assert.IsAssignableFrom<Curve>(mark).GetLength(), ModelGrid.Model.Absolute);
+        Assert.Equal(5d, Assert.IsType<Curve>(mark, exactMatch: false).GetLength(), ModelGrid.Model.Absolute);
         using GeometryBase result = await RhinoHost.RunAsync(flat.Only);
         Assert.All(flat.Marks, static row => Assert.True(row.Mark.Disposed));
         Assert.Equal(40d, Assert.IsType<Brep>(result).GetArea(), 26d * ModelGrid.Model.Absolute);

@@ -40,12 +40,12 @@ TEST_CASE("Concurrent top-origin bands keep the nearest captured object at each 
     };
 
     const auto split = GENERATE(1U, 4U, height - 1U);
-    const std::array visible{Sample{2U, split - 1U, 4.0, 17U}, Sample{width - 1U, split, -1.0, 41U}};
+    const std::array visible{Sample{.column = 2U, .row = split - 1U, .elevation = 4.0, .id = 17U}, Sample{.column = width - 1U, .row = split, .elevation = -1.0, .id = 41U}};
     std::unique_ptr<rhino_depth_scene, decltype(&rhino_depth_scene_destroy)> scene{nullptr, rhino_depth_scene_destroy};
     {
         const auto point = [](Sample sample) { return ON_Point{ON_3dPoint{sample.column + 0.5 - width / 2.0, height / 2.0 - sample.row - 0.5, sample.elevation}}; };
         const auto near_point = point(visible.front());
-        const auto behind = point({visible.front().column, visible.front().row, -3.0, 23U});
+        const auto behind = point({.column = visible.front().column, .row = visible.front().row, .elevation = -3.0, .id = 23U});
         const auto bottom = point(visible.back());
         std::array objects{
             rhino_depth_object{.geometry = &near_point, .mesh_parameters = nullptr, .id = visible.front().id, .reserved = 0U},
@@ -57,17 +57,18 @@ TEST_CASE("Concurrent top-origin bands keep the nearest captured object at each 
         REQUIRE(rhino_depth_scene_create(&camera, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene)) == rhino_status_done);
     }
     REQUIRE(scene != nullptr);
-    std::array<double, width * height> depths{};
-    std::array<std::uint32_t, width * height> ids{};
+    constexpr std::size_t pixels = std::size_t{width} * height;
+    std::array<double, pixels> depths{};
+    std::array<std::uint32_t, pixels> ids{};
     SECTION("Disjoint bands meet without dropping or repeating a row") {
         std::latch start{2};
         std::array results{rhino_status_failed, rhino_status_failed};
         const std::array bands{std::pair{0U, split}, std::pair{split, height - split}};
         const auto draw = [&](std::size_t index) {
             const auto [top, rows] = bands[index];
-            const auto first = top * width;
+            const auto first = std::size_t{top} * width;
             start.arrive_and_wait();
-            results[index] = rhino_depth_scene_render(scene.get(), top, rows, std::span{depths}.subspan(first).data(), std::span{ids}.subspan(first).data(), rows * width);
+            results[index] = rhino_depth_scene_render(scene.get(), top, rows, std::span{depths}.subspan(first).data(), std::span{ids}.subspan(first).data(), std::size_t{rows} * width);
         };
         std::jthread upper{draw, 0UZ};
         draw(1UZ);

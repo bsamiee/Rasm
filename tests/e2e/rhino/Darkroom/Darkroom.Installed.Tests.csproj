@@ -2,14 +2,15 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Installed macOS desktop Yak end-to-end tests of Darkroom in Rhino for Mac</Description>
+        <Description>Darkroom installed from its Yak package and driven in Rhino for Mac</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino Desktop">
+    <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Apple Deployment">
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
-        <IsTestProject Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestProject>
-        <IsTestingPlatformApplication Condition="!$([MSBuild]::IsOSPlatform(`OSX`))">false</IsTestingPlatformApplication>
     </PropertyGroup>
 
     <PropertyGroup Label="Metal Validation">
@@ -18,12 +19,9 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Time">
-        <PackageReference Include="NodaTime" />
+    <ItemGroup Label="Host">
+        <SupportedPlatform Remove="@(SupportedPlatform)" />
+        <SupportedPlatform Include="macOS" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK">
@@ -35,21 +33,30 @@
         <PackageReference Include="System.Drawing.Common" />
     </ItemGroup>
 
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Installed Plug-Ins">
         <NxTestPackage Include="Darkroom;Arches" />
     </ItemGroup>
 
-    <ItemGroup Label="Rhino Desktop">
+    <ItemGroup Label="Run Settings">
         <None Update="rendered_frames.py" CopyToOutputDirectory="PreserveNewest" />
         <RuntimeHostConfigurationOption Include="PublishedArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', '$(ArtifactsPublishOutputName)'))" />
-        <RuntimeHostConfigurationOption Include="PackagedArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(PackageOutputPath)', '..', '..'))" /> <!-- Root of every project's PackageOutputPath, where Yak archives land beside packages -->
+        <RuntimeHostConfigurationOption Include="PackagedArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(PackageOutputPath)', '..', '..'))" /> <!-- Folder above every project's PackageOutputPath, Yak archives included -->
         <RuntimeHostConfigurationOption Include="FrameArtifacts" Value="$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)', 'frames', '$(MSBuildProjectName)'))" />
         <RuntimeHostConfigurationOption Include="ArtifactConfiguration" Value="$(Configuration.ToLowerInvariant())" />
         <NxEnvironmentInput Include="CYCLES_METAL_PROFILING" />
-        <SupportedPlatform Remove="@(SupportedPlatform)" />
-        <SupportedPlatform Include="macOS" />
     </ItemGroup>
 </Project>

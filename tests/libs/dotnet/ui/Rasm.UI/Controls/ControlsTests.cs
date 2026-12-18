@@ -63,6 +63,71 @@ public sealed class ControlsTests(RasterFixture ui) {
     private static T Moved<T>(Part.Drag<T> drag, T value, uint thumb, float share) where T : notnull
         => drag.Grips.Moved(value, [new Grip(new Key.Ordinal(thumb), new Vector2(share, 0.5f))], KeyModifiers.None).Value;
 
+    // --- [BARS]
+
+    [Fact]
+    public void AValueTypedPastALimitRefusesThroughTheBoundAndLeavesTheEntryWithoutAnInlineRefusal() {
+        Atom<Seq<Edit<double>>> edits = Atom(Seq<Edit<double>>());
+        Scale scale = new Scale(new Notation.Number(2)).Within(-4d, 10d);
+        Bound<double> bound = Measured(3d, scale) with { Edited = edit => edits.SwapIO(held => held.Add(edit)).Map(static _ => unit) };
+        View.Opening opening = Flattened(new Bar<double>(bound), ui.Context).OfType<View.Opening>().First();
+        TextField entry = Assert.IsType<TextField>(opening.Opened.Value);
+        entry.Value.Edited(new Edit<string>(EditPhase.Commit, static _ => "14")).Run();
+        string limit = $"Up to {ui.Context.Format.Write(scale.Notation, 10d)}. Enter takes it";
+
+        Edit<double> refusal = Assert.Single(edits.Value);
+        Assert.Equal(EditPhase.Preview, refusal.Phase);
+        Assert.Equal(limit, refusal.Change(3d).Match(Succ: static _ => "", Fail: static error => error.Message));
+        Assert.DoesNotContain(Flattened(entry, ui.Context).OfType<View.Text>(), static text => text.Style.States.Contains(StyleState.Refused));
+    }
+
+    [Fact]
+    public void ScaleMarksTickAcrossTheBandOfTheBarAndNotItsWholeTrack() {
+        Scale scale = new Scale(new Notation.Number(1)).Within(0d, 8d) with { Landmarks = [new Landmark(2d, "2"), new Landmark(6d, "6")] };
+        AxisRange band = AxisRange.Validated(0.3f, 0.7f).ThrowIfFail();
+        Bar<double> bar = new(Measured(4d, scale)) { Band = band };
+
+        Seq<Seq<Vector2>> ticks = toSeq(Flattened(bar, ui.Context).OfType<View.Mark>())
+            .Filter(static mark => mark.Style.Role == Some(StyleRole.Grid))
+            .Choose(static mark => mark.Figure is Figure.Path { Vertices: var points } ? Some(points) : None).Strict();
+
+        Assert.Equal(2, ticks.Count);
+        Assert.All(ticks, static points => Assert.Equal([0.3f, 0.7f], points.Map(static point => point.Y).Order()));
+    }
+
+    [Fact]
+    public void AFieldRefusalReadsInPlaceOfItsLabelOnce() {
+        Error refusal = Error.New("Up to 8.00. Enter takes it");
+        Property<Gauge, double> amount = Property.Of(static (Gauge gauge) => gauge.Amount);
+        Snapshot<Gauge> held = new([new Gauge(3d)], static (_, _) => unitIO) { Refused = HashMap((amount.Key, refusal)) };
+        Seq<Option<string>> Shown(Snapshot<Gauge> snapshot)
+            => ui.Open(new Form<Gauge>(snapshot, [new Group<Gauge>(new Field<Gauge, double>(amount))]) { Layout = new SessionLayout(amount.Key) }, new SKSize(320f, 200f))
+                .Spoken[Pane].Flattened.Map(static node => node.Spoken.Label).Strict();
+        Seq<Option<string>> plain = Shown(held with { Refused = HashMap<Key, Error>() });
+        Seq<Option<string>> refused = Shown(held);
+
+        Assert.Contains(Some(amount.Name), plain);
+        Assert.DoesNotContain(Some(amount.Name), refused);
+        Assert.Single(refused, label => label == Some(refusal.Message));
+    }
+
+    [Fact]
+    public void AFieldControlPointsToTheCaptionThatNamesItAndTheCaptionReadsNoSecondName() {
+        Property<Gauge, double> amount = Property.Of(static (Gauge gauge) => gauge.Amount);
+        Form<Gauge> form = new(new Snapshot<Gauge>([new Gauge(3d)], static (_, _) => unitIO), [new Group<Gauge>(new Field<Gauge, double>(amount))]) {
+            Layout = new SessionLayout(amount.Key),
+        };
+        Seq<AccessibilityNode> nodes = ui.Open(form, new SKSize(320f, 200f)).Spoken[Pane].Flattened;
+        AccessibilityNode control = Assert.Single(nodes, static node => node.Spoken.LabelledBy.IsSome);
+        AccessibilityNode caption = Assert.Single(nodes, node => Some(node.Key) == control.Spoken.LabelledBy);
+
+        Assert.Equal(Some(amount.Name), control.Spoken.Label);
+        Assert.Equal(AccessRole.Text, caption.Role);
+        Assert.True(caption.Spoken.Label.IsNone);
+    }
+
+    private sealed record Gauge(double Amount);
+
     // --- [COMMANDS]
 
     [Fact]
@@ -526,6 +591,37 @@ public sealed class ControlsTests(RasterFixture ui) {
     }
 
     [Fact]
+    public void ListRowsShareTheRoomOfTheListUpToTheirLimitAndNeverBelowTheirContent() {
+        Arrangement.List rows = new() {
+            Height = new Sizing.Fixed(new Metric.Points(200f)),
+            RowHeight = Sizing.Fill with { Limits = new Limits(None, Some<Metric>(new Metric.Points(64f))) },
+        };
+        Seq<Key> Keys(int count) => [.. Enumerable.Range(1, count).Select(static index => new Key.Ordinal((uint)index))];
+        CollectionView<Key> List(Seq<Key> keys, Arrangement.List arrangement)
+            => new(new Bound<Seq<Key>>(new Key.Named("rows"), "Rows", Some(keys), static _ => unitIO), static key => new Item<Key>(key.Identifier), identity) {
+                Arrangement = arrangement,
+            };
+        Seq<SKRect> Heights(Seq<Key> keys, Arrangement.List arrangement) {
+            Mount shown = ui.Open(List(keys, arrangement), new SKSize(280f, 480f));
+            return keys.Map(key => Assert.Single(shown.Spoken[Pane].Flattened, node => Shows(node, key)).Frame)
+                .Add(Assert.Single(shown.Spoken[Pane].Flattened, static node => node.Role == AccessRole.List).Frame).Strict();
+        }
+
+        Seq<SKRect> few = Heights(Keys(2), rows);
+        Seq<SKRect> shared = Heights(Keys(5), rows);
+        Seq<SKRect> many = Heights(Keys(20), rows);
+        float natural = Heights(Keys(20), rows with { RowHeight = Sizing.Content }).Head.Map(static row => row.Height).IfNone(0f);
+
+        SKRect viewport = shared[5];
+
+        Assert.All(few.Take(2), static row => Assert.Equal(64f, row.Height, 0.5f));
+        Assert.All(shared.Take(5), row => Assert.Equal(shared[0].Height, row.Height, 0.5f));
+        Assert.InRange(shared[0].Height, natural + 1f, 63f);
+        Assert.InRange(viewport.Bottom - shared[4].Bottom, -0.5f, shared[0].Top - viewport.Top + 0.5f);
+        Assert.All(many.Take(20), row => Assert.Equal(natural, row.Height, 0.5f));
+    }
+
+    [Fact]
     public void ACompactListScrollsTheWholeNewlyChosenRowInsideTheViewport() {
         Seq<Key> keys = [.. Enumerable.Range(1, 32).Select(static index => new Key.Ordinal((uint)index))];
         Bound<Selection> selection = new(s_current, "Selected", Some<Selection>(new Selection.One(Some(keys[0]))), static _ => unitIO) { Settable = true };
@@ -787,6 +883,18 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Equal(toHashSet(Seq(StyleState.Refused)), Assert.Single(drawn, view => view.Key == Some(failed)).Style.States);
         Assert.Equal(toHashSet(Seq(StyleState.Muted)), Assert.Single(drawn, view => view.Key == Some(omitted)).Style.States);
         Assert.Equal(toHashSet(Seq(StyleState.Highlighted)), Assert.Single(drawn, view => view.Key == Some(linked)).Style.States);
+    }
+
+    [Fact]
+    public void ASeparatedListRulesBetweenItsRowsAndNotAboveOrBelowThem() {
+        Seq<Key> keys = [new Key.Named("pool"), new Key.Named("gate"), new Key.Named("court")];
+        CollectionView<Key> list = new(new Bound<Seq<Key>>(s_current, "Views", Some(keys), static _ => unitIO), static key => new Item<Key>(key.Identifier), static key => key) {
+            Arrangement = new Arrangement.List { Separators = true },
+        };
+
+        Assert.Equal(2, Flattened(list.Drawn(ui.Context), ui.Context).Count(static view => view.Style.Role == Some(StyleRole.Divider)));
+        Assert.Equal(0, Flattened((list with { Arrangement = new Arrangement.List() }).Drawn(ui.Context), ui.Context)
+            .Count(static view => view.Style.Role == Some(StyleRole.Divider)));
     }
 
     [Fact]

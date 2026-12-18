@@ -8,7 +8,9 @@
 #endif
 
 #include "../shading/distortion.h"
+#include "../shading/hash.h"
 #include "../shading/noise.h"
+#include "../shading/primitives.h"
 #include "../shading/projections.h"
 #include "coverage.h"
 

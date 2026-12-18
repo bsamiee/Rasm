@@ -24,7 +24,7 @@ public class MountBenchmarks : IDisposable {
     private Seq<PaneContent> _contents;
     private ulong _expected;
 
-    [Params(40, 400)]
+    [Params(40, 160, 640)]
     public int Rows { get; init; }
 
     [ParamsAllValues]
@@ -46,12 +46,12 @@ public class MountBenchmarks : IDisposable {
                 ? (panel.Mount, original)
                 : (panel.Mount.Show(original, NodaTime.Duration.Zero).ThrowIfFail().Next,
                     MountedPanel.Queue([.. MountedPanel.RenderQueue(revised, TextScript.MixedBidi, revision: 1u), .. rows.Skip(revised)]));
-            (Mount next, Output output) = ReconcileQueue().ThrowIfFail();
+            (Mount next, Dispatch output) = Show().ThrowIfFail();
             Seq<SKRect> damage = toSeq(output.Changes.OfType<PaneChange.Painted>()).Bind(static paint => paint.Damage).Strict();
             Option<SKRect> affected = damage.Head.Map(first => damage.Tail.Fold(first, SKRect.Union));
             bool painted = output.Changes.OfType<PaneChange.Painted>().Any();
             bool intact = Change switch {
-                QueueChange.Open => damage.IsEmpty && next.Spoken[MountedPanel.Pane].Flattened.Count(static node => node.Role == AccessRole.Radio) == Rows,
+                QueueChange.Open => damage.IsEmpty && next.Spoken[MountedPanel.Pane].Flattened.Filter(static node => node.Role == AccessRole.Radio).Count == Rows,
                 QueueChange.OneRow => affected.Exists(static union => !union.IsEmpty && union.Height < MountedPanel.Viewport.Height / 4f)
                     && MountedPanel.Row(next, 0u).Spoken.Label != MountedPanel.Row(_start, 0u).Spoken.Label
                     && MountedPanel.Row(next, (uint)(Rows - 1)).Spoken.Label == MountedPanel.Row(_start, (uint)(Rows - 1)).Spoken.Label,
@@ -59,7 +59,7 @@ public class MountBenchmarks : IDisposable {
                     && MountedPanel.Row(next, 0u).Spoken.Label != MountedPanel.Row(_start, 0u).Spoken.Label
                     && MountedPanel.Row(next, (uint)(Rows - 1)).Spoken.Label == MountedPanel.Row(_start, (uint)(Rows - 1)).Spoken.Label,
             };
-            DigestValidator.Require(nameof(ReconcileQueue), next.Panes.Count == 1 && painted && intact);
+            DigestValidator.Require(nameof(Show), next.Panes.Count is 1 && painted && intact);
             _expected = MountedPanel.LayoutDigest((next, output));
         } catch {
             Dispose();
@@ -68,12 +68,12 @@ public class MountBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public Fin<(Mount Next, Output Output)> ReconcileQueue() => DigestValidator.Required(_start).Show(_contents, NodaTime.Duration.Zero);
+    public Fin<(Mount Next, Dispatch Dispatch)> Show() => DigestValidator.Required(_start).Show(_contents, NodaTime.Duration.Zero);
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(nameof(ReconcileQueue), _expected, MountedPanel.LayoutDigest(ReconcileQueue().ThrowIfFail()));
+            DigestValidator.RequireEqual(nameof(Show), _expected, MountedPanel.LayoutDigest(Show().ThrowIfFail()));
         } finally {
             Dispose();
         }

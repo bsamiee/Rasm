@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.States;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class NamedStatesTests(Fixtures fixtures) {
     [Fact]
@@ -21,7 +21,7 @@ public sealed class NamedStatesTests(Fixtures fixtures) {
             from scope in use(() => EnvIO.New(token: source.Token))
             from original in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             let replacement = doc.Objects.AddPoint(new Point3d(2d, 3d, 5d))
-            from seeded in Calls.Accepted(() => doc.NamedSelections.Save(first, new[] { original }))
+            from seeded in Calls.Accepted(() => doc.NamedSelections.Save(first, [original]))
             let reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
             from attempt in IO.liftVAsync(() => NamedStates.Apply(doc, [
                 new SelectionState(first, new ObjectTarget.Ids([replacement]), SelectionChange.Replaced),
@@ -40,7 +40,7 @@ public sealed class NamedStatesTests(Fixtures fixtures) {
                 Assert.Equal((string)first, Assert.Single(doc.NamedSelections.Names));
             })
             from selected in Calls.Accepted(() => doc.NamedSelections.Select(first) > 0)
-            from restored in IO.lift(() => Assert.Equal(original, Assert.Single(doc.Objects.GetSelectedObjects(false, false)).Id))
+            from restored in IO.lift(() => Assert.Equal(original, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id))
             select unit).Bracket().OnMainThread);
     }
 }

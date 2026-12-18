@@ -51,7 +51,7 @@ it('keeps its on-screen size when page zoom is 200% as the action runs and when 
     await zoom(1);
 
     await expect.poll(() => page.evaluate('devicePixelRatio')).toBe(1);
-    await expect.poll(() => toast.evaluate(onScreen)).toEqual(zoomed);
+    await expect.poll(() => toast.evaluate(onScreen)).toStrictEqual(zoomed);
 });
 
 it("draws the pill of a plain page on a page whose CSS unsets every element, sets every font to 5px, and hides and uppercases the root, under Chrome's 40px font size setting", async ({ page, context, open, extension, toast }) => {
@@ -67,7 +67,7 @@ it("draws the pill of a plain page on a page whose CSS unsets every element, set
     await extension.act(page);
 
     await expect(toast).toHaveText(messages.copied.message, { useInnerText: true });
-    expect(await toast.evaluate(drawn)).toEqual(plain);
+    expect(await toast.evaluate(drawn)).toStrictEqual(plain);
 });
 
 it("raises its type to Chrome's 24px minimum font size and keeps its text inside the pill", async ({ page, open, extension, toast, setting }) => {
@@ -127,7 +127,7 @@ it("paints the toast background and foreground of chrome://theme in the browser'
 
     await expect(toast).toBeVisible();
     await settled();
-    expect(await toast.evaluate(hexes, FILL)).toEqual(tokens);
+    expect(await toast.evaluate(hexes, FILL)).toStrictEqual(tokens);
 });
 
 (['light', 'dark'] as const).forEach((scheme) =>
@@ -161,7 +161,7 @@ it('paints in an Incognito window under a light colour scheme the fill and text 
     await page.emulateMedia({ colorScheme: 'dark' });
     await settled();
     const dark = await toast.evaluate(hexes, FILL);
-    expect(dark, 'dark tones that differ from the light ones').not.toEqual(light);
+    expect(dark, 'dark tones that differ from the light ones').not.toStrictEqual(light);
     const devtools = await context.browser()?.newBrowserCDPSession();
     const reloaded = context.waitForEvent('serviceworker');
     const opened = context.waitForEvent('page');
@@ -177,7 +177,7 @@ it('paints in an Incognito window under a light colour scheme the fill and text 
 
     await expect(incognito.getByRole('status')).toBeVisible();
     await settled(incognito.getByRole('status'));
-    expect(await incognito.getByRole('status').evaluate(hexes, FILL)).toEqual(dark);
+    expect(await incognito.getByRole('status').evaluate(hexes, FILL)).toStrictEqual(dark);
 });
 
 it('paints the CanvasText system colour under Canvas text under prefers-contrast more', async ({ page, open, extension, toast }) => {
@@ -202,7 +202,7 @@ it('draws a border, its link icon in CanvasText, and its share glyph in ButtonTe
 
     const system = await page.locator('p').evaluateAll((marks) => marks.map((mark) => getComputedStyle(mark).color));
     await expect(toast).not.toHaveCSS('border-block-start-style', 'none');
-    expect([await toast.evaluate((element) => getComputedStyle(element, '::before').backgroundColor), await button.evaluate((element) => getComputedStyle(element, '::after').backgroundColor)]).toEqual(system);
+    expect([await toast.evaluate((element) => getComputedStyle(element, '::before').backgroundColor), await button.evaluate((element) => getComputedStyle(element, '::after').backgroundColor)]).toStrictEqual(system);
 });
 
 it('moves as it enters and again as it leaves', async ({ page, context, open, extension, toast, settled }) => {
@@ -244,7 +244,7 @@ it('runs no transition under prefers-reduced-motion and still leaves the page wh
     await hold.seek(1);
 
     await expect(page.locator('mezrab-toast')).toHaveCount(0);
-    expect(moved.items).toEqual([]);
+    expect(moved.items).toStrictEqual([]);
 });
 
 it('leaves the page when Chrome cancels its exit motion', async ({ page, context, open, extension, toast, hold, settled }) => {
@@ -272,7 +272,7 @@ it('keeps one toast and restarts its hold when a second action finds it halfway 
 
     await extension.act(page);
 
-    await expect.poll(() => hold.state()).toEqual([{ state: 'paused', at: 0 }]);
+    await expect.poll(() => hold.state()).toStrictEqual([{ state: 'paused', at: 0 }]);
     await expect(page.locator('mezrab-toast')).toHaveCount(1);
 });
 
@@ -282,10 +282,10 @@ it('announces Link copied on each action', async ({ page, open, extension, isola
     const notified = () => extension.evaluate(page, 'globalThis.notified');
 
     await extension.act(page);
-    await expect.poll(notified).toEqual([messages.copied.message]);
+    await expect.poll(notified).toStrictEqual([messages.copied.message]);
     await extension.act(page);
 
-    await expect.poll(notified).toEqual([messages.copied.message, messages.copied.message]);
+    await expect.poll(notified).toStrictEqual([messages.copied.message, messages.copied.message]);
 });
 
 it('passes a click on its pill to the page beneath', async ({ page, open, extension, toast }) => {

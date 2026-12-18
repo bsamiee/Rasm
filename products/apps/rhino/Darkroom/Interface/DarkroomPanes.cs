@@ -107,14 +107,12 @@ internal static class DarkroomPanes {
     public static Pane<DarkroomState> Words { get; } = new(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
         new Group<DarkroomState> {
             Content = static (state, session, _, _) => [
-                Row.Show<DarkroomState>(nameof(Words), room => {
-                    Strip<DarkroomState> strip = new(Pill(room, state, session).Filter(row => row.Shown(room)), state);
-                    return new View.Flex(PhysicalAxis.Horizontal, strip.Rows.Map(strip.Button)) {
-                        Align = UnitPoint.Center,
-                        Wraps = true,
-                        Style = new(s_words) { Rules = s_buttons },
-                        Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
-                    };
+                Row.Show<DarkroomState>(nameof(Words), room => new View.Flex(PhysicalAxis.Horizontal,
+                    Pill(room, state, session).Filter(row => row.Shown(room)).Map(row => Form.Button(row, state))) {
+                    Align = UnitPoint.Center,
+                    Wraps = true,
+                    Style = new(s_words) { Rules = s_buttons },
+                    Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
                 }),
             ],
         }) {
@@ -257,26 +255,23 @@ internal static class DarkroomPanes {
             Tool("Frame", "Rail.Frame", new PictureTool.Frame(new FrameRatio.Whole())),
         ];
         float separation = 2f * theme.Points(Gap.Inner) + 4f;
-        if (session.Hidden) {
-            float height = (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation;
-            return new View.Layers(bare with { Style = bare.Style with { Opacity = Fraction.Create(0.4f) } }) {
+        return session.Hidden
+            ? new View.Layers(bare with { Style = bare.Style with { Opacity = Fraction.Create(0.4f) } }) {
                 Align = UnitPoint.Bottom,
-                BoxSizing = new BoxSizing(Sizing.Content, new Sizing.Fixed(new Metric.Points(height))),
-            };
-        }
-
-        string render = DarkroomWords.Write(culture, "Picture.RenderEmpty");
-        return new View.Flex(PhysicalAxis.Vertical,
-            Button("Render", render, room.Run.Running ? None : Some(QueueRun.Act(room.Document, new RunAct.Now(room.Now))), [], [
+                BoxSizing = new BoxSizing(Sizing.Content, new Sizing.Fixed(new Metric.Points(
+                    (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation))),
+            }
+            : new View.Flex(PhysicalAxis.Vertical,
+            Button("Render", DarkroomWords.Write(culture, "Picture.RenderEmpty"), room.Run.Running ? None : Some(QueueRun.Act(room.Document, new RunAct.Now(room.Now))), [], [
                 Row.Run<Unit>(DarkroomWords.Write(culture, "Rail.Plain"),
                     _ => DarkroomState.Write(room.Document, view => view with { Plain = !view.Plain })),
                 Row.Run<Unit>(DarkroomWords.Write(culture, "Rail.Loupe"),
                     _ => DarkroomState.Write(room.Document, view => view with { Loupe = !view.Loupe })),
             ]),
             new View.Flex(PhysicalAxis.Vertical, tools) { Gap = Gap.Inner }, bare) {
-            Style = new(StyleRole.Flex) { Rules = new([(StyleRole.Flex, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Points(separation))] })]) },
-            Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Vertical },
-        };
+                Style = new(StyleRole.Flex) { Rules = new([(StyleRole.Flex, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Points(separation))] })]) },
+                Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Vertical },
+            };
     }
 
     internal static DarkroomView OpenTool<TTool>(DarkroomState room, TTool tool) where TTool : PictureTool
@@ -460,7 +455,7 @@ internal static class DarkroomPanes {
         return [
             Said(DarkroomWords.Write(culture, "Pill.ChangesTitle", ("count", room.Picture.Changes.Count))),
             .. patch.Map<Row<DarkroomState>>(plan => Row.Run<DarkroomState>(Patch(plan.Region.Area), held =>
-                RenderSettingsSource.Read(held.Document, scope => use(() => scope.Settings.SafeFrame)
+                RenderSettingsSource.Read(held.Document, settings => use(() => settings.SafeFrame)
                     .Bind(safe => IO.lift(plan.Region.Of(new System.Drawing.Size(plan.Frame.Extent.Width, plan.Frame.Extent.Height), safe))).Bracket())
                     .Bind(region => QueueRun.Act(held.Document, new RunAct.Patch(held.Now, region))))).ToSeq(),
             Row.Run<DarkroomState>(All(), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now with { Region = new RenderRegion.Full() }))),

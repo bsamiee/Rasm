@@ -11,19 +11,13 @@
         gap: var(--space-2xs);
         min-block-size: 0;
 
-        .page {
-            margin: 0;
-            border: 0;
-        }
+        .page { margin: 0; border: 0; }
     }
 
     .sheet-preview-host {
         position: absolute;
         inset: 0;
 
-        > [data-pdf-reader] {
-            position: absolute;
-            inset: 0;
-        }
+        > [data-pdf-reader] { position: absolute; inset: 0; }
     }
 }

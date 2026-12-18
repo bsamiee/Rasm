@@ -3,7 +3,7 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Rhino Product">
+    <PropertyGroup Label="Rhino Plug-Ins">
         <RhinoHost>true</RhinoHost>
         <TargetExt>.rhp</TargetExt>
         <IsPublishable>true</IsPublishable>

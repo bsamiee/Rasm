@@ -207,7 +207,7 @@ public sealed class FiltersAndConvolutionTests {
         Vector4 gray = new(0.125f, 0.25f, 0.375f, 0.5f);
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, _ => gray);
         PixelPass source = PassEncoderTests.Data(pixels, extent);
-        PixelPass brush = Kuwahara.Sectors(source, new VaryingNumber(4f, Coverage: Some(ramp)), 1d, 1f, 1f).ThrowIfFail();
+        PixelPass brush = Kuwahara.Sectors(source, new VaryingNumber(4f, Coverage: Some(ramp)), 1d, 1f, 1f, 0f).ThrowIfFail();
 
         PixelFrame image = PassEncoder.Rendered(brush, extent).Run();
 
@@ -222,7 +222,7 @@ public sealed class FiltersAndConvolutionTests {
         PixelPass matte = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => p.Y is 7 && p.X is 8 or 23 ? pulse : clearColor);
         PixelPass input = PassEncoderTests.Data(pixels, extent);
-        PixelPass pass = Kuwahara.Sectors(input, new VaryingNumber(4f, Coverage: Some(matte)), 1d, 1f, 1f).ThrowIfFail();
+        PixelPass pass = Kuwahara.Sectors(input, new VaryingNumber(4f, Coverage: Some(matte)), 1d, 1f, 1f, 0f).ThrowIfFail();
 
         PixelFrame result = PassEncoder.Rendered(pass, extent).Run();
 

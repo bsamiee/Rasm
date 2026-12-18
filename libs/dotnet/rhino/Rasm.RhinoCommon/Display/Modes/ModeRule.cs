@@ -84,7 +84,9 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
                 .Choose(static args => Optional(args.TheObject).Bind(found => Conversions.Serial(found.Document)
                     .Map(serial => (Document: serial, Object: Some(found.Id)))))
             + DocumentEvents.AttributesChanged
-                .Choose(static args => args.Document is { UndoActive: false, RedoActive: false } doc ? Some((Document: doc.RuntimeSerialNumber, Object: Some(args.RhinoObject.Id))) : None)
+                .Choose(static args => Optional(args.Document)
+                    .Filter(static doc => doc is { UndoActive: false, RedoActive: false })
+                    .Map(doc => (Document: doc.RuntimeSerialNumber, Object: Some(args.RhinoObject.Id))))
             + DocumentEvents.LayersChanged
                 .Choose(static args => Conversions.Serial(args.Document).Map(static serial => (Document: serial, Object: Option<Guid>.None)));
 

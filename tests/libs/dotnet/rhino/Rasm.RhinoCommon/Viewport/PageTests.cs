@@ -16,11 +16,13 @@ public sealed class PageTests(Fixtures fixtures) {
     [InlineData(false)]
     public async Task ARepeatedOrMissingDetailRefusesTheArrangementBeforeTheFirstMove(bool duplicate) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Assert.NotNull(doc);
         Guid first = await RhinoHost.RunAsync(IO.lift(() => {
             RhinoPageView page = doc.Views.AddPageView(nameof(PageTests), 297, 210, setActive: true);
-            return page.AddDetailView("Front", new Point2d(30, 20), new Point2d(100, 100), DefinedViewportProjection.Front).Id;
+            Assert.NotNull(page);
+            return Assert.IsType<DetailViewObject>(page.AddDetailView("Front", new Point2d(30, 20), new Point2d(100, 100), DefinedViewportProjection.Front)).Id;
         }).OnMainThread);
-        IO<BoundingBox> bounds = IO.lift(() => doc.Objects.FindId(first).Geometry.GetBoundingBox(accurate: true)).OnMainThread;
+        IO<BoundingBox> bounds = IO.lift(() => Assert.IsType<GeometryBase>(doc.Objects.FindGeometry(first), exactMatch: false).GetBoundingBox(accurate: true)).OnMainThread;
         BoundingBox original = await RhinoHost.RunAsync(bounds);
         FrameArrangement arrangement = new FrameArrangement.Align([first, duplicate ? first : Guid.NewGuid()], PaperAxis.Horizontal, FrameAlignment.Start);
 

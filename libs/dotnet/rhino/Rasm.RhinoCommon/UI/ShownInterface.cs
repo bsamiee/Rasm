@@ -88,7 +88,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
                select unit
            from synced in refresh
            from mounted in IO.lift(() => ignore(host.Refreshed = refresh))
-           from captured in CapturedPanes.Drawn(doc, declared.Viewports, session.Mounted, area)
+           from captured in area.Captured(session.Mounted)
            from shown in HostEvent.Of(hover).Within(next => session.Shown.Bind(held => when(held.Hovered != next, session.Show(prior => prior with { Hovered = next })).As()))
            let sized = session.Mounted.Bind(mount => IO.lift(() => mount.Panes
                .Find(static pane => pane.Plane == PanePlane.Docked)
@@ -112,7 +112,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
             from seat in IO.lift(() => Optional(settings.GetViewport()).Bind(static viewport => Optional(viewport.ParentView)).Bind(_area.Region)
                 .Filter(static held => held.Frame.Width > 0f)
                 .ToFin(Fault.Of(RhinoReason.Missing, settings)))
-            from behind in use(IO.lift(() => Icons.Pixels(captured)))
+            from behind in use(Icons.Pixels(captured))
             from picture in Session.Picture(Some(seat.Key), captured.Width / seat.Frame.Width, Some(behind))
             select picture).Bracket().OnMainThread;
 }

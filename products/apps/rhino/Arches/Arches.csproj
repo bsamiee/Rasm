@@ -12,6 +12,10 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Rhino Plug-In">
+        <SupportedPlatform Remove="Windows" />
+    </ItemGroup>
+
     <ItemGroup Label="Compiler">
         <PackageReference Include="PolySharp" PrivateAssets="all" />
     </ItemGroup>
@@ -22,7 +26,6 @@
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
-        <PackageReference Include="SuperLinq" />
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
@@ -30,12 +33,13 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
     </ItemGroup>
 
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="BitFaster.Caching" />
-    </ItemGroup>
-
     <ItemGroup Label="Mathematics">
         <PackageReference Include="MathNet.Numerics" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="SuperLinq" />
     </ItemGroup>
 
     <ItemGroup Label="Color">
@@ -50,9 +54,5 @@
         <ProjectReference Include="../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Rhino Plug-In">
-        <SupportedPlatform Remove="Windows" />
     </ItemGroup>
 </Project>

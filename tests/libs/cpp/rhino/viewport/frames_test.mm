@@ -44,22 +44,22 @@ struct Frame_state {
     static constexpr int height = 7;
     static constexpr std::size_t pixel_count = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
 
+    std::optional<std::exception_ptr> clear_failure{};
+    std::optional<ON_3dPoint> camera_at_failure{};
+    std::optional<ON_3dPoint> light_at_failure{};
+    int back = 73;
+    unsigned driver_calls{};
+    std::optional<int> readable_rows{};
+    std::optional<std::array<int, 4>> region{};
     std::array<float, pixel_count> depth = [] {
         std::array<float, pixel_count> values{};
         std::ranges::transform(std::views::iota(1, (width * height) + 1), values.begin(), [](int value) { return static_cast<float>(value) / 32.0F; });
         return values;
     }();
-    int back = 73;
     bool color = true;
-    std::optional<int> readable_rows{};
     Save_result saves_depth = Save_result::accepted;
     bool saves_back = true;
     bool restores_depth = true;
-    std::optional<std::exception_ptr> clear_failure{};
-    std::optional<ON_3dPoint> camera_at_failure{};
-    std::optional<ON_3dPoint> light_at_failure{};
-    std::optional<std::array<int, 4>> region{};
-    unsigned driver_calls{};
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------

@@ -20,7 +20,10 @@
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
+
+extern "C" {
 #include "graphics/imaging/present/present.h"
+}
 
 namespace imaging {
 
@@ -32,16 +35,16 @@ TEST_CASE("A cross-format copy preserves channel order and applies the destinati
     const auto width = GENERATE(31UZ, 32UZ, 33UZ);
     const Image image{.extent = MTLSizeMake(width, 3, 1)};
     const auto input =
-        std::views::indices(width * 3) | std::views::transform([](std::size_t i) { return std::array{-0.25F, static_cast<float>(i) / 128, 1.5F, 0.375F}; }) | std::ranges::to<std::vector>();
+        std::views::indices(width * 3) | std::views::transform([](std::size_t pixel) { return std::array{-0.25F, static_cast<float>(pixel) / 128, 1.5F, 0.375F}; }) | std::ranges::to<std::vector>();
     const auto target = checked(image.gpu.texture(image.extent, format, MTLTextureUsageShaderWrite));
     const std::array textures{test::metal::Texture_binding{.index = 0, .texture = target}, test::metal::Texture_binding{.index = 1, .texture = image.plane(input, width)}};
     checked(image.gpu.dispatch("present_copy", image.extent, {}, {}, textures));
     const auto compare = [&]<typename Texel> {
         const auto actual = checked(image.gpu.read_texture<std::array<Texel, 4>>(target));
-        std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t i) {
-            CAPTURE(i, width, format);
-            const auto expected = floating ? input[i] : std::array{255.0F, std::round(input[i][1] * 255), 0.0F, std::round(input[i][3] * 255)};
-            const auto channels = actual[i] | std::views::transform([](Texel value) static { return static_cast<float>(value); });
+        std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t pixel) {
+            CAPTURE(pixel, width, format);
+            const auto expected = floating ? input[pixel] : std::array{255.0F, std::round(input[pixel][1] * 255), 0.0F, std::round(input[pixel][3] * 255)};
+            const auto channels = actual[pixel] | std::views::transform([](Texel value) static { return static_cast<float>(value); });
             CHECK_THAT(channels, Catch::Matchers::RangeEquals(expected));
         });
     };
@@ -51,10 +54,12 @@ TEST_CASE("A cross-format copy preserves channel order and applies the destinati
 TEST_CASE("The viewport intersects four crop edges with a directed half plane before flipping the image", "[gpu][present]") {
     const auto flip = GENERATE(0U, 1U);
     const Image image{.extent = MTLSizeMake(8, 8, 1)};
-    const Present_uniforms settings{.opacity = 0.5F, .flipped = flip, .software_linear = 1, .half_plane = {{0, 0.25F}, {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}};
+    const Present_uniforms settings{.opacity = 0.5F, .flipped = flip, .software_linear = 1, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}};
     const auto uniforms = checked(image.gpu.upload(std::array{settings}));
-    const auto input =
-        std::views::indices(64) | std::views::transform([](int i) { return std::array{static_cast<float>(i % 8) / 8, static_cast<float>(i / 8) / 8, 0.25F, 1.0F}; }) | std::ranges::to<std::vector>();
+    const auto input = std::views::indices(64) | std::views::transform([](int pixel) {
+        const int row = pixel / 8;
+        return std::array{static_cast<float>(pixel % 8) / 8, static_cast<float>(row) / 8, 0.25F, 1.0F};
+    }) | std::ranges::to<std::vector>();
     const auto output = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageRenderTarget));
     const test::metal::Render_pass pass{
         .colors = {{.texture = output}},
@@ -66,15 +71,14 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
                 .fragment_textures = {{.index = 0, .texture = image.plane(input, 8)}}}
         }
     };
-    checked(image.gpu.run(std::array{Step{pass}}));
-    const auto actual = checked(image.gpu.read_texture<std::array<float, 4>>(output));
-    std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t i) {
-        const auto x = i % 8;
-        const auto y = i / 8;
+    const auto actual = checked(image.gpu.run(std::array{Step{pass}}).and_then([&](const auto&) { return image.gpu.read_texture<std::array<float, 4>>(output); }));
+    std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t pixel) {
+        const auto x = pixel % 8;
+        const auto y = pixel / 8;
         const bool visible = x >= 1 && x < 7 && y >= 1 && y < 5 && 2 * y < x + 4;
         const auto expected = visible ? std::array{static_cast<float>(x) / 16, static_cast<float>(flip != 0 ? 7 - y : y) / 16, 0.125F, 0.5F} : std::array<float, 4>{};
         CAPTURE(flip, x, y);
-        CHECK_THAT(actual[i], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
+        CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
     });
 }
 
@@ -123,7 +127,7 @@ TEST_CASE("Projected sheets obey scene depth while a bad corner discards just it
         pass.depthAttachment.clearDepth = 0.625;
         const std::array<std::array<_Float16, 4>, 4> light{{{0, 0, 1, 1}, {1, 0, 1, 1}, {0, 1, 1, 1}, {1, 1, 1, 1}}};
         const auto source = checked(image.gpu.texture(MTLSizeMake(2, 2, 1), MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{light})));
-        const auto depths = std::views::indices(9UZ) | std::views::transform([&](std::size_t i) { return i == site ? corner : 2.0F; }) | std::ranges::to<std::vector>();
+        const auto depths = std::views::indices(9UZ) | std::views::transform([&](std::size_t node) { return node == site ? corner : 2.0F; }) | std::ranges::to<std::vector>();
         const auto surface = checked(image.gpu.texture(MTLSizeMake(3, 3, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{depths})));
         const auto camera = [] static {
             metal_camera_parameters value{};
@@ -157,23 +161,23 @@ TEST_CASE("Projected sheets obey scene depth while a bad corner discards just it
         [encoder setFragmentTexture:source atIndex:0];
         [encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:0];
         [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
-        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6U * uniforms.columns * uniforms.rows];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6UZ * uniforms.columns * uniforms.rows];
         [encoder endEncoding];
         [command commit];
         [command waitUntilCompleted];
         REQUIRE(command.status == MTLCommandBufferStatusCompleted);
         REQUIRE(command.error == nil);
         const auto actual = checked(image.gpu.read_texture<std::array<float, 4>>(target));
-        const auto ramp = [](std::size_t i) { return std::clamp((static_cast<float>(i) - 1.5F) / 8, 0.0F, 0.5F); };
-        std::ranges::for_each(std::views::indices(64UZ), [&](std::size_t i) {
-            const auto x = i % 8;
-            const auto y = i / 8;
+        const auto ramp = [](std::size_t coordinate) { return std::clamp((static_cast<float>(coordinate) - 1.5F) / 8, 0.0F, 0.5F); };
+        std::ranges::for_each(std::views::indices(64UZ), [&](std::size_t pixel) {
+            const auto x = pixel % 8;
+            const auto y = pixel / 8;
             const auto sample_y = flipped != 0 ? 7 - y : y;
-            const auto touches = [](std::size_t pixel, std::size_t node) { return pixel / 4 == node || pixel / 4 + 1 == node; };
+            const auto touches = [](std::size_t coordinate, std::size_t node) { return coordinate / 4 == node || coordinate / 4 + 1 == node; };
             const bool hole = rejected && (!worn || (touches(x, site % 3) && touches(sample_y, site / 3)));
             const auto expected = hole ? std::array<float, 4>{} : std::array{ramp(x), ramp(sample_y), 0.5F, 0.5F};
             CAPTURE(x, y);
-            CHECK_THAT(actual[i], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
+            CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
         });
     }
 }

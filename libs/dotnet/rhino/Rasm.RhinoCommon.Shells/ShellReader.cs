@@ -59,12 +59,19 @@ internal static class ShellReader {
                where Satisfies(compilation, method.TypeParameters[0], type)
                select (type, method.Construct(type), binding.Exposed ?? type.Name + binding.Suffix, binding.Exposed is not null),
         ];
-        ImmutableArray<(ITypeSymbol Element, string Name, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> Calls)> sets = [
+        ImmutableArray<IGrouping<ITypeSymbol, IMethodSymbol>> returned = [
             .. owners.Where(owner => !methods[owner].IsDefaultOrEmpty).SelectMany(owner => methods[owner])
                 .Where(static method => method.Parameters.IsEmpty)
-                .GroupBy<IMethodSymbol, ITypeSymbol>(static method => method.ReturnType, SymbolEqualityComparer.Default)
-                .Select((group, index) => (group.Key, group.Key.Name + "_" + index.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    Calls(compilation, types, [.. group], token))),
+                .GroupBy<IMethodSymbol, ITypeSymbol>(static method => method.ReturnType, SymbolEqualityComparer.Default),
+        ];
+        ImmutableArray<(ITypeSymbol Element, string Name, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> Calls)> sets = [
+            .. returned.Select(group => (group.Key,
+                returned.Count(other => string.Equals(other.Key.Name, group.Key.Name, StringComparison.Ordinal)) is 1
+                    ? group.Key.Name
+                    : string.Concat(group.Key.ContainingNamespace is { IsGlobalNamespace: false } space
+                        ? space.ToDisplayString().Split('.').Append(group.Key.Name)
+                        : [group.Key.Name]),
+                Calls(compilation, types, [.. group], token))),
         ];
         ImmutableHashSet<INamedTypeSymbol> unreachable = entries.Select(static row => row.Definition)
             .Concat(sets.SelectMany(static set => set.Calls.Select(static call => call.Type)))

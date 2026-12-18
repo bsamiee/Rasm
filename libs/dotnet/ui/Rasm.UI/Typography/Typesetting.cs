@@ -103,14 +103,15 @@ internal static class Typesetting {
 
     private static (TextStyle Face, GlyphInk Ink, TextCase Case) Resolved(Shaping shaping, RoleStyle style) {
         TextFace face = (style.Type.Tabular ? TextFace.Tabular : TextFace.Empty).Combine(style.Type.Face).Combine(style.Face);
+        float size = face.Size.IfNone(style.Type.Size);
         TextStyle resolved = new() {
             FontFamily = face.Family.IfNone(s_plain.FontFamily),
-            FontSize = style.Type.Size,
+            FontSize = size,
             FontWeight = face.Weight.Map(static weight => (int)weight).IfNone(s_plain.FontWeight),
             FontWidth = face.Width.IfNone(s_plain.FontWidth),
             FontItalic = face.Italic.IfNone(s_plain.FontItalic),
             LineHeight = face.LineHeight.IfNone(s_plain.LineHeight),
-            LetterSpacing = face.LetterSpacing.IfNone(s_plain.LetterSpacing) + style.Type.Tracking * style.Type.Size,
+            LetterSpacing = face.LetterSpacing.IfNone(s_plain.LetterSpacing) + style.Type.Tracking * size,
             TextDirection = face.Direction.IfNone(s_plain.TextDirection),
             ReplacementCharacter = face.Replacement.IfNone(s_plain.ReplacementCharacter),
             Features = toSeq(face.Features.AsIterable().Select(static feature => new Feature(feature.Key, feature.Value))),

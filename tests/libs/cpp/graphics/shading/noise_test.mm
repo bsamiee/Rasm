@@ -22,8 +22,11 @@
 
 #include "catch2/tolerance.hpp"
 #include "dispatch.hpp"
+
+extern "C" {
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/noise.h"
+}
 
 namespace {
 

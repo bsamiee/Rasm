@@ -116,7 +116,7 @@ New rules go to the first owner of their language able to express them, and each
 | [INDEX] | [LANGUAGE] | [COMPILER]                 | [LINTER]                        | [CUSTOM_RULES]                    | [FORMATTER]          |
 | :-----: | :--------- | :------------------------- | :------------------------------ | :-------------------------------- | :------------------- |
 |  [01]   | TypeScript | `tsconfig.base.json`       | `oxlint.config.ts`              | Oxlint plugin product             | `.oxfmtrc.json`      |
-|  [02]   | CSS        | None                       | `stylelint.config.ts`           | Stylelint plugin product          | `.oxfmtrc.json`      |
+|  [02]   | CSS        | None                       | `stylelint.config.ts`           | Stylelint plugin product          | `dprint.json`        |
 |  [03]   | C#         | `Directory.Build.props`    | `dotnet/.globalconfig`          | Roslyn analyzer product           | `.editorconfig`      |
 |  [04]   | Rust       | `[workspace.lints.rust]`   | `[workspace.lints.clippy]`      | Dylint library product            | `.rustfmt.toml`      |
 |  [05]   | Python     | `[tool.ty]`, `[tool.mypy]` | `[tool.ruff.lint]`              | Refurb plugin product, `ast-grep` | `[tool.ruff]`        |
@@ -213,12 +213,13 @@ Remaining file kinds hold one checker each:
 |  [01]   | YAML            | `ryl`, `oxfmt`                          | `.config/ryl.toml` `[files]` names its files |
 |  [02]   | TOML            | `tombi` with `--error-on-warnings`      | `[tool.tombi]`                               |
 |  [03]   | JSON            | `oxfmt`, `ast-grep` duplicate keys      | `.oxfmtrc.json`                              |
-|  [04]   | Markdown        | `prose` script, `ryl` over front matter | `.config/ryl.toml` `[files].markdown`        |
-|  [05]   | Pkl             | `pkl-format`, `hk validate`             | None                                         |
-|  [06]   | Workflows       | `jactionlint`                           | `.github/jactionlint.yaml`                   |
-|  [07]   | Nix             | `nixfmt`                                | None                                         |
-|  [08]   | Paths and modes | `hk` builtins, path name steps          | `.config/hk.pkl`                             |
-|  [09]   | Other text      | `editorconfig-checker`                  | `.editorconfig`                              |
+|  [04]   | HTML            | `dprint` markup plugin                  | `.config/dprint.json` `markup`               |
+|  [05]   | Markdown        | `prose` script, `ryl` over front matter | `.config/ryl.toml` `[files].markdown`        |
+|  [06]   | Pkl             | `pkl-format`, `hk validate`             | None                                         |
+|  [07]   | Workflows       | `jactionlint`                           | `.github/jactionlint.yaml`                   |
+|  [08]   | Nix             | `nixfmt`                                | None                                         |
+|  [09]   | Paths and modes | `hk` builtins, path name steps          | `.config/hk.pkl`                             |
+|  [10]   | Other text      | `editorconfig-checker`                  | `.editorconfig`                              |
 
 ## [05]-[RUNNERS]
 
@@ -227,7 +228,7 @@ Remaining file kinds hold one checker each:
 - Checkers reading a type program, a built dependency, a package archive, or the project graph are Nx `check` targets inside projects
 - Files outside every project (PEP 723 scripts, file-based apps) take those checkers through `hk` steps, as no Nx target reads them
 - `hk` step `nx` runs TypeScript, oxlint, Stylelint, and Metal checks once through `nx affected`, which reaches consumers in other programs
-- `hk fix` applies oxlint and Stylelint fixes to changed files before `oxfmt` formats them
+- `hk fix` applies oxlint and Stylelint fixes to changed files before `oxfmt` and `dprint` format them
 - CI runs no check, as both runners give the same result locally
 
 `hk` steps share one form:

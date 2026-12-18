@@ -44,21 +44,21 @@ public closed record HostView {
     public required Type Identity { get; init; }
     public required Presentation Presentation { get; init; }
     public Option<HelpTopic> Help { get; init; }
-    public Option<RowRule> Enabled { get; init; }
-    public Option<RowRule> Visible { get; init; }
+    public Option<Condition<RowScope>> Enabled { get; init; }
+    public Option<Condition<RowScope>> Visible { get; init; }
     public Seq<Child> Children { get; init; }
 
     internal LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
 
     public IO<Unit> Show(RhinoDoc doc)
         => (this switch {
-            Panel panel => panel.Host.Change(doc, new PanelChange.Placed(panel.Placement)),
+            Panel panel => panel.Show(Panels.FloatPanelMode.Show),
             Window window => HostedWindow.Present(window, doc),
-            Dialog dialog => dialog.Ask(doc).Map(static _ => unit),
+            Dialog dialog => dialog.Ask(doc),
             Popover popover => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(owner =>
                 Windows.Popped(popover, owner, Some(new Eto.Drawing.RectangleF(owner.PointFromScreen(Eto.Forms.Mouse.Position), Eto.Drawing.SizeF.Empty)), Some(doc))),
             Page page => page.Kind.Open(doc, page.Presentation.Name),
-            PropertiesPage => new HostPanel(PanelIds.ObjectProperties).Change(doc, new PanelChange.Placed(new DockPlacement.Last())),
+            PropertiesPage => new HostPanel(PanelIds.ObjectProperties).Place(new DockPlacement.Last()),
             Section or Tab or Pane or ContentSection => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Identity)),
         }).OnMainThread;
 
@@ -73,7 +73,7 @@ public closed record HostView {
         public CommandDefinition Command
             => new(Presentation.Name, new CommandInput.Document(run => run.Mode switch {
                 RunMode.Scripted => Floated(run.Document, Some(Panels.FloatPanelMode.Toggle)),
-                RunMode.Interactive => HostPanel.Show(this, Panels.FloatPanelMode.Toggle),
+                RunMode.Interactive => Show(Panels.FloatPanelMode.Toggle),
             })) {
                 Help = Help,
             };
@@ -86,7 +86,15 @@ public closed record HostView {
                 Accepts = new() { Nothing = new NothingEntry<Option<Panels.FloatPanelMode>>(None, IO.pure(unanswered)) },
             })
                 .Ask(doc)
-                .Bind(mode => mode.Traverse(chosen => HostPanel.Show(this, chosen)).As().Map(static _ => unit));
+                .Bind(mode => mode.Traverse(chosen => Show(chosen)).As().Map(static _ => unit));
+
+        public IO<Unit> Show(Panels.FloatPanelMode mode)
+            => ((Placement, mode) switch {
+                (DockPlacement.Floating, _) => Calls.Accepted(() => Panels.FloatPanel(Identity.GUID, mode)),
+                (_, Panels.FloatPanelMode.Show) => Host.Place(Placement),
+                (_, Panels.FloatPanelMode.Hide) => IO.lift(() => Panels.ClosePanel(Identity.GUID)),
+                (_, Panels.FloatPanelMode.Toggle) => Host.Visible(isSelectedTab: true).Bind(shown => Show(shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
+            }).OnMainThread;
     }
 
     public sealed record Window : HostView {
@@ -95,12 +103,12 @@ public closed record HostView {
     }
 
     public sealed record Dialog : HostView {
-        public required bool Cancelable { get; init; }
+        public required Func<Settlements, CommitMode> Commit { get; init; }
         public Option<Action<CommandDialog>> Configure { get; init; }
         public Option<Preference<bool>> Suppression { get; init; }
         public Option<Redraw> Redraw { get; init; }
 
-        public IO<Option<Unit>> Ask(RhinoDoc doc) => Windows.Asked(this, doc);
+        public IO<Unit> Ask(RhinoDoc doc) => Windows.Asked(this, doc);
     }
 
     public sealed record Popover : HostView {
@@ -116,7 +124,7 @@ public closed record HostView {
 
     public sealed record Page : HostView {
         public required PageDialog Kind { get; init; }
-        public PageCommit Commit { get; init; } = PageCommit.Immediate;
+        public Func<Settlements, CommitMode> Commit { get; init; } = static _ => new CommitMode.Immediate();
         public bool NavigationBold { get; init; }
         public Option<System.Drawing.Color> NavigationColor { get; init; }
         public Seq<Page> SubPages { get; init; }
@@ -195,27 +203,4 @@ public closed record CommitMode {
             Revertible { Held: var held } => held.Opened(StateSource.Revertible(source)),
             Immediate or Targets or Contents => IO.pure(source),
         };
-}
-
-public sealed record RowRule(Func<RowScope, IO<bool>> Holds) {
-    public Func<RowScope, HostEvent<Unit>> Changed { get; init; } = static _ => HostEvent.Empty<Unit>();
-
-    public static RowRule Over<T>(Func<RowScope, Preference<T>> store, Func<T, bool> holds) where T : notnull
-        => new(scope => store(scope).Read.Map(holds)) { Changed = scope => HostEvent.Of(store(scope).State.Changed) };
-
-    internal static IO<bool> Applies(Option<RowRule> rule, RowScope scope) => rule.Map(held => held.Holds(scope)).IfNone(IO.pure(value: true));
-
-    public static RowRule operator &(RowRule left, RowRule right)
-        => new(scope => left.Holds(scope).Bind(held => held switch {
-            true => right.Holds(scope),
-            false => IO.pure(value: false),
-        })) { Changed = scope => left.Changed(scope) + right.Changed(scope) };
-
-    public static RowRule operator |(RowRule left, RowRule right)
-        => new(scope => left.Holds(scope).Bind(held => held switch {
-            true => IO.pure(value: true),
-            false => right.Holds(scope),
-        })) { Changed = scope => left.Changed(scope) + right.Changed(scope) };
-
-    public static RowRule operator !(RowRule rule) => rule with { Holds = scope => rule.Holds(scope).Map(static held => !held) };
 }

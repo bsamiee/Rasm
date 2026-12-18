@@ -16,7 +16,10 @@
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
+
+extern "C" {
 #include "graphics/imaging/color/gamuts.h"
+}
 
 namespace imaging {
 
@@ -28,8 +31,8 @@ TEST_CASE("ACES gamut compression maps the published limits to the gamut boundar
         return float(std::pow(std::pow(1 - threshold, -1.2) - std::pow(limit - threshold, -1.2), -1 / 1.2));
     };
     const Gamut_compression_parameters settings{
-        .threshold = {0.815F, 0.803F, 0.880F},
-        .scale = {scale(0.815, 1.147), scale(0.803, 1.264), scale(0.880, 1.312)},
+        .threshold = {.x = 0.815F, .y = 0.803F, .z = 0.880F},
+        .scale = {.x = scale(0.815, 1.147), .y = scale(0.803, 1.264), .z = scale(0.880, 1.312)},
         .power = 1.2F,
         .inverted = inverted
     };
@@ -48,7 +51,7 @@ TEST_CASE("ACES gamut compression maps the published limits to the gamut boundar
 }
 
 TEST_CASE("Inverse compression leaves a channel outside its asymptote alone while expanding an in-range neighbor", "[gpu][color]") {
-    constexpr Gamut_compression_parameters settings{.threshold = {0.5F, 0.5F, 0.5F}, .scale = {0.5F, 0.5F, 0.5F}, .power = 1, .inverted = 1};
+    constexpr Gamut_compression_parameters settings{.threshold = {.x = 0.5F, .y = 0.5F, .z = 0.5F}, .scale = {.x = 0.5F, .y = 0.5F, .z = 0.5F}, .power = 1, .inverted = 1};
     const auto red = GENERATE(-1.0F, 0.0F);
     const Image image{.extent = MTLSizeMake(1, 1, 1)};
     const auto actual = image.color_program("gamut_compression", settings, std::views::single(std::array{red, 1.0F, 0.25F, 1.0F}));

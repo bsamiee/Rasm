@@ -453,7 +453,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         => content.Place switch {
             Place.Floating { Movable: true } floating => content with {
                 Place = layout.Moved.Find(content.Pane).Map(at => (Place)(floating with { At = at })).IfNone(floating),
-                Width = layout.Sized.Find(content.Pane).Map(static width => (Sizing)new Sizing.Fixed(new Metric.Points(width))).IfNone(content.Width),
+                Width = layout.Sized.Find(content.Pane).Bind(static width => Metric.Points.Validated(width).ToOption())
+                    .Map(static width => (Sizing)new Sizing.Fixed(width)).IfNone(content.Width),
                 Relaid = Relaid,
             },
             Place.Floating or Place.Panel or Place.Beside or Place.Pointer or Place.Modal => content,

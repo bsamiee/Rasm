@@ -5,6 +5,7 @@
 #include "graphics/imaging/finish/dither.h"
 #include "graphics/imaging/finish/glitch.h"
 #include "graphics/imaging/finish/grain.h"
+#include "graphics/imaging/finish/jpeg.h"
 #include "graphics/imaging/procedural/cells.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"

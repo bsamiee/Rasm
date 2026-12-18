@@ -142,7 +142,7 @@ internal sealed class EngineListener(Action<EventWrittenEventArgs> written) : Ev
 internal sealed class IterationRecorder<TMark> : IDisposable {
     private readonly Func<Fin<TMark>> _mark;
     private readonly Func<Seq<(TMark Start, TMark Stop, long Operations)>, CancellationToken, ValueTask<CaseReading>> _closed;
-    private readonly Func<CancellationToken, ValueTask>? _opened;
+    private readonly Func<CancellationToken, ValueTask> _opened;
     private readonly EngineListener _listener;
 
     private Fin<(Option<(TMark Mark, long Operations)> Open, Seq<(TMark Start, TMark Stop, long Operations)> Windows)> _iterations = (None, []);
@@ -152,7 +152,7 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
         Func<Fin<TMark>> mark,
         Func<Seq<(TMark Start, TMark Stop, long Operations)>, CancellationToken, ValueTask<CaseReading>> closed,
         Func<CancellationToken, ValueTask>? opened = null) {
-        (_mark, _closed, _opened) = (mark, closed, opened);
+        (_mark, _closed, _opened) = (mark, closed, opened ?? (static _ => ValueTask.CompletedTask));
         _listener = new EngineListener(Record);
     }
 
@@ -160,7 +160,7 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
         => signal switch {
             BenchmarkSignal.BeforeActualRun => StartAsync(cancellationToken),
             BenchmarkSignal.AfterActualRun => StopAsync(cancellationToken),
-            BenchmarkSignal.AfterEngine => Complete(),
+            BenchmarkSignal.AfterEngine => CompleteAsync(),
             _ => ValueTask.CompletedTask,
         };
 
@@ -169,7 +169,7 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
     public void Dispose() => _listener.Dispose();
 
     private async ValueTask StartAsync(CancellationToken cancellationToken) {
-        await (_opened is null ? ValueTask.CompletedTask : _opened(cancellationToken)).ConfigureAwait(false);
+        await _opened(cancellationToken).ConfigureAwait(false);
         _iterations = (None, []);
         _ = _listener.Available
             ? _listener.Listen()
@@ -185,7 +185,7 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private ValueTask Complete() {
+    private ValueTask CompleteAsync() {
         Dispose();
         return ValueTask.CompletedTask;
     }

@@ -20,7 +20,7 @@ public static class HostedGroups {
             => new Grouped<TState>(groups.IsEmpty ? Group.Derived<TState>() : groups, clock, state, actions);
     }
 
-    public static IO<Seq<Command<TState>>> Values<TState>(HistoryBinding history) where TState : notnull
+    public static IO<Seq<Command<TState>>> History<TState>(HistoryBinding history) where TState : notnull
         => IO.pure(Seq(
             Command<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(unit), IconResource.Options),
             Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), IconResource.Options),
@@ -63,12 +63,10 @@ file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock
                Edited = HostEvent.Of(edited.Source),
            };
 
-    private Option<Commit<TState>> Reset {
-        get {
-            Seq<Func<TState, Fin<TState>>> steps = Fields(Groups.Map(static Row<TState> (group) => group)).Choose(static member => member.Read(Defaults.Instance)).Strict();
-            return steps.IsEmpty ? None : Some(new Commit<TState>(nameof(Mounted.Reset), state => steps.FoldM(state, static (held, step) => step(held)).As()));
-        }
-    }
+    private Option<Commit<TState>> Reset
+        => Some(Fields(Groups.Map(static Row<TState> (group) => group)).Choose(static member => member.Read(Defaults.Instance)).Strict())
+            .Filter(static steps => !steps.IsEmpty)
+            .Map(static steps => new Commit<TState>(nameof(Mounted.Reset), state => steps.FoldM(state, static (held, step) => step(held)).As()));
 
     private static Seq<Field<TState>> Fields(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {

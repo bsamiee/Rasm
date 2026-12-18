@@ -12,7 +12,7 @@ const analyzerTemp = await vi.hoisted(async () => {
 
 vi.mock(import('node:url'), async (actual) => {
     const url = await actual();
-    return { ...url, fileURLToPath: (at) => url.fileURLToPath(at).replace(/^.*(?=[\/\\]analyzer[\/\\]dist[\/\\]MsbuildAnalyzer\.dll$)/v, () => analyzerTemp.path) };
+    return { ...url, fileURLToPath: (at) => url.fileURLToPath(at).replace(/^.*(?=[\/\\]msbuild[\/\\]dist[\/\\]MsbuildAnalyzer\.dll$)/v, () => analyzerTemp.path) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

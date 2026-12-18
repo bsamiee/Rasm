@@ -9,6 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Clouds;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class CloudEditTests {
+
     // --- [RETURNS]
 
     [Fact]
@@ -68,8 +69,8 @@ public sealed class CloudEditTests {
             Assert.All(oriented, (item, index) => {
                 Assert.Equal(scan[index], item.Location);
                 Vector3d radial = item.Location - placement.Origin;
-                Vector3d gradient = (radial * placement.XAxis / 81d) * placement.XAxis
-                    + (radial * placement.YAxis / 49d) * placement.YAxis + (radial * placement.ZAxis / 36d) * placement.ZAxis;
+                Vector3d gradient = radial * placement.XAxis / 81d * placement.XAxis
+                    + radial * placement.YAxis / 49d * placement.YAxis + radial * placement.ZAxis / 36d * placement.ZAxis;
                 Assert.Equal(1d, item.Normal.Length, ModelGrid.Model.Absolute);
                 Assert.True(item.Normal * gradient > double.Cos(double.Pi / 12d) * gradient.Length);
             });

@@ -17,7 +17,7 @@ public enum PrimitiveSpacing {
 public class ScalarFieldBenchmarks {
     private const int SamplesPerAxis = 16;
     private const int Samples = SamplesPerAxis * SamplesPerAxis * SamplesPerAxis;
-    private ScalarField.Combined _field = new([], Combination.Union);
+    private ScalarField.Combined? _field;
     private ImmutableArray<Vector3D<double>> _lattice = [];
     private ulong _expected;
 
@@ -29,8 +29,11 @@ public class ScalarFieldBenchmarks {
 
     [GlobalSetup]
     public void Prepare() {
-        int side = (int)double.Round(double.Cbrt(Primitives));
-        double step = Spacing is PrimitiveSpacing.Separated ? 1.8d : 0.55d;
+        int side = (int)double.Round(double.Cbrt(Primitives), MidpointRounding.ToEven);
+        double step = Spacing switch {
+            PrimitiveSpacing.Separated => 1.8d,
+            PrimitiveSpacing.Overlapping => 0.55d,
+        };
         Seq<ScalarField> shapes = toSeq(new DeterministicLcg(47u).Generate<ScalarField>(side * side * side, (rng, index) => {
             (Vector3D<double> center, DeterministicLcg drawn) = rng.NextTriple(-0.12d, 0.12d, (x, y, z) =>
                 new Vector3D<double>(x + step * (index % side), y + step * (index / side % side), z + step * (index / (side * side))));
@@ -41,27 +44,22 @@ public class ScalarFieldBenchmarks {
                 : new ScalarField.Box(Bounds.Validated(center - half, center + half).ThrowIfFail()), next);
         }).Items);
 
-        _field = new(shapes, Combination.Union);
+        ScalarField.Combined field = new(shapes, Combination.Union);
+        _field = field;
         double[] axis = Generate.LinearSpaced(SamplesPerAxis, -0.9d, step * (side - 1) + 0.9d);
         _lattice = [.. from x in axis from y in axis from z in axis select new Vector3D<double>(x, y, z)];
         toSeq(_lattice.Where(static (_, index) => index % 31 is 0)).Iter(query => {
             double reference = shapes.Min(shape => shape.Distance(query));
-            DigestValidator.RequireFiniteInRange(nameof(SampleUnion), _field.Distance(query), reference - 1e-12d, reference + 1e-12d);
+            DigestValidator.RequireFiniteInRange(nameof(Distance), field.Distance(query), reference - 1e-12d, reference + 1e-12d);
         });
-        double total = SampleUnion();
-        DigestValidator.RequireFiniteInRange(nameof(SampleUnion), total, double.MinValue, double.MaxValue);
+        double total = Distance();
+        DigestValidator.RequireFiniteInRange(nameof(Distance), total, double.MinValue, double.MaxValue);
         _expected = DigestValidator.HashSpan<double>([total]);
     }
 
     [Benchmark(OperationsPerInvoke = Samples)]
-    public double SampleUnion() {
-        double total = 0d;
-        foreach (Vector3D<double> query in _lattice.AsSpan())
-            total += _field.Distance(query);
-
-        return total;
-    }
+    public double Distance() => _lattice.Sum(DigestValidator.Required(_field).Distance);
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(nameof(SampleUnion), _expected, DigestValidator.HashSpan<double>([SampleUnion()]));
+    public void Verify() => DigestValidator.RequireEqual(nameof(Distance), _expected, DigestValidator.HashSpan<double>([Distance()]));
 }

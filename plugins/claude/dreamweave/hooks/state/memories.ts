@@ -1,13 +1,14 @@
+import { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import { Store } from '@rasm/claude-harness/session/store';
 import { run } from '@rasm/process/child/run';
 import type { FsStat } from 'claude-code';
-import { Array, ByteSize, Config, Cause, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Match, Option, Path, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
+import { Array, ByteSize, Cause, Config, Context, Duration, Effect, Equivalence, FileSystem, Function, HashMap, HashSet, Option, Path, Record, Ref, Result, Schema, Semaphore, String, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type AgentRole = 'fork' | 'dream';
+type AgentRole = keyof typeof AGENTS;
 type IndexOutcome = { readonly failed: boolean; readonly rows: readonly (typeof IndexRow.Type)[] };
 type Fingerprint = { readonly size: number; readonly mtimeMs: number };
 type TopicFile = Fingerprint & { readonly name: string; readonly stem: string; readonly fullPath: string };
@@ -15,8 +16,11 @@ type RecallCue = { readonly file: TopicFile; readonly score: number };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const AGENTS = { fork: 'capture', dream: 'dream' } as const;
 const SKILL_CACHE_KEY = 'dreamweave:skills';
 const INDEX_NAME = 'MEMORY.md';
+const VALID_STEM = /^[0-9a-z]+(?:-[0-9a-z]+)*$/v;
+const LOADED_AS = { memory: 'AutoMem', user_instruction: 'User', project_instruction: 'Project' } as const;
 const SKILL_LIMITS = { bytes: 2 * 1024 * 1024, count: 16 } as const;
 const ENCODER = new TextEncoder();
 const SAME_SNAPSHOT = Record.makeEquivalence(Equivalence.strictEqual<string>());
@@ -41,11 +45,12 @@ const IndexRow = Schema.TaggedUnion({
     Refusal: { message: Schema.String },
 });
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Schema.fromJsonString(IndexRow)));
-const decodeMemoryDirectory = Schema.decodeUnknownOption(Schema.NonEmptyString);
 const lineOf = IndexRow.match({ Finding: ({ severity, path, line, message }) => [`${severity}: ${path}:${line}: ${message}`], Refusal: ({ message }) => [message], Change: Function.constant([]), Head: Function.constant([]), Reverted: Function.constant([]) });
+const fails = IndexRow.matchOrElse({ Finding: ({ severity }) => severity === 'error', Refusal: Function.constTrue }, Function.constFalse);
+const stands = IndexRow.matchOrElse({ Finding: Function.constTrue, Refusal: Function.constTrue, Change: ({ held }) => held }, Function.constFalse);
 const joined = (parts: readonly string[], separator: string) => Array.match(parts, { onEmpty: Option.none<string>, onNonEmpty: (held) => Option.some(held.join(separator)) });
 
-class IndexStamp extends Schema.Opaque<IndexStamp>()(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), script: Schema.String, head: Schema.optionalKey(Schema.String) })) {}
+class IndexStamp extends Schema.Opaque<IndexStamp>()(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), script: Schema.String, head: Schema.optionalKey(Schema.String), rows: Schema.optionalKey(Schema.Array(IndexRow)) })) {}
 
 class RecallStats extends Schema.Opaque<RecallStats>()(Schema.Struct({ total: Schema.Finite, counts: Schema.Record(Schema.String, Schema.Finite) })) {}
 
@@ -55,15 +60,17 @@ const byteLength = (text: string) => ENCODER.encode(text).byteLength;
 const sameFingerprint = (a: Fingerprint, b: Fingerprint): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs;
 const stampOf = ({ realPath, size, mtimeMs, version }: FsStat) => [realPath, size, mtimeMs, version].join(':');
 const isTopicFile = (name: string): boolean => !name.startsWith('.') && name.endsWith('.md') && name !== INDEX_NAME;
-const describe = ({ rows }: IndexOutcome): Option.Option<string> =>
-    joined(
-        rows.filter(IndexRow.guards.Change).map((change) => `${CHANGE_FORMS[change.status].verb} ${change.stem} (${CHANGE_FORMS[change.status].detail(change)}${change.held ? ', not committed' : ''})`),
-        ', ',
-    );
+const changesOf = ({ rows }: IndexOutcome) =>
+    rows.filter(IndexRow.guards.Change).map((change) => {
+        const reasons = rows.filter(IndexRow.guards.Finding).flatMap(({ severity, path, message }) => (severity === 'error' && path === change.path ? [message] : []));
+        const blocked = change.held ? [['not committed', ...Option.toArray(joined(reasons, '; '))].join(': ')] : [];
+        return { held: change.held, text: `${CHANGE_FORMS[change.status].verb} ${change.stem} (${[CHANGE_FORMS[change.status].detail(change), ...blocked].join(', ')})` };
+    });
+const describe = (outcome: IndexOutcome): Option.Option<string> => joined(changesOf(outcome).map(Struct.get('text')), ', ');
 
 const make = Effect.gen(function* () {
     const [engine, store, fs, path, spawner] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
-    const [lock, rootRef, snapshotRef, activeAgents, inFlight, touchedRef, ownerPromptedRef, surfacedRef] = yield* Effect.all([
+    const [lock, rootRef, snapshotRef, activeAgents, inFlight, touchedRef, changedRef, ownerPromptRef, announcedRef, surfacedRef] = yield* Effect.all([
         Semaphore.make(1),
         Ref.make(Option.none<string>()),
         Ref.make(Option.none<{ readonly folder: string; readonly entries: Record.ReadonlyRecord<string, string>; readonly head: Option.Option<string> }>()),
@@ -71,6 +78,8 @@ const make = Effect.gen(function* () {
         Ref.make(HashSet.empty<AgentRole>()),
         Ref.make(false),
         Ref.make(false),
+        Ref.make(Option.none<string>()),
+        Ref.make(HashSet.empty<string>()),
         Ref.make(EMPTY_SURFACED),
     ]);
     const scriptPath = path.join(engine.plugin.root, 'skills', 'memory', 'scripts', 'index.py');
@@ -85,35 +94,18 @@ const make = Effect.gen(function* () {
             ),
             Effect.orElseSucceed(() => path.resolve(target)),
         );
-    const projectRootKey = Effect.all([engine.repo, engine.root]).pipe(Effect.map(([repo, fallback]) => `root:${Option.match(repo, { onSome: Struct.get('root'), onNone: () => fallback })}`));
-    const fallbackRoot = Effect.gen(function* () {
-        const configured = yield* engine.settings.key('autoMemoryDirectory').pipe(Effect.map(Option.flatMap(decodeMemoryDirectory)));
-        const derived = yield* Option.match(configured, {
-            onSome: (dir) => realPath(dir).pipe(Effect.asSome),
-            onNone: () =>
-                engine.info.pipe(
-                    Effect.map(({ transcriptPath }) => (transcriptPath === '' ? Option.none<string>() : Option.some(path.join(path.dirname(transcriptPath), 'memory')))),
-                    Effect.flatMap((dir) => Option.map(dir, realPath).pipe(Effect.transposeOption)),
-                ),
-        });
-        yield* Option.map(derived, (dir) => Ref.set(rootRef, Option.some(dir))).pipe(Effect.transposeOption);
-        return derived;
+    const loadedFiles = (kind: keyof typeof LOADED_AS) => engine.usageBreakdown({ breakdown: 'summary' }).pipe(Effect.map(({ context }) => (context.breakdown?.memoryFiles ?? []).filter(({ type }) => type === LOADED_AS[kind]).map(Struct.get('path'))));
+    const locateRoot = Effect.fnUntraced(function* (configured: Option.Option<string>) {
+        const loaded = yield* loadedFiles('memory').pipe(Effect.map(Array.findFirst((file) => path.basename(file) === INDEX_NAME)), Effect.map(Option.map(path.dirname)));
+        const session = yield* engine.info.pipe(Effect.map(({ transcriptPath }) => Option.map(Option.liftPredicate(transcriptPath, String.isNonEmpty), (transcript) => path.join(path.dirname(transcript), 'memory'))));
+        const root = yield* Option.map(Option.firstSomeOf([loaded, configured, session]), realPath).pipe(Effect.transposeOption);
+        yield* Ref.set(rootRef, root);
+        return root;
     });
-    const resolveRoot = Effect.gen(function* () {
-        const cached = yield* Ref.get(rootRef);
-        return yield* Option.match(cached, {
-            onSome: Effect.succeedSome,
-            onNone: Effect.fnUntraced(function* () {
-                const key = yield* projectRootKey;
-                const stored = yield* store.get(key, Schema.NonEmptyString);
-                const normalized = yield* Option.map(stored, realPath).pipe(Effect.transposeOption);
-                yield* Option.map(normalized, (dir) => Ref.set(rootRef, Option.some(dir))).pipe(Effect.transposeOption);
-                return yield* Option.match(normalized, { onSome: Effect.succeedSome, onNone: () => fallbackRoot });
-            }),
-        });
-    }).pipe(
+    const resolveRoot = engine.autoMemory.pipe(
+        Effect.flatMap(({ isEnabled, directory }) => (isEnabled ? Effect.flatMap(Ref.get(rootRef), Option.match({ onSome: Effect.succeedSome, onNone: () => locateRoot(directory) })) : Effect.succeedNone)),
         Effect.tapError((error) => Effect.logWarning('memory directory unresolved', Cause.fail(error))),
-        Effect.orElseSucceed(Option.none),
+        Effect.orElseSucceed(Option.none<string>),
     );
     const listSnapshot = (folder: string) =>
         engine.files.list(folder).pipe(
@@ -153,6 +145,7 @@ const make = Effect.gen(function* () {
             ),
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<TopicFile>())),
         );
+    const roleOf = (type: string) => Array.findFirst(Struct.keys(AGENTS), (role) => type === `${engine.plugin.name}:${AGENTS[role]}`);
     const clearSurfaced = Ref.set(surfacedRef, EMPTY_SURFACED);
     const scriptStamp = engine.files.stat(scriptPath, { resolve: true }).pipe(Effect.map(stampOf));
     const runAndRefresh = Effect.fnUntraced(function* (folder: string, args: readonly string[]) {
@@ -188,7 +181,7 @@ const make = Effect.gen(function* () {
                       return Effect.all(
                           [
                               Ref.set(snapshotRef, Option.some({ folder, entries, head })),
-                              (outcome.failed ? store.remove(`index:${folder}`) : Effect.flatMap(scriptStamp, (script) => store.set(`index:${folder}`, IndexStamp, IndexStamp.make({ entries, script, ...Record.getSomes({ head }) })))).pipe(Effect.ignore({ log: 'Warn', message: 'index stamp not stored' })),
+                              Effect.flatMap(scriptStamp, (script) => store.set(`index:${folder}`, IndexStamp, IndexStamp.make({ entries, script, rows: outcome.rows.filter(stands), ...Record.getSomes({ head }) }))).pipe(Effect.ignore({ log: 'Warn', message: 'index stamp not stored' })),
                           ],
                           { discard: true },
                       );
@@ -198,22 +191,22 @@ const make = Effect.gen(function* () {
         yield* engine.invalidate('prompt.context');
         return outcome;
     }, Semaphore.withPermit(lock));
+    const announce = (outcome: IndexOutcome) =>
+        Ref.modify(announcedRef, (seen) => {
+            const fresh = changesOf(outcome).filter(({ held, text }) => !(held && HashSet.has(seen, text)));
+            return [joined(fresh.map(Struct.get('text')), ', '), HashSet.union(seen, HashSet.fromIterable(fresh.flatMap(({ held, text }) => (held ? [text] : []))))] as const;
+        }).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) })));
     const reindex = (folder: string, { source, since }: { readonly source: 'manual' | AgentRole; readonly since?: string | undefined }) =>
         runAndRefresh(folder, ['--source', source, ...Array.fromNullishOr(since).flatMap((commit) => ['--since', commit]), folder]).pipe(
-            Effect.tap((outcome) => (source === 'manual' ? Option.match(describe(outcome), { onNone: () => Effect.void, onSome: (text) => engine.deliver(Engine.Delivery.Transcript({ text: `memory: ${text}` })) }) : Effect.void)),
+            Effect.tap((outcome) => (source !== 'dream' && changesOf(outcome).some(({ held }) => !held) ? Ref.set(changedRef, true) : Effect.void)),
+            Effect.tap((outcome) => (source === 'manual' ? announce(outcome) : Effect.void)),
         );
     const hostPid = Config.Int('CLAUDE_PID').pipe(Effect.orElseSucceed(() => 0));
     return {
         realPath,
         resolveRoot,
-        setRoot: Effect.fnUntraced(function* (folder: string) {
-            const resolved = yield* realPath(folder);
-            yield* Ref.set(rootRef, Option.some(resolved));
-            yield* projectRootKey.pipe(
-                Effect.flatMap((key) => store.set(key, Schema.NonEmptyString, resolved)),
-                Effect.ignore({ log: 'Warn', message: 'memory directory not stored' }),
-            );
-        }),
+        setRoot: (folder: string) => Effect.flatMap(realPath(folder), (resolved) => Ref.set(rootRef, Option.some(resolved))),
+        loadedFiles,
         listFiles,
         seedSnapshot: Effect.fnUntraced(function* (folder: string) {
             const held = yield* Ref.get(snapshotRef);
@@ -231,7 +224,10 @@ const make = Effect.gen(function* () {
             const [entries, script, stamp] = yield* Effect.all([listSnapshot(folder), scriptStamp, store.get(`index:${folder}`, IndexStamp).pipe(Effect.orElseSucceed(Option.none<IndexStamp>))], { concurrency: 'unbounded' });
             return yield* stamp.pipe(
                 Option.filter((held) => held.script === script && SAME_SNAPSHOT(entries, held.entries)),
-                Option.match({ onSome: ({ head }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: false, rows: [] })), onNone: () => reindex(folder, { source: 'manual' }) }),
+                Option.match({
+                    onSome: ({ head, rows = [] }) => Ref.set(snapshotRef, Option.some({ folder, entries, head: Option.fromUndefinedOr(head) })).pipe(Effect.as<IndexOutcome>({ failed: rows.some(fails), rows }), Effect.tap(announce)),
+                    onNone: () => reindex(folder, { source: 'manual' }),
+                }),
             );
         }),
         head: (folder: string) =>
@@ -245,6 +241,21 @@ const make = Effect.gen(function* () {
                 ),
             ),
         undoDream: (folder: string) => runAndRefresh(folder, ['--undo', folder]),
+        removeTopic: Effect.fnUntraced(function* (folder: string, stem: string, source: 'manual' | AgentRole) {
+            const target = path.join(folder, `${stem}.md`);
+            const refuse = (detail: string) => Effect.fail(HarnessError.of({ _tag: 'Refused', event: 'tool.run', detail }, stem));
+            yield* VALID_STEM.test(stem) ? Effect.void : refuse(`invalid memory stem "${stem}"`);
+            yield* (yield* fs.exists(target)) ? Effect.void : refuse(`${stem}.md does not exist`);
+            const link = new RegExp(`\\[\\[${RegExp.escape(stem)}(?:[\\|#][^\\]]*)?\\]\\]`, 'v');
+            const linkers = yield* Effect.filter(
+                (yield* listFiles(folder)).filter((file) => file.stem !== stem),
+                ({ fullPath }) => Effect.map(fs.readFileString(fullPath), (content) => link.test(content)),
+                { concurrency: 'unbounded' },
+            );
+            yield* Array.isReadonlyArrayEmpty(linkers) ? Effect.void : refuse(`${stem} is still linked by ${linkers.map(Struct.get('stem')).join(', ')}; update or remove those links first`);
+            yield* fs.remove(target);
+            return yield* reindex(folder, { source });
+        }),
         saveSkill: (name: string, text: string) =>
             (name !== '' && byteLength(text) <= SKILL_LIMITS.bytes
                 ? store
@@ -318,6 +329,7 @@ const make = Effect.gen(function* () {
         ),
         recordCues: (cues: readonly RecallCue[]) => Ref.update(surfacedRef, (held) => ({ ...held, turn: held.turn + 1, cued: cues.reduce((acc, { file, score }) => HashMap.set(acc, file.stem, { size: file.size, mtimeMs: file.mtimeMs, turn: held.turn, score }), held.cued) })),
         clearSurfaced,
+        roleOf,
         registerAgent: (agentId: string, role: AgentRole) => Ref.update(activeAgents, HashMap.set(agentId, role)),
         unregisterAgent: (agentId: string) => Ref.update(activeAgents, HashMap.remove(agentId)),
         unregisterRole: (role: AgentRole) =>
@@ -336,15 +348,7 @@ const make = Effect.gen(function* () {
                             HashSet.size(running) === 0
                                 ? Effect.succeedNone
                                 : engine.agents.pipe(
-                                      Effect.map((listed) =>
-                                          Option.flatMap(Record.get(listed, agentId), ({ type }) =>
-                                              Match.value(type).pipe(
-                                                  Match.when(`${engine.plugin.name}:capture`, () => Option.some<AgentRole>('fork')),
-                                                  Match.when(`${engine.plugin.name}:dream`, () => Option.some<AgentRole>('dream')),
-                                                  Match.orElse(() => Option.none<AgentRole>()),
-                                              ),
-                                          ),
-                                      ),
+                                      Effect.map((listed) => Option.flatMap(Record.get(listed, agentId), ({ type }) => roleOf(type))),
                                       Effect.tap((found) => Option.map(found, (role) => Ref.update(activeAgents, HashMap.set(agentId, role))).pipe(Effect.transposeOption)),
                                   ),
                         ),
@@ -359,9 +363,10 @@ const make = Effect.gen(function* () {
         markTouched: Ref.set(touchedRef, true),
         wasTouchedThisTurn: Ref.get(touchedRef),
         resetTurn: Ref.set(touchedRef, false),
-        recordPromptOrigin: (isOwner: boolean, isMidTurn: boolean) => (!isMidTurn || isOwner ? Ref.set(ownerPromptedRef, isOwner) : Effect.void),
-        consumeOwnerPrompted: Ref.getAndSet(ownerPromptedRef, false),
-        resetSession: Effect.all([Ref.set(rootRef, Option.none()), Ref.set(snapshotRef, Option.none()), Ref.set(touchedRef, false), Ref.set(ownerPromptedRef, false), clearSurfaced], { discard: true }),
+        hasChanged: Ref.get(changedRef),
+        recordPrompt: (owner: Option.Option<string>, isMidTurn: boolean) => (!isMidTurn || Option.isSome(owner) ? Ref.set(ownerPromptRef, owner) : Effect.void),
+        consumeOwnerPrompt: Ref.getAndSet(ownerPromptRef, Option.none<string>()),
+        resetSession: Effect.all([Ref.set(rootRef, Option.none()), Ref.set(snapshotRef, Option.none()), Ref.set(touchedRef, false), Ref.set(changedRef, false), Ref.set(ownerPromptRef, Option.none()), Ref.set(announcedRef, HashSet.empty()), clearSurfaced], { discard: true }),
         hostPid,
     } as const;
 });
@@ -370,7 +375,7 @@ const make = Effect.gen(function* () {
 
 class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/state/memories', { make }) {
     static readonly indexName = INDEX_NAME;
-    static readonly validStem = /^[0-9a-z]+(?:-[0-9a-z]+)*$/v;
+    static readonly agents = AGENTS;
     static readonly isTopicFile = isTopicFile;
     static readonly report = ({ rows }: IndexOutcome): Option.Option<string> => joined(rows.flatMap(lineOf), '\n');
     static readonly describe = describe;

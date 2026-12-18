@@ -15,7 +15,10 @@
 #include <vector>
 
 #include "dispatch.hpp"
+
+extern "C" {
 #include "graphics/shading/aperture.h"
+}
 
 namespace {
 

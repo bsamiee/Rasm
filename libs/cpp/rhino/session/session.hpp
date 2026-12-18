@@ -4,6 +4,7 @@
 #include <memory>
 
 #include "rhino/values/callbacks.hpp"
+#include "rhino/values/identities.h"
 
 namespace rhino::document {
 

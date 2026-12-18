@@ -4,11 +4,19 @@ using Rasm.RhinoCommon.Modeling.Intersections;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
 
-public enum SearchVolume { Box, Sphere }
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum SearchVolume {
+    Box = 0,
+    Sphere = 1,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Intersections")]
 public class SearchBenchmarks {
     private const int Queries = 512;
+
     private IO<Seq<Seq<int>>>? _search;
     private ulong _expected;
 
@@ -53,5 +61,7 @@ public class SearchBenchmarks {
     public void Verify() => DigestValidator.RequireEqual(nameof(Within), _expected, Digest(Within()));
 
     private static ulong Digest(Seq<Seq<int>> hits)
-        => DigestValidator.HashSpan([.. hits.Map(static row => row.Count), .. hits.Bind(static row => toSeq(row.Order()))]);
+        => DigestValidator.RequireNonZeroDigest(
+            nameof(Within),
+            DigestValidator.HashSpan<int>([.. hits.Map(static row => row.Count), .. hits.Bind(static row => toSeq(row.Order()))]));
 }

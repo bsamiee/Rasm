@@ -53,6 +53,8 @@ public sealed record MeshDensity(int Vertical, int Around) {
     public Option<int> CapStyle { get; init; }
 }
 
+public sealed record SphereDensity(GetSphere.MeshSphereStyle Style, int Vertical, int Around, int TriangleSubdivisions, int QuadSubdivisions);
+
 public closed record Solid<TShape, TDensity> {
     public sealed record Exact(TShape Shape) : Solid<TShape, TDensity>;
 
@@ -154,7 +156,8 @@ public sealed record SpiralRequest(SpiralKind Kind) : ShapeRequest<NurbsCurve> {
 
 public sealed record SurfaceCurveRequest(Surface Surface) : ShapeRequest<(Curve Curve, ObjRef Surface, Seq<Point2d> Parameters)> {
     private protected override IO<(Result Result, (Curve Curve, ObjRef Surface, Seq<Point2d> Parameters) Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => (RhinoGet.GetInterpolatedCurveOnSurface(Surface, out Curve curve, out ObjRef surface, out Point2d[] parameters), (curve, surface, toSeq(parameters ?? []))));
+        => IO.lift(() => (RhinoGet.GetInterpolatedCurveOnSurface(Surface, out Curve curve, out ObjRef surface, out Point2d[] parameters),
+            (curve, surface, toSeq(parameters ?? []))));
 }
 
 public abstract record RadialRequest<TShape> : ShapeRequest<(TShape Shape, Option<(int Degree, int PointCount)> Deformation)> {
@@ -242,18 +245,20 @@ public sealed record ArcRequest : RadialRequest<Arc> {
         fixed (char* centerText = center, endText = end, angleText = endAngle, pointText = pointOnArc, directionText = direction) {
             return NativeShape.Acquire(doc, prompt, new rhino_shape_request {
                 kind = rhino_shape_getter_kind.arc,
-                data = new() { arc = new() {
-                    radial = radial,
-                    center_prompt = NativeShape.Pinned(centerText, center),
-                    end_prompt = NativeShape.Pinned(endText, end),
-                    end_angle_prompt = NativeShape.Pinned(angleText, endAngle),
-                    point_on_arc_prompt = NativeShape.Pinned(pointText, pointOnArc),
-                    direction_prompt = NativeShape.Pinned(directionText, direction),
-                    normal = Normal.IsSome ? &normal : null,
-                    angle = Angle.IsSome ? &angle : null,
-                    accept_number = AcceptNumber.IsSome ? &number : null,
-                    mode = Mode.Map(static mode => (rhino_arc_mode)mode).IfNone(rhino_arc_mode.@default),
-                } },
+                data = new() {
+                    arc = new() {
+                        radial = radial,
+                        center_prompt = NativeShape.Pinned(centerText, center),
+                        end_prompt = NativeShape.Pinned(endText, end),
+                        end_angle_prompt = NativeShape.Pinned(angleText, endAngle),
+                        point_on_arc_prompt = NativeShape.Pinned(pointText, pointOnArc),
+                        direction_prompt = NativeShape.Pinned(directionText, direction),
+                        normal = Normal.IsSome ? &normal : null,
+                        angle = Angle.IsSome ? &angle : null,
+                        accept_number = AcceptNumber.IsSome ? &number : null,
+                        mode = Mode.Map(static mode => (rhino_arc_mode)mode).IfNone(rhino_arc_mode.@default),
+                    },
+                },
             });
         }
     }
@@ -288,18 +293,20 @@ public sealed record CircleRequest : RadialRequest<Circle> {
         fixed (char* secondText = second, thirdText = third, diameterText = diameter) {
             return NativeShape.Acquire(doc, prompt, new rhino_shape_request {
                 kind = rhino_shape_getter_kind.circle,
-                data = new() { circle = new() {
-                    radial = radial,
-                    second_prompt = NativeShape.Pinned(secondText, second),
-                    third_prompt = NativeShape.Pinned(thirdText, third),
-                    diameter_prompt = NativeShape.Pinned(diameterText, diameter),
-                    plane = Plane.IsSome ? &plane : null,
-                    use_diameter = UseDiameter.IsSome ? &diameterMode : null,
-                    use_default_size = UseDefaultSize.IsSome ? &size : null,
-                    vertical_circle = VerticalCircle.IsSome ? &vertical : null,
-                    enable_vertical_circle = EnableVerticalCircle.IsSome ? &verticalOption : null,
-                    mode = Mode.Map(static mode => (rhino_circle_mode)mode).IfNone(rhino_circle_mode.@default),
-                } },
+                data = new() {
+                    circle = new() {
+                        radial = radial,
+                        second_prompt = NativeShape.Pinned(secondText, second),
+                        third_prompt = NativeShape.Pinned(thirdText, third),
+                        diameter_prompt = NativeShape.Pinned(diameterText, diameter),
+                        plane = Plane.IsSome ? &plane : null,
+                        use_diameter = UseDiameter.IsSome ? &diameterMode : null,
+                        use_default_size = UseDefaultSize.IsSome ? &size : null,
+                        vertical_circle = VerticalCircle.IsSome ? &vertical : null,
+                        enable_vertical_circle = EnableVerticalCircle.IsSome ? &verticalOption : null,
+                        mode = Mode.Map(static mode => (rhino_circle_mode)mode).IfNone(rhino_circle_mode.@default),
+                    },
+                },
             });
         }
     }
@@ -367,23 +374,23 @@ public sealed record BoxRequest : ShapeRequest<(Seq<Point3d> Corners, Option<(in
             }));
 }
 
-public sealed record SphereRequest : ShapeRequest<Solid<Sphere, (GetSphere.MeshSphereStyle Style, int Vertical, int Around, int TriangleSubdivisions, int QuadSubdivisions)>> {
+public sealed record SphereRequest : ShapeRequest<Solid<Sphere, SphereDensity>> {
     public Option<double> DefaultSize { get; init; }
     public Option<bool> InDiameterMode { get; init; }
-    public Option<(GetSphere.MeshSphereStyle Style, int Vertical, int Around, int TriangleSubdivisions, int QuadSubdivisions)> Mesh { get; init; }
+    public Option<SphereDensity> Mesh { get; init; }
 
-    private protected override IO<(Result Result, Solid<Sphere, (GetSphere.MeshSphereStyle Style, int Vertical, int Around, int TriangleSubdivisions, int QuadSubdivisions)>? Shape)> Got(RhinoDoc doc, string prompt)
+    private protected override IO<(Result Result, Solid<Sphere, SphereDensity>? Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => {
             using GetSphere getter = new();
             DefaultSize.Iter(size => getter.DefaultSize = size);
             InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
             return Mesh.Match(
-                Some: (Result, Solid<Sphere, (GetSphere.MeshSphereStyle, int, int, int, int)>?) (density) => {
+                Some: (Result, Solid<Sphere, SphereDensity>?) (density) => {
                     (GetSphere.MeshSphereStyle style, int vertical, int around, int triangles, int quads) = density;
                     Result result = getter.GetMesh(ref style, ref vertical, ref around, ref triangles, ref quads, out Sphere sphere);
-                    return (result, new Solid<Sphere, (GetSphere.MeshSphereStyle, int, int, int, int)>.Meshed(Left<Sphere, Mesh>(sphere), (style, vertical, around, triangles, quads)));
+                    return (result, new Solid<Sphere, SphereDensity>.Meshed(Left<Sphere, Mesh>(sphere), new SphereDensity(style, vertical, around, triangles, quads)));
                 },
-                None: () => (getter.Get(out Sphere sphere), new Solid<Sphere, (GetSphere.MeshSphereStyle, int, int, int, int)>.Exact(sphere)));
+                None: () => (getter.Get(out Sphere sphere), new Solid<Sphere, SphereDensity>.Exact(sphere)));
         });
 }
 
@@ -404,7 +411,9 @@ public abstract record MeshedRequest<TShape> : ShapeRequest<Solid<TShape, MeshDe
                     : meshed(ref vertical, ref around, out shape);
                 return (result, result is Result.Success && shape is { } held
                     ? new Solid<TShape, MeshDensity>.Meshed(geometry(held), density with {
-                        Vertical = vertical, Around = around, CapStyle = density.CapStyle.Map(_ => cap),
+                        Vertical = vertical,
+                        Around = around,
+                        CapStyle = density.CapStyle.Map(_ => cap),
                     })
                     : null);
             },
@@ -503,25 +512,25 @@ public sealed record CylinderRequest : RoundRequest<Either<Cylinder, Extrusion>>
 
     private protected override IO<(Result Result, Solid<Either<Cylinder, Extrusion>, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(Fault.Unless(!AsExtrusion || Mesh.IsNone, RhinoReason.Mismatched, (AsExtrusion, Mesh))).Bind(_ => IO.lift(() => {
-               using GetCylinder getter = new();
-               DefaultSize.Iter(size => getter.DefaultSize = size);
-               InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
-               Height.Iter(height => getter.Height = height);
-               Cap.Iter(cap => getter.Cap = cap);
-               Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
-               Constraint.Iter(constraint => getter.CylinderConstraint = constraint);
-               BothSides.Iter(both => getter.BothSidesOption = both);
-               return Acquired<Cylinder>((out shape) => {
-                   (Result result, Either<Cylinder, Extrusion>? picked) = AsExtrusion
-                       ? getter.Get(out Extrusion extrusion) switch {
-                           Result.Success => (Result.Success, Right<Cylinder, Extrusion>(extrusion)),
-                           var ended => (ended, null),
-                       }
-                       : (getter.Get(out Cylinder cylinder), Left<Cylinder, Extrusion>(cylinder));
-                   shape = picked;
-                   return result;
-               }, getter.GetMesh, static shape => Left<Either<Cylinder, Extrusion>, Mesh>(Left<Cylinder, Extrusion>(shape)), getter.GetMesh);
-           }));
+            using GetCylinder getter = new();
+            DefaultSize.Iter(size => getter.DefaultSize = size);
+            InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
+            Height.Iter(height => getter.Height = height);
+            Cap.Iter(cap => getter.Cap = cap);
+            Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
+            Constraint.Iter(constraint => getter.CylinderConstraint = constraint);
+            BothSides.Iter(both => getter.BothSidesOption = both);
+            return Acquired<Cylinder>((out shape) => {
+                (Result result, Either<Cylinder, Extrusion>? picked) = AsExtrusion
+                    ? getter.Get(out Extrusion extrusion) switch {
+                        Result.Success => (Result.Success, Right<Cylinder, Extrusion>(extrusion)),
+                        var ended => (ended, null),
+                    }
+                    : (getter.Get(out Cylinder cylinder), Left<Cylinder, Extrusion>(cylinder));
+                shape = picked;
+                return result;
+            }, getter.GetMesh, static shape => Left<Either<Cylinder, Extrusion>, Mesh>(Left<Cylinder, Extrusion>(shape)), getter.GetMesh);
+        }));
 }
 
 public sealed record PlaneRequest : ShapeRequest<Plane> {
@@ -542,11 +551,13 @@ public sealed record FrameRequest(ObjectRequest Objects) : Request<Plane> {
         => from geometry in Scopes.Acquired(Calls.Of<GeometryBase>(() => (GeometryBase?)reference.Face() ?? reference.Geometry()))
            from answer in IO.lift(() => NativeShape.Acquire(doc, asked.Shown, new rhino_shape_request {
                kind = rhino_shape_getter_kind.frame,
-               data = new() { frame = new() {
-                   geometry = (void*)Interop.NativeGeometryConstPointer(geometry),
-                   accept_nothing = asked.Accepts.Nothing.IsSome,
-                   transparent_commands = asked.TransparentCommands,
-               } },
+               data = new() {
+                   frame = new() {
+                       geometry = (void*)Interop.NativeGeometryConstPointer(geometry),
+                       accept_nothing = asked.Accepts.Nothing.IsSome,
+                       transparent_commands = asked.TransparentCommands,
+                   },
+               },
            }, reference, geometry))
            select ((Result)answer.result, answer.data.frame);
 }
@@ -565,13 +576,15 @@ public sealed record DirectionRequest(Option<Point3d> Base = default) : Request<
         fixed (char* text = second) {
             return NativeShape.Acquire(doc, asked.Shown, new rhino_shape_request {
                 kind = rhino_shape_getter_kind.direction,
-                data = new() { direction = new() {
-                    @base = Base.IsSome ? &start : null,
-                    initial = Default.IsSome ? &initial : null,
-                    second_prompt = NativeShape.Pinned(text, second),
-                    accept_nothing = asked.Accepts.Nothing.IsSome,
-                    transparent_commands = asked.TransparentCommands,
-                } },
+                data = new() {
+                    direction = new() {
+                        @base = Base.IsSome ? &start : null,
+                        initial = Default.IsSome ? &initial : null,
+                        second_prompt = NativeShape.Pinned(text, second),
+                        accept_nothing = asked.Accepts.Nothing.IsSome,
+                        transparent_commands = asked.TransparentCommands,
+                    },
+                },
             });
         }
     }

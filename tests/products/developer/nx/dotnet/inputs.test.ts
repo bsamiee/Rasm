@@ -11,7 +11,7 @@ import { test } from '#/analyzer';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECT = '<Project Sdk="Microsoft.NET.Sdk" />\n';
-const PLUGIN = 'products/developer/nx/dotnet';
+const LIBRARY = 'libs/typescript/developer/nx';
 const SUITE = 'tests/products/developer/nx/dotnet';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -102,19 +102,19 @@ describe('task hashes', () => {
 
 describe('analyzer binary', () => {
     test.for([
-        { edited: `${PLUGIN}/analyzer/Program.cs`, text: 'return 1;\n' },
-        { edited: `${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`, text: '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' },
-        { edited: `${PLUGIN}/analyzer/packages.lock.json`, text: '{ "version": 2, "dependencies": {} }\n' },
+        { edited: `${LIBRARY}/msbuild/Program.cs`, text: 'return 1;\n' },
+        { edited: `${LIBRARY}/msbuild/MsbuildAnalyzer.csproj`, text: '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' },
+        { edited: `${LIBRARY}/msbuild/packages.lock.json`, text: '{ "version": 2, "dependencies": {} }\n' },
     ])('hashes $edited into the plugin suite test target', async ({ edited, text }, { workspace, report }) => {
         const before = await workspace
             .write({
-                'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: [PLUGIN, SUITE] }),
-                ...stated(PLUGIN, 'pack'),
+                'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: [LIBRARY, SUITE] }),
+                ...stated(LIBRARY, 'pack'),
                 ...stated(SUITE, 'test'),
-                [`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`]: PROJECT,
-                [`${PLUGIN}/analyzer/Program.cs`]: 'return 0;\n',
-                [`${PLUGIN}/analyzer/packages.lock.json`]: '{ "version": 2 }\n',
-                ...report({ [`${PLUGIN}/analyzer/MsbuildAnalyzer.csproj`]: {} }),
+                [`${LIBRARY}/msbuild/MsbuildAnalyzer.csproj`]: PROJECT,
+                [`${LIBRARY}/msbuild/Program.cs`]: 'return 0;\n',
+                [`${LIBRARY}/msbuild/packages.lock.json`]: '{ "version": 2 }\n',
+                ...report({ [`${LIBRARY}/msbuild/MsbuildAnalyzer.csproj`]: {} }),
             })
             .graph(plugin);
         const first = await hashed(workspace, { graph: before, project: '@rasm/test-nx-dotnet', target: 'test' });

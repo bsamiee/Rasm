@@ -1,22 +1,24 @@
 using NodaTime;
 using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rhino;
 using Rhino.FileIO;
 #if !WINDOWS
+using System.Buffers.Binary;
 using System.Runtime.Versioning;
+using LanguageExt.ClassInstances;
 using System.Text.Json;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino.DocObjects.SnapShots;
 #endif
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.States;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class SnapshotsTests(Fixtures fixtures) {
 
@@ -45,19 +47,22 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     }
 
 #if !WINDOWS
+
     // --- [CLIENT_CHUNKS]
 
-    private static SnapshotDefinition<int, Unit> PrecisionClient => new(Guid.NewGuid(), "Dimension precision", SnapShotsClient.DocumentCategory) {
-        Document = new SnapshotRecord<RhinoDoc, int>(File3dmTypeCodes.TCODE_ANONYMOUS_CHUNK, DictionaryCodec.Json<int>("Precision", 1),
-            static doc => IO.lift(() => doc.ModelDistanceDisplayPrecision),
-            static (doc, precision) => IO.lift(() => { doc.ModelDistanceDisplayPrecision = precision; })),
-    };
+    private static SnapshotDefinition<int, Unit> PrecisionClient
+        => new(Guid.NewGuid(), "Dimension precision", SnapShotsClient.DocumentCategory) {
+            Document = new SnapshotRecord<RhinoDoc, int>(File3dmTypeCodes.TCODE_ANONYMOUS_CHUNK, DictionaryCodec.Json<int>("Precision", 1),
+                static doc => IO.lift(() => doc.ModelDistanceDisplayPrecision),
+                static (doc, precision) => IO.lift(() => { doc.ModelDistanceDisplayPrecision = precision; })),
+        };
 
-    public static TheoryData<byte[]> InvalidChunks => new() {
-        new byte[sizeof(int) + sizeof(long)],
-        new byte[] { 0xfe, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x31 },
-        new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0x31 },
-    };
+    public static TheoryData<byte[]> InvalidChunks
+        => [
+            new byte[sizeof(int) + sizeof(long)],
+            new byte[] { 0xfe, 0xff, 0xff, 0xff, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x31 },
+            new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0x31 },
+        ];
 
     [Theory]
     [MemberData(nameof(InvalidChunks))]
@@ -70,7 +75,8 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         StoreCodec<int> codec = DictionaryCodec.Info<int>();
         Fin<Envelope<Stored<int>, Stored<EncodedBytes>>> result = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
-            from snapshot in NamedStates.Apply(doc, [new SnapshotState(StateName.Validated(name).ThrowIfFail(), Some(Seq(client.Client)))])
+            from state in IO.lift(() => StateName.Validated(name))
+            from snapshot in NamedStates.Apply(doc, [new SnapshotState(state, Some(Seq(client.Client)))])
             from changed in Commits.Commit(doc, nameof(SnapshotEdit.ClientData),
                 Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client.Client, chunk)), new Redraw.Silent())
             from read in new SnapshotAddress(doc, name).Use(IO.pure(Instant.MinValue),
@@ -92,19 +98,72 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         int[] revisions = [7, 11, 13];
         ReadOnlyMemory<byte> chunk = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
-            from snapshot in NamedStates.Apply(doc, [new SnapshotState(StateName.Validated(name).ThrowIfFail(), Some(Seq(client.Client)))])
+            from state in IO.lift(() => StateName.Validated(name))
+            from snapshot in NamedStates.Apply(doc, [new SnapshotState(state, Some(Seq(client.Client)))])
             from write in Commits.Commit(doc, "Revise", new SnapshotAddress(doc, name).Use(IO.pure(saved), store =>
                 store.Run(Document.Put(client.Client.ToString(), name, revisions, codec, schemaVersion: 258))), new Redraw.Silent())
             from written in RhinoHost.Write(doc, path)
             from bytes in new DocumentSource.Read(path).Use(reopened => Snapshots.Data(reopened, name, client.Client))
             select bytes));
 
-        using MemoryStream stream = new(chunk.ToArray());
-        using BinaryReader reader = new(stream);
-        Assert.Equal(258, reader.ReadInt32());
-        Assert.Equal(saved.ToUnixTimeTicks(), reader.ReadInt64());
-        _ = reader.ReadByte();
-        Assert.Equal(revisions, JsonSerializer.Deserialize<int[]>(stream));
+        Assert.Equal(258, BinaryPrimitives.ReadInt32LittleEndian(chunk.Span));
+        Assert.Equal(saved.ToUnixTimeTicks(), BinaryPrimitives.ReadInt64LittleEndian(chunk.Span[sizeof(int)..]));
+        Assert.Equal(revisions, JsonSerializer.Deserialize<int[]>(chunk.Span[(sizeof(int) + sizeof(long) + sizeof(byte))..]));
     }
+
+    // --- [TEXTS]
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
+    public async Task EmptyTextStaysApartFromDeletionAndOnlyAReplacementDropsOmittedKeys(bool replaces) {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        SnapshotName name = SnapshotName.Validated("S").ThrowIfFail();
+        SnapshotEdit.Texts edit = new(toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("")), ("B", Option<string>.None)]), replaces);
+        (Committed<Unit> _, HashMap<EqStringOrdinalIgnoreCase, string, string> texts) = await RhinoHost.RunAsync(TextsAfter(doc, name,
+            Commits.Commit(doc, nameof(SnapshotEdit.Texts), Snapshots.Edit(doc, name, edit), new Redraw.Silent())));
+
+        Assert.Equal(Some(""), texts.Find("A"));
+        Assert.Equal(Option<string>.None, texts.Find("B"));
+        Assert.Equal(replaces ? Option<string>.None : Some("omitted"), texts.Find("C"));
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
+    public async Task ALateInvalidKeyLeavesEveryEarlierTextOfTheBatchUnwritten() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        SnapshotName name = SnapshotName.Validated("S").ThrowIfFail();
+        (rhino_status status, HashMap<EqStringOrdinalIgnoreCase, string, string> texts) = await RhinoHost.RunAsync(TextsAfter(doc, name, IO.lift(() => Rejected(doc, name))));
+
+        Assert.Equal(rhino_status.invalid, status);
+        Assert.Equal(Some("original"), texts.Find("A"));
+        Assert.Equal(Some("removed"), texts.Find("B"));
+        Assert.Equal(Some("omitted"), texts.Find("C"));
+    }
+
+    private static IO<(T Result, HashMap<EqStringOrdinalIgnoreCase, string, string> Texts)> TextsAfter<T>(RhinoDoc doc, SnapshotName name, IO<T> change)
+        => RhinoHost.Native(
+            from state in IO.lift(() => StateName.Validated(name))
+            from saved in NamedStates.Apply(doc, [new SnapshotState(state)])
+            from seeded in Commits.Commit(doc, nameof(SnapshotEdit.Texts), Snapshots.Edit(doc, name, new SnapshotEdit.Texts(
+                toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("original")), ("B", Some("removed")), ("C", Some("omitted"))]))), new Redraw.Silent())
+            from result in change
+            from facts in Snapshots.Read(doc)
+            select (result, Assert.Single(facts, row => row.Name == name).Text));
+
+    private static unsafe rhino_status Rejected(RhinoDoc doc, SnapshotName name)
+        => Native.Sent(name, title => Native.Sent("A", key => Native.Pinned<rhino_text_pair, rhino_status>(
+            new rhino_text_pair[] { new() { key = key, value = key with { count = 0 } }, default },
+            pairs => {
+                rhino_snapshot_change change = new() {
+                    name = title,
+                    kind = rhino_snapshot_change_kind.texts,
+                    data = new rhino_snapshot_change_data { texts = new rhino_snapshot_texts { pairs = pairs, count = 2 } },
+                };
+                return DocumentNative.rhino_snapshot_change_apply(doc.RuntimeSerialNumber, &change);
+            })));
 #endif
 }

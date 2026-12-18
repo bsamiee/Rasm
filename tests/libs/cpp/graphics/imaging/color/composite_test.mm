@@ -81,45 +81,47 @@ constexpr auto composite = [](std::span<const std::array<float, 4>> backdrop,
 
 TEST_CASE("Separable blends follow their channel laws on both sides of half intensity", "[gpu][color]") {
     const auto [mode, evaluate] = GENERATE(table<Blending_mode_code, double (*)(double, double)>(
-        {{blending_mode_code_multiply, [](double b, double s) { return b * s; }},
-            {blending_mode_code_screen, [](double b, double s) { return 1 - (1 - b) * (1 - s); }},
-            {blending_mode_code_overlay, [](double b, double s) { return b + (2 * s - 1) * std::min(b, 1 - b); }},
-            {blending_mode_code_hard_light, [](double b, double s) { return s + (2 * b - 1) * std::min(s, 1 - s); }},
+        {{blending_mode_code_multiply, [](double backdrop, double source) { return backdrop * source; }},
+            {blending_mode_code_screen, [](double backdrop, double source) { return 1 - (1 - backdrop) * (1 - source); }},
+            {blending_mode_code_overlay, [](double backdrop, double source) { return backdrop + (2 * source - 1) * std::min(backdrop, 1 - backdrop); }},
+            {blending_mode_code_hard_light, [](double backdrop, double source) { return source + (2 * backdrop - 1) * std::min(source, 1 - source); }},
             {blending_mode_code_soft_light,
-                [](double b, double s) {
-                    const auto x = b - 0.25;
-                    const auto lifted = x < 0 ? 0.5 + x + 16 * x * x * x : std::sqrt(b);
-                    return s < 0.5 ? std::lerp(b * b, b, 2 * s) : std::lerp(b, lifted, 2 * s - 1);
+                [](double backdrop, double source) {
+                    const auto x = backdrop - 0.25;
+                    const auto lifted = x < 0 ? 0.5 + x + 16 * x * x * x : std::sqrt(backdrop);
+                    return source < 0.5 ? std::lerp(backdrop * backdrop, backdrop, 2 * source) : std::lerp(backdrop, lifted, 2 * source - 1);
                 }},
-            {blending_mode_code_darken, [](double b, double s) { return std::min(b, s); }},
-            {blending_mode_code_lighten, [](double b, double s) { return std::max(b, s); }},
-            {blending_mode_code_color_dodge, [](double b, double s) { return b <= 0       ? 0.0
-                                                                             : b + s >= 1 ? 1.0
-                                                                                          : b / (1 - s); }},
-            {blending_mode_code_color_burn, [](double b, double s) { return b >= 1       ? 1.0
-                                                                            : b + s <= 1 ? 0.0
-                                                                                         : (b + s - 1) / s; }},
-            {blending_mode_code_difference, [](double b, double s) { return std::abs(s - b); }},
-            {blending_mode_code_exclusion, [](double b, double s) { return std::lerp(b, 1 - b, s); }},
-            {blending_mode_code_add, [](double b, double s) { return b + s; }},
-            {blending_mode_code_subtract, [](double b, double s) { return b - s; }},
-            {blending_mode_code_divide, [](double b, double s) { return s > 0 ? b / s : b; }},
-            {blending_mode_code_linear_light, [](double b, double s) { return b + 2 * (s - 0.5); }},
-            {blending_mode_code_linear_burn, [](double b, double s) { return b - (1 - s); }},
+            {blending_mode_code_darken, [](double backdrop, double source) { return std::min(backdrop, source); }},
+            {blending_mode_code_lighten, [](double backdrop, double source) { return std::max(backdrop, source); }},
+            {blending_mode_code_color_dodge, [](double backdrop, double source) { return backdrop <= 0            ? 0.0
+                                                                                         : backdrop + source >= 1 ? 1.0
+                                                                                                                  : backdrop / (1 - source); }},
+            {blending_mode_code_color_burn, [](double backdrop, double source) { return backdrop >= 1            ? 1.0
+                                                                                        : backdrop + source <= 1 ? 0.0
+                                                                                                                 : (backdrop + source - 1) / source; }},
+            {blending_mode_code_difference, [](double backdrop, double source) { return std::abs(source - backdrop); }},
+            {blending_mode_code_exclusion, [](double backdrop, double source) { return std::lerp(backdrop, 1 - backdrop, source); }},
+            {blending_mode_code_add, [](double backdrop, double source) { return backdrop + source; }},
+            {blending_mode_code_subtract, [](double backdrop, double source) { return backdrop - source; }},
+            {blending_mode_code_divide, [](double backdrop, double source) { return source > 0 ? backdrop / source : backdrop; }},
+            {blending_mode_code_linear_light, [](double backdrop, double source) { return backdrop + 2 * (source - 0.5); }},
+            {blending_mode_code_linear_burn, [](double backdrop, double source) { return backdrop - (1 - source); }},
             {blending_mode_code_vivid_light,
-                [](double b, double s) {
-                    return s <= 0 ? static_cast<double>(b >= 1) : s >= 1 ? static_cast<double>(b > 0) : std::clamp(s < 0.5 ? (b + 2 * s - 1) / (2 * s) : b / (2 - 2 * s), 0.0, 1.0);
+                [](double backdrop, double source) {
+                    return source <= 0   ? static_cast<double>(backdrop >= 1)
+                           : source >= 1 ? static_cast<double>(backdrop > 0)
+                                         : std::clamp(source < 0.5 ? (backdrop + 2 * source - 1) / (2 * source) : backdrop / (2 - 2 * source), 0.0, 1.0);
                 }},
-            {blending_mode_code_pin_light, [](double b, double s) { return std::clamp(b, 2 * s - 1, 2 * s); }},
-            {blending_mode_code_hard_mix, [](double b, double s) { return static_cast<double>(b >= 1 - s); }}}));
-    const auto ramp = [](int i) { return std::array{static_cast<float>(i) / 8, 1 - static_cast<float>(i) / 8, 0.375F, 1.0F}; };
-    const auto backdrop = std::views::indices(81) | std::views::transform([&](int i) { return ramp(i / 9); }) | std::ranges::to<std::vector>();
-    const auto source = std::views::indices(81) | std::views::transform([&](int i) { return ramp(i % 9); }) | std::ranges::to<std::vector>();
+            {blending_mode_code_pin_light, [](double backdrop, double source) { return std::clamp(backdrop, 2 * source - 1, 2 * source); }},
+            {blending_mode_code_hard_mix, [](double backdrop, double source) { return static_cast<double>(backdrop >= 1 - source); }}}));
+    const auto ramp = [](int step) { return std::array{static_cast<float>(step) / 8, 1 - static_cast<float>(step) / 8, 0.375F, 1.0F}; };
+    const auto backdrop = std::views::indices(81) | std::views::transform([&](int pixel) { return ramp(pixel / 9); }) | std::ranges::to<std::vector>();
+    const auto source = std::views::indices(81) | std::views::transform([&](int pixel) { return ramp(pixel % 9); }) | std::ranges::to<std::vector>();
     const auto actual = composite(backdrop, source, {.mode = mode, .opacity = 1, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0});
-    std::ranges::for_each(std::views::indices(source.size()), [&](std::size_t i) {
-        const auto channel = [&](std::size_t k) { return evaluate(static_cast<double>(backdrop[i][k]), static_cast<double>(source[i][k])); };
-        CAPTURE(mode, backdrop[i], source[i]);
-        CHECK_THAT(actual[i], Catch::Matchers::RangeEquals(std::array{channel(0), channel(1), channel(2), 1.0}, test::Tolerance{fp32_tolerance}));
+    std::ranges::for_each(std::views::indices(source.size()), [&](std::size_t pixel) {
+        const auto channel = [&](std::size_t component) { return evaluate(static_cast<double>(backdrop[pixel][component]), static_cast<double>(source[pixel][component])); };
+        CAPTURE(mode, backdrop[pixel], source[pixel]);
+        CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(std::array{channel(0), channel(1), channel(2), 1.0}, test::Tolerance{fp32_tolerance}));
     });
 }
 
@@ -206,7 +208,7 @@ TEST_CASE("Partial opacity weights the source-only and overlapping regions of a 
     constexpr std::array<float, 4> backdrop{0.125F, 0.25F, 0.375F, 0.5F};
     constexpr std::array<float, 4> source{0.375F, 0.125F, 0.25F, 0.5F};
     CAPTURE(opacity, backdrop, source);
-    const auto channel = [&](std::size_t i) { return std::lerp(backdrop[i], source[i] * (0.5F + backdrop[i]) + 0.5F * backdrop[i], opacity); };
+    const auto channel = [&](std::size_t component) { return std::lerp(backdrop[component], source[component] * (0.5F + backdrop[component]) + 0.5F * backdrop[component], opacity); };
     const std::array expected{channel(0), channel(1), channel(2), 0.5F + opacity / 4};
     const auto actual = composite(
         std::views::single(backdrop), std::views::single(source), {.mode = blending_mode_code_multiply, .opacity = opacity, .alpha = pixel_alpha_composition_mode_code_src_over, .masks = 0U});
@@ -257,10 +259,10 @@ TEST_CASE("The order of subtraction and intersection determines how much an inve
                     {.index = 2, .texture = image.plane(std::vector(4, std::array{1.0F, 0.0F, 0.0F, 1.0F}), 4)}},
             .indirect_resources = {matte}});
     constexpr std::array removed{0.0F, 0.125F, 0.375F, 0.5F};
-    std::ranges::for_each(std::views::indices(removed.size()), [&](std::size_t i) {
-        const float alpha = std::max(0.0F, 0.25F - removed[i] * (subtract_first ? 0.5F : 1.0F));
-        CAPTURE(subtract_first, i);
-        CHECK(actual[i] == std::array{alpha, 0.0F, 0.0F, alpha});
+    std::ranges::for_each(std::views::indices(removed.size()), [&](std::size_t pixel) {
+        const float alpha = std::max(0.0F, 0.25F - removed[pixel] * (subtract_first ? 0.5F : 1.0F));
+        CAPTURE(subtract_first, pixel);
+        CHECK(actual[pixel] == std::array{alpha, 0.0F, 0.0F, alpha});
     });
 }
 

@@ -118,7 +118,7 @@ blank('serves the published site with its landmarks and no WCAG A or AA violatio
     await expect(page.getByRole('banner')).toBeVisible();
     await expect(page.getByRole('contentinfo')).toBeVisible();
     const { violations } = await new AxeBuilder({ page }).withTags([...Accessibility.tags]).analyze();
-    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toEqual([]);
+    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toStrictEqual([]);
 });
 
 blank('removes an entry from the published page once its removal is published', async ({ page, owner, site }) => {

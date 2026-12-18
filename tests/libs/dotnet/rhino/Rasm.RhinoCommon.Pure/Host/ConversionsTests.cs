@@ -19,6 +19,5 @@ public sealed class ConversionsTests {
         });
 
     [Fact]
-    public void AFrameCountCannotWrapPastTheLargestInteger()
-        => Expect.FailedReason(Conversions.Whole(FromNanoseconds(int.MaxValue) + Epsilon, Epsilon), RhinoReason.OutOfRange);
+    public void AFrameCountCannotWrapPastTheLargestInteger() => Expect.FailedReason(Conversions.Whole(FromNanoseconds(int.MaxValue) + Epsilon, Epsilon), RhinoReason.OutOfRange);
 }

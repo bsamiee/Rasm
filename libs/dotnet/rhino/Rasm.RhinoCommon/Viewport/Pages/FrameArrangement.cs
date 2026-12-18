@@ -51,7 +51,8 @@ public closed record FrameArrangement {
         => this switch {
             Grid { Rows: var rows, Across: var across, Down: var down } => Cells(region, rows)
                 .Choose(cell => frames.Find(cell.Item).Map(frame => (Id: cell.Item, Offset: across.Shift(frame, cell.Cell, down)))),
-            Align { Ids: var ids, Axis: var axis, Alignment: var alignment } => ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Offset: axis.Along(alignment.Shift(frame, region))))),
+            Align { Ids: var ids, Axis: var axis, Alignment: var alignment } =>
+                ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Offset: axis.Along(alignment.Shift(frame, region))))),
             Distribute { Ids: var ids, Axis: var axis } => Spaced(axis.Along(region.Diagonal), ids.Choose(id => frames.Find(id)
                 .Map(frame => (Id: id, Origin: axis.Along(region.Min - frame.Min), Width: axis.Along(frame.Diagonal)))).Strict()),
         };

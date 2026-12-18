@@ -203,7 +203,8 @@ internal static class ModeStore {
     // --- [HOLDERS]
 
     internal static IO<HashMap<Guid, Seq<(Guid Slot, Guid Target)>>> Overrides(RhinoDoc doc, HashMap<Guid, Guid> moved)
-        => from candidates in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true }))
+        => from candidates in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(
+                   new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true }))
                .Map(static found => found.Id)
                .Strict())
            from current in ModeRule.Overrides(doc, candidates)

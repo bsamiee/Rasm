@@ -11,7 +11,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
-using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -55,7 +54,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     internal ShownWidget Widget
         => new(Native.Call<BoundingBox>(typeof(TState), (session, bounds) => HostNative.rhino_display_list_bounds_read(session, _handle.Value, bounds)), WidgetNeeds.None) {
             Handle = _handle.Value,
-            Targets = defined.Map(static held => held.Widget.Targets(ScalarScope.Resting(static (_, _) => false, KeyModifiers.None, 1d))),
+            Targets = defined.Map(static held => held.Widget.Targets(ScalarScope.Still)),
             Pressed = (doc, _, _) => Native.Call<Unit>(typeof(TState), (session, _) => HostNative.rhino_display_list_drag(session, _handle.Value, doc.RuntimeSerialNumber))
                 | @catch(Declined, static _ => unitIO),
         };

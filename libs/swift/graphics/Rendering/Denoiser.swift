@@ -300,9 +300,8 @@ private final class DenoiserHandle: Sendable {
                 symbol("metal_error_message_read", as: (@convention(c) (OpaquePointer?) -> UnsafePointer<CChar>).self),
                 symbol("metal_error_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
                 symbol(
-                    "metal_denoiser_create",
-                    as: (@convention(c) (UInt64, UnsafeMutableRawPointer?, UnsafeMutablePointer<OpaquePointer?>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self),
-                symbol("metal_denoiser_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
+                    "metal_denoiser_create", as: (@convention(c) (UInt64, UnsafeMutableRawPointer?, UnsafeMutablePointer<OpaquePointer?>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self
+                ), symbol("metal_denoiser_destroy", as: (@convention(c) (OpaquePointer?) -> Void).self),
                 symbol("metal_denoiser_execute", as: (@convention(c) (OpaquePointer?, UnsafePointer<DenoiseRequest>?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self),
                 symbol("metal_denoiser_sync", as: (@convention(c) (OpaquePointer?, UnsafeMutablePointer<OpaquePointer?>?) -> DenoiseStatus).self)
             )

@@ -89,7 +89,6 @@
             devEnvs.slices = {
               base = {
                 node = { };
-                # Checkouts without the link read assets from the Rasm-Assets checkout beside the primary one
                 setup.assets = ''
                   target=../Rasm-Assets
                   [[ -d $target ]] || target="$(git rev-parse --path-format=absolute --git-common-dir)/../../Rasm-Assets"
@@ -395,7 +394,6 @@
                   pkgs.zsh
                 ];
               };
-              # Codegen reads completions from carapace and declarations from Claude Code, which macOS takes from Forge's system profile
               codegen.packages = lib.optionals isLinux [
                 pkgs.carapace
                 pkgs.claude-code

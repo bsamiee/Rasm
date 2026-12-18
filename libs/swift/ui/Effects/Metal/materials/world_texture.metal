@@ -71,8 +71,8 @@ static inline auto world_material(const metal::texture2d<float, metal::access::r
             const auto frame = projection_for(world_normal, axis);
             const auto local = metal::transpose(frame);
             const Surface_location at{local * (position.xyz - record.origin.xyz) / record.tile, local * dx, local * dy};
-            const float4 result =
-                hex_tiled<Normal>([&](const float2 uv, const float2 du, const float2 dv) { return map.sample(mipmapped, uv, metal::gradient2d(du, dv)); }, at, record, branch(object ^ record.seed, axis));
+            const float4 result = hex_tiled<Normal>(
+                [&](const float2 uv, const float2 du, const float2 dv) { return map.sample(mipmapped, uv, metal::gradient2d(du, dv)); }, at, record, branch(object ^ record.seed, axis));
             const float3 perturbation = frame * float3(result.xy, result.z - 1.0F);
             return (Normal ? float4(perturbation, result.a) : result) * weight[axis];
         };

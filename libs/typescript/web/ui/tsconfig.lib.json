@@ -1,6 +1,6 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "lib": ["esnext", "dom"], "types": ["web"] },
+    "compilerOptions": { "types": ["web"] },
     "exclude": ["dist", "**/*.node.ts"],
     "references": [{ "path": "../../graphics/iconography/tsconfig.lib.json" }, { "path": "../../data/format" }, { "path": "../../typography/typesetting/tsconfig.lib.json" }, { "path": "../../graphics/color" }]
 }

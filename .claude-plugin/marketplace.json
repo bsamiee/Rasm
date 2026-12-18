@@ -16,7 +16,7 @@
         {
             "name": "dreamweave",
             "source": { "source": "archive", "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.2.2/dreamweave.zip" },
-            "description": "Claude Code auto-memory: a memory skill, a MEMORY.md index generated with git history, and whole skill text after compaction",
+            "description": "Claude Code auto-memory: silent capture, standing rules promoted into CLAUDE.md, consolidation, a MEMORY.md index generated with git history, and whole skill text after compaction",
             "author": { "name": "Bardia Samiee" }
         },
         { "name": "github", "source": "./plugins/shared/github" },

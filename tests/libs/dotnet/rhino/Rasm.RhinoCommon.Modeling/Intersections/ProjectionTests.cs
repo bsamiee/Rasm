@@ -2,8 +2,9 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Xunit;
+using Xunit.Sdk;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -14,7 +15,7 @@ public sealed class ProjectionTests {
     [Fact]
     public async Task ProjectingNoPointsReturnsNoHitsForEveryTarget() {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8));
-        using Brep brep = surface.ToBrep();
+        using Brep brep = surface.ToBrep() ?? throw NotNullException.ForNullValue();
         using Mesh mesh = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 10), new Interval(0, 8), 1, 1);
         Projection[] targets = [
             new Projection.OnMeshes([mesh], -Vector3d.ZAxis),
@@ -64,7 +65,8 @@ public sealed class ProjectionTests {
         => ModelGrid.Point.Select(ModelGrid.Coordinate, ModelGrid.Size).SampleAsync(static async (origin, height, step) => {
             Seq<Point3d> points = [new(origin.X, origin.Y, height + step), new(origin.X + step, origin.Y - step, height - 2 * step)];
             Plane plane = new(new Point3d(0, 0, height), Vector3d.ZAxis);
-            Seq<(Point3d Point, int Source)> projected = await RhinoHost.RunAsync(new Projection.OnPlane(plane) { Along = Some(new Vector3d(3, -2, -1)) }.Points(ModelGrid.Model, points));
+            Seq<(Point3d Point, int Source)> projected = await RhinoHost.RunAsync(
+                new Projection.OnPlane(plane) { Along = Some(new Vector3d(3, -2, -1)) }.Points(ModelGrid.Model, points));
             Assert.Collection(projected,
                 first => {
                     Assert.Equal(0, first.Source);
@@ -110,7 +112,7 @@ public sealed class ProjectionTests {
         using LineCurve line = new(new Point3d(2d, 3d, 1d), new Point3d(6d, 7d, 1d));
         Vector3d direction = new(0d, 0d, z);
         Projection target = ontoMesh ? new Projection.OnMeshes([mesh], direction) : new Projection.OnBreps([brep], direction);
-        IO<Unit> projected = target.Run(ModelGrid.Model, [line]).Map(curves => {
+        IO<Unit> projected = target.Run(ModelGrid.Model, [line]).Map(static curves => {
             using ProjectedCurves held = curves;
             return unit;
         });

@@ -27,7 +27,8 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     // --- [SPEECH]
 
-    internal Unit Voiced(AccessibilityNode node, NSObject parent, SKPoint origin, Seq<NSObject> children, Option<TextSession> entering, QuantityFormat format) {
+    internal Unit Voiced(AccessibilityNode node, NSObject parent, SKPoint origin, Seq<NSObject> children, Option<NSObject> title, Seq<NSObject> titles,
+        Option<TextSession> entering, QuantityFormat format) {
         (AccessibilityParent, AccessibilityFrameInParentSpace) = (parent, new CGRect(node.Frame.Left - origin.X, node.Frame.Top - origin.Y, node.Frame.Width, node.Frame.Height));
         Option<AccessValue> value = node.Value(entering);
         Option<AccessValue.Ranged> ranged = value.Bind(static held => held.Range);
@@ -49,6 +50,8 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         AccessibilityRole = role.ToString();
         AccessibilitySubrole = subrole.Map(static held => held.ToString()).ValueUnsafe();
         AccessibilityLabel = node.Spoken.Label.ValueUnsafe();
+        AccessibilityTitleUIElement = title.ValueUnsafe();
+        AccessibilityServesAsTitleForUIElements = [.. titles];
         AccessibilityHelp = node.Spoken.Help.ValueUnsafe();
         AccessibilityEnabled = !node.Phase.Has(StyleState.Disabled);
         AccessibilityFocused = node.Phase.Has(StyleState.Focused);
@@ -60,7 +63,8 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         AccessibilityMinValue = ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Min)).ValueUnsafe();
         AccessibilityMaxValue = ranged.Map<NSObject>(static held => NSNumber.FromDouble(held.Max)).ValueUnsafe();
         AccessibilityExpanded = node.Spoken.Expanded.IfNone(noneValue: false);
-        AccessibilityOrientation = node.Spoken.Orientation.Map(static along => along.Map(horizontal: NSAccessibilityOrientation.Horizontal, vertical: NSAccessibilityOrientation.Vertical))
+        AccessibilityOrientation = node.Spoken.Orientation
+            .Map(static along => along.Map(horizontal: NSAccessibilityOrientation.Horizontal, vertical: NSAccessibilityOrientation.Vertical))
             .IfNone(NSAccessibilityOrientation.Unknown);
         AccessibilityChildren = [.. children];
         AccessibilityCustomActions = [.. node.Actions.Choose(act => Custom(act).Map(name => new NSAccessibilityCustomAction(name, () => _performed(act))))];
@@ -91,7 +95,8 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
     private static Unit Announced(AccessibilityNotice.Announced announced, NSView pane) {
         using NSString text = new(announced.Text);
         using NSNumber priority = NSNumber.FromInt64((long)(announced.Live.Interrupts ? NSAccessibilityPriorityLevel.High : NSAccessibilityPriorityLevel.Medium));
-        using NSDictionary details = NSDictionary.FromObjectsAndKeys([text, priority], [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey]);
+        using NSDictionary details = NSDictionary.FromObjectsAndKeys([text, priority],
+            [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey]);
         NSAccessibility.PostNotification(Optional<NSObject>(pane.Window).IfNone(pane), NSView.AnnouncementRequestedNotification, details);
         return unit;
     }

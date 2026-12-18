@@ -326,7 +326,10 @@ auto render_marks(Commit_mode mode) -> std::span<const Render_mark> {
     __builtin_verbose_trap("compute harness", "unknown commit mode");
 }
 
-auto is_render(const std::variant<Kernel, Fill, Copy, Compiled_render>& command) -> bool { return std::holds_alternative<Compiled_render>(command); }
+auto is_render(const std::variant<Kernel, Fill, Copy, Compiled_render>& command) -> bool {
+    return command.visit(
+        Overloaded{[](const Compiled_render&) static { return true; }, [](const Kernel&) static { return false; }, [](const Fill&) static { return false; }, [](const Copy&) static { return false; }});
+}
 
 auto with_allocations(const std::variant<Kernel, Fill, Copy, Compiled_render>& command, auto consume) {
     const auto resources = [](const auto& rows, auto member) { return rows | std::views::transform([member](const auto& row) -> id<MTLAllocation> { return row.*member; }); };
@@ -338,7 +341,7 @@ auto with_allocations(const std::variant<Kernel, Fill, Copy, Compiled_render>& c
         [&](const Fill& fill) { return consume(std::array<id<MTLAllocation>, 1>{fill.buffer}); },
         [&](const Copy& copy) { return consume(std::array<id<MTLAllocation>, 2>{copy.source, copy.destination}); },
         [&](const Compiled_render& render) {
-            auto drawn = render.draws | std::views::transform([&](const Compiled_draw& compiled) {
+            const auto drawn = render.draws | std::views::transform([&](const Compiled_draw& compiled) {
                 return std::views::concat(resources(compiled.draw.vertex_buffers, &Buffer_binding::buffer),
                     resources(compiled.draw.fragment_buffers, &Buffer_binding::buffer),
                     resources(compiled.draw.fragment_textures, &Texture_binding::texture));

@@ -42,28 +42,34 @@ public class HomogeneousGridBenchmarks {
                 _ => values[component * cells + row * columns + column] / (row + column + 1),
             }))];
         _grid = HomogeneousGrid.Validated(power[0], power[1], power[2], power[3]).ThrowIfFail();
-        HomogeneousGrid net = ConvertToBernstein();
-        DigestValidator.Require(nameof(ConvertToBernstein), net.Rows == rows && net.Columns == columns);
+        HomogeneousGrid net = Bernstein();
+        DigestValidator.Require(nameof(Bernstein), net.Rows == rows && net.Columns == columns);
         Seq((S: 0d, T: 0d), (S: 0.37d, T: 0.61d), (S: 1d, T: 1d)).Iter(sample => {
-            double[] uWeights = [.. Enumerable.Range(0, rows).Select(index => SpecialFunctions.Binomial(Degree.U, index) * double.Pow(sample.S, index) * double.Pow(1d - sample.S, Degree.U - index))];
-            double[] vWeights = [.. Enumerable.Range(0, columns).Select(index => SpecialFunctions.Binomial(Degree.V, index) * double.Pow(sample.T, index) * double.Pow(1d - sample.T, Degree.V - index))];
+            double[] uWeights = [
+                .. Enumerable.Range(0, rows).Select(index =>
+                    SpecialFunctions.Binomial(Degree.U, index) * double.Pow(sample.S, index) * double.Pow(1d - sample.S, Degree.U - index)),
+            ];
+            double[] vWeights = [
+                .. Enumerable.Range(0, columns).Select(index =>
+                    SpecialFunctions.Binomial(Degree.V, index) * double.Pow(sample.T, index) * double.Pow(1d - sample.T, Degree.V - index)),
+            ];
             Vector256<double> evaluated = Enumerable.Range(0, rows).Aggregate(Vector256<double>.Zero, (sum, row) =>
                 Enumerable.Range(0, columns).Aggregate(sum, (acc, column) => acc + net[row, column] * (uWeights[row] * vWeights[column])));
             double uAt = s_u.Start + sample.S * s_u.Length;
             double vAt = s_v.Start + sample.T * s_v.Length;
             toSeq(Enumerable.Range(0, power.Length)).Iter(lane => {
                 double reference = Polynomial.Evaluate(uAt, [.. power[lane].EnumerateRows().Select(row => Polynomial.Evaluate(vAt, [.. row]))]);
-                DigestValidator.RequireFiniteInRange(nameof(ConvertToBernstein), evaluated[lane], reference - 1e-10d, reference + 1e-10d);
+                DigestValidator.RequireFiniteInRange(nameof(Bernstein), evaluated[lane], reference - 1e-10d, reference + 1e-10d);
             });
         });
         _expected = Digest(net);
     }
 
     [Benchmark]
-    public HomogeneousGrid ConvertToBernstein() => DigestValidator.Required(_grid).Bernstein(s_u, s_v);
+    public HomogeneousGrid Bernstein() => DigestValidator.Required(_grid).Bernstein(s_u, s_v);
 
     [GlobalCleanup]
-    public void Verify() => DigestValidator.RequireEqual(nameof(ConvertToBernstein), _expected, Digest(ConvertToBernstein()));
+    public void Verify() => DigestValidator.RequireEqual(nameof(Bernstein), _expected, Digest(Bernstein()));
 
     private static ulong Digest(HomogeneousGrid net)
         => DigestValidator.HashSpan<Vector256<double>>([.. from row in Enumerable.Range(0, net.Rows)

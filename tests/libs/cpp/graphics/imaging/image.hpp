@@ -7,8 +7,11 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/shading/primitives.h"
 #include "metal/compute_harness.hpp"
+
+extern "C" {
+#include "graphics/shading/primitives.h"
+}
 
 namespace imaging {
 
@@ -28,8 +31,8 @@ struct alignas(sizeof(metal_step_header)) Instruction {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Image {
-    const Compute_harness gpu = checked(Compute_harness::open(TEST_METALLIB));
-    MTLSize extent;
+    Compute_harness gpu = checked(Compute_harness::open(TEST_METALLIB));
+    MTLSize extent{};
 
     auto plane(std::span<const std::array<float, 4>> samples, NSUInteger width) const -> id<MTLTexture> {
         const auto size = MTLSizeMake(width, samples.size() / width, 1);

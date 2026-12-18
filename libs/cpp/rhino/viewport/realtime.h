@@ -32,6 +32,23 @@ typedef enum rhino_realtime_event_kind : uint32_t {
     rhino_realtime_event_kind_post_effects
 } rhino_realtime_event_kind;
 
+typedef enum rhino_realtime_status_bar_component : uint32_t {
+    rhino_realtime_status_bar_component_all,
+    rhino_realtime_status_bar_component_play,
+    rhino_realtime_status_bar_component_pause,
+    rhino_realtime_status_bar_component_stop,
+    rhino_realtime_status_bar_component_lock,
+    rhino_realtime_status_bar_component_unlock,
+    rhino_realtime_status_bar_component_product_name,
+    rhino_realtime_status_bar_component_status_text,
+    rhino_realtime_status_bar_component_time,
+    rhino_realtime_status_bar_component_pass_amount,
+    rhino_realtime_status_bar_component_post_effects_on,
+    rhino_realtime_status_bar_component_post_effects_off
+} rhino_realtime_status_bar_component;
+
+typedef enum rhino_realtime_mouse_click : uint32_t { rhino_realtime_mouse_click_left, rhino_realtime_mouse_click_right, rhino_realtime_mouse_click_double } rhino_realtime_mouse_click;
+
 typedef enum __attribute__((flag_enum)) rhino_realtime_hud_flags : uint32_t {
     rhino_realtime_hud_flags_none = 0U,
     rhino_realtime_hud_flags_shown = 1U << 0U,
@@ -67,8 +84,8 @@ typedef struct rhino_realtime_event {
     int32_t width;
     int32_t height;
     int32_t maximum_passes;
-    uint32_t component;
-    uint32_t click;
+    rhino_realtime_status_bar_component component;
+    rhino_realtime_mouse_click click;
     rhino_realtime_event_kind kind;
     bool enabled;
     bool for_capture;

@@ -40,8 +40,11 @@ TEST_CASE("Combining coincident seam marks joins both faces without losing area 
         const auto& edge = split->m_E[index];
         return std::abs(edge.PointAtStart().x - 2.0) <= tolerance && std::abs(edge.PointAtEnd().x - 2.0) <= tolerance ? 1 : index + 2;
     }) | std::ranges::to<std::vector>();
-    rhino_brep_edit edit{.kind = rhino_brep_edit_kind_combine, .reserved = 0U, .data = {.combine = {.vertex_marks = vertices.data(),
-        .edge_marks = edges.data(), .vertex_count = vertices.size(), .edge_count = edges.size(), .tolerance = tolerance}}};
+    const rhino_brep_edit edit{
+        .kind = rhino_brep_edit_kind_combine,
+        .reserved = 0U,
+        .data = {.combine = {.vertex_marks = vertices.data(), .edge_marks = edges.data(), .vertex_count = vertices.size(), .edge_count = edges.size(), .tolerance = tolerance}}
+    };
     SECTION("Both trims share one seam") {
         std::unique_ptr<ON_Geometry> result;
         bool complete{};
@@ -56,11 +59,13 @@ TEST_CASE("Combining coincident seam marks joins both faces without losing area 
         CHECK_THAT(area.m_mass, Catch::Matchers::WithinAbs(4.0 * 3.0, tolerance));
     }
     SECTION("A missing vertex or edge mark cannot produce a completed edit") {
-        auto& count = GENERATE(false, true) ? edit.data.combine.vertex_count : edit.data.combine.edge_count;
-        --count;
+        const bool shortens_vertices = GENERATE(false, true);
+        rhino_brep_edit shortened = edit;
+        shortened.data.combine.vertex_count -= shortens_vertices ? 1UZ : 0UZ;
+        shortened.data.combine.edge_count -= shortens_vertices ? 0UZ : 1UZ;
         bool complete = true;
         void* output = split.get();
-        CHECK(rhino_brep_edit_apply(split.get(), &edit, &output, &complete) == rhino_status_mismatched);
+        CHECK(rhino_brep_edit_apply(split.get(), &shortened, &output, &complete) == rhino_status_mismatched);
         CHECK_FALSE(complete);
         CHECK(output == nullptr);
     }
@@ -80,8 +85,9 @@ TEST_CASE("Bending a face through an interior point holds the entire boundary in
     REQUIRE(brep != nullptr);
     const auto height = GENERATE(-0.5, 1.0);
     const rhino_bend_constraint point{.kind = rhino_bend_constraint_kind_point, .trim_or_side = 0, .geometry = nullptr, .uv = {.x = 0.5, .y = 0.5}, .point = {.x = 2.0, .y = 5.0, .z = height}};
-    const rhino_brep_edit edit{.kind = rhino_brep_edit_kind_bend_face, .reserved = 0U,
-        .data = {.bend = {.constraints = &point, .constraint_count = 1U, .tolerance = tolerance, .seconds = 0.0, .face = 0, .reserved = 0U}}};
+    const rhino_brep_edit edit{
+        .kind = rhino_brep_edit_kind_bend_face, .reserved = 0U, .data = {.bend = {.constraints = &point, .constraint_count = 1U, .tolerance = tolerance, .seconds = 0.0, .face = 0, .reserved = 0U}}
+    };
     std::unique_ptr<ON_Geometry> result;
     REQUIRE(rhino_brep_edit_apply(brep.get(), &edit, std::out_ptr(result), nullptr) == rhino_status_done);
     const auto* bent = ON_Surface::Cast(result.get());

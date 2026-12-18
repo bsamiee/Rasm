@@ -54,7 +54,9 @@ TEST_CASE("Removing a default display override preserves viewport materials in t
     };
     std::vector<std::unique_ptr<ON_Object>> decoded;
     const rhino_rows edited{.context = &decoded, .receive = [](void* context, const void* rows, std::size_t count) {
-                                std::ranges::for_each(rhino::values::elements_of(static_cast<const rhino_archive*>(rows), count).value(), [context](const rhino_archive& item) {
+                                const auto archives = rhino::values::elements_of(static_cast<const rhino_archive*>(rows), count);
+                                REQUIRE(archives.has_value());
+                                std::ranges::for_each(*archives, [context](const rhino_archive& item) {
                                     ON_Read3dmBufferArchive reader{item.count, item.data, false, item.version, item.opennurbs};
                                     ON_Object* object{};
                                     const int read = reader.ReadObject(&object);

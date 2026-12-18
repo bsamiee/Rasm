@@ -1,7 +1,6 @@
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.Imaging.Color;
@@ -19,24 +18,6 @@ using Rhino.Render;
 using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Render.Frames;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-[Flags]
-public enum OverlayFeatures {
-    None = 0,
-    Points = (int)rhino_overlay_features_flags.points,
-    Lights = (int)rhino_overlay_features_flags.lights,
-    MeshWires = (int)rhino_overlay_features_flags.mesh_wires,
-    Isocurves = (int)rhino_overlay_features_flags.isocurves,
-    Edges = (int)rhino_overlay_features_flags.edges,
-    Text = (int)rhino_overlay_features_flags.text,
-    Curves = (int)rhino_overlay_features_flags.curves,
-    Annotations = (int)rhino_overlay_features_flags.annotations,
-    SubDWires = (int)rhino_overlay_features_flags.subd_wires,
-    SectionFill = (int)rhino_overlay_features_flags.section_fill,
-    SectionBoundary = (int)rhino_overlay_features_flags.section_boundary,
-}
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -61,19 +42,17 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
            from valid in IO.lift(Fault.Unless(RenderRegion.Fits(window, size), RhinoReason.OutOfRange, (window, size)))
            from cropped in IO.lift(PixelExtent.Validated(window.Width, window.Height))
            let asked = channels.IfNone(() => held.Requested.Map<RenderChannel>(static id => new RenderChannel.Standard(RenderWindow.StandardChannelForGuid(id))))
-               .Choose(static channel => channel is RenderChannel.Standard {
-                   Channel: RenderWindow.StandardChannels.DistanceFromCamera or RenderWindow.StandardChannels.NormalXYZ or RenderWindow.StandardChannels.AlbedoRGB
-                       or RenderWindow.StandardChannels.MaterialIds or RenderWindow.StandardChannels.ObjectIds or RenderWindow.StandardChannels.WireframePointsRGBA
-                       or RenderWindow.StandardChannels.WireframeIsocurvesRGBA or RenderWindow.StandardChannels.WireframeCurvesRGBA
-                       or RenderWindow.StandardChannels.WireframeAnnotationsRGBA,
-               } standard ? Some(standard.Channel) : None)
+               .Choose(static channel => channel is RenderChannel.Standard { Channel: var standard }
+                   && (channel.Wireframe || standard is RenderWindow.StandardChannels.DistanceFromCamera or RenderWindow.StandardChannels.NormalXYZ
+                       or RenderWindow.StandardChannels.AlbedoRGB or RenderWindow.StandardChannels.MaterialIds or RenderWindow.StandardChannels.ObjectIds)
+                       ? Some(standard)
+                       : None)
            let read = (Position ? asked.Add(RenderWindow.StandardChannels.DistanceFromCamera) : asked)
                .Filter(channel => held.Holds(new RenderChannel.Standard(channel))).Distinct().Strict()
            let meters = (float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
            from frames in read.MapM(channel => frame.Read(channel, Some(window)).Map(pixels => (Channel: channel, Frame: Framed(
                pixels,
-               channel is RenderWindow.StandardChannels.AlbedoRGB or RenderWindow.StandardChannels.WireframePointsRGBA or RenderWindow.StandardChannels.WireframeIsocurvesRGBA
-                   or RenderWindow.StandardChannels.WireframeCurvesRGBA or RenderWindow.StandardChannels.WireframeAnnotationsRGBA
+               channel is RenderWindow.StandardChannels.AlbedoRGB || new RenderChannel.Standard(channel).Wireframe
                    ? Light(Working)
                    : new PixelContent.Values(),
                cropped,
@@ -94,10 +73,10 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     private Fin<(Seq<ExrLayer<PixelPass>> Planes, Seq<ExrLayer<PixelPass>> Mattes)> Planes(
         RenderWindow.StandardChannels channel, PixelFrame frame, float meters, Seq<RhinoObject> objects)
-        => from plane in Fin.Succ(toSeq(GuideRole.Items).Find(role => role.Channel == new RenderChannel.Standard(channel))
+        => from view in ViewSpace && channel is RenderWindow.StandardChannels.NormalXYZ ? Camera.Imaging.Map(static camera => Some(camera)) : Option<Camera>.None
+           let plane = toSeq(GuideRole.Items).Find(role => role.Channel == new RenderChannel.Standard(channel))
                .Map(role => role.Measured(PixelPass.Of(frame), frame.Size, Some(meters)))
-               .IfNone(() => PixelPass.Of(frame)))
-           from view in ViewSpace && channel is RenderWindow.StandardChannels.NormalXYZ ? Camera.Imaging.Map(static camera => Some(camera)) : Option<Camera>.None
+               .IfNone(() => PixelPass.Of(frame))
            let named = channel switch {
                RenderWindow.StandardChannels.DistanceFromCamera => Seq(Naming.Depth(plane),
                    new ExrLayer<PixelPass>("InverseDepth", new PixelPass.Positional(plane, new PositionalOperation.Reciprocal()), ExrChannels.Z)),
@@ -175,7 +154,8 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         => Conversions.Present(item.Attributes.Name)
             | (item is InstanceObject { InstanceDefinition.Name: var block } ? Conversions.Present(block) : None);
 
-    internal static Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> Owners(RhinoDoc doc, Seq<RhinoObject> objects, RenderWindow.StandardChannels channel)
+    internal static Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> Owners(
+        RhinoDoc doc, Seq<RhinoObject> objects, RenderWindow.StandardChannels channel)
         => channel switch {
             RenderWindow.StandardChannels.MaterialIds => toSeq((Conversions.Rows(doc.RenderMaterials)
                 + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial))
@@ -205,53 +185,5 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     private readonly struct Marking(ReadOnlyMemory2D<Vector4> ids, bool[] present) : IAction2D {
         public void Invoke(int i, int j) => present[ushort.CreateSaturating(ids.Span[i, j].X)] = true;
-    }
-}
-
-public closed record OverlayFormat {
-    public sealed record Rgba : OverlayFormat;
-    public sealed record Coverage : OverlayFormat;
-    public sealed record Over(Memory2D<byte> Image) : OverlayFormat;
-
-    internal int PixelBytes
-        => this switch {
-            Rgba or Over => 4,
-            Coverage => 1,
-        };
-
-    internal Option<ReadOnlyMemory2D<byte>> Seed
-        => this switch {
-            Over { Image: var image } => Some<ReadOnlyMemory2D<byte>>(image),
-            Rgba or Coverage => None,
-        };
-
-    internal rhino_overlay_format Native
-        => this switch {
-            Rgba => rhino_overlay_format.rgba,
-            Coverage => rhino_overlay_format.coverage,
-            Over => rhino_overlay_format.combined,
-        };
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class FrameOverlay {
-    [SupportedOSPlatform("macos")]
-    public static unsafe IO<Memory2D<byte>> Draw(RhinoDoc doc, CameraView camera, Guid displayMode, OverlayFeatures features, OverlayFormat format)
-        => use(IO.lift(camera.Info))
-            .Bind(view => IO.lift(() => RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), format.PixelBytes, format.Seed,
-                pixels => Drawn(doc, view, displayMode, features, format, pixels), view)))
-            .Bracket()
-            .OnMainThread;
-
-    private static unsafe rhino_status Drawn(RhinoDoc doc, ViewInfo view, Guid displayMode, OverlayFeatures features, OverlayFormat format, rhino_pixels* pixels) {
-        rhino_render_overlay overlay = new() {
-            view = RenderFrame.Viewed(view),
-            mode = displayMode,
-            document = doc.RuntimeSerialNumber,
-            features = (rhino_overlay_features_flags)features,
-            format = format.Native,
-        };
-        return HostNative.rhino_render_overlay_read(&overlay, pixels);
     }
 }

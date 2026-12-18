@@ -14,7 +14,10 @@
 #include <vector>
 
 #include "../image.hpp"
+
+extern "C" {
 #include "graphics/imaging/finish/glitch.h"
+}
 
 namespace imaging {
 
@@ -26,14 +29,14 @@ TEST_CASE("Block density gates displacement and chroma together and preserves lu
     constexpr std::size_t height = 8;
     const Image image{.extent = MTLSizeMake(width, height, 1)};
     const auto samples = std::views::indices(width * height)
-                         | std::views::transform([=](std::size_t i) { return std::array{static_cast<float>(i % width < width / 2 ? phase : 1 - phase), 0.0F, 0.0F, 1.0F}; })
+                         | std::views::transform([=](std::size_t pixel) { return std::array{static_cast<float>(pixel % width < width / 2 ? phase : 1 - phase), 0.0F, 0.0F, 1.0F}; })
                          | std::ranges::to<std::vector>();
     const auto mask = image.plane(samples, width);
     const metal_scatter_parameters blocks{
-        .density = {{mask.gpuResourceID._impl}, 1, 0},
-        .size = {{}, 0.125F, 0},
-        .gain = {{}, 1, 0},
-        .seed = {43, 1024, 7},
+        .density = {.coverage = {.handle = mask.gpuResourceID._impl}, .value = 1, .least = 0},
+        .size = {.coverage = {}, .value = 0.125F, .least = 0},
+        .gain = {.coverage = {}, .value = 1, .least = 0},
+        .seed = {.seed = 43, .period = 1024, .stream = 7},
         .spacing = 0.25F,
         .evenness = 1,
         .growth = 0,
@@ -59,11 +62,12 @@ TEST_CASE("Block density gates displacement and chroma together and preserves lu
             .buffers = {{.index = 0, .buffer = checked(image.gpu.upload(std::array{damage}))}},
             .textures = {{.index = 1, .texture = image.plane(std::vector(samples.size(), signal), width)}},
             .indirect_resources = {mask}});
-    std::ranges::for_each(std::views::indices(samples.size()) | std::views::filter([=](std::size_t index) { return index % width < width / 4 || index % width >= 3 * width / 4; }), [&](std::size_t i) {
-        CAPTURE(i, phase);
-        const bool active = samples[i][0] > 0;
-        const auto& offset = offsets[i];
-        const auto& color = planes[i];
+    const auto is_outer = [](std::size_t pixel) static { return pixel % width < width / 4 || pixel % width >= 3 * width / 4; };
+    std::ranges::for_each(std::views::indices(samples.size()) | std::views::filter(is_outer), [&](std::size_t pixel) {
+        CAPTURE(pixel, phase);
+        const bool active = samples[pixel][0] > 0;
+        const auto& offset = offsets[pixel];
+        const auto& color = planes[pixel];
         CHECK((std::hypot(offset[0], offset[1]) > 0) == active);
         CHECK(std::abs(offset[0]) <= 2);
         CHECK(std::abs(offset[1]) <= 3);

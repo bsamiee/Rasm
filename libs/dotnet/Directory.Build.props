@@ -3,8 +3,8 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Libraries">
+    <PropertyGroup Label="Package Metadata">
         <IsPackable>true</IsPackable>
-        <PackageTags>rasm;$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName($(MSBuildProjectDirectory)))))</PackageTags>
+        <PackageTags>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildProjectDirectory)'))))</PackageTags>
     </PropertyGroup>
 </Project>

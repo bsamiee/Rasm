@@ -1,7 +1,11 @@
 #pragma once
 
-#include "noise.h"
+#include "primitives.h"
 #include "scatter.h"
+
+#ifdef __METAL_VERSION__
+#include "noise.h"
+#endif
 
 // --- [MODELS] --------------------------------------------------------------------------
 

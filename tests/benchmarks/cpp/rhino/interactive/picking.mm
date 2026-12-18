@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -17,7 +18,7 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 #include "scene.hpp"
 
 namespace bench::interactive {
@@ -41,7 +42,7 @@ constexpr std::uint32_t no_part = std::numeric_limits<std::uint32_t>::max();
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto part_origin(std::uint32_t part) noexcept -> ON_3dPoint {
-    return ON_3dPoint{grid_origin_x + (grid_step_x * static_cast<double>(part % grid_columns)), grid_origin_y + (grid_step_y * static_cast<double>(part / grid_columns)), 0.0};
+    return ON_3dPoint{grid_origin_x + (grid_step_x * static_cast<double>(part % grid_columns)), grid_origin_y + (grid_step_y * std::floor(static_cast<double>(part) / grid_columns)), 0.0};
 }
 
 auto pick_target(std::uint32_t part) noexcept -> ON_3dPoint {
@@ -57,7 +58,7 @@ auto perspective_view(CRhinoViewport& viewport [[clang::lifetimebound]]) -> std:
     ON_4iRect port{};
     const bool configured = projected.SetProjection(ON::perspective_view) && projected.SetCameraLocation(ON_3dPoint{0.0, 0.0, 120.0}) && projected.SetCameraDirection(ON_3dVector{0.0, 0.0, -1.0})
                             && projected.SetCameraUp(ON_3dVector::YAxis) && projected.SetFrustum(-1.6, 1.6, -0.9, 0.9, 1.0, 400.0)
-                            && projected.SetScreenPort(0, viewport_width, viewport_height, 0, 0, 1) && viewport.SetVP(projected, false, false);
+                            && projected.SetScreenPort(0, viewport_width, viewport_height, 0, 0, 1) && viewport.SetVP(projected, BOOL32{0}, BOOL32{0});
     viewport.SetScreenSize(viewport_width, viewport_height, true);
     const bool matrices = configured && viewport.VP().IsValid() && viewport.VP().GetXform(ON::world_cs, ON::camera_cs, camera) && viewport.VP().GetXform(ON::world_cs, ON::screen_cs, device)
                           && viewport.VP().GetXform(ON::screen_cs, ON::world_cs, local) && viewport.VP().GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
@@ -106,7 +107,7 @@ auto pick_fixture_of(std::uint32_t count, Deterministic_lcg& lcg) -> Display_lis
         const auto view = perspective_view(viewport);
         verify_oracle(state, view.has_value(), "could not configure perspective viewport for picking");
         std::ranges::for_each(view, [&](const rhino::interactive::scene::View& active) {
-            const auto& evaluation = rhino::interactive::scene::prepare(held, active, rhino::interactive::scene::Clock::now());
+            const auto& evaluation = rhino::interactive::scene::prepare(held, active, rhino::interactive::scene::Clock::time_point{});
             verify_oracle(state, evaluation.placements.size() == count, "display-list preparation missed parts before picking");
             std::array<std::uint32_t, pick_queries> expected_parts{};
             std::array<ON_2dPoint, pick_queries> pointers{};

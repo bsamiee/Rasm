@@ -65,7 +65,7 @@ public static class EffectList {
 
     public static IO<Seq<EffectEntry>> Read(EffectListSource source)
         => source switch {
-            EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, static scope => Collected(scope.Settings, static effects =>
+            EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, static rendering => Collected(rendering, static effects =>
                 from held in Scopes.Acquired(Calls.Many(() => effects, minimum: 0))
                 from selected in IO.lift(() => ToneMapper(Conversions.Present(effects.GetSelectedPostEffect(ToneMappingStage, out Guid id), id)))
                 select held.Map(data => new EffectEntry(data.Id, data.LocalName, data.Type, data.On, data.Shown, data.Id == selected)).Strict())),
@@ -76,7 +76,7 @@ public static class EffectList {
 
     public static IO<Option<object>> Parameter(EffectListSource source, Guid effect, string name)
         => source switch {
-            EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, scope => Collected(scope.Settings, effects =>
+            EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, rendering => Collected(rendering, effects =>
                 Found(effects, effect).Bind(data => data.Traverse(held => new ParameterOwner.Effect(held).Read<object>(name)).As()).Map(static found => found.Flatten()))),
             EffectListSource.Section { Host: var host } => Running(host, effect).Map(listed => Param(listed, name)),
             EffectListSource.File { Value: var file } => IO.pure(file.Parameters.Find(effect).Bind(fields => fields.Find(name)).Map(static object (text) => text)),
@@ -96,8 +96,10 @@ public static class EffectList {
 
     public static IO<Unit> Edit(EffectListSource source, params Seq<ListEdit> edits)
         => source switch {
-            EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Edit(settings, RenderSettingsSource.Part(static held => held.PostEffects, edits.Map(Stepped))),
-            EffectListSource.Section { Host: var host } => SectionModels.Write(host, Provider.PostEffects, _ => edits.MapM(edit => Written(source, host, edit))).Map(static _ => unit),
+            EffectListSource.Settings { Source: var settings } =>
+                RenderSettingsSource.Edit(settings, RenderSettingsSource.Part(static held => held.PostEffects, edits.Map(Stepped))),
+            EffectListSource.Section { Host: var host } =>
+                SectionModels.Write(host, Provider.PostEffects, _ => edits.MapM(edit => Written(source, host, edit))).Map(static _ => unit),
             EffectListSource.File => edits.MapM(edit => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit)))).Map(static _ => unit),
         };
 
@@ -159,7 +161,7 @@ public static class EffectList {
            select unit;
 
     private static IO<HashMap<Guid, string>> Stored(RhinoDoc doc, HashSet<Guid> effects)
-        => RenderSettingsSource.Read(doc, scope => Collected(scope.Settings, collection =>
+        => RenderSettingsSource.Read(doc, settings => Collected(settings, collection =>
             from entries in Scopes.Acquired(Calls.Many(() => collection, minimum: 0))
             from rows in entries.Filter(entry => effects.Contains(entry.Id)).MapM(entry =>
                 new ParameterOwner.Effect(entry).Read<string>(StateParameter).Map(text => text.Map(value => (entry.Id, value))))

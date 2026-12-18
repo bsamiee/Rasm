@@ -87,6 +87,12 @@ Checks:
     - -cppcoreguidelines-pro-type-static-cast-downcast
     # Unused parameters stay unnamed, as neither `[[maybe_unused]]` nor a comment names them
     - -readability-named-parameter
+    # Reports a flag combination cast into an unfixed enumeration, a value the enumeration's range holds
+    - -clang-analyzer-optin.core.EnumCastOutOfRange
+    # `custom-special-members` reports a memberwise copy beside a custom destructor or copy, while a type deleting its moves or copies declares nothing more
+    - -cppcoreguidelines-special-member-functions
+    # `custom-throw-expression` reports each throw outside a program, where a test raises a foreign type to reach a catch-all arm
+    - -bugprone-std-exception-baseclass
     # `performance-unnecessary-value-param` reports a parameter moved into a designated initializer of a type-dependent braced list as only read, and no option exempts that form
     - -performance-unnecessary-value-param
     # clang-format `InsertBraces` owns braces
@@ -112,6 +118,8 @@ CheckOptions:
     bugprone-unhandled-self-assignment.WarnOnlyIfThisHasSuspiciousField: false
     bugprone-unsafe-functions.CustomFunctions: '^::memcpy$,,>copies object bytes, copy through std::ranges::copy or std::bit_cast;^::memset$,,>writes object bytes, value-initialize or fill through std::ranges::fill;^::strlen$,,>scans for a terminator, measure through std::string_view'
     # A set value replaces the list, so it repeats the built-in types beside `std::optional` and `std::unique_ptr`
+    # `custom-discarded-result` reports an outcome cast to `void` outside an assertion expecting a throw
+    bugprone-unused-return-value.AllowCastToVoid: true
     bugprone-unused-return-value.CheckedReturnTypes: '^::std::error_code$;^::std::error_condition$;^::std::errc$;^::std::expected$;^::boost::system::error_code$;^::std::optional$;^::std::unique_ptr$'
     clang-analyzer-core.CallAndMessage:ArgPointeeInitializedness: true
     clang-analyzer-cplusplus.Move:WarnOn: All
@@ -123,8 +131,8 @@ CheckOptions:
     cppcoreguidelines-owning-memory.LegacyResourceConsumers: ''
     cppcoreguidelines-special-member-functions.AllowImplicitlyDeletedCopyOrMove: true
     misc-const-correctness.WarnPointersAsValues: true
-    # Include the public header when LLVM resolves a symbol to a libc++ detail or an SDK subframework inside an Apple umbrella; C23 makes `static_assert` a keyword while `portability-restrict-system-includes` bans `<assert.h>`
-    misc-include-cleaner.IgnoreHeaders: '<assert\.h>;/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h|rhino-sdk-cpp-[^/]+/.+\.h'
+    # Include the public header when LLVM resolves a symbol to a libc++ detail or an SDK subframework inside an Apple umbrella; C23 makes `static_assert` a keyword while `portability-restrict-system-includes` bans `<assert.h>`; LLVM attributes no use to `<compare>`, whose category a defaulted `operator<=>` deduces, nor to `<numeric>` for the C++26 saturation functions, nor to `<ranges>` for `views::indices`; a header of `Catch::StringMaker` specializations is used where an assertion prints its operands, which LLVM attributes to no symbol
+    misc-include-cleaner.IgnoreHeaders: '<assert\.h>;<compare>;<numeric>;<ranges>;/catch2/string_makers\.hpp;/c\+\+/v1/__[a-z_]+/[^/]+\.h|/(sys/_types/)?_[^/]+\.h|/System/Library/Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Frameworks/[^/]+\.framework/(Versions/[^/]+/)?Headers/[^/]+\.h|rhino-sdk-cpp-[^/]+/.+\.h'
     misc-non-private-member-variables-in-classes.IgnoreClassesWithAllMemberVariablesBeingPublic: true
     modernize-use-auto.MinTypeNameLength: 0
     modernize-use-ranges.UseReversePipe: true
@@ -135,6 +143,7 @@ CheckOptions:
     readability-identifier-length.MinimumVariableNameLength: 2
     readability-identifier-length.MinimumParameterNameLength: 2
     readability-identifier-length.IgnoredVariableNames: '^[_xyzuvwrst]$'
+    readability-identifier-length.IgnoredBindingNames: '^[_xyzuvwrst]$'
     readability-identifier-length.IgnoredParameterNames: '^[xyzuvwrst]$'
     # Records, enumerations, typedefs, and Objective-C classes and protocols take their name rule from `custom-type-name`, as no option here reads a declaration's language or names an Objective-C class
     readability-identifier-naming.EnumConstantCase: lower_case
@@ -198,20 +207,30 @@ CustomChecks:
       Diagnostic:
           - BindName: access
             Message: 'Alternative read through `std::get` or `std::get_if`, fold the variant through its `visit` member'
+    # A variant's `index` read as data, a digest or a key, tests no alternative, and a comparison, branch, or subscript over it does
     - Name: type-test
       Query: |-
-          match callExpr(callee(functionDecl(anyOf(hasName("::std::holds_alternative"), cxxMethodDecl(hasName("index"), ofClass(hasName("::std::variant"))))))).bind("test")
+          let indexed ignoringParenImpCasts(cxxMemberCallExpr(callee(cxxMethodDecl(hasName("index"), ofClass(hasName("::std::variant"))))).bind("test"))
+          match callExpr(callee(functionDecl(hasName("::std::holds_alternative")))).bind("test")
+          match binaryOperator(anyOf(isComparisonOperator(), hasAnyOperatorName("&&", "||")), hasEitherOperand(indexed))
+          match unaryOperator(hasOperatorName("!"), hasUnaryOperand(indexed))
+          match callExpr(callee(functionDecl(hasAnyName("::std::cmp_equal", "::std::cmp_not_equal", "::std::cmp_less", "::std::cmp_greater", "::std::cmp_less_equal", "::std::cmp_greater_equal"))), hasAnyArgument(indexed))
+          match switchStmt(hasCondition(indexed))
+          match ifStmt(hasCondition(indexed))
+          match conditionalOperator(hasCondition(indexed))
+          match arraySubscriptExpr(hasIndex(indexed))
+          match cxxOperatorCallExpr(hasOverloadedOperatorName("[]"), hasArgument(1, indexed))
       Diagnostic:
           - BindName: test
             Message: 'Type test on a variant, fold the variant through its `visit` member'
-    # A polymorphic SDK object can supply an SDK interface or a pure virtual extension of it.
+    # A polymorphic SDK object can supply an SDK interface or a pure virtual extension of it, and a cast whose destination names its type through a template argument is read in each instantiation by its canonical type
     - Name: rtti
       Query: |-
           let typeInfo qualType(hasDeclaration(cxxRecordDecl(hasName("::std::type_info"))))
           let foreign cxxRecordDecl(isExpansionInSystemHeader(), unless(isInStdNamespace()))
           let extension cxxRecordDecl(hasAnyBase(hasType(foreign)), hasMethod(isPure()))
           let capability cxxRecordDecl(anyOf(foreign, extension))
-          match cxxDynamicCastExpr(unless(hasDestinationType(qualType(anyOf(pointsTo(capability), references(capability)))))).bind("query")
+          match cxxDynamicCastExpr(unless(isTypeDependent()), unless(hasDestinationType(qualType(hasCanonicalType(anyOf(pointsTo(capability), references(capability))))))).bind("query")
           match expr(hasType(typeInfo), unless(anyOf(declRefExpr(), memberExpr(), callExpr(), castExpr(), parenExpr(), unaryOperator(), binaryOperator(), conditionalOperator(), binaryConditionalOperator(), opaqueValueExpr(), cxxDefaultArgExpr(), materializeTemporaryExpr(), exprWithCleanups(), constantExpr(), substNonTypeTemplateParmExpr()))).bind("query")
       Diagnostic:
           - BindName: query
@@ -404,13 +423,15 @@ CustomChecks:
       Diagnostic:
           - BindName: return
             Message: 'Sentinel return standing for absence or failure, return `std::optional` or `std::expected`'
-    # Assignments return the operand they change, an increment the value it replaces, and `bugprone-unused-return-value` reports a discarded outcome type
+    # Assignments return the operand they change, an increment the value it replaces, `bugprone-unused-return-value` reports a discarded outcome type, and an assertion expecting a throw casts the expression it runs to `void`
     - Name: discarded-result
       Query: |-
           let called callExpr(callee(functionDecl(unless(isImplicit()), unless(returns(hasCanonicalType(anyOf(qualType(voidType()), qualType(referenceType()))))), unless(hasAnyOverloadedOperatorName("=", "++", "--")), unless(isExpansionInSystemHeader())))).bind("call")
           let outcome functionDecl(returns(hasCanonicalType(hasDeclaration(namedDecl(hasAnyName("::std::error_code", "::std::error_condition", "::std::errc", "::std::expected", "::boost::system::error_code", "::std::optional", "::std::unique_ptr"))))))
           let result callExpr(called, unless(callee(outcome)))
-          let discarded expr(ignoringImplicit(anyOf(result, explicitCastExpr(hasCastKind("CK_ToVoid"), hasSourceExpression(ignoringImplicit(result))))))
+          let thrower anyOf(isExpandedFromMacro("INTERNAL_CATCH_THROWS"), isExpandedFromMacro("INTERNAL_CATCH_THROWS_AS"), isExpandedFromMacro("INTERNAL_CATCH_THROWS_STR_MATCHES"), isExpandedFromMacro("INTERNAL_CATCH_THROWS_MATCHES"))
+          let voided explicitCastExpr(hasCastKind("CK_ToVoid"), hasSourceExpression(ignoringImplicit(callExpr(callee(outcome)).bind("call"))), unless(thrower))
+          let discarded expr(ignoringImplicit(anyOf(result, explicitCastExpr(hasCastKind("CK_ToVoid"), hasSourceExpression(ignoringImplicit(result))), voided)))
           match compoundStmt(unless(hasParent(stmtExpr())), forEach(discarded))
           match caseStmt(forEach(expr(discarded.bind("site"), unless(hasParent(caseStmt(hasCaseConstant(equalsBoundNode("site"))))))))
           match stmt(anyOf(defaultStmt(), labelStmt()), has(discarded))
@@ -423,12 +444,15 @@ CustomChecks:
       Diagnostic:
           - BindName: call
             Message: 'Discarded result, read it or return `void`'
+    # A program (a unit declaring `main`, libFuzzer's entry, or Catch assertions) raises exceptions into the code it drives, and a rethrow of a fresh exception pointer is a `throw`
     - Name: throw-expression
       Query: |-
-          match cxxThrowExpr().bind("throw")
+          let program hasAncestor(translationUnitDecl(anyOf(has(functionDecl(isMain())), has(linkageSpecDecl(has(functionDecl(hasName("LLVMFuzzerTestOneInput"))))), hasDescendant(cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::Catch::AssertionHandler")))))))))
+          let raised callExpr(callee(functionDecl(hasName("::std::rethrow_exception"))), hasArgument(0, ignoringImplicit(callExpr(callee(functionDecl(hasName("::std::make_exception_ptr")))))))
+          match expr(anyOf(cxxThrowExpr(), raised), unless(isExpansionInSystemHeader()), unless(program)).bind("throw")
       Diagnostic:
           - BindName: throw
-            Message: '`throw` expression, return the failure through `std::expected`'
+            Message: '`throw` expression or rethrow of a fresh exception, return the failure through `std::expected`'
     - Name: throwing-member
       Query: |-
           match callExpr(callee(cxxMethodDecl(hasName("at"), ofClass(anyOf(isInStdNamespace(), matchesName("^::immer::")))))).bind("element")
@@ -471,14 +495,15 @@ CustomChecks:
       Diagnostic:
           - BindName: step
             Message: 'Loop accumulating into an outer variable, fold through a named reduction or collect with `std::ranges::to`'
-    # Host callbacks override a system header method or, in a template over a parameter base, one unknown until instantiation, a member reading its own system header base through a non-`void` member receives the input a modal call returns, and lambdas inside either read at that entry
+    # Host callbacks override a system header method or, in a template over a parameter base, one unknown until instantiation, a member reading its own system header base through a non-`void` member receives the input a modal call returns, a function asserting through Catch is a test case its runner calls or a step of one, and lambdas inside any of them read at that entry
     - Name: ambient-input
       Query: |-
           let entry functionDecl(anyOf(isMain(), isExternC(), cxxMethodDecl(anyOf(forEachOverridden(isExpansionInSystemHeader()), forEachOverridden(forEachOverridden(isExpansionInSystemHeader())), allOf(isOverride(), unless(forEachOverridden(anything())))))))
           let monitor blockDecl(hasAncestor(objcMessageExpr(callee(objcMethodDecl(isExpansionInSystemHeader())))))
           let release cxxMethodDecl(hasOverloadedOperatorName("()"), parameterCountIs(1), hasParameter(0, hasType(pointerType())), returns(voidType()), isNoThrow())
           let driver cxxMethodDecl(hasBody(hasDescendant(cxxMemberCallExpr(onImplicitObjectArgument(ignoringParenImpCasts(cxxThisExpr())), callee(cxxMethodDecl(isExpansionInSystemHeader(), unless(returns(voidType()))))))))
-          let site stmt(unless(forCallable(anyOf(monitor, release))), unless(hasAncestor(functionDecl(anyOf(entry, driver)))), unless(isInTemplateInstantiation()))
+          let registered functionDecl(hasBody(hasDescendant(cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::Catch::AssertionHandler"))))))))
+          let site stmt(unless(forCallable(anyOf(monitor, release))), unless(hasAncestor(functionDecl(anyOf(entry, driver, registered)))), unless(isInTemplateInstantiation()))
           match callExpr(callee(functionDecl(anyOf(matchesName("^::std::chrono::[a-z_]+_clock::now$"), hasAnyName("::std::chrono::current_zone", "::std::filesystem::current_path", "::std::filesystem::temp_directory_path", "::secure_getenv", "::getcwd", "::time", "::clock", "::clock_gettime", "::clock_gettime_nsec_np", "::gettimeofday", "::mach_absolute_time", "::mach_approximate_time", "::mach_continuous_time", "::CFAbsoluteTimeGetCurrent", "::random", "::arc4random", "::arc4random_buf", "::arc4random_uniform")))), site).bind("read")
           match cxxConstructExpr(hasDeclaration(cxxConstructorDecl(ofClass(hasName("::std::random_device")))), site).bind("read")
           match objcMessageExpr(isClassMessage(), anyOf(allOf(hasReceiverType(asString("NSDate")), hasAnySelector("date", "now")), allOf(hasReceiverType(asString("NSProcessInfo")), hasSelector("processInfo")), allOf(hasReceiverType(asString("NSLocale")), hasAnySelector("currentLocale", "autoupdatingCurrentLocale", "preferredLanguages")), allOf(hasReceiverType(asString("NSTimeZone")), hasAnySelector("localTimeZone", "systemTimeZone", "defaultTimeZone")), allOf(hasReceiverType(asString("NSUserDefaults")), hasSelector("standardUserDefaults"))), site).bind("read")
@@ -656,6 +681,15 @@ CustomChecks:
             Message: 'Predicate does not read its element, decide for the whole range once outside the algorithm'
           - BindName: presence
             Message: 'Step does not read the value it receives, test presence with a conditional'
+    # A move constructor or move assignment a type declares deletes the implicit copies, and a copy the class leaves undeclared exists only once something copies it
+    - Name: special-members
+      Query: |-
+          let custom cxxMethodDecl(isUserProvided(), anyOf(cxxDestructorDecl(), cxxConstructorDecl(isCopyConstructor()), isCopyAssignmentOperator()))
+          let memberwise cxxMethodDecl(isImplicit(), unless(isDeleted()), anyOf(cxxConstructorDecl(isCopyConstructor()), isCopyAssignmentOperator()))
+          match cxxRecordDecl(isDefinition(), unless(isExpansionInSystemHeader()), unless(isLambda()), hasMethod(custom), hasMethod(memberwise)).bind("class")
+      Diagnostic:
+          - BindName: class
+            Message: 'Memberwise copy beside a custom destructor or copy, delete the copy operations or define each one beside the release it pairs with'
     - Name: self-assignment
       Query: |-
           let target expr(anyOf(declRefExpr(to(varDecl().bind("variable"))), memberExpr(member(fieldDecl().bind("field")), hasObjectExpression(ignoringParenImpCasts(anyOf(cxxThisExpr().bind("self"), declRefExpr(to(varDecl().bind("owner")))))))))
@@ -780,7 +814,7 @@ CustomChecks:
       Diagnostic:
           - BindName: call
             Message: 'Fallback is built while the value is present, build it in the arm of a conditional that reads it'
-    # An address read from a tested optional or expected stays `held ? &*held : nullptr`, as `transform` takes `std::addressof` only through a lambda, so the `transform` and `value_or(nullptr)` spelling of it reports here
+    # An address read from a tested optional or expected stays `held ? &*held : nullptr`, as `transform` takes `std::addressof` only through a lambda, so the `transform` and `value_or(nullptr)` spelling of it reports here; a conditional whose arms each call for an outcome keeps the mapped arm's own absence from reaching the other arm, which `or_else` would run
     - Name: tested-optional
       Query: |-
           let user unless(isExpansionInSystemHeader())
@@ -796,8 +830,10 @@ CustomChecks:
           let rewrap ignoringImplicit(expr(hasType(qualType(anyOf(optional, expected))), anyOf(cxxConstructExpr(argumentCountIs(1), hasArgument(0, bare)), cxxFunctionalCastExpr(hasSourceExpression(bare)))))
           let mapped expr(anyOf(read, hasDescendant(read)), unless(bare), unless(rewrap))
           let choice conditionalOperator(anyOf(allOf(hasCondition(present), hasTrueExpression(mapped)), allOf(hasCondition(absent), hasFalseExpression(mapped))))
-          match conditionalOperator(user, unless(isInTemplateInstantiation()), hasType(optional), hasCondition(hasDescendant(expr(hasType(optional)))), choice).bind("map")
-          match conditionalOperator(user, unless(isInTemplateInstantiation()), hasType(expected), hasCondition(hasDescendant(expr(hasType(expected)))), choice).bind("map")
+          let outcome ignoringImplicit(callExpr(hasType(qualType(anyOf(optional, expected)))))
+          let forked conditionalOperator(hasTrueExpression(outcome), hasFalseExpression(outcome))
+          match conditionalOperator(user, unless(isInTemplateInstantiation()), hasType(optional), hasCondition(hasDescendant(expr(hasType(optional)))), choice, unless(forked)).bind("map")
+          match conditionalOperator(user, unless(isInTemplateInstantiation()), hasType(expected), hasCondition(hasDescendant(expr(hasType(expected)))), choice, unless(forked)).bind("map")
           let owning qualType(hasUnqualifiedDesugaredType(recordType(hasDeclaration(cxxRecordDecl(hasAnyName("::std::basic_string", "::std::vector", "::std::map", "::std::shared_ptr", "::std::unique_ptr", "::std::function"))))))
           let dynamic expr(anyOf(callExpr(), objcMessageExpr(), cxxNewExpr(), lambdaExpr(), cxxConstructExpr(hasType(owning)), declRefExpr(to(varDecl())), memberExpr()))
           let constant expr(unless(dynamic), unless(hasDescendant(dynamic)))

@@ -7,48 +7,26 @@
         corner-shape: squircle;
         box-shadow: var(--surface-shadow, none);
 
-        &[data-surface='canvas'] {
-            --surface-bg: var(--color-canvas);
-        }
+        &[data-surface='canvas'] { --surface-bg: var(--color-canvas); }
 
-        &[data-surface='panel'] {
-            --surface-bg: var(--color-panel);
-            --surface-border: 1px solid var(--color-border-subtle);
-        }
+        &[data-surface='panel'] { --surface-bg: var(--color-panel); --surface-border: 1px solid var(--color-border-subtle); }
 
-        &[data-surface='elevated'] {
-            --surface-bg: var(--color-elevated);
-            --surface-border: 1px solid var(--color-border);
-            --surface-shadow: var(--shadow-2);
-        }
+        &[data-surface='elevated'] { --surface-bg: var(--color-elevated); --surface-border: 1px solid var(--color-border); --surface-shadow: var(--shadow-2); }
 
-        &[data-surface='inverse'] {
-            --surface-color: var(--color-inverse);
-            --surface-bg: var(--color-foreground);
-        }
+        &[data-surface='inverse'] { --surface-color: var(--color-inverse); --surface-bg: var(--color-foreground); }
 
         &[data-surface='glass'] {
             color: var(--glass-ink, var(--color-foreground));
             background: linear-gradient(var(--glass-start, var(--color-elevated)), var(--glass-end, var(--color-panel)));
             border: 1px solid var(--glass-hairline, var(--color-border));
-            box-shadow:
-                inset 0 1px 0 0 var(--glass-specular, var(--color-border-subtle)),
-                var(--shadow-3);
+            box-shadow: inset 0 1px 0 0 var(--glass-specular, var(--color-border-subtle)), var(--shadow-3);
             backdrop-filter: blur(var(--glass-blur, 24px)) saturate(var(--glass-saturate, 1.75));
 
-            @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-                background: var(--glass-opaque, var(--color-elevated));
-                backdrop-filter: none;
-            }
+            @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) { background: var(--glass-opaque, var(--color-elevated)); backdrop-filter: none; }
 
-            @media (prefers-contrast: more) {
-                border-color: var(--color-control-border);
-            }
+            @media (prefers-contrast: more) { border-color: var(--color-control-border); }
 
-            @media (forced-colors: active) {
-                box-shadow: none;
-                backdrop-filter: none;
-            }
+            @media (forced-colors: active) { box-shadow: none; backdrop-filter: none; }
         }
     }
 
@@ -56,16 +34,10 @@
         pointer-events: none;
         background: var(--scrim-bg, none);
 
-        &[data-scrim='bottom'] {
-            --scrim-bg: linear-gradient(0deg, var(--color-scrim), transparent);
-        }
+        &[data-scrim='bottom'] { --scrim-bg: linear-gradient(0deg, var(--color-scrim), transparent); }
 
-        &[data-scrim='top'] {
-            --scrim-bg: linear-gradient(var(--color-scrim), transparent);
-        }
+        &[data-scrim='top'] { --scrim-bg: linear-gradient(var(--color-scrim), transparent); }
 
-        &[data-scrim='radial'] {
-            --scrim-bg: radial-gradient(circle, var(--color-scrim), transparent);
-        }
+        &[data-scrim='radial'] { --scrim-bg: radial-gradient(circle, var(--color-scrim), transparent); }
     }
 }

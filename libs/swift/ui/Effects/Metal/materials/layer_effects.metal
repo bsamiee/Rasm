@@ -75,9 +75,7 @@ struct Edt_line {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto shadow_coverage(const float distance, const float radius) -> float {
-    return radius > 0.0F ? sdf_analytic_shadow(distance, radius / 3.0F) : metal::saturate(0.5F - distance);
-}
+static inline auto shadow_coverage(const float distance, const float radius) -> float { return radius > 0.0F ? sdf_analytic_shadow(distance, radius / 3.0F) : metal::saturate(0.5F - distance); }
 
 static inline auto glow_coverage(const float distance, const float radius) -> float {
     const float normalized = 3.0F * metal::max(distance, 0.0F) / metal::max(radius, FLT_MIN);

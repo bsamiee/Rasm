@@ -1,6 +1,6 @@
 {
     "extends": "../../../../tsconfig.base.json",
-    "compilerOptions": { "emitDeclarationOnly": true, "lib": ["esnext", "dom"], "module": "preserve", "types": ["chrome", "vite/client", "web", "@rasm/web-extension/client"] },
+    "compilerOptions": { "emitDeclarationOnly": true, "module": "preserve", "types": ["chrome", "vite/client", "web", "@rasm/web-extension/client"] },
     "include": ["**/*.ts", "manifest.json", "_locales/*/messages.json"],
     "exclude": ["dist", "vite.config.ts"],
     "references": [

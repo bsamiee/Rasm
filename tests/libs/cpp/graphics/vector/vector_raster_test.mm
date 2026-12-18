@@ -136,16 +136,17 @@ TEST_CASE("Tile bins preserve painter order and exact compact extents across thr
         const auto uniforms = vector_tile_uniforms{.background_color = {}, .viewport_width = 45, .viewport_height = 29, .tile_size = tile_size, .primitive_count = count};
         constexpr std::uint32_t columns = 6;
         constexpr std::uint32_t rows = 4;
-        const auto primitives = std::views::indices(count) | std::views::transform([](std::uint32_t i) {
-            const float x = static_cast<float>(i * 13 % 64) - 10;
-            const float y = static_cast<float>(i * 7 % 40) - 5;
-            return filled(simd_float4{x, y, 6, 4}, 0, vector_fill_rule_non_zero, static_cast<float>(i % 3) * 2);
+        const auto primitives = std::views::indices(count) | std::views::transform([](std::uint32_t primitive) {
+            const float x = static_cast<float>(primitive * 13 % 64) - 10;
+            const float y = static_cast<float>(primitive * 7 % 40) - 5;
+            return filled(simd_float4{x, y, 6, 4}, 0, vector_fill_rule_non_zero, static_cast<float>(primitive % 3) * 2);
         }) | std::ranges::to<std::vector>();
         const auto members = std::views::indices(columns * rows) | std::views::transform([&](std::uint32_t tile) {
+            const auto row = tile / columns;
             const float x = static_cast<float>((tile % columns) * tile_size) + 4;
-            const float y = static_cast<float>((tile / columns) * tile_size) + 4;
-            return std::views::indices(count) | std::views::filter([&](std::uint32_t i) {
-                const auto& item = primitives[i];
+            const float y = static_cast<float>(row * tile_size) + 4;
+            return std::views::indices(count) | std::views::filter([&](std::uint32_t primitive) {
+                const auto& item = primitives[primitive];
                 const float expansion = 2 + item.stroke_width / 2;
                 return std::abs(x - (item.bounds.x + 3)) <= 7 + expansion && std::abs(y - (item.bounds.y + 2)) <= 6 + expansion;
             }) | std::ranges::to<std::vector>();
@@ -179,7 +180,7 @@ TEST_CASE("A stroke covers its intersection with a pixel and lies above the tran
         const float green = 0.5F * std::max(0.0F, std::min(right, edge + width / 2) - std::max(left, edge - width / 2));
         const float red = 0.5F * std::clamp(right - edge, 0.0F, 1.0F) * (1 - green);
         const float blue = (1 - green - red) / 4;
-        CHECK_THAT(pixels[3 * uniforms.viewport_width + col], Catch::Matchers::RangeEquals(std::array{red, green, blue, red + green + blue}, test::Tolerance{half_tolerance}));
+        CHECK_THAT(pixels[(3UZ * uniforms.viewport_width) + col], Catch::Matchers::RangeEquals(std::array{red, green, blue, red + green + blue}, test::Tolerance{half_tolerance}));
     });
 }
 
@@ -266,20 +267,21 @@ TEST_CASE("Two quadratic arcs fill the lens between their parabolas", "[gpu][vec
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         const auto pixels = resolve(harness, uniforms, std::array{primitive}, pack_chain(points, primitive.bounds));
         const auto height_at = [](double x) { return 5.0 * (1 - std::pow((x - 8) / 6, 2)); };
-        std::ranges::for_each(std::views::indices(width * height), [&](std::uint32_t i) {
-            const double x = static_cast<double>(i % width);
-            const double y = static_cast<double>(i / width);
+        std::ranges::for_each(std::views::indices(width * height), [&](std::uint32_t pixel) {
+            const auto row = pixel / width;
+            const auto x = static_cast<double>(pixel % width);
+            const auto y = static_cast<double>(row);
             const auto low = std::min(height_at(x), height_at(x + 1));
             const auto high = std::max(height_at(x), height_at(x + 1));
             const auto distance = std::abs(y + 0.5 - 8);
             const bool inside = distance + 0.5 < low;
             const bool outside = distance - 0.5 > high;
-            const float alpha = pixels[i][0];
+            const float alpha = pixels[pixel][0];
             CAPTURE(x, y);
             CHECK((alpha >= 0 && alpha <= 0.5F));
             CHECK((!inside || static_cast<double>(alpha) >= 0.5 - half_tolerance));
             CHECK((!outside || static_cast<double>(alpha) <= half_tolerance));
-            CHECK_THAT(pixels[i][2] + alpha / 4, Catch::Matchers::WithinAbs(0.25, half_tolerance));
+            CHECK_THAT(pixels[pixel][2] + alpha / 4, Catch::Matchers::WithinAbs(0.25, half_tolerance));
         });
     }
 }
@@ -304,7 +306,8 @@ TEST_CASE("Nested clips multiply both opacities by the visible area of each pixe
         const auto expected = std::views::indices(std::size_t(width) * height) | std::views::transform([=](std::size_t index) {
             const auto area = [](float start, float length, float pixel) { return std::max(0.0F, std::min(pixel + 1, start + length) - std::max(pixel, start)); };
             const float coverage_x = area(clip_x.x, clip_x.z, static_cast<float>(index % width));
-            const float coverage_y = area(clip_y.y, clip_y.w, static_cast<float>(index / width));
+            const auto row = index / width;
+            const float coverage_y = area(clip_y.y, clip_y.w, static_cast<float>(row));
             const float alpha = 0.25F * opacity * coverage_x * coverage_y;
             return std::array{alpha, 0.0F, 0.25F * (1.0F - alpha), alpha + (0.25F * (1.0F - alpha))};
         }) | std::ranges::to<std::vector>();

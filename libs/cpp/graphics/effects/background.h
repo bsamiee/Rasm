@@ -1,10 +1,10 @@
 #pragma once
 
-#include <simd/matrix_types.h>
-
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
+#include <simd/matrix_types.h>
 #else
+#include <simd/types.h>
 #include <simd/vector_types.h>
 #include <stdint.h>
 #endif

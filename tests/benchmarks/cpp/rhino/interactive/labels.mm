@@ -45,7 +45,7 @@ static_assert(sizeof(Decision) == 2U * sizeof(std::uint32_t));
 struct Candidate_rank {
     bool non_handle;
     bool movable;
-    std::int64_t negative_priority;
+    std::uint32_t priority_rank;
     double depth;
     std::uint32_t part;
     std::uint32_t primitive;
@@ -154,7 +154,7 @@ auto rank_of(const rhino::interactive::scene::Candidate& held) noexcept -> Candi
     return {
         .non_handle = held.claim != rhino::interactive::scene::Claim::handle,
         .movable = !held.stands,
-        .negative_priority = -std::int64_t{held.priority},
+        .priority_rank = static_cast<std::uint32_t>(std::int64_t{std::numeric_limits<std::int32_t>::max()} - held.priority),
         .depth = held.depth,
         .part = held.part,
         .primitive = held.primitive,

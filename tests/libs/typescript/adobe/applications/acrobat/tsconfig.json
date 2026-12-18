@@ -1,5 +1,1 @@
-{
-    "extends": "../../../../../../tsconfig.base.json",
-    "compilerOptions": { "noEmit": true, "types": ["node"] },
-    "references": [{ "path": "../../../../../support/typescript/testing" }, { "path": "../../../../../../libs/typescript/adobe/applications/acrobat" }, { "path": "../../../../../../libs/typescript/adobe/platform/extendscript" }]
-}
+{ "extends": "../../../../../tsconfig.base.json", "references": [{ "path": "../../../../../support/typescript/testing" }, { "path": "../../../../../../libs/typescript/adobe/applications/acrobat" }, { "path": "../../../../../../libs/typescript/adobe/platform/extendscript" }] }

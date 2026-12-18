@@ -106,10 +106,8 @@ internal static class QueueChecks {
                 ? Sample(entry.View).Read(doc).Map(static camera => Seq(camera))
                 : IO.pure(Seq<CameraView>()))
             .Bind(cameras => IO.lift((cameras + moments.Choose(static moment => moment.Camera)).Distinct()
-                .Traverse(camera => {
-                    CameraView sized = entry.Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera;
-                    return entry.Overscan > 0d ? sized.Overscanned(entry.Overscan).Map(static frame => frame.Padded) : sized;
-                }).As()))
+                .Traverse(camera => (entry.Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera)
+                    .Bind(sized => entry.Overscan > 0d ? sized.Overscanned(entry.Overscan).Map(static frame => frame.Padded) : sized)).As()))
             | @catch(static error => error.IsExpected && !error.IsCancellation && !error.Is(Errors.Cancelled), static _ => IO.pure(Seq<CameraView>()));
 
     private static CameraSource Sample(RenderView view)

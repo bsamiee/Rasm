@@ -16,12 +16,12 @@ namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 public sealed class PresetsTests(Fixtures fixtures) {
 
     // --- [NAMES]
+
     public static TheoryData<string> UnsafeNames => ["", " ", ".", "..", "bad/name", "bad:name", "bad*name", "line\nbreak"];
 
     [Theory]
     [MemberData(nameof(UnsafeNames))]
-    public void ANameThatWouldChangeOnDiskIsRefused(string raw)
-        => Expect.FailedReason(PresetName.Validated(raw), RhinoReason.Unqualified);
+    public void ANameThatWouldChangeOnDiskIsRefused(string raw) => Expect.FailedReason(PresetName.Validated(raw), RhinoReason.Unqualified);
 
     // --- [STORAGE]
 

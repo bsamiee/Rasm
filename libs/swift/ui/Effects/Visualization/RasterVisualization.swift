@@ -99,8 +99,7 @@ public enum RasterVisualization: Sendable {
             "hillshade", textures: [target, terrain],
             buffers: [
                 .value(SIMD4(slopeScale.x, slopeScale.y, RasterVisualization.unit(strength), RasterVisualization.unit(ambient))),
-                .buffer(try target.device.buffer(copying: ramp.stops.span, label: "SlopeRamp")),
-                .buffer(sources), .value(SIMD2(ramp.count, UInt32(lights.count)))
+                .buffer(try target.device.buffer(copying: ramp.stops.span, label: "SlopeRamp")), .buffer(sources), .value(SIMD2(ramp.count, UInt32(lights.count)))
             ])
     }
 

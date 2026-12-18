@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.Telemetry;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,7 +57,8 @@ public sealed class SearchTests {
     public Task TheNearestIndicesMinimizeDistanceIndependentlyForEveryQuery()
         => ModelGrid.Point.Array[6, 30].Select(ModelGrid.Point.Array[2, 6], Gen.Int[1, 5], Gen.Bool)
             .SampleAsync(static async (points, queries, count, scanned) => {
-                using PointCloud cloud = new(points);
+                using PointCloud cloud = new();
+                cloud.AddRange(points);
                 SearchPoints source = scanned ? cloud : toSeq(points);
                 Seq<Seq<int>> rows = await RhinoHost.RunAsync(Search.Neighbors(source, toSeq(queries), new Proximity.Nearest(count)));
                 Assert.Equal(queries.Length, rows.Count);
@@ -88,11 +89,10 @@ public sealed class SearchTests {
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         using EnvIO environment = EnvIO.New(token: stop.Token);
         Seq<Point3d> queries = toSeq(Enumerable.Range(0, 3).Select(index => {
-            Optional(index == 1 ? stop : null).Iter(static source => source.Cancel());
+            Optional(index is 1 ? stop : null).Iter(static source => source.Cancel());
             return new Point3d(index, 0, 0);
         }));
         Fin<Seq<Seq<int>>> result = await Search.Neighbors(Seq(Point3d.Origin), queries, new Proximity.Nearest(1)).RunSafeAsync(environment);
         Assert.True(result.RequireFailure().IsCancellation);
     }
-}
 }

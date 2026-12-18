@@ -1,4 +1,6 @@
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
@@ -54,18 +56,26 @@ public sealed record Presentation(string Name) {
     public static implicit operator Presentation(string name) => new(name);
 }
 
-public sealed record ItemRule(Func<Option<RhinoDoc>, IO<bool>> Holds) {
+public sealed record Condition<TSubject>(Func<TSubject, IO<bool>> Holds) {
+    public Func<TSubject, HostEvent<Unit>> Changed { get; init; } = static _ => HostEvent.Empty<Unit>();
     public bool Menus { get; init; }
 
-    public static ItemRule operator &(ItemRule left, ItemRule right)
-        => new(document => left.Holds(document).Bind(held => held switch {
-            true => right.Holds(document),
+    public static Condition<TSubject> operator &(Condition<TSubject> left, Condition<TSubject> right)
+        => new(subject => left.Holds(subject).Bind(held => held switch {
+            true => right.Holds(subject),
             false => IO.pure(value: false),
-        })) { Menus = left.Menus || right.Menus };
+        })) {
+            Changed = subject => left.Changed(subject) + right.Changed(subject),
+            Menus = left.Menus || right.Menus,
+        };
+
+    public static Condition<TSubject> operator |(Condition<TSubject> left, Condition<TSubject> right) => !(!left & !right);
+
+    public static Condition<TSubject> operator !(Condition<TSubject> condition) => condition with { Holds = subject => condition.Holds(subject).Map(static held => !held) };
 }
 
 public closed record CommandItem<TAction>(Presentation Presentation) where TAction : notnull {
-    public Option<ItemRule> Enabled { get; init; }
+    public Option<Condition<Option<RhinoDoc>>> Enabled { get; init; }
 
     public Seq<Run> Runs
         => this switch {
@@ -80,15 +90,15 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
             .Map(platforms => run.Within(Enabled) with { Presentation = run.Presentation with { Platforms = platforms } });
 
     public sealed record Run(Presentation Presentation, TAction Action) : CommandItem<TAction>(Presentation) {
-        public Option<ItemRule> Marked { get; init; }
+        public Option<Condition<Option<RhinoDoc>>> Marked { get; init; }
         public Option<Run> Alternate { get; init; }
 
         public IO<(bool Enabled, Option<bool> Marked)> Read(Option<RhinoDoc> document)
-            => from enabled in Enabled.Map(rule => rule.Holds(document)).IfNone(IO.pure(value: true))
+            => from enabled in Condition.Applies(Enabled, document)
                from marked in Marked.Traverse(rule => rule.Holds(document)).As()
                select (enabled, marked);
 
-        public Run Within(Option<ItemRule> outer)
+        public Run Within(Option<Condition<Option<RhinoDoc>>> outer)
             => outer.Match(
                 Some: gate => this with {
                     Enabled = Some(Enabled.Map(own => gate & own).IfNone(gate)),
@@ -108,4 +118,13 @@ public closed record CommandItem<TAction>(Presentation Presentation) where TActi
         public Option<Run> Primary { get; init; }
         public FlyoutStyle Flyout { get; init; } = FlyoutStyle.Normal;
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class Condition {
+    public static Condition<TSubject> Over<TSubject, T>(Func<TSubject, Preference<T>> store, Func<T, bool> holds) where T : notnull
+        => new(subject => store(subject).Read.Map(holds)) { Changed = subject => HostEvent.Of(store(subject).State.Changed) };
+
+    internal static IO<bool> Applies<TSubject>(Option<Condition<TSubject>> condition, TSubject subject) => condition.Map(held => held.Holds(subject)).IfNone(IO.pure(value: true));
 }

@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
@@ -41,14 +41,12 @@ public sealed class CagesTests(Fixtures fixtures) {
             from target in use(static () => new Line(new Point3d(-2, 0, 1), new Point3d(2, 0, 1)).ToNurbsCurve())
             from control in use(() => new MorphControl(origin, target))
             from attempt in Commits.Commit(doc, "Capture both",
-                from id in Cages.Set(doc, control, new CagePlace.Control())
-                from changed in Cages.Edit(doc, id, objects, CaptiveChange.Capture)
-                select changed, new Redraw.Silent()).Try().Run().As()
+                Cages.Set(doc, control, new CagePlace.Control()).Bind(id => Cages.Edit(doc, id, objects, CaptiveChange.Capture)), new Redraw.Silent()).Try().Run().As()
             from unchanged in IO.lift(() => {
                 Expect.FailedReason(attempt, RhinoReason.Declined);
                 Assert.Equal(toHashSet(objects), toHashSet(doc.Objects.GetObjectList(ObjectType.AnyObject).Select(static item => item.Id)));
             })
-            from record in IO.lift(() => Assert.Equal(Assert.Single(prior.Record.ToSeq()), Assert.Single(doc.GetUndoRecords()).SerialNumber))
+            from record in IO.lift(() => Assert.Equal(Assert.IsType<Recording.Own>(prior.Recording).SerialNumber, Assert.Single(doc.GetUndoRecords()).SerialNumber))
             from undone in Calls.Accepted(doc.Undo)
             from empty in IO.lift(() => Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject)))
             select unit));

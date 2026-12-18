@@ -22,7 +22,8 @@ public sealed record DetailState(
     public DetailState Except(DetailState held)
         => new(Name.Filter(name => held.Name != name), Scale.Filter(scale => held.Scale != scale),
             ProjectionLocked.Filter(locked => held.ProjectionLocked != locked), Active.Filter(active => held.Active != active),
-            Layers.Map(layers => layers.Filter((layer, visible) => held.Layers.Bind(stored => stored.Find(layer)).IfNone(noneValue: true) != visible)).Filter(static layers => !layers.IsEmpty));
+            Layers.Map(layers => layers.Filter((layer, visible) => held.Layers.Bind(stored => stored.Find(layer)).IfNone(noneValue: true) != visible))
+                .Filter(static layers => !layers.IsEmpty));
 }
 
 public closed record DetailSource {
@@ -91,7 +92,8 @@ public static class Details {
            })).As()
            from locked in change.ProjectionLocked.Traverse(value => IO.lift(() => ignore(found.Geometry.IsProjectionLocked = value))).As()
            from committed in when(change.Scale.IsSome || change.ProjectionLocked.IsSome, Calls.Accepted(found.Object.CommitChanges)).As()
-           from layered in wanted.Layers.Traverse(edits => toSeq(edits.AsIterable()).MapM(row => Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(row.Key)), [
+           from layered in wanted.Layers.Traverse(edits => toSeq(edits.AsIterable())
+               .MapM(row => Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(row.Key)), [
                Step.Set<Layer, bool>(layer => layer.PerViewportIsVisible(viewport), (layer, visible) => layer.SetPerViewportVisible(viewport, visible), row.Value)]))).As()
            from named in change.Name.Traverse(name => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([detail]), _ => [
                Step.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, value) => attributes.Name = value, name)], ObjectModes.Ignored)).As()
@@ -105,7 +107,8 @@ public static class Details {
            from found in ids.MapM(id => ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, id)).Map(static rows => toHashMap(rows.Map(static row => (row.Object.Id, row))))
            from moved in IO.lift(() => Calls.Each(
                arrangement.Offsets(region, found.Map(static row => row.Geometry.GetBoundingBox(accurate: true))).Filter(static row => !row.Offset.IsZero), (row, index) =>
-                   Fault.Unless(doc.Objects.Transform(found[row.Id].Object, Transform.Translation(row.Offset), deleteOriginal: true) != Guid.Empty, RhinoReason.Declined, row.Id, index)
+                   Fault.Unless(doc.Objects.Transform(found[row.Id].Object, Transform.Translation(row.Offset), deleteOriginal: true) != Guid.Empty,
+                       RhinoReason.Declined, row.Id, index)
                        .Map(_ => row.Id)))
            select moved;
 }

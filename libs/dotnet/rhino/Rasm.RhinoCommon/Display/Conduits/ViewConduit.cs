@@ -62,7 +62,7 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
             from watched in Looks.Traverse(looks =>
                 HostEvent.Of(looks).Within(_ => restyled)
                 >> Selection.PerTurn.Signal.Within(_ => when(looks.Value.Exists(static look =>
-                    look.Scope.Selection is not SelectionScope.Any && !look.Effects.IsEmpty), restyled).As())).As()
+                    look.Scope.Selection is not SelectionFilter.Any && !look.Effects.IsEmpty), restyled).As())).As()
             select unit).BracketFail().OnMainThread;
 
     // --- [VIEWPORTS]
@@ -99,8 +99,8 @@ public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
 
     private DisplayConduit Filtered(DisplayConduit conduit) {
         (conduit.GeometryFilter, conduit.SpaceFilter) = (Scope.Geometry, Space);
-        conduit.SetSelectionFilter(Scope.Selection is SelectionScope.Selected or SelectionScope.SelectedIncludingSubobjects,
-            checkSubObjects: Scope.Selection is SelectionScope.SelectedIncludingSubobjects);
+        conduit.SetSelectionFilter(Scope.Selection is SelectionFilter.Selected or SelectionFilter.SelectedIncludingSubobjects,
+            checkSubObjects: Scope.Selection is SelectionFilter.SelectedIncludingSubobjects);
         conduit.SetObjectIdFilter(Scope.Objects);
         return conduit;
     }

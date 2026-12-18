@@ -28,9 +28,7 @@ internal sealed record DarkroomSnapshot(EffectChain Stack, Option<Guid> ActiveLo
            select new DarkroomSnapshot(stack, active.IfNone(Option<Guid>.None));
 
     internal IO<Unit> Write(RhinoDoc doc)
-        => from change in IO.lift(ListEdit.State<DarkroomEffect, EffectChain>(Stack))
-           from edited in EffectList.Edit(doc, change)
-           from included in ChannelRequest.Include(doc, Stack.Channels)
+        => from written in StackEffect.Write<DarkroomEffect>(doc, Stack)
            from saved in RenderSettingsSource.Dictionary(doc).Save(Active, ActiveLook)
            select unit;
 }

@@ -52,9 +52,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
         EffectList.Held(this, text => EffectList.Decoded(text, _definition.Codec).Map(stored => Standing(_held.Value, stored)).IfFail(EffectStanding.Refused));
     }
 
-    static IO<Unit> IEffectRegistration.Prepare() => Prepare();
-
-    protected static IO<Unit> Prepare() => IO.lift(PreparedDefinition).Map(unit);
+    static IO<Unit> IEffectRegistration.Prepare() => IO.lift(PreparedDefinition).Map(unit);
 
     internal static Fin<EffectDefinition<TState>> PreparedDefinition() => s_prepared.Value.Match(Some: Fin.Succ, None: ValidateDefinition);
 
@@ -74,8 +72,6 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
     // --- [EXECUTION]
 
-    private const int RefusedRenderings = 64;
-
     private static readonly LanguageExt.Ref<Seq<Guid>> s_refused = Ref(Seq<Guid>());
 
     public sealed override Guid[] RequiredChannels => [.. s_rgba.Id.Cons(_definition.Needs(_held.Value).Map(static channel => channel.Id)).Distinct()];
@@ -86,7 +82,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
             || Refused(pipeline.GPUAllowed, pipeline.RenderingId));
 
     private static bool Refused(bool gpuAllowed, Guid rendering)
-        => Session.Run(s_refused.Exchange(held => held.Exists(id => id == rendering) ? held : rendering.Cons(held.Take(RefusedRenderings - 1)).Strict())
+        => Session.Run(s_refused.Exchange(held => held.Exists(id => id == rendering) ? held : rendering.Cons(held.Take(63)).Strict())
                 .Bind(prior => IO.lift(Fault.Unless(prior.Exists(id => id == rendering), RhinoReason.Unsupported, (typeof(TSelf), gpuAllowed, rendering)).Map(static _ => false))))
             .IfFail(alternative: false);
 
@@ -208,7 +204,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     public sealed override void ResetToFactoryDefaults() => ignore(Session.Run(Changing(IO.pure(_definition.Default))));
 
     private IO<Unit> Changing(IO<TState> next)
-        => (from changing in Scopes.Acquired(IO.lift(() => BeginChange(RenderContent.ChangeContexts.Program)).Map(_ => this), static held => IO.lift(held.EndChange).Map(static _ => unit))
+        => (from changing in Scopes.Acquired(IO.lift(() => BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(EndChange).Map(static _ => unit))
             from state in next
             from written in writeIO(_held, state)
             from changed in IO.lift(Changed)
@@ -273,7 +269,7 @@ internal sealed class EffectSection<TState> : EtoPostEffectCollapsibleSection, I
 
     Guid ICollapsibleSection.Id => Identity;
 
-    public override Guid PlugInId => Conversions.Unset(Session.PlugIn.ToOption().Map(static plugIn => plugIn.Id));
+    public override Guid PlugInId => Session.PlugIn.Map(static plugIn => plugIn.Id).IfFail(Guid.Empty);
 
     public override LocalizeStringPair Caption => Built.Map(static built => built.View.Title).IfNone(static () => new LocalizeStringPair("", ""));
 

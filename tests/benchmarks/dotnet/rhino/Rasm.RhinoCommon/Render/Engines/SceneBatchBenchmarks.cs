@@ -4,12 +4,20 @@ using Rasm.RhinoCommon.Render.Engines;
 
 namespace Rasm.RhinoCommon.Benchmarks.Render.Engines;
 
-public enum SceneEdit { MoveOne, ReplaceAll }
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum SceneEdit {
+    MoveOne = 0,
+    ReplaceAll = 1,
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Render")]
 public class SceneBatchBenchmarks {
     private SceneBatch _pending = SceneBatch.Unchanged;
     private SceneBatch _changes = SceneBatch.Unchanged;
+    private ulong _expected;
 
     [Params(256, 1_024, 4_096, 16_384)]
     public int Instances { get; init; }
@@ -35,17 +43,23 @@ public class SceneBatchBenchmarks {
                 Materials = toHashMap(rows.Select(static row => (row.Id, row.Material + 1u))),
             },
         };
-        Verify();
+        _expected = Digest(Combine());
     }
 
     [Benchmark]
     public SceneBatch Combine() => _pending.Combine(_changes);
 
     [GlobalCleanup]
-    public void Verify() {
-        SceneBatch merged = Combine();
+    public void Verify() => DigestValidator.RequireEqual(nameof(Combine), _expected, Digest(Combine()));
+
+    private ulong Digest(SceneBatch merged) {
         DigestValidator.Require(nameof(Combine), merged.Transforms.Count == Instances && merged.Materials.Count == Instances
             && _pending.Transforms.ForAll(row => merged.Transforms[row.Key] == _changes.Transforms.Find(row.Key).IfNone(row.Value))
             && _pending.Materials.ForAll(row => merged.Materials[row.Key] == _changes.Materials.Find(row.Key).IfNone(row.Value)));
+        Transform[] poses = [.. Enumerable.Range(0, Instances).Select(index => merged.Transforms[(uint)index])];
+        uint[] materials = [.. Enumerable.Range(0, Instances).Select(index => merged.Materials[(uint)index])];
+        ulong poseDigest = DigestValidator.HashSpan<Transform>(poses);
+        ulong materialDigest = DigestValidator.HashSpan<uint>(materials);
+        return DigestValidator.RequireNonZeroDigest(nameof(Combine), DigestValidator.HashSpan<ulong>([poseDigest, materialDigest]));
     }
 }

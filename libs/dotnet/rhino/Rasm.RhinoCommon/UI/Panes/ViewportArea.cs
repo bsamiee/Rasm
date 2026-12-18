@@ -2,16 +2,20 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
 using ObjCRuntime;
+using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Eto;
 using Rasm.UI.Eto.Panes;
 using Rasm.UI.Hosting;
 using Rasm.UI.Layout;
+using Rasm.UI.Mounting;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -51,7 +55,7 @@ internal sealed partial class ViewportArea : IDisposable {
     private ViewportArea(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets,
         Atom<HashMap<uint, ToneField.Grid>> tones, Func<HostSignal, IO<bool>> sent) {
         (_doc, _host, _viewports, _targets, _tones, _sent) = (doc, host, viewports, targets, tones, sent);
-        Frames = new FramedPanes(doc, viewports, sent);
+        Frames = new FramedPanes(doc, viewports, sent, Target);
     }
 
     internal FramedPanes Frames { get; }
@@ -108,6 +112,52 @@ internal sealed partial class ViewportArea : IDisposable {
                 region.Frame.Top + (float)client.Y * region.Frame.Height / size.Height),
             _ => region.Frame.Location,
         };
+
+    // --- [CAPTURES]
+
+    internal IO<Unit> Captured(IO<Mount> mounted)
+        => new ViewConduit(new ConduitChannel.Drawn(FrameStage.Foreground, args => ignore(Session.Run(Painted(mounted, args))))) {
+            Binding = new ConduitBinding.Bound(_doc, [new ViewportSet.Every(ViewTypeFilter.All, Details: false)]),
+        }.Enable(new Redraw.Silent());
+
+    private IO<Unit> Painted(IO<Mount> mounted, DrawEventArgs args)
+        => (args.Display.IsInViewCapture || args.Display.IsPrinting)
+            ? Optional(args.Viewport.ParentView).Filter(_viewports).Bind(Region)
+                .Filter(static region => region.Frame.Width > 0f)
+                .Traverse(region => Draw(mounted, args.Display, region)).As().Map(unit)
+            : unitIO;
+
+    private IO<Unit> Draw(IO<Mount> mounted, DisplayPipeline display, StageRegion region) {
+        (float span, SKPoint corner) = display.IsInTiledDraw(out System.Drawing.Size full, out System.Drawing.Rectangle tile)
+            ? (full.Width, new SKPoint(tile.X, tile.Y))
+            : (display.FrameSize.Width, SKPoint.Empty);
+        float scale = span / region.Frame.Width;
+        SKRect window = SKRect.Create(display.FrameSize.Width, display.FrameSize.Height);
+        return from mount in mounted
+               let panes = mount.Panes.Filter(static pane => pane.Captured && pane.Opacity > 0f && !pane.Frame.IsEmpty).Strict()
+               let framed = panes.Exists(static pane => pane.Plane == PanePlane.Framed)
+               from printed in framed && OperatingSystem.IsMacOS() ? Printed(display) : IO.pure(framed && display.IsPrinting)
+               from drawn in panes.Filter(pane => (pane.Plane == PanePlane.Above && mount.Stage.Detached(pane.Region) == region.Window)
+                       || (pane.Plane == PanePlane.Framed && printed))
+                   .Map(pane => (Pane: pane, Frame: SKRect.Create(
+                       (pane.Frame.Left - region.Frame.Left) * scale - corner.X,
+                       (pane.Frame.Top - region.Frame.Top) * scale - corner.Y,
+                       pane.Frame.Width * scale, pane.Frame.Height * scale)))
+                   .Filter(placed => placed.Frame.IntersectsWith(window))
+                   .MapM(placed => Placed(display, placed.Pane, placed.Frame, scale))
+               select unit;
+    }
+
+    [SupportedOSPlatform("macos")]
+    private IO<bool> Printed(DisplayPipeline display) => MetalFrame.Read(display, _doc.ModelAbsoluteTolerance).Map(static frame => frame.Print.IsSome);
+
+    private static IO<Unit> Placed(DisplayPipeline display, MountedPane pane, SKRect frame, float scale) {
+        SKRect clip = SKRect.Create(pane.Clip.Location - pane.Frame.Location, pane.Clip.Size);
+        SKRectI pixels = SKRectI.Ceiling(frame, outwards: true);
+        return use(FramedPanes.Rastered(pane.Painting, pane.Frame.Size, clip, pane.Opacity, scale))
+            .Bind(bitmap => IO.lift(() => display.DrawBitmap(bitmap, pixels.Left, pixels.Top, pixels.Width, pixels.Height)))
+            .Bracket();
+    }
 
     // --- [COVERS]
 

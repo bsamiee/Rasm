@@ -103,7 +103,6 @@ public sealed record ViewportDrawing {
 
     public IO<T> During<T>(RhinoDoc doc, ViewportTarget target, IO<T> body)
         => Viewports.With(doc, target, row =>
-            from valid in IO.lift(Fault.Unless(FrameRate.ForAll(static rate => rate is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, FrameRate))
             from found in Objects.Traverse(objects => objects.In(doc)).As()
             let flags = (Objects.IsSome ? rhino_viewport_flags.objects : default)
                 | (LevelOfDetail.IsSome ? rhino_viewport_flags.level_of_detail : default)
@@ -179,7 +178,8 @@ public static class Viewports {
             + DisplayModes.Switches.In(doc).Choose(static args => Optional(args.Viewport).Map(static viewport => viewport.Id))
             + DetailChanged.In(doc).Choose(static args => Conversions.Present(args.NewActiveDetailId) || Optional(args.PageView).Map(static page => page.MainViewport.Id))
             + HostEvent.Of<PageViewPropertiesChangeEventArgs>(static h => RhinoPageView.PageViewPropertiesChange += h, static h => RhinoPageView.PageViewPropertiesChange -= h)
-                .Documented(static args => Conversions.Present(args.DocumentSerialNumber)).In(doc).Choose(static args => Optional(args.PageView).Map(static page => page.MainViewport.Id));
+                .Documented(static args => Conversions.Present(args.DocumentSerialNumber)).In(doc)
+                    .Choose(static args => Optional(args.PageView).Map(static page => page.MainViewport.Id));
 
     public static HostEvent<RhinoView> Framed(RhinoDoc doc)
         => HostEvent.Of<ViewEventArgs>(static h => RhinoView.Modified += h, static h => RhinoView.Modified -= h)
@@ -288,9 +288,8 @@ public static class Viewports {
     // --- [VISIBILITY]
 
     public static unsafe IO<Seq<Guid>> Visible(RhinoView view, Option<System.Drawing.Rectangle> region = default)
-        => IO.lift(() => Fault.Unless(region.ForAll(ContainsPixels), RhinoReason.OutOfRange, region)
-            .Bind(_ => Native.Rows<Guid, Guid>(view.RuntimeSerialNumber, static id => id, ids =>
-                Native.Sent(region, area => HostNative.rhino_visible_objects_read(view.RuntimeSerialNumber, area, *ids))))).OnMainThread;
+        => IO.lift(() => Native.Rows<Guid, Guid>(view.RuntimeSerialNumber, static id => id, ids =>
+            Native.Sent(region, area => HostNative.rhino_visible_objects_read(view.RuntimeSerialNumber, area, *ids)))).OnMainThread;
 
     internal static bool ContainsPixels(System.Drawing.Rectangle area)
         => area is { Width: > 0, Height: > 0 } && (long)area.X + area.Width <= int.MaxValue && (long)area.Y + area.Height <= int.MaxValue;

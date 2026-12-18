@@ -1,10 +1,13 @@
 #pragma once
 
-#include "../../shading/fields.h"
 #include "../../shading/hash.h"
 #include "../../shading/noise.h"
 #include "../../shading/primitives.h"
 #include "../../shading/scatter.h"
+
+#ifdef __METAL_VERSION__
+#include "../../shading/fields.h"
+#endif
 
 // --- [MODELS] --------------------------------------------------------------------------
 

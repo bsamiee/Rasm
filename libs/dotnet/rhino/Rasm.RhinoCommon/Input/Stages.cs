@@ -36,7 +36,8 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
             Options = options.Rows.IsEmpty ? asked.Options : Some(options with { Rows = asked.Options.ToSeq().Bind(static held => held.Rows) + options.Rows }),
             Accepts = asked.Accepts with {
                 Undo = asked.Accepts.Undo || back.Map(static held => IO.pure<StageStep<TState, T>>(held)),
-                Refused = asked.Accepts.Refused || Some<Func<Error, IO<StageStep<TState, T>>>>(static reason => IO.pure<StageStep<TState, T>>(new StageStep<TState, T>.Retry(reason))),
+                Refused = asked.Accepts.Refused
+                    || Some<Func<Error, IO<StageStep<TState, T>>>>(static reason => IO.pure<StageStep<TState, T>>(new StageStep<TState, T>.Retry(reason))),
             },
         }).Ask(doc).Bind(step => step switch {
             StageStep<TState, T>.Next undone when back.Exists(held => ReferenceEquals(held, undone))

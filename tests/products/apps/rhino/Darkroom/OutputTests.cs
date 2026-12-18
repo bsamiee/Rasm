@@ -6,7 +6,6 @@ using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Quantization;
-using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
@@ -46,11 +45,11 @@ public sealed class OutputTests(Fixtures fixtures) {
             new LayerKey.Raw(), new LayerKey.Channel(new RenderChannel.Standard(RenderWindow.StandardChannels.DistanceFromCamera)))
             .Array[1, 40].Sample(static clicks => {
                 OutputTarget.Layered source = new(OutputDepth.Float32);
-                var odd = clicks.CountBy(static key => key).Where(static pair => int.IsOddInteger(pair.Value)).Select(static pair => pair.Key);
+                HashSet<LayerKey> odd = toHashSet(clicks.CountBy(static key => key).Where(static pair => int.IsOddInteger(pair.Value)).Select(static pair => pair.Key));
 
                 OutputTarget result = clicks.Aggregate<LayerKey, OutputTarget>(source, static (target, key) => target.ToggledLayer(key));
 
-                Assert.Equal(toHashSet(odd), Assert.IsType<OutputTarget.Layered>(result).Omitted);
+                Assert.Equal(odd, Assert.IsType<OutputTarget.Layered>(result).Omitted);
                 Assert.Equal(source, clicks.Aggregate(result, static (target, key) => target.ToggledLayer(key)));
             });
     }
@@ -67,15 +66,15 @@ public sealed class OutputTests(Fixtures fixtures) {
         QueuedRender view = QueuedRender.Of(new RenderView.Named("South")) with { Name = Some("Roof"), Look = Some(own.Id) };
         LookLibrary deleted = library.Applied(new LookEdit.Deleted(own.Id)).ThrowIfFail();
 
-        var names = await RhinoHost.RunAsync(IO.lift(() => (
-            Assigned: capture.Scoped(doc, library, Some(active.Id), match.Effects)(view).ThrowIfFail().Scope,
-            Active: capture.Scoped(doc, deleted, Some(active.Id), match.Effects)(view).ThrowIfFail().Scope,
-            Matched: capture.Scoped(doc, deleted, None, match.Effects)(view).ThrowIfFail().Scope)).OnMainThread);
+        (Seq<NamePart> assigned, Seq<NamePart> fallback, Seq<NamePart> matched) = await RhinoHost.RunAsync(IO.lift(() => (
+            capture.Scoped(doc, library, Some(active.Id), match.Effects)(view).ThrowIfFail().Scope,
+            capture.Scoped(doc, deleted, Some(active.Id), match.Effects)(view).ThrowIfFail().Scope,
+            capture.Scoped(doc, deleted, None, match.Effects)(view).ThrowIfFail().Scope)).OnMainThread);
 
         NamePart roof = NamePart.Create("Roof");
-        Assert.Equal(Seq(NamePart.Create(own.Name), roof), names.Assigned);
-        Assert.Equal(Seq(NamePart.Create(active.Name), roof), names.Active);
-        Assert.Equal(Seq(NamePart.Create(match.Name), roof), names.Matched);
+        Assert.Equal(Seq(NamePart.Create(own.Name), roof), assigned);
+        Assert.Equal(Seq(NamePart.Create(active.Name), roof), fallback);
+        Assert.Equal(Seq(NamePart.Create(match.Name), roof), matched);
         Assert.Equal(match.Effects.Effects, view.Stack(deleted, match.Effects).Effects);
     }
 

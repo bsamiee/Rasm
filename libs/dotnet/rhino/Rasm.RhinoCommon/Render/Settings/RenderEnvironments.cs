@@ -20,8 +20,8 @@ public static class RenderEnvironments {
     // --- [USES]
 
     public static IO<Seq<EnvironmentUse>> Read(RenderSettingsSource source, RenderSettings.EnvironmentPurpose purpose)
-        => RenderSettingsSource.Read(source, scope => IO.lift(() => toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>())
-            .Map(usage => new EnvironmentUse(usage, Conversions.Present(scope.Settings.RenderEnvironmentId(usage, purpose)), scope.Settings.RenderEnvironmentOverride(usage)))
+        => RenderSettingsSource.Read(source, settings => IO.lift(() => toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>())
+            .Map(usage => new EnvironmentUse(usage, Conversions.Present(settings.RenderEnvironmentId(usage, purpose)), settings.RenderEnvironmentOverride(usage)))
             .Strict()));
 
     public static IO<Unit> Write(RenderSettingsSource source, params Seq<EnvironmentUse> uses)
@@ -49,10 +49,10 @@ public static class RenderEnvironments {
     // --- [KEYS]
 
     public static IO<UInt128> Key(RhinoDoc doc)
-        => from sky in RenderSettingsSource.Read(doc, static scope => (
-               from sun in use(() => scope.Settings.Sun)
-               from skylight in use(() => scope.Settings.Skylight)
-               from environment in IO.lift(() => Optional(scope.Settings.RenderEnvironment(RenderSettings.EnvironmentUsage.Skylighting, RenderSettings.EnvironmentPurpose.ForRendering))
+        => from sky in RenderSettingsSource.Read(doc, static settings => (
+               from sun in use(() => settings.Sun)
+               from skylight in use(() => settings.Skylight)
+               from environment in IO.lift(() => Optional(settings.RenderEnvironment(RenderSettings.EnvironmentUsage.Skylighting, RenderSettings.EnvironmentPurpose.ForRendering))
                    .Map(static lit => lit.RenderHash))
                select (Sun: sun.Hash, Skylight: skylight.Enabled, Shadow: skylight.ShadowIntensity, Environment: environment)).Bracket())
            from lights in IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted).Map(static row => (row.Id, Light: row.LightGeometry)).Strict())

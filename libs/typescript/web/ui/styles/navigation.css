@@ -1,37 +1,18 @@
 @layer components {
-    [data-skip-link] {
-        display: block;
-        padding-block: var(--space-2xs);
-        padding-inline: var(--space-s);
-        color: var(--color-inverse);
-        background: var(--color-foreground);
-    }
+    [data-skip-link] { display: block; padding-block: var(--space-2xs); padding-inline: var(--space-s); color: var(--color-inverse); background: var(--color-foreground); }
 
-    [data-app-shell] {
-        display: grid;
-        grid-template-rows: auto minmax(0, 1fr) auto;
-        min-block-size: 100dvb;
-    }
+    [data-app-shell] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-block-size: 100dvb; }
 
-    [data-app-shell-header] {
-        position: sticky;
-        inset-block-start: 0;
-        z-index: var(--layer-sticky);
-        background: var(--color-canvas);
-    }
+    [data-app-shell-header] { position: sticky; inset-block-start: 0; z-index: var(--layer-sticky); background: var(--color-canvas); }
 
-    :is([data-app-shell-main], [data-app-shell-footer], [data-app-shell-main] [id], [data-app-shell-footer] [id]) {
-        scroll-margin-block-start: var(--app-shell-sticky, 0);
-    }
+    :is([data-app-shell-main], [data-app-shell-footer], [data-app-shell-main] [id], [data-app-shell-footer] [id]) { scroll-margin-block-start: var(--app-shell-sticky, 0); }
 
     [data-section-nav-list] {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-3xs) var(--space-s);
 
-        &[data-orientation='vertical'] {
-            flex-direction: column;
-        }
+        &[data-orientation='vertical'] { flex-direction: column; }
     }
 
     [data-section-nav-link] {
@@ -41,15 +22,8 @@
         text-underline-offset: var(--space-3xs);
         transition: color var(--duration-effects-1) var(--ease-effects);
 
-        &[data-active] {
-            color: var(--color-foreground);
-            text-decoration: underline;
-        }
+        &[data-active] { color: var(--color-foreground); text-decoration: underline; }
 
-        @media (hover: hover) {
-            &:hover {
-                color: var(--color-foreground);
-            }
-        }
+        @media (hover: hover) { &:hover { color: var(--color-foreground); } }
     }
 }

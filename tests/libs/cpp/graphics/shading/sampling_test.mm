@@ -22,7 +22,10 @@
 
 #include "catch2/tolerance.hpp"
 #include "dispatch.hpp"
+
+extern "C" {
 #include "graphics/shading/sampling.h"
+}
 
 namespace {
 

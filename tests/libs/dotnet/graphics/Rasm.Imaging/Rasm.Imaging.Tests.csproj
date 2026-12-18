@@ -2,12 +2,11 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of Rasm.Imaging</Description>
+        <Description>Color, file formats, effects, filtering, quantization, and transfer functions of Rasm.Imaging</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Package Licenses">
-        <SixLaborsLicenseFile>$(RepositoryRoot).config/licenses/sixlabors.lic</SixLaborsLicenseFile>
-        <MSBuildTreatWarningsAsErrors>false</MSBuildTreatWarningsAsErrors> <!-- The license names the library alone, and its check warns on any other assembly of a Debug build -->
+        <MSBuildTreatWarningsAsErrors>false</MSBuildTreatWarningsAsErrors> <!-- The license names Rasm.Imaging alone, and its check warns on any other assembly of a Debug build -->
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -16,20 +15,12 @@
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
-    <ItemGroup Label="Memory and Concurrency">
-        <PackageReference Include="CommunityToolkit.HighPerformance" />
-    </ItemGroup>
-
     <ItemGroup Label="Time">
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
-    <ItemGroup Label="Mathematics">
-        <PackageReference Include="MathNet.Numerics" />
     </ItemGroup>
 
     <ItemGroup Label="Color">
@@ -44,8 +35,6 @@
 
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
-        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" Link="EffectSamples.cs" />
-        <None Update="image_probe.py;image_probe.py.lock" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
@@ -53,5 +42,10 @@
         <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Fixtures">
+        <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" Link="EffectSamples.cs" />
+        <None Update="image_probe.py;image_probe.py.lock" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

@@ -35,8 +35,8 @@ TEST_CASE("A convex lens normal follows the slope of a circular profile across r
     constexpr float reach = 0.25F;
     constexpr std::array points{std::array{52.0F, 5.0F}, std::array{-20.0F, -33.0F}, std::array{47.0F, -28.0F}};
     const auto inputs = points
-                        | std::views::transform([](const auto& point) static {
-                              return std::views::indices(2U) | std::views::transform([point = std::bit_cast<packed_float2>(point)](std::uint32_t continuous) {
+                        | std::views::transform([](const auto& coordinates) static {
+                              return std::views::indices(2U) | std::views::transform([point = std::bit_cast<packed_float2>(coordinates)](std::uint32_t continuous) {
                                   return shading_lens_input{.point = point, .corner_radius = 24, .continuous = continuous};
                               });
                           })

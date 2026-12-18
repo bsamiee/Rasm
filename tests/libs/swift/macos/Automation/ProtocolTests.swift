@@ -125,11 +125,10 @@ private func buildInstanceChanges(sampleURL: URL, window: InstanceState.Window, 
 private func buildAutomationReasons(searchMissing: SearchError) -> [AutomationError.Reason] {
     let core: [AutomationError.Reason] = [
         .alreadyRunning, .outsideClaim, .unanswered, .unansweredMayHaveRun, .notOpen(nearest: NearestContainer(kind: .window, title: "Notes")), .disabled, .secureField, .readBack(.text("actual")),
-        .noChangeSeen, .refused, .undelivered(routes: [.init(route: .system, failure: .init(.refused))]), .systemShortcut(KeyChord(.special(.space), [.command]))
+        .noChangeSeen, .refused, .undelivered(routes: [.init(route: .focused, failure: .init(.refused))])
     ]
     let interaction: [AutomationError.Reason] = [
-        .frontElsewhere("Finder"), .keyFocusElsewhere("Finder"), .covered(by: "Modal"), .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)), .frontListHeld(entries: 3),
-        .outsideWindow, .absent, .noBackingStore
+        .covered(by: "Modal"), .closedToCapture, .invalidValue(.text("bad")), .pastReplyDeadline(.seconds(5)), .frontListHeld(entries: 3), .outsideWindow, .absent, .noBackingStore
     ]
     let display: [AutomationError.Reason] = [
         .spansDisplays, .outsideDisplays, .noEncoder(URL(filePath: "/tmp/capture.mov"), supportedTypes: [.quickTimeMovie]), .notOnConsole, .screenLocked, .displayAsleep,
@@ -164,12 +163,12 @@ struct ProtocolTests {
     }
 
     @Test func writesRoutesActivationsAndPasteboardContentWithCaseAsTag() throws {
-        expectNoDifference(try written([InputRoute.window(number: 41), .system]), #"[{"_tag":"window","number":41},{"_tag":"system"}]"#)
+        expectNoDifference(try written([InputRoute.window(number: 41), .focused(number: 7)]), #"[{"_tag":"window","number":41},{"_tag":"focused","number":7}]"#)
         expectNoDifference(try written([ApplicationSession.ActivationState.foreground, .background]), #"[{"_tag":"foreground"},{"_tag":"background"}]"#)
         expectNoDifference(try written([Pasteboard.Content.text(value: "copied"), .withheld]), #"[{"_tag":"text","value":"copied"},{"_tag":"withheld"}]"#)
         expectNoDifference(Array(InputRoute.Kind.allowed(from: nil, through: nil)), [.accessibility, .process, .window, .focused])
         expectNoDifference(Array(InputRoute.Kind.allowed(from: nil, through: .window)), [.accessibility, .process, .window])
-        expectNoDifference(Array(InputRoute.Kind.allowed(from: .system, through: nil)), [.system])
+        expectNoDifference(Array(InputRoute.Kind.allowed(from: .focused, through: .window)), [])
     }
 
     @Test func writesEachInstanceChangeWithLabelsBesideTag() throws {
@@ -261,15 +260,15 @@ struct ProtocolTests {
     }
 
     @Test func preservesUndeliveredRouteFailuresInAttemptOrder() throws {
-        let attempts: [ActionStep.StepOutcome.Attempt] = [.init(route: .window, failure: .init(.covered(by: "Dock"))), .init(route: .system, failure: .init(.frontElsewhere("Finder")))]
+        let attempts: [ActionStep.StepOutcome.Attempt] = [.init(route: .window, failure: .init(.covered(by: "Dock"))), .init(route: .focused, failure: .init(.refused))]
         let error = AutomationError(.undelivered(routes: attempts))
         expectNoDifference((error as NSError).userInfo[NSMultipleUnderlyingErrorsKey] as? [AutomationError], attempts.map(\.failure))
         let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(EncodedError(error: error)))
         expectNoDifference(
             encoded,
             .object([
-                "_tag": .string("AutomationError"), "reason": .string("undelivered"), "values": .array([.string("window covered Dock, system front elsewhere Finder")]),
-                "message": .string("undelivered window covered Dock, system front elsewhere Finder")
+                "_tag": .string("AutomationError"), "reason": .string("undelivered"), "values": .array([.string("window covered Dock, focused refused")]),
+                "message": .string("undelivered window covered Dock, focused refused")
             ]))
     }
 
@@ -356,7 +355,7 @@ struct ProtocolTests {
         let searchAmbiguous = SearchError(subject: "button", reason: .ambiguous, query: "Save", candidates: ["Save", "Save As"])
         let reasons: [AutomationError.Reason] = buildAutomationReasons(searchMissing: searchMissing)
         let reasonCount: Int = reasons.count
-        expectNoDifference(reasonCount, 37)
+        expectNoDifference(reasonCount, 34)
 
         try reasons.forEach { reason in
             let fields = try decoder.decode([String: JSONValue].self, from: encoder.encode(EncodedError(error: AutomationError(reason))))
@@ -375,7 +374,7 @@ struct ProtocolTests {
             }
         }
         let actionableSuggestions: [AutomationError.Reason] = [
-            .noBackingStore, .frontElsewhere("Finder"), .alreadyRunning, .notOnConsole, .screenLocked, .displayAsleep, .closedToCapture, .spansDisplays
+            .noBackingStore, .noChangeSeen, .outsideWindow, .alreadyRunning, .notOnConsole, .screenLocked, .displayAsleep, .closedToCapture, .spansDisplays
         ]
         #expect(actionableSuggestions.allSatisfy { reason in AutomationError(reason).recoverySuggestion != nil })
 

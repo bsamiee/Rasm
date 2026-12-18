@@ -23,7 +23,7 @@ namespace bench {
 auto digest(std::span<const std::byte> bytes) noexcept -> std::uint64_t;
 
 template <std::ranges::contiguous_range Range>
-    requires std::ranges::sized_range<Range> && std::is_trivially_copyable_v<std::ranges::range_value_t<Range>> && (!std::same_as<Range, std::span<const std::byte>>)
+    requires std::ranges::sized_range<Range> && std::is_trivially_copyable_v<std::ranges::range_value_t<Range>> && (!std::same_as<std::ranges::range_value_t<Range>, std::byte>)
 auto digest(const Range& values) noexcept -> std::uint64_t {
     return digest(std::as_bytes(std::span{values}));
 }

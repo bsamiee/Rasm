@@ -30,7 +30,7 @@ public class PainterBenchmarks : IDisposable {
     private SKRect _row;
     private ulong _expected;
 
-    [Params(40, 400)]
+    [Params(40, 160, 640)]
     public int Rows { get; init; }
 
     [ParamsAllValues]
@@ -51,12 +51,12 @@ public class PainterBenchmarks : IDisposable {
                     .Advance(NodaTime.Duration.FromMilliseconds(5_070)).Next,
             };
             Painting painting = mount.Panes.Head.Map(static pane => pane.Painting).IfNone(static () => throw new InvalidDataException("The queue pane was not mounted."));
-            DigestValidator.Require(nameof(PaintQueueDamage), Regime is not PaintRegime.LiveRow
+            DigestValidator.Require(nameof(Draw), Regime is not PaintRegime.LiveRow
                 || painting.Tones.Values.Any(static tones => tones.Values.Any(static weight => weight is > 0f and < 1f)));
             SKSurfaceProperties properties = new(SKPixelGeometry.Unknown);
             _properties = properties;
-            SKImageInfo format = MountedPanel.RasterFormat.WithSize(Capture.Pixels(size, 1f));
-            SKSurface surface = SKSurface.Create(format, properties) ?? throw new InvalidOperationException("The raster benchmark surface could not be created.");
+            SKImageInfo format = MountedPanel.RasterFormat.WithSize(Composition.Pixels(size, 1f));
+            SKSurface surface = SKSurface.Create(format, properties);
             _surface = surface;
             Painter painter = new(new PaintDevice.Raster(), format, properties);
             _painter = painter;
@@ -68,9 +68,9 @@ public class PainterBenchmarks : IDisposable {
             };
             _paint = painter.Draw(canvas, painting, damage);
             ulong erased = EraseRow(surface, _row);
-            _ = PaintQueueDamage();
+            _ = Draw();
             _expected = PixelDigest(surface);
-            DigestValidator.Require(nameof(PaintQueueDamage), _expected != erased);
+            DigestValidator.Require(nameof(Draw), _expected != erased);
         } catch {
             Dispose();
             throw;
@@ -78,15 +78,15 @@ public class PainterBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public Unit PaintQueueDamage() => DigestValidator.Required(_paint).Run();
+    public Unit Draw() => DigestValidator.Required(_paint).Run();
 
     [GlobalCleanup]
     public void Verify() {
         try {
             SKSurface surface = DigestValidator.Required(_surface);
-            DigestValidator.Require(nameof(PaintQueueDamage), EraseRow(surface, _row) != _expected);
-            _ = PaintQueueDamage();
-            DigestValidator.RequireEqual(nameof(PaintQueueDamage), _expected, PixelDigest(surface));
+            DigestValidator.Require(nameof(Draw), EraseRow(surface, _row) != _expected);
+            _ = Draw();
+            DigestValidator.RequireEqual(nameof(Draw), _expected, PixelDigest(surface));
         } finally {
             Dispose();
         }

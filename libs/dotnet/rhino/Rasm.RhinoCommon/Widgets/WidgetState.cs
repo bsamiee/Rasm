@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Linq.Expressions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -106,8 +105,8 @@ public sealed record WidgetState<TState> where TState : notnull {
     internal Readout Reached<T>(Property<TState, T> property) where T : notnull
         => _scope.Targets.Choose(property.Read).Strict() switch {
             { Count: > 1 } values => values.Count(value => System.Collections.Generic.EqualityComparer<T>.Default.Equals(value, values[0])) switch {
-                var alike when alike == values.Count => string.Create(CultureInfo.CurrentCulture, $"  all {alike}"),
-                var alike => string.Create(CultureInfo.CurrentCulture, $"  {alike} of {values.Count} reach it"),
+                var alike when alike == values.Count => LocalText.Of("  all {0}", alike).Local,
+                var alike => LocalText.Of("  {0} of {1} reach it", alike, values.Count).Local,
             },
             _ => new Readout(),
         };

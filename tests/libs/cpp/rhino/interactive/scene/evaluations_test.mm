@@ -324,7 +324,7 @@ TEST_CASE("A drag retains its authored rows and press-time values across live re
     Rows replacement = *list.rows;
     replacement.operations[1] = literal(3.0);
     replacement.values = {7.0};
-    define(list, std::move(replacement), Clock::now());
+    define(list, std::move(replacement), since);
     CHECK_THAT(evaluate(Reader{list, evaluation, 0U}, program), Catch::Matchers::WithinAbs(21.0, 0.0));
     const auto source = GENERATE(Source::current, Source::initial);
     CHECK_THAT(evaluate(press.at(source), program), Catch::Matchers::WithinAbs(4.0 * 2.0, 0.0));

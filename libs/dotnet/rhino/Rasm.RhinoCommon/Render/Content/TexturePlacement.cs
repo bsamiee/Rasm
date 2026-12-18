@@ -101,7 +101,9 @@ public sealed record TexturePlacement(int Channel, TextureShape Shape) {
     public IO<Unit> Assign(RhinoObject rhinoObject)
         => (from mapping in Shape.Mapped
             from placed in IO.lift(() => Fault.Unless(
-                (mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId), RhinoReason.Mismatched, (mapping.MappingType, Channel)))
+                (mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId),
+                RhinoReason.Mismatched,
+                (mapping.MappingType, Channel)))
             from assigned in Calls.Accepted(() => Local.Match(
                 Some: local => rhinoObject.SetTextureMapping(Channel, mapping, local),
                 None: () => rhinoObject.SetTextureMapping(Channel, mapping)) is not 0)
@@ -111,7 +113,8 @@ public sealed record TexturePlacement(int Channel, TextureShape Shape) {
 
     public IO<PlacementParts> Parts
         => Shape.Mapped.Bind(mapping => IO.lift(() => {
-            mapping.Decompose(Local.IfNone(Transform.Identity), out Vector3d position, out Vector3d scale, out Vector3d rotation, out Vector3d offset, out Vector3d repeat, out Vector3d turn);
+            mapping.Decompose(
+                Local.IfNone(Transform.Identity), out Vector3d position, out Vector3d scale, out Vector3d rotation, out Vector3d offset, out Vector3d repeat, out Vector3d turn);
             return new PlacementParts(position, scale, rotation, offset, repeat, turn);
         })).Bracket();
 
@@ -162,7 +165,9 @@ public static class ColorRampGradients {
                     .As()
                     .ToFin(Fault.Of(RhinoReason.Unsupported, ramp)))
                 .Map(stops => ramp switch {
-                    ColorRamp.Stepped => stops.Zip(stops.Tail.Map(static stop => stop.Position).Add(1d), static (stop, until) => Seq(stop, new ColorStop(stop.Color, until))).Flatten(),
+                    ColorRamp.Stepped => stops
+                        .Zip(stops.Tail.Map(static stop => stop.Position).Add(1d), static (stop, until) => Seq(stop, new ColorStop(stop.Color, until)))
+                        .Flatten(),
                     ColorRamp.Smooth or ColorRamp.Mapped => stops,
                 })
                 .Bind(stops => IO.lift(() => gradient.SetColorStops(stops)));

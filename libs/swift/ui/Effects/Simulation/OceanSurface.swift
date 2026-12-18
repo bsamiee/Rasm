@@ -53,8 +53,8 @@ public struct OceanSurface: Equatable, Sendable {
 
     public init(
         sea: SeaState, sun: SIMD3<Float>, choppiness: Float = 0.85, foam: Float = 0.52, waterRoughness: Float = 0.05, waterColor: Color = Color(red: 0.015, green: 0.16, blue: 0.19),
-        foamColor: Color = .white, camera: BackgroundCamera = .init(direction: SIMD3(0, -0.22, 1)), observer: SIMD3<Float> = SIMD3(0, 0, 3), sunlight: Float = 4,
-        foamHalfLife: Float = 0, breakingCompression: ClosedRange<Float> = 0.26...0.92, foamDrift: SIMD2<Float> = .zero
+        foamColor: Color = .white, camera: BackgroundCamera = .init(direction: SIMD3(0, -0.22, 1)), observer: SIMD3<Float> = SIMD3(0, 0, 3), sunlight: Float = 4, foamHalfLife: Float = 0,
+        breakingCompression: ClosedRange<Float> = 0.26...0.92, foamDrift: SIMD2<Float> = .zero
     ) {
         self.sea = sea
         self.choppiness = choppiness
@@ -88,8 +88,7 @@ public struct OceanSurface: Equatable, Sendable {
         return try Workspace(waveMaps: texture(layers: 6, on: device, label: "Ocean wave maps"), rows: texture(layers: 6, on: device, label: "Ocean Fourier rows"), foamMaps: foam)
     }
 
-    @discardableResult
-    public func evolve(
+    @discardableResult public func evolve(
         _ spectrum: Spectrum, in workspace: Workspace, at time: Double, into graph: inout PassGraph, history: (texture: any MTLTexture, time: Double)? = nil
     ) throws(RenderingError) -> (any MTLTexture)? {
         try RenderingError.require(spectrum.sea == sea && workspace.waveMaps.width == sea.resolution && Float(time).isFinite, .parameters)
@@ -97,9 +96,8 @@ public struct OceanSurface: Equatable, Sendable {
         try RenderingError.require(
             foamHalfLife.isFinite && foamHalfLife >= 0 && breakingCompression.lowerBound.isFinite && breakingCompression.upperBound.isFinite
                 && breakingCompression.lowerBound < breakingCompression.upperBound && foamDrift.x.isFinite && foamDrift.y.isFinite, .parameters)
-        try RenderingError.require(history.map { previous in
-            previous.time.isFinite && previous.time <= time && foamHalfLife > 0 && workspace.foamMaps.contains { $0 === previous.texture }
-        } ?? true, .parameters)
+        try RenderingError.require(
+            history.map { previous in previous.time.isFinite && previous.time <= time && foamHalfLife > 0 && workspace.foamMaps.contains { $0 === previous.texture } } ?? true, .parameters)
         let nextFoam = foamHalfLife > 0 ? workspace.foamMaps.first { $0 !== history?.texture } : nil
         try RenderingError.require(foamHalfLife == 0 || nextFoam != nil, .parameters)
         let butterflies = sea.resolution / 16
@@ -141,8 +139,8 @@ public struct OceanSurface: Equatable, Sendable {
     private func texture(layers: Int, on device: any MTLDevice, label: String, format: MTLPixelFormat = .rgba16Float) throws(RenderingError) -> any MTLTexture {
         let n = sea.resolution
         let valid =
-            (16...1024).contains(n) && n.nonzeroBitCount == 1 && sea.sizes.x > 0 && sea.sizes.x < sea.sizes.y && sea.sizes.y < sea.sizes.z && sea.sizes.z.isFinite
-            && sea.minimumWindSpeed.isFinite && sea.minimumWindSpeed > 0 && [sea.wind.x, sea.wind.y, sea.fetch, sea.depth].allSatisfy(\.isFinite)
+            (16...1024).contains(n) && n.nonzeroBitCount == 1 && sea.sizes.x > 0 && sea.sizes.x < sea.sizes.y && sea.sizes.y < sea.sizes.z && sea.sizes.z.isFinite && sea.minimumWindSpeed.isFinite
+            && sea.minimumWindSpeed > 0 && [sea.wind.x, sea.wind.y, sea.fetch, sea.depth].allSatisfy(\.isFinite)
         try RenderingError.require(valid, .parameters)
         let descriptor = MTLTextureDescriptor()
         descriptor.textureType = .type2DArray

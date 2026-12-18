@@ -31,11 +31,14 @@ internal static class Following {
            let widgets = IO.lift(() => toSeq(children.Value.Values))
            from installed in HostEvent.Of(children).Within(_ => Scopes.Replace(watch, widgets.Bind(rows => Merged(rows, tones))))
            from initial in Scopes.Replace(watch, widgets.Bind(rows => Merged(rows, tones)))
-           select new ShownWidget(widgets.Bind(static shown => shown.Traverse(static owned => owned.Value.Bounds).As()).Map(static boxes => boxes.Fold(BoundingBox.Empty, BoundingBox.Union)), WidgetNeeds.None) {
-            Tones = tones,
-            Targets = widgets.Bind(static shown => shown.Traverse(static owned => owned.Value.Targets).As()).Map(static targets => targets.Fold(HashMap<Key, Point3d>(), static (all, held) => all + held)),
-            Painted = pipeline => widgets.Bind(shown => shown.Traverse(owned => owned.Value.Draw(pipeline)).As()).Map(static _ => unit),
-        };
+           select new ShownWidget(
+               widgets.Bind(static shown => shown.Traverse(static owned => owned.Value.Bounds).As()).Map(static boxes => boxes.Fold(BoundingBox.Empty, BoundingBox.Union)),
+               WidgetNeeds.None) {
+               Tones = tones,
+               Targets = widgets.Bind(static shown => shown.Traverse(static owned => owned.Value.Targets).As())
+                .Map(static targets => targets.Fold(HashMap<Key, Point3d>(), static (all, held) => all + held)),
+               Painted = pipeline => widgets.Bind(shown => shown.Traverse(owned => owned.Value.Draw(pipeline)).As()).Map(static _ => unit),
+           };
 
     private static IO<Unit> Merged(Seq<Owned<ShownWidget>> rows, Atom<HashMap<uint, ToneField.Grid>> tones) {
         Seq<Atom<HashMap<uint, ToneField.Grid>>> children = rows.Map(static owned => owned.Value.Tones).Strict();
@@ -43,16 +46,19 @@ internal static class Following {
         return Monoid.combine(children.Map(static child => HostEvent.Of(child).Signal)).Within(_ => merge) >> merge;
     }
 
-    private static IO<Unit> Followed<TState>(RhinoDoc doc, WidgetDefinition<TState> definition, WidgetSource<TState>.Following following, Ref<HashMap<(uint Document, Guid Owner), Owned<ShownWidget>>> widgets)
+    private static IO<Unit> Followed<TState>(
+        RhinoDoc doc, WidgetDefinition<TState> definition, WidgetSource<TState>.Following following, Ref<HashMap<(uint Document, Guid Owner), Owned<ShownWidget>>> widgets)
         where TState : notnull
         => from scope in IO.env
            let synced = Synced(doc, definition, following, widgets).Scoped(Some(scope))
            from watched in (DocumentEvents.SelectionChanged.In(doc).Signal + DocumentEvents.ObjectReplaced.In(doc).Signal).PerTurn.Within(_ => synced)
            from first in synced
-           from cleared in Scopes.Released(IO.lift(() => toSeq(widgets.Value.Keys).Filter(key => key.Document == doc.RuntimeSerialNumber)).Bind(keys => keys.Traverse(key => Scopes.Clear(widgets, key)).As().Map(static _ => unit)))
+           from cleared in Scopes.Released(IO.lift(() => toSeq(widgets.Value.Keys).Filter(key => key.Document == doc.RuntimeSerialNumber))
+               .Bind(keys => keys.Traverse(key => Scopes.Clear(widgets, key)).As().Map(static _ => unit)))
            select unit;
 
-    private static IO<Unit> Synced<TState>(RhinoDoc doc, WidgetDefinition<TState> definition, WidgetSource<TState>.Following following, Ref<HashMap<(uint Document, Guid Owner), Owned<ShownWidget>>> widgets)
+    private static IO<Unit> Synced<TState>(
+        RhinoDoc doc, WidgetDefinition<TState> definition, WidgetSource<TState>.Following following, Ref<HashMap<(uint Document, Guid Owner), Owned<ShownWidget>>> widgets)
         where TState : notnull
         => (from owners in new ObjectTarget.Selected(GripTargets.Owners).In(doc)
             let selected = owners.Filter(following.Owns).Map(static owner => owner.Id).Distinct().Strict()

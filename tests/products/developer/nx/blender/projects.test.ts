@@ -14,10 +14,11 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const manifest = (id: string, version = '1.2.3', extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
-const lock = (members: Record.ReadonlyRecord<string, string>, header: readonly string[] = []) =>
-    ['version = 1', ...header, '[manifest]', `members = ${Formatter.formatJson(Record.keys(members))}`, ...Record.collect(members, (name, at) => `[[package]]\nname = "${name}"\nsource = { virtual = "${at}" }`)].join('\n');
+const lock = (members: Record.ReadonlyRecord<string, string>, header: readonly string[] = []) => ['version = 1', ...header, '[manifest]', `members = ${Formatter.formatJson(Record.keys(members))}`, ...Record.collect(members, (name, at) => `[[package]]\nname = "${name}"\nsource = { virtual = "${at}" }`)].join('\n');
 
-const Workflow = Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), with: Schema.optionalKey(Schema.Struct({ runs: Schema.optionalKey(Schema.String) })), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) })) });
+const Workflow = Schema.Struct({
+    jobs: Schema.Record(Schema.String, Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), with: Schema.optionalKey(Schema.Struct({ runs: Schema.optionalKey(Schema.String) })), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) })),
+});
 
 const Published = Schema.Struct({ credentials: Schema.Array(Schema.String), commands: Schema.String.pipe(Schema.Array, Schema.Array) });
 
@@ -30,7 +31,12 @@ describe('@rasm/nx-blender project inference', () => {
         const graph = await workspace
             .write({
                 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-                'libs/python/blender/uv.lock': lock({ 'rasm-darkroom': '../../../products/apps/blender/darkroom' }, ['required-markers = [', `    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",`, `    "platform_machine == 'x86_64' and sys_platform == 'linux'",`, ']']),
+                'libs/python/blender/uv.lock': lock({ 'rasm-darkroom': '../../../products/apps/blender/darkroom' }, [
+                    'required-markers = [',
+                    `    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",`,
+                    `    "platform_machine == 'x86_64' and sys_platform == 'linux'",`,
+                    ']',
+                ]),
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\n',
                 'products/apps/blender/darkroom/blender_manifest.toml': manifest('darkroom', '0.1.0', 'platforms = ["windows-x64"]\n'),
                 'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',

@@ -9,18 +9,18 @@ Facts hold for C++ SDK `9.4.26348.18001` and RhinoCommon `9.4.26348.18002`, whic
 - Header cell `GetPoint` names `rhinoSdkGetPoint.h`, spelled `RhinoSdk` in some files, and lowercase `subd` names `opennurbs_subd.h`
 - Header cells starting `RhRdk` or `IRhRdk` hold a whole file name without `.h`
 - RhinoCommon cells hold `Absent`, or the member covering part of a capability with its limit after a comma
-- Export cells hold a `libs/cpp/rhino` function without its `rasm_rhino_` prefix, or `None` where no export reaches a capability
+- Export cells hold a `libs/cpp/rhino` function without its `rhino_` prefix, or `None` where no export reaches a capability
 
 Rows decide a route:
 - Managed member covers the operation -> RhinoCommon
 - `Absent`, or a limit the task meets, beside an export -> that export
 - `None` -> new export over the row's symbol, in the header of its concept
 
-Exports sit in the header of their concept under `libs/cpp/rhino/`, which `rg -l rasm_rhino_<export> libs/cpp/rhino -g '*.h'` prints:
+Exports sit in the header of their concept under `libs/cpp/rhino/`, which `rg -l rhino_<export> libs/cpp/rhino -g '*.h'` prints:
 
 | [INDEX] | [FOLDER]       | [EXPORTS]                                                                   |
 | :-----: | :------------- | :-------------------------------------------------------------------------- |
-|  [01]   | `session/`     | Session lifetime and every export taking `rasm_rhino_session`               |
+|  [01]   | `session/`     | Session lifetime and every export taking `rhino_session`               |
 |  [02]   | `modeling/`    | Geometry operations on a caller's thread                                    |
 |  [03]   | `document/`    | Files, snapshots, history, objects, and annotation                          |
 |  [04]   | `events/`      | Event kinds and records                                                     |

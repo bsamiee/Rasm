@@ -28,7 +28,7 @@ public sealed class SessionTests {
     public Task ConcurrentCallersEachRunOnTheMainThread()
         => Gen.Int[2, 16].SampleAsync(static async callers => {
             int[] tickets = [.. Enumerable.Range(0, callers)];
-            int[] completed = await Fixtures.TogetherAsync<int>([.. tickets.Select(static ticket =>
+            int[] completed = await Fixtures.TogetherAsync([.. tickets.Select(static ticket =>
                 new Func<Task<int>>(() => RhinoHost.RunAsync(IO.lift(() => RhinoApp.IsOnMainThread && !RhinoApp.InvokeRequired ? ticket : -1).OnMainThread)))]);
             Assert.Equal(tickets, completed);
         });
@@ -46,9 +46,9 @@ public sealed class SessionTests {
     [Fact]
     public async Task SecondBindingIsRefusedWithoutReplacingTheExistingSession() {
         (Fin<Unit> refused, ActivitySource before, ActivitySource after) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from held in IO.lift(static () => Session.Activities.ThrowIfFail())
+            from held in IO.lift(static () => Session.Activities)
             from second in IO.liftVAsync(static environment => Session.Bind(new SecondSkin(), typeof(SessionTests).Assembly, NullLogger.Instance).RunSafeAsync(environment))
-            from current in IO.lift(static () => Session.Activities.ThrowIfFail())
+            from current in IO.lift(static () => Session.Activities)
             select (second, held, current)));
 
         Expect.FailedReason(refused, RhinoReason.Taken);
@@ -84,6 +84,6 @@ public sealed class SessionTests {
 
             Assert.True(running.IsCompletedSuccessfully);
             return unit;
-        })));
+        }))).WaitAsync(TestContext.Current.CancellationToken);
     }
 }

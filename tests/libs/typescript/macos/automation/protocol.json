@@ -293,7 +293,7 @@
                 },
                 { "$error": { "_tag": "AutomationError", "reason": "closedToCapture", "values": [], "message": "window 102 closed to capture" } }
             ],
-            "restored": { "_tag": "AutomationError", "reason": "frontElsewhere", "values": ["Finder"], "message": "focus front elsewhere Finder" }
+            "restored": { "_tag": "AutomationError", "reason": "outsideWindow", "values": [], "message": "focus outside window" }
         },
         "scale": { "png": "AQIDBA==", "width": 64, "height": 48 },
         "diagnostics": {

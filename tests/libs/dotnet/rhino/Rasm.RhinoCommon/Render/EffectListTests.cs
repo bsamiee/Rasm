@@ -16,7 +16,7 @@ public sealed class EffectListTests(Fixtures fixtures) {
         FilePath path = FilePath.From(await fixtures.PathAsync("missing.rimage")).ThrowIfFail();
         Guid id = Guid.NewGuid();
         EffectListSource source = new EffectListSource.File(new FrameFile(path, new System.Drawing.Size(1, 1),
-            [new EffectEntry(id, nameof(EffectEntry), PostEffectType.ToneMapping, true, true, false)]));
+            [new EffectEntry(id, nameof(EffectEntry), PostEffectType.ToneMapping, On: true, Shown: true, Selected: false)]));
         ListEdit edit = new ListEdit.Selected(id);
 
         Fault<RhinoReason> refusal = await Expect.FailReasonAsync(EffectList.Edit(source, edit), RhinoReason.Unsupported);
@@ -31,8 +31,8 @@ public sealed class EffectListTests(Fixtures fixtures) {
             from snapshot in use(saved.Duplicate)
             from original in use(() => snapshot.PostEffects)
             from rows in Scopes.Acquired(Calls.Many(() => original))
-            let pair = rows.Where(static row => row.Type != PostEffectType.ToneMapping)
-                .GroupBy(static row => row.Type).First(static group => group.Count() >= 2).Take(2).ToArray()
+            let pair = rows.Where(static row => row.Type is not PostEffectType.ToneMapping)
+                .GroupBy(static row => row.Type).First(static same => same.Skip(1).Any()).Take(2).ToArray()
             let first = pair[0].Id
             let second = pair[1].Id
             from modified in IO.lift(() => {
@@ -56,10 +56,10 @@ public sealed class EffectListTests(Fixtures fixtures) {
         (Guid id, bool on, bool shown) = await RhinoHost.RunAsync(IO.lift(() => {
             using RenderSettings settings = doc.RenderSettings;
             using PostEffectCollection effects = settings.PostEffects;
-            using PostEffectData target = effects.First(static row => row.Type != PostEffectType.ToneMapping);
+            using PostEffectData target = effects.First(static row => row.Type is not PostEffectType.ToneMapping);
             return (target.Id, target.On, target.Shown);
         }).OnMainThread);
-        await Expect.FailReasonAsync(EffectList.Edit(doc, new ListEdit.Switched(id, !on, !shown), new ListEdit.Switched(Guid.NewGuid(), true, true)).OnMainThread,
+        await Expect.FailReasonAsync(EffectList.Edit(doc, new ListEdit.Switched(id, !on, !shown), new ListEdit.Switched(Guid.NewGuid(), On: true, Shown: true)).OnMainThread,
             RhinoReason.Missing);
         await RhinoHost.RunAsync(IO.lift(() => {
             using RenderSettings settings = doc.RenderSettings;

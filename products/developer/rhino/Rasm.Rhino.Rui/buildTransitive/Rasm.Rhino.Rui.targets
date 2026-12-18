@@ -27,7 +27,7 @@
     <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" DependsOnTargets="SelectRhinoToolbarOutput" Condition="'$(TargetExt)' == '.rhp' and '$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(ReferencePath);@(ReferenceCopyLocalPaths);@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)" Outputs="$(_RhinoToolbarOutput)">
         <WriteLinesToFile File="$(_RhinoToolbarReferences)" Lines="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(FullPath)');@(ReferencePath->'%(FullPath)');@(ReferenceCopyLocalPaths->WithMetadataValue('AssetType', 'native')->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <ItemGroup>
-            <_RhinoToolbarRuntime Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Filename', 'LanguageExt.Core')->WithMetadataValue('Extension', '.dll'))" />
+            <_RhinoToolbarRuntime Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Filename', 'LanguageExt.Core')->WithMetadataValue('Extension', '.dll'))" /> <!-- The writer's entry runs on LanguageExt before its load context reads the plug-in references, so the plug-in's copy sits beside it -->
             <_RhinoToolbarRuntime Include="@(ReferencePath->WithMetadataValue('Filename', 'LanguageExt.Core'))" Condition="'@(_RhinoToolbarRuntime)' == ''" />
         </ItemGroup>
         <Copy SourceFiles="@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');@(_RhinoToolbarRuntime)" DestinationFolder="$(_RhinoToolbarTools)" SkipUnchangedFiles="true">

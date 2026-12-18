@@ -15,14 +15,11 @@ public static class LocalText {
         get {
             try {
                 return CultureInfo.GetCultureInfo(Localization.CurrentLanguageId);
-            }
-            catch (CultureNotFoundException) {
+            } catch (CultureNotFoundException) {
                 return CultureInfo.CurrentUICulture;
             }
         }
     }
-
-    public static string Varies => Of("Varies").Local;
 
     public static Comparison<string> Order { get; } = Localization.LogicalSort;
 
@@ -43,8 +40,7 @@ public static class LocalText {
         CultureInfo culture = Culture;
         try {
             return new LocalizeStringPair(invariant, string.Format(culture, local, arguments));
-        }
-        catch (FormatException) when (!string.Equals(local, english, StringComparison.Ordinal)) {
+        } catch (FormatException) when (!string.Equals(local, english, StringComparison.Ordinal)) {
             return new LocalizeStringPair(invariant, string.Format(culture, english, arguments));
         }
     }

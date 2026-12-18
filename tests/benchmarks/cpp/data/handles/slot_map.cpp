@@ -2,6 +2,7 @@
 
 #include <benchmark/benchmark_api.h>
 #include <benchmark/state.h>
+#include <benchmark/statistics.h>
 #include <benchmark/types.h>
 #include <benchmark/utils.h>
 
@@ -36,7 +37,7 @@ enum class Locality : std::uint8_t { hot, cold };
 
 constexpr std::uint32_t handles_seed = 0xB004'2026U;
 constexpr std::uint32_t pool_serial = 1U;
-constexpr std::size_t fixed_count = std::size_t{1U} << 15U;
+constexpr std::size_t fixed_count = std::size_t{1U} << 16U;
 constexpr std::size_t cold_batch_handles = std::size_t{1U} << 20U;
 
 constexpr std::array<std::int64_t, 3> hot_counts{64, 4'096, 262'144};
@@ -146,7 +147,7 @@ auto find_measured(benchmark::State& state, Locality locality) -> Find_outcome {
 [[gnu::aligned(128)]] auto find_case(benchmark::State& state, Locality locality) -> void {
     const Find_outcome outcome = find_measured(state, locality);
     verify_oracle(state, outcome.expected, outcome.actual);
-    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>)));
+    processed(state, state.range(0), state.range(0) * static_cast<std::int64_t>(sizeof(data::handles::Handle<>) + sizeof(std::uint64_t)));
 }
 
 [[gnu::aligned(128)]] auto add_case(benchmark::State& state) -> void {

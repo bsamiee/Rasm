@@ -34,26 +34,15 @@
             container-type: size;
             zoom: calc(1 / var(--page-zoom));
             color-scheme: light dark;
-            transition:
-                display var(--fade) allow-discrete,
-                overlay var(--fade) allow-discrete;
+            transition: display var(--fade) allow-discrete, overlay var(--fade) allow-discrete;
 
-            &[data-incognito] {
-                color-scheme: dark;
-            }
+            &[data-incognito] { color-scheme: dark; }
 
-            &[inert],
-            &[inert]::backdrop {
-                pointer-events: none;
-            }
+            &[inert], &[inert]::backdrop { pointer-events: none; }
 
-            &:popover-open:not([inert]) {
-                --opacity: 1;
-                --fade: 160ms if(media(prefers-reduced-motion: reduce): step-end; else: var(--ease-in));
-            }
+            &:popover-open:not([inert]) { --opacity: 1; --fade: 160ms if(media(prefers-reduced-motion: reduce): step-end; else: var(--ease-in)); }
 
-            &::before,
-            > iframe {
+            &::before, > iframe {
                 position: absolute;
                 inset-block-start: max(16px, 38% - var(--panel-block) / 2);
                 inset-inline: 0;
@@ -73,22 +62,12 @@
                 content: '';
                 background: linear-gradient(in oklab, var(--glass-start), var(--glass-end));
                 border: if(media(forced-colors: active) or media(prefers-contrast: more): 1.5px solid CanvasText; else: none);
-                box-shadow:
-                    inset 0 1px 0 var(--specular-top),
-                    inset 0 0 0 1px var(--hairline),
-                    0 20px 54px -8px var(--shadow-key);
+                box-shadow: inset 0 1px 0 var(--specular-top), inset 0 0 0 1px var(--hairline), 0 20px 54px -8px var(--shadow-key);
                 backdrop-filter: var(--backdrop);
 
-                @media (prefers-reduced-transparency: reduce) {
-                    background: var(--glass-opaque);
-                    backdrop-filter: none;
-                }
+                @media (prefers-reduced-transparency: reduce) { background: var(--glass-opaque); backdrop-filter: none; }
 
-                @media (prefers-contrast: more), (forced-colors: active) {
-                    background: Canvas;
-                    box-shadow: inset 0 0 0 1px CanvasText;
-                    backdrop-filter: none;
-                }
+                @media (prefers-contrast: more), (forced-colors: active) { background: Canvas; box-shadow: inset 0 0 0 1px CanvasText; backdrop-filter: none; }
             }
         }
     }

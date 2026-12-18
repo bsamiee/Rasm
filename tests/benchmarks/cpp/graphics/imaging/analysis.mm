@@ -83,7 +83,8 @@ struct Tile_tones_row {
                 };
                 return Gpu_workload{.frames = {frame(first), frame(second)}, .output = counts, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels()};
             },
-            harness.upload(std::views::single(Histogram_parameters{.luminance = rec709_luminance, .bins_per_stop = bins_per_stop, .bins = histogram_bins})),
+            harness.upload(std::views::single(
+                Histogram_accumulate{.luminance = rec709_luminance, .bins_per_stop = bins_per_stop, .bins = histogram_bins, .floor = 1.0F, .reference = 1.0F, .origin = 0.0F, .linear_span = 1.0F})),
             harness.upload(std::views::single(metal_grid_origin{})),
             harness.buffer(NSUInteger{histogram_planes * histogram_bins * sizeof(std::uint32_t)}),
             plane_of(harness, {.width = histogram_bins, .height = 1U}, MTLPixelFormatRGBA32Float),
@@ -97,7 +98,9 @@ struct Tile_tones_row {
     const Extent padded{.width = std::bit_ceil(extent.width), .height = extent.height};
     const auto network = sort_network_of(extent.width);
     run_workload(state, context, [&](const Compute_harness& harness) {
-        const Spans_parameters parameters{.axis = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .style = default_style(), .luminance = rec709_luminance, .low = 0.2F, .high = 0.8F, .descending = 0U};
+        const Spans_parameters parameters{
+            .axis = {.x = 0.0F, .y = 0.0F, .z = 1.0F}, .style = default_style(), .luminance = rec709_luminance, .low = 0.2F, .high = 0.8F, .descending = 0U, .jitter = 0.0F, .seed = {}
+        };
         return lift(
             [&](id<MTLBuffer> settings, id<MTLBuffer> stages, id<MTLTexture> keys, id<MTLTexture> even, id<MTLTexture> odd, id<MTLTexture> first, id<MTLTexture> second) {
                 const std::array pair{even, odd};

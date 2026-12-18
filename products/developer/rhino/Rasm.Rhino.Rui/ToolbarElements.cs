@@ -4,6 +4,7 @@ using System.Xml.Linq;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
+using Rhino;
 using UUIDNext;
 
 namespace Rasm.Rhino.Rui;
@@ -128,7 +129,7 @@ internal static class ToolbarElements {
                 => Flyout(item).Map(flyout => (flyout.Style, new XElement("link", new XAttribute("style", flyout.Style.LinkStyle), document.ToolbarId(flyout.Toolbar, scope)))),
         };
 
-    private static bool Spared(Option<ItemRule> rule) => rule.ForAll(static held => held.Menus);
+    private static bool Spared(Option<Condition<Option<RhinoDoc>>> rule) => rule.ForAll(static held => held.Menus);
 
     // --- [ICONS]
 

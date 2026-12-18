@@ -1,6 +1,6 @@
 {
-    "extends": "../../../../../tsconfig.base.json",
-    "compilerOptions": { "noEmit": true, "lib": ["esnext", "dom"], "types": ["node"] },
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": { "lib": ["esnext", "dom"] },
     "exclude": ["**/*.browser.test.ts"],
     "references": [
         { "path": "../../../../../libs/typescript/graphics/color" },

@@ -88,7 +88,12 @@ const recover = Effect.fnUntraced(function* (commit: string, { GITHUB_SHA, GITHU
 const closure = (graph: ProjectGraph, pending: readonly string[], held: ReadonlySet<string>): ReadonlySet<string> =>
     Array.match(Array.dedupe(pending.filter((project) => !held.has(project) && project in graph.nodes)), {
         onEmpty: () => held,
-        onNonEmpty: (fresh) => closure(graph, fresh.flatMap((project) => (graph.dependencies[project] ?? []).map(Struct.get('target'))), new Set([...held, ...fresh])),
+        onNonEmpty: (fresh) =>
+            closure(
+                graph,
+                fresh.flatMap((project) => (graph.dependencies[project] ?? []).map(Struct.get('target'))),
+                new Set([...held, ...fresh]),
+            ),
     });
 
 const tagRelease = Effect.fnUntraced(function* (graph: ProjectGraph, notes: Array.NonEmptyReadonlyArray<Note>, { GITHUB_REF, GITHUB_SHA, GITHUB_RUN_ID }: Dispatch) {

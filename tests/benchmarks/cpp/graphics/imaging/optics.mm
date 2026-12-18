@@ -228,7 +228,9 @@ auto flare_layer_of(Anchor_parameters anchor, float gain, std::int32_t ghosts) n
         .ghost_variation = 0.3F,
         .ghost_softness = 0.25F,
         .ghost_count = ghosts,
-        .fringe = 0.08F
+        .fringe = 0.08F,
+        .bar_fall = 2.0F,
+        .ghost_spacing = 1.0F
     };
 }
 
@@ -256,7 +258,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 .output_window = table_handle(window),
                 .input_window = table_handle(window)
             }),
-            record_bytes(Polar_map_parameters{.map = map_of(coordinate_map_code_polar), .inverse = 1U, .center = {0.5F, 0.5F}})
+            record_bytes(Polar_map_parameters{.map = map_of(coordinate_map_code_polar), .inverse = 1U, .center = {0.5F, 0.5F}, .feather = 0.0F})
         });
     }
     std::unreachable();
@@ -324,8 +326,9 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             return test::metal::collected(sizes | std::views::transform([&harness](Extent level) { return plane_of(harness, level, MTLPixelFormatRGBA16Float); }));
         };
         const auto merges = test::metal::collected(std::views::indices(levels) | std::views::transform([&](std::size_t at) {
-            const auto scale = static_cast<float>(levels + 1U - at);
-            return harness.upload(std::views::single(Bloom_merge{.fine = 1.0F / scale, .coarse = (scale - 1.0F) / scale}));
+            const float decay = std::exp2(-0.25F);
+            const float halo = decay * (1.0F - std::pow(decay, static_cast<float>(levels - at))) / (1.0F - decay);
+            return harness.upload(std::views::single(Bloom_merge{.weight = halo / (1.0F + halo), .tint = {.x = 1.0F, .y = 1.0F, .z = 1.0F}}));
         }));
         return lift(
             [&](id<MTLBuffer> weighted,
@@ -372,29 +375,19 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
 [[gnu::aligned(128)]] auto ghosts_case(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     const Extent extent = extent_of(state);
     const auto copies = static_cast<std::int32_t>(state.range(2));
-    const auto last = static_cast<std::size_t>(copies) - 1U;
     run_workload(state, context, [&](const Compute_harness& harness) {
         return lift(
-            [&](const std::vector<id<MTLBuffer>>& settings, id<MTLTexture> even, id<MTLTexture> odd, id<MTLTexture> target, id<MTLTexture> first, id<MTLTexture> second, id<MTLTexture> wide) {
-                const std::array pair{even, odd};
-                const auto frame = [&](id<MTLTexture> narrow) {
-                    return chained({{kernel({.entry = "ghost_sources"}, extent, pair[0], {narrow, wide})}, std::views::iota(1UZ, last + 1U) | std::views::transform([&](std::size_t index) -> Step {
-                                        return kernel({.entry = "ghost_copies"}, extent, index == last ? target : pair[index % 2U], {pair[(index - 1U) % 2U]}, {settings[index - 1U]});
-                                    }) | std::ranges::to<std::vector>()});
-                };
+            [&](id<MTLBuffer> settings, id<MTLTexture> target, id<MTLTexture> first, id<MTLTexture> second, id<MTLTexture> wide) {
+                const auto frame = [&](id<MTLTexture> narrow) -> std::vector<Step> { return {kernel({.entry = "ghost_copies"}, extent, target, {narrow, wide}, {settings})}; };
                 return Gpu_workload{
                     .frames = {frame(first), frame(second)},
                     .output = target,
                     .pixels = extent.pixels(),
-                    .bytes = extent.pixels() * ((texel_bytes * 3U) + (half_texel_bytes * 2U * last)),
+                    .bytes = extent.pixels() * texel_bytes * 3U,
                     .complexity = extent.pixels() * static_cast<std::size_t>(copies)
                 };
             },
-            test::metal::collected(std::views::iota(1, copies) | std::views::transform([&](std::int32_t pass) {
-                return harness.upload(std::views::single(Ghost_copies{.pass = pass, .iterations = copies, .modulation = 0.35F}));
-            })),
-            plane_of(harness, extent, MTLPixelFormatRGBA16Float),
-            plane_of(harness, extent, MTLPixelFormatRGBA16Float),
+            harness.upload(std::views::single(Ghost_copies{.count = copies, .first = -1.0F, .last = 0.5F, .modulation = 0.35F, .shift = 0.01F})),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
             image_of(harness, extent, 0U),
             image_of(harness, extent, 1U),
@@ -409,7 +402,17 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
     const auto levels = (static_cast<std::size_t>(std::bit_width(std::max(extent.width, extent.height) - 1U)) + shift - 1U) / shift;
     const auto minima = std::views::indices(levels) | std::views::transform([&](std::size_t at) { return reduced(extent, shift * (at + 1U)); }) | std::ranges::to<std::vector>();
     const Bokeh_depth_parameters depth_parameters{.radius_scale = uniform_varying(cap), .focus_distance = 3.0F, .focus_distance_residual = 0.0F, .cap = cap, .pad = 0U};
-    const metal_bokeh_gather_parameters gather_parameters{.iris = default_iris, .fringe = 0.0F, .cap = cap, .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F}};
+    const metal_bokeh_gather_parameters gather_parameters{
+        .iris = default_iris,
+        .fringe = 0.0F,
+        .cap = cap,
+        .channel_scale = {1.0F, 1.0F, 1.0F, 1.0F},
+        .cat_eye = 0.0F,
+        .swirl = 0.0F,
+        .highlights = 0.0F,
+        .border = metal_wrap_mode_code_clamp,
+        .depth = {}
+    };
     run_workload(state, context, [&](const Compute_harness& harness) {
         return lift(
             [&](id<MTLBuffer> program,
@@ -549,7 +552,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 return Gpu_workload{.frames = {frame(first), frame(second)}, .output = output, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes * 5U, .complexity = extent.pixels()};
             },
             harness.upload(std::views::single(Ray_occlusion{.anchor = anchor})),
-            harness.upload(std::views::single(Ray_march{.anchor = anchor, .seed = default_seed(0U), .reach = 0.65F, .jitter = 0.5F, .gain = 1.1F})),
+            harness.upload(std::views::single(Ray_march{.anchor = anchor, .seed = default_seed(0U), .reach = 0.65F, .jitter = 0.5F, .gain = 1.1F, .falloff = 1.0F, .samples = 32U})),
             harness.upload(std::views::single(metal_grid_origin{})),
             texel_of(harness, {1.0F, 0.92F, 0.78F, 1.0F}),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -583,7 +586,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                     return {
                         kernel({.entry = "box_moments"}, wide, row_means, {row_squares, source, source}, {rows, origin}),
                         kernel({.entry = "box_moments"}, grown, means, {squares, row_means, row_squares}, {columns, origin}),
-                        kernel({.entry = "kuwahara_quadrants"}, extent, output, {means, squares}, {choice})
+                        kernel({.entry = "kuwahara_quadrants"}, extent, output, {means, squares, source}, {choice})
                     };
                 };
                 return Gpu_workload{
@@ -596,7 +599,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             },
             harness.upload(std::views::single(Box_moments_parameters{.reach = reach, .across = 1, .down = 0, .square_values = 1U})),
             harness.upload(std::views::single(Box_moments_parameters{.reach = reach, .across = 0, .down = 1, .square_values = 0U})),
-            harness.upload(std::views::single(Kuwahara_quadrants_parameters{.reach = reach})),
+            harness.upload(std::views::single(Kuwahara_quadrants_parameters{.reach = reach, .finish = {}})),
             harness.upload(std::views::single(metal_grid_origin{})),
             plane_of(harness, wide, MTLPixelFormatRGBA32Float),
             plane_of(harness, wide, MTLPixelFormatRGBA32Float),
@@ -652,7 +655,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
             harness.upload(std::views::single(metal_grid_origin{})),
             harness.upload(scharr_gradients),
             harness.upload(gaussian_of(reach, sector_uniformity)),
-            harness.upload(std::views::single(Kuwahara_sectors_parameters{.radius = uniform_varying(radius), .sharpness = 8.0F, .eccentricity = 1.0F})),
+            harness.upload(std::views::single(Kuwahara_sectors_parameters{.radius = uniform_varying(radius), .sharpness = 8.0F, .eccentricity = 1.0F, .finish = {}})),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float),
@@ -666,7 +669,18 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
     const Extent extent = extent_of(state);
     const auto flood_count = flood_steps(extent).size();
     const Outlines_parameters outline_settings{
-        .pixels = uniform_varying(2.0F), .alignment = 0.0F, .first = 1U, .has_taper = 0U, .near = 1.0F, .has_world = 0U, .meters = 0.05F, .camera = default_camera(extent)
+        .pixels = uniform_varying(2.0F),
+        .alignment = 0.0F,
+        .first = 1U,
+        .has_taper = 0U,
+        .near = 1.0F,
+        .has_world = 0U,
+        .meters = 0.05F,
+        .camera = default_camera(extent),
+        .wobble = 0.0F,
+        .breaks = 0.0F,
+        .spacing = 0.0F,
+        .seed = 0
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
         return lift(
@@ -766,8 +780,9 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 };
             },
             harness.upload(std::views::single(Tone_stops{.density = 1.0F, .slices = tone_slices})),
-            harness.upload(std::views::single(
-                Local_tone_parameters{.highlights = 0.85F, .shadows = 1.15F, .detail = 1.1F, .scale = std::ldexp(1.0F, -static_cast<int>(tone_cell_level)), .pivot = std::log2(0.18F)})),
+            harness.upload(std::views::single(Local_tone_parameters{
+                .highlights = 0.85F, .shadows = 1.15F, .detail = 1.1F, .scale = std::ldexp(1.0F, -static_cast<int>(tone_cell_level)), .pivot = std::log2(0.18F), .base_mix = 0.6F
+            })),
             harness.texture(coarse.size(), MTLPixelFormatRGBA32Float, sampled_usage, std::as_bytes(std::span{slabs}), {.slices = layers}),
             image_of(harness, coarse, 0U),
             texels_of(harness, MTLSizeMake(stop_range.size(), 1U, 1U), stop_range),
@@ -814,22 +829,23 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
     const Field_program coverage = field_program_of(3U);
     run_workload(state, context, [&](const Compute_harness& harness) {
         return lift(
-            [&](id<MTLTexture> laplacian, id<MTLTexture> shade) {
+            [&](id<MTLTexture> shade) {
                 return stitched_of(harness,
                     extent,
                     std::array{
                         step("unpremultiply"),
-                        step("sharpen", Sharpen_parameters{.laplacian = table_handle(laplacian), .rise = {}, .amount = 0.65F, .scale = 1.2F}, {laplacian}),
-                        step("pull_illumination", Pull_illumination_parameters{.color = table_handle(shade), .lens = default_projection(extent), .alpha = 0.35F}, {shade}),
+                        step("pull_illumination",
+                            Pull_illumination_parameters{.color = table_handle(shade), .lens = default_projection(extent), .alpha = 0.35F, .reach = 1.0F, .highlights = 0.0F, .reserved = 0U},
+                            {shade}),
                         Program_step{
                             .function = "pull_coverage",
-                            .record = record_bytes(Pull_coverage_parameters{.color = table_handle(shade), .program = coverage.layout, .alpha = 0.3F, .band = 12.0F}, coverage.steps),
+                            .record = record_bytes(
+                                Pull_coverage_parameters{.color = table_handle(shade), .program = coverage.layout, .alpha = 0.3F, .band = 12.0F, .highlights = 0.0F, .reserved = 0U}, coverage.steps),
                             .reads = {shade}
                         },
                         step("premultiply")
                     });
             },
-            image_of(harness, extent, 2U),
             texel_of(harness, {0.02F, 0.02F, 0.03F, 1.0F}));
     });
 }

@@ -29,8 +29,10 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Bro
            let existing = new ContentSource.Existing(id)
            from source in picked.Choice switch {
                Utilities.ContentNewExistingResults.New => IO.pure<ContentSource>(new ContentSource.Type(id)),
-               Utilities.ContentNewExistingResults.Copy => Contents.Resolve(doc, Browser.Kinds, existing).Map(static ContentSource (found) => new ContentSource.Copy(found)),
-               Utilities.ContentNewExistingResults.Instance => Contents.Resolve(doc, Browser.Kinds, existing).Map(static ContentSource (found) => new ContentSource.Instance(found)),
+               Utilities.ContentNewExistingResults.Copy => Contents.Resolve(doc, Browser.Kinds, existing)
+                   .Map(static ContentSource (found) => new ContentSource.Copy(found)),
+               Utilities.ContentNewExistingResults.Instance => Contents.Resolve(doc, Browser.Kinds, existing)
+                   .Map(static ContentSource (found) => new ContentSource.Instance(found)),
                Utilities.ContentNewExistingResults.Reference => IO.pure<ContentSource>(existing),
                Utilities.ContentNewExistingResults.None => IO.fail<ContentSource>(Errors.Cancelled),
            }
@@ -44,6 +46,6 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Bro
             from bitmap in use(IO.lift(() => Conversions.Present(
                 content.DynamicIcon(new System.Drawing.Size(size.Width, size.Height), out System.Drawing.Bitmap drawn, DynamicIconUsage.General), drawn)
                 .ToFin(Fault.Of(RhinoReason.Declined, id))))
-            from picture in IO.lift(() => Icons.Pixels(bitmap))
+            from picture in Icons.Pixels(bitmap)
             select picture).Bracket();
 }

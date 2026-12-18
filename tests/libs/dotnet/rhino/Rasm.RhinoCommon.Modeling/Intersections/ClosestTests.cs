@@ -4,7 +4,7 @@ using Rasm.RhinoCommon.Modeling.Intersections;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

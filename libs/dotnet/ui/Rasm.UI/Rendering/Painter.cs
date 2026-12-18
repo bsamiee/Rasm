@@ -19,11 +19,18 @@ public sealed record Painting {
 
     public SKRect Bounds => Root.SubtreeBounds;
 
+    public Option<Seq<SKRect>> Placed(params Seq<Key> nodes) {
+        Seq<LayoutNode> laid = Root.Preorder.Strict();
+        Placements places = new(toHashMap(laid.Map(static held => (held.Path, held))), [], SKRect.Create(Root.Frame.Size));
+        return nodes.Traverse(node => laid.Find(held => node.Ends(held.Path)).Bind(held => places.Frame(held.Path))).As();
+    }
+
     public bool Extended
         => Root.Cascade.Theme.Host.Headroom > 1f
             || (Root.Cascade.Theme.Theme.Palette.Gamut.Rgb is var gamut
                 && (gamut.ChromaticityR, gamut.ChromaticityG, gamut.ChromaticityB, gamut.WhitePoint)
-                    != (RgbConfiguration.StandardRgb.ChromaticityR, RgbConfiguration.StandardRgb.ChromaticityG, RgbConfiguration.StandardRgb.ChromaticityB, RgbConfiguration.StandardRgb.WhitePoint))
+                    != (RgbConfiguration.StandardRgb.ChromaticityR, RgbConfiguration.StandardRgb.ChromaticityG, RgbConfiguration.StandardRgb.ChromaticityB,
+                        RgbConfiguration.StandardRgb.WhitePoint))
             || !Root.Bearing(NodeTrait.Extended).IsEmpty;
 
     internal bool Blends => Roots.Exists(static root => !root.Bearing(NodeTrait.Blended).IsEmpty);
@@ -81,7 +88,8 @@ internal sealed record PaintContext(SKMatrix Device) {
     internal SKPoint Snapped(SKPoint shift)
         => Device switch {
             { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, ScaleX: not 0f, ScaleY: not 0f }
-                => new SKPoint(MathF.Round(shift.X * Device.ScaleX, MidpointRounding.ToEven) / Device.ScaleX, MathF.Round(shift.Y * Device.ScaleY, MidpointRounding.ToEven) / Device.ScaleY),
+                => new SKPoint(MathF.Round(shift.X * Device.ScaleX, MidpointRounding.ToEven) / Device.ScaleX, MathF.Round(shift.Y * Device.ScaleY,
+                    MidpointRounding.ToEven) / Device.ScaleY),
             _ => shift,
         };
 
@@ -124,7 +132,10 @@ internal sealed record PaintContext(SKMatrix Device) {
                 })
                 || Series.At((int)series.Ordinal).Map(static color => (ColorValue)new ColorValue.Fixed(color))).IfNone(data),
             ColorValue.Mixed mixed => mixed with { From = Seried(mixed.From, layout, style), To = Seried(mixed.To, layout, style) },
-            ColorValue.Contrasting contrasting => contrasting with { Over = Seried(contrasting.Over, layout, style), Candidates = contrasting.Candidates.Map(held => Seried(held, layout, style)) },
+            ColorValue.Contrasting contrasting => contrasting with {
+                Over = Seried(contrasting.Over, layout, style),
+                Candidates = contrasting.Candidates.Map(held => Seried(held, layout, style)),
+            },
             ColorValue.Relative relative => relative with { From = Seried(relative.From, layout, style) },
             ColorValue.Fixed or ColorValue.Ground or ColorValue.Ink or ColorValue.Fill or ColorValue.Hue or ColorValue.Current => value,
         };
@@ -204,7 +215,8 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         pass.Painting.Overlays.Values.ToSeq().Iter(held => Overlaid(canvas, pass, held.Plot, held.Overlay));
         pass.Painting.Leaving.Iter(left => Placed(canvas, left.Place, left.Place.Clip, () => {
             canvas.Translate(left.At);
-            return DrawLive(canvas, pass, left.Last, (pass.Context(canvas.TotalMatrix) with { Plot = left.Place.Plot }).Translated(left.At), new Tweened { Opacity = left.Opacity });
+            return DrawLive(canvas, pass, left.Last, (pass.Context(canvas.TotalMatrix) with { Plot = left.Place.Plot }).Translated(left.At),
+                new Tweened { Opacity = left.Opacity });
         }));
         return pass.Painting.Ring.Iter(ring => FocusRing(canvas, pass, ring.Node, ring.Weight));
     }
@@ -279,7 +291,10 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         pass.Cache.Opacity(alpha, filter).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = pass.Cache.Layer(style.Cascaded.Blend) }));
         layout.View.Behavior.Link.Iter(link => canvas.DrawUrlAnnotation(local, link.AbsoluteUri).Dispose());
         bool filled = layout.HasBackground && pass.Outlined(layout, local, 0f).Exists(shape => Background(canvas, pass, layout, context, local, shape));
-        layout.View.Style.Role.Filter(_ => !filled).Bind(_ => pass.Cache.Cast(Shadows(style))).Iter(cast => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = cast, Flags = pass.Cache.Precision }));
+        layout.View.Style.Role.Filter(_ => !filled).Bind(_ => pass.Cache.Cast(Shadows(style))).Iter(cast => canvas.SaveLayer(new SKCanvasSaveLayerRec {
+            Paint = cast,
+            Flags = pass.Cache.Precision,
+        }));
         _ = layout switch {
             LayoutNode.Text text => pass.Painting.Entering.Filter(session => session.Field == new Key.Path(text.Path)).Match(
                 Some: session => Drafted(canvas, pass, text, context, session.Selection),
@@ -292,10 +307,13 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                     .IfNone(unit)),
             LayoutNode.Box => layout.View switch {
                 View.Native => fun(() => canvas.DrawRect(local, s_clearPaint))(),
-                View.Mark mark => context.Plot.Iter(plot => Marks.Mark(canvas, pass, layout, context, pass.Painting.Tweens.Find(layout.Path).Bind(static held => held.Figure).IfNone(mark.Figure), plot)),
+                View.Mark mark => context.Plot.Iter(plot => Marks.Mark(canvas, pass, layout, context,
+                    pass.Painting.Tweens.Find(layout.Path).Bind(static held => held.Figure).IfNone(mark.Figure), plot)),
                 View.Glyph { Icon: var icon } => Glyphed(canvas, pass, layout, context, icon),
-                View.Image image => pass.Cache.Frame(layout, image, pass.Painting.Now).Iter(source => Pictured(canvas, pass, layout, context, image, source, layout.Pictured(image))),
-                View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Text or View.Component => unit,
+                View.Image image => pass.Cache.Frame(layout, image, pass.Painting.Now).Iter(source => Pictured(canvas, pass, layout, context, image, source,
+                    layout.Pictured(image))),
+                View.Flex or View.Grid or View.List or View.Scroll or View.Layers or View.Fitted or View.Overflowing or View.Opening or View.Plotted or View.Text
+                    or View.Component => unit,
             },
         };
         return layout.Children.IsEmpty switch {
@@ -305,14 +323,18 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     }
 
     private static Unit Nested(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, SKRect local) {
-        PaintContext inner = context with { Plot = pass.Painting.Tweens.Find(layout.Path).Bind(static held => held.Plane).Map(plane => plane.In(layout.Data)) || layout.Plotted(SKPoint.Empty) || context.Plot };
+        PaintContext inner = context with {
+            Plot = pass.Painting.Tweens.Find(layout.Path).Bind(static held => held.Plane).Map(plane => plane.In(layout.Data))
+            || layout.Plotted(SKPoint.Empty) || context.Plot,
+        };
         Option<SKPaint> fade = from scroller in pass.Painting.Scrollers.Find(layout.Path)
                                let length = scroller.Axis.Of(local.Size)
                                where length > 0f && (scroller.Fades.Start > 0f || scroller.Fades.End > 0f)
                                select pass.Cache.FadeMask((local.Location, (SKPoint)scroller.Axis.With(local.Location, scroller.Axis.Of(local.Location) + length),
                                    float.Min(scroller.Fades.Start, length / 2f) / length, float.Min(scroller.Fades.End, length / 2f) / length));
         fade.Iter(_ => canvas.SaveLayer(local, paint: null));
-        toSeq(layout.PaintOrder.GroupAdjacent(child => (layout.View.Style.Role.IsSome && layout.Style.Cascaded.Clips) || layout.View.Clips(child.View))).Iter(run => Grouped(canvas, pass, layout, inner, context, local, run));
+        toSeq(layout.PaintOrder.GroupAdjacent(child => (layout.View.Style.Role.IsSome && layout.Style.Cascaded.Clips)
+            || layout.View.Clips(child.View))).Iter(run => Grouped(canvas, pass, layout, inner, context, local, run));
         return fade.Iter(mask => canvas.DrawRect(local, mask));
     }
 
@@ -354,7 +376,8 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
             pass.Painting.Backed.Contains(layout.Path) ? [surface => shape.Draw(surface, s_clearPaint), .. fills] : fills);
         style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, -style.HalfStroke))
             .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Part.IsSome
-                && style.Solid.Bind(value => context.Color(value, layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.Palette.Contrast.Mark)))
+                && style.Solid.Bind(value => context.Color(value,
+                    layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.Palette.Contrast.Mark)))
             .Iter(held => style.Strokes.Iter(stroke => context.Color(held.Bounding ? s_mark : stroke.Color, layout)
                 .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(stroke, color, style[StyleLength.Stroke], 0u, pass.Clock, None)))));
         return !fills.IsEmpty;
@@ -375,24 +398,28 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     private static Unit Glyphed(SKCanvas canvas, PaintPass pass, LayoutNode layout, PaintContext context, Icon icon)
         => icon switch {
             Icon.Art art => pass.Cache.Art(layout, art).Map(media => (Media: media, Fitted: media.Fitted(layout.ContentBox))).Iter(held => held.Media.Draw(canvas,
-                SKRect.Create(context.Pen(layout.Style).Snapped(held.Fitted.Location), held.Fitted.Size), pass.Cache.Tint(held.Media, art, () => context.Color(layout.Style.Text, layout)))),
+                SKRect.Create(context.Pen(layout.Style).Snapped(held.Fitted.Location), held.Fitted.Size), pass.Cache.Tint(held.Media, art,
+                    () => context.Color(layout.Style.Text, layout)))),
             Icon.Outlined { Shape: var shape } => Outline.Keyed(pass.Cache.Outlines, OutlineKey.Of(shape, layout, SKRect.Create(layout.Frame.Size), 0f)).ToOption()
                 .Iter(outline => context.Color(layout.Style.Text, layout).Iter(color => outline.Draw(canvas, pass.Cache.Solid(color, layout.Style.Cascaded.Blend)))),
         };
 
     private static Unit Drafted(SKCanvas canvas, PaintPass pass, LayoutNode.Text text, PaintContext context, TextSelection draft) {
-        (Passage passage, Inking inking) = Typesetting.Composed(pass.Painting.Shaping, text.Inner, text.Written with { Spans = [draft.Text] }, Some(draft), text.Cascade.Theme.Host.Format.Culture);
+        (Passage passage, Inking inking) = Typesetting.Composed(pass.Painting.Shaping, text.Inner, text.Written with { Spans = [draft.Text] }, Some(draft),
+            text.Cascade.Theme.Host.Format.Culture);
         Typeset set = new Paragraph(passage).At(text.Typeset.Width);
         return context.Color(text.Style.Text, text).IfSome(color => {
             Typesetting.Paint(canvas, set, inking, text.Origin, pass.Cache.Raster, color, pass.Cache.Blobs);
-            draft.Caret.Map(set.Caret).Iter(caret => canvas.DrawLine(text.Origin.X + caret.Left, text.Origin.Y + caret.Top, text.Origin.X + caret.Left, text.Origin.Y + caret.Bottom, pass.Cache.Solid(color, None)));
+            draft.Caret.Map(set.Caret).Iter(caret => canvas.DrawLine(text.Origin.X + caret.Left, text.Origin.Y + caret.Top, text.Origin.X + caret.Left,
+                text.Origin.Y + caret.Bottom, pass.Cache.Solid(color, None)));
         });
     }
 
     private static Unit Outlined(SKCanvas canvas, PaintPass pass, LayoutNode.Text text, SKColorF color, float width) {
         using SKAutoCanvasRestore placed = new(canvas);
         canvas.Translate(text.Origin);
-        canvas.DrawPath(pass.Cache.TextOutlines.GetOrAdd(text.Typeset, () => Typesetting.Outline(text.Typeset)), pass.Cache.Stroke(new Stroke(text.Style.Text), color, width, 0u, 0f, None));
+        canvas.DrawPath(pass.Cache.TextOutlines.GetOrAdd(text.Typeset, () => Typesetting.Outline(text.Typeset)), pass.Cache.Stroke(new Stroke(text.Style.Text), color, width,
+            0u, 0f, None));
         return unit;
     }
 
@@ -402,7 +429,8 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         using SKAutoCanvasRestore restore = new(canvas);
         canvas.ClipRect(layout.ContentBox, antialias: true);
         return image.Rules.Scale.Match(
-            Some: scale => pass.Cache.Valued.GetOrAdd((layout, source, target, sampling), () => Marks.Valued(layout, scale, source, target, sampling)).Iter(paint => canvas.DrawRect(target, paint)),
+            Some: scale => pass.Cache.Valued.GetOrAdd((layout, source, target, sampling), () => Marks.Valued(layout, scale, source, target,
+                sampling)).Iter(paint => canvas.DrawRect(target, paint)),
             None: () => fun(() => canvas.DrawImage(source, target, sampling,
                 pass.Cache.Solid(Some(source).Filter(static held => held.IsAlphaOnly).Bind(_ => context.Lead(layout)).IfNone(SKColors.Black), layout.Style.Cascaded.Blend)))());
     }
@@ -453,7 +481,10 @@ internal static class Fills {
         };
 
     private static Option<Action<SKCanvas>> Shaded(FillContext held, Material material, Outline shape, float scale, bool dither, Func<Option<SKShader>> shader)
-        => Brushed(held, material, scale, () => shader().Map(made => made.Using(owned => new SKPaint { IsAntialias = true, Shader = owned, IsDither = dither, Blender = held.Blend.ValueUnsafe() })))
+        => Brushed(held, material, scale, () => shader().Map(made => made.Using(owned => new SKPaint {
+            IsAntialias = true, Shader = owned, IsDither = dither,
+            Blender = held.Blend.ValueUnsafe(),
+        })))
             .Map<Action<SKCanvas>>(paint => canvas => shape.Draw(canvas, paint));
 
     private static Option<SKPaint> Brushed(FillContext held, Material material, float scale, Func<Option<SKPaint>> brush)

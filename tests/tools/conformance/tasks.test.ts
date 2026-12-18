@@ -40,12 +40,12 @@ describe('tasks', () => {
     });
 
     it('accepts ignored cached outputs, sibling prefixes, workspace executor inputs, and machine paths on unhashed projects', async () => {
-        vi.stubEnv('RASM_CONFORMANCE_MODE', 'ci');
+        vi.stubEnv('CONFORMANCE_MODE', 'ci');
         const lib = {
             targets: cleaned({
                 build: run({
                     cache: true,
-                    inputs: ['{projectRoot}/**/*', '{projectRoot}/../shared/**', { env: 'RASM_CONFORMANCE_MODE' }],
+                    inputs: ['{projectRoot}/**/*', '{projectRoot}/../shared/**', { env: 'CONFORMANCE_MODE' }],
                     outputs: ['{workspaceRoot}/.artifacts/tsc/{projectName}'],
                     options: { cwd: '{projectRoot}', scratch: `.cache${tmpdir()}` },
                     configurations: { release: { command: 'echo 2001-01-01T00:00:00Z' } },
@@ -162,8 +162,8 @@ describe('tasks', () => {
     });
 
     it('reports missing workspace executor inputs and machine-local paths in hashed projects and env values', async () => {
-        vi.stubEnv('RASM_CONFORMANCE_TOOL', `node ${homedir()}/bin/tool`);
-        vi.stubEnv('RASM_CONFORMANCE_PREFIX', '/opt/rasm');
+        vi.stubEnv('CONFORMANCE_TOOL', `node ${homedir()}/bin/tool`);
+        vi.stubEnv('CONFORMANCE_PREFIX', '/opt/rasm');
         const violations = await checked({
             files: IGNORED,
             projects: {
@@ -171,7 +171,7 @@ describe('tasks', () => {
                     targets: cleaned({
                         build: run({
                             cache: true,
-                            inputs: ['{workspaceRoot}/../shared/**', { input: 'default', projects: ['tool'] }, { runtime: `${homedir()}/bin/tsc --version` }, { env: 'RASM_CONFORMANCE_TOOL' }, { env: 'RASM_CONFORMANCE_PREFIX' }],
+                            inputs: ['{workspaceRoot}/../shared/**', { input: 'default', projects: ['tool'] }, { runtime: `${homedir()}/bin/tsc --version` }, { env: 'CONFORMANCE_TOOL' }, { env: 'CONFORMANCE_PREFIX' }],
                             outputs: ['{workspaceRoot}/.artifacts/tsc/lib'],
                             options: { cwd: tmpdir(), scratch: realpathSync(tmpdir()) },
                         }),
@@ -183,8 +183,8 @@ describe('tasks', () => {
         });
 
         expect(violations.some(({ message }) => message.includes('runs an executor of tool'))).toBe(true);
-        expect(violations.some(({ message }) => message.includes('RASM_CONFORMANCE_TOOL='))).toBe(true);
-        expect(violations.some(({ message }) => message.includes('RASM_CONFORMANCE_PREFIX='))).toBe(true);
+        expect(violations.some(({ message }) => message.includes('CONFORMANCE_TOOL='))).toBe(true);
+        expect(violations.some(({ message }) => message.includes('CONFORMANCE_PREFIX='))).toBe(true);
         expect(violations.some(({ sourceProject }) => sourceProject === 'tool')).toBe(true);
     });
 

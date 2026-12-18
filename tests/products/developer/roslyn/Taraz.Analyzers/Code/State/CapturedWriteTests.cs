@@ -177,6 +177,26 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
             """);
 
     [Fact]
+    public Task KeepsAWriteFollowedOnlyByFurtherWrites()
+        => VerifyAnalyzerAsync(
+            """
+            using LanguageExt;
+
+            internal static class Drivers {
+                internal static Seq<int> Ranged(Seq<Atom<int>> cells) =>
+                    from cell in cells
+                    let first = cell.Swap(static _ => 1)
+                    let second = cell.Swap(static _ => 2)
+                    select first + second;
+
+                internal static IO<int> Passed(Atom<int> cell, IO<int> read)
+                    => from first in read.Bind(value => cell.SwapIO(_ => value))
+                       from second in read.Bind(value => cell.SwapIO(_ => value + 1))
+                       select first + second;
+            }
+            """);
+
+    [Fact]
     public Task KeepsACopyAReassignedAliasAndADisjointPath()
         => VerifyAnalyzerAsync(
             """

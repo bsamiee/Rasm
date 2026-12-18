@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -47,8 +48,8 @@ internal sealed class HostedView(Eto.Forms.Panel frame, Func<IO<Mounted>> mount)
            };
 
     private static IO<Unit> Evaluate(HostView view, RowScope scope, Eto.Forms.Control content)
-        => from shows in RowRule.Applies(view.Visible, scope)
-           from enables in RowRule.Applies(view.Enabled, scope)
+        => from shows in Condition.Applies(view.Visible, scope)
+           from enables in Condition.Applies(view.Enabled, scope)
            from applied in IO.lift(() => {
                (content.Visible, content.Enabled) = (shows, enables);
            }).OnMainThread

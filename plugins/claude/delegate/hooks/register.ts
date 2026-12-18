@@ -157,19 +157,18 @@ function register(on: On) {
                     }).pipe(Effect.ignore),
                 ),
             'agent.report': (e, next) =>
-                Effect.all([Runner, Detached]).pipe(Effect.flatMap(([{ agent }, detached]) =>
-                    e.subagentType === agent
-                        ? Effect.gen(function* () {
-                              const [held, now] = yield* Effect.all([detached.find(e.agentId), DateTime.now]);
-                              yield* held.pipe(
-                                  Option.map((child) => detached.kill(child, 'SIGTERM').pipe(Effect.andThen(detached.release(child)))),
-                                  Effect.transposeOption,
-                              );
-                              return yield* e.status === 'stopped' && e.text === ''
-                                  ? Option.match(held, { onNone: () => next(e), onSome: ({ name, pid, start }) => Effect.succeed<AgentReportResult>({ text: `${name} stopped after ${start.pipe(DateTime.distance(now), Duration.format)}, pid ${pid}` }) })
-                                  : next(e);
-                          })
-                        : next(e),
+                Effect.all([Runner, Detached]).pipe(
+                    Effect.flatMap(([{ agent }, detached]) =>
+                        e.subagentType === agent
+                            ? Effect.gen(function* () {
+                                  const [held, now] = yield* Effect.all([detached.find(e.agentId), DateTime.now]);
+                                  yield* held.pipe(
+                                      Option.map((child) => detached.kill(child, 'SIGTERM').pipe(Effect.andThen(detached.release(child)))),
+                                      Effect.transposeOption,
+                                  );
+                                  return yield* e.status === 'stopped' && e.text === '' ? Option.match(held, { onNone: () => next(e), onSome: ({ name, pid, start }) => Effect.succeed<AgentReportResult>({ text: `${name} stopped after ${start.pipe(DateTime.distance(now), Duration.format)}, pid ${pid}` }) }) : next(e);
+                              })
+                            : next(e),
                     ),
                 ),
             'tool.check': (e, next) => Effect.flatMap(Runner, ({ runner, tool }) => (e.tool === tool ? Effect.flatMap(runner(Option.fromUndefinedOr(e.agentId)), (held) => (Option.isSome(held) ? Effect.succeed({ decision: 'allow' as const }) : next(e))) : next(e))),
@@ -196,69 +195,79 @@ function register(on: On) {
                                 }),
                             });
                         }),
-                        onSome: Effect.fnUntraced(function* (id) {
-                            const [fs, path, detached] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Detached]);
-                            const parsed = yield* read(input.command, Option.some(id));
-                            const command = yield* Effect.fromOption(parsed.command);
-                            const recorded = yield* detached.find(id);
-                            const child = yield* Option.match(recorded, { onSome: detached.claim, onNone: () => parsed.launch(parsed.script).pipe(Effect.flatMap((launched) => detached.start({ key: id, name: command.label, command: launched }))) });
-                            const { start } = child;
-                            const ending = yield* Effect.raceAll([
-                                detached.wait(child).pipe(
-                                    Effect.map(Detached.Ending.$match({ Exited: ({ code, end }) => Ending.Exited({ code, end }), Lost: () => Ending.Failed({ reason: 'the run ended with no exit status' }) })),
-                                    Effect.orElseSucceed(() => Ending.Cut()),
-                                ),
-                                DateTime.now.pipe(Effect.flatMap((now) => input.limit.pipe(Duration.subtract(DateTime.distance(start, now)), Duration.max(Duration.zero), Effect.sleep)), Effect.as(Ending.Limit())),
-                                Stream.fromEffectSchedule(sample(child.supervisor), Schedule.spaced(QUIET.every)).pipe(
-                                    Stream.sliding(Math.round(Duration.toMillis(QUIET.after) / Duration.toMillis(QUIET.every)) + 1),
-                                    Stream.filter((window) => window.every((each) => Equal.equals(each, Array.headNonEmpty(window)))),
-                                    Stream.runHead,
-                                    Effect.flatMap(Effect.fromOption),
-                                    Effect.map((window) => Ending.Quiet({ sample: Array.lastNonEmpty(window) })),
-                                ),
-                            ]);
-                            const report = (state: string, lines: readonly string[], end: DateTime.Utc): ToolCallResult => ({
-                                result: [`${command.model.pipe(Option.match({ onNone: () => command.label, onSome: (model) => `${command.label} on ${model}` }))} ${state} after ${start.pipe(DateTime.distance(end), Duration.format)}`, ...lines].join('\n'),
-                            });
-                            const ended = (state: string, lines: readonly string[]) => detached.kill(child, 'SIGTERM').pipe(Effect.andThen(DateTime.now), Effect.map((end) => report(state, lines, end)));
-                            return yield* Ending.$match(ending, {
-                                Exited: Effect.fnUntraced(function* ({ code, end }) {
-                                    const since = start.pipe(DateTime.startOf('second'), DateTime.toDate);
-                                    const fresh = yield* Effect.filterMapEffect(parsed.files, (file) =>
-                                        Effect.match(fs.stat(file), { onFailure: () => Result.failVoid, onSuccess: ({ type, mtime, size }) => (type === 'File' && Option.exists(mtime, (date) => date >= since) ? Result.succeed({ file, size }) : Result.failVoid) }),
+                        onSome: Effect.fnUntraced(
+                            function* (id) {
+                                const [fs, path, detached] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Detached]);
+                                const parsed = yield* read(input.command, Option.some(id));
+                                const command = yield* Effect.fromOption(parsed.command);
+                                const recorded = yield* detached.find(id);
+                                const child = yield* Option.match(recorded, { onSome: detached.claim, onNone: () => parsed.launch(parsed.script).pipe(Effect.flatMap((launched) => detached.start({ key: id, name: command.label, command: launched }))) });
+                                const { start } = child;
+                                const ending = yield* Effect.raceAll([
+                                    detached.wait(child).pipe(
+                                        Effect.map(Detached.Ending.$match({ Exited: ({ code, end }) => Ending.Exited({ code, end }), Lost: () => Ending.Failed({ reason: 'the run ended with no exit status' }) })),
+                                        Effect.orElseSucceed(() => Ending.Cut()),
+                                    ),
+                                    DateTime.now.pipe(
+                                        Effect.flatMap((now) => input.limit.pipe(Duration.subtract(DateTime.distance(start, now)), Duration.max(Duration.zero), Effect.sleep)),
+                                        Effect.as(Ending.Limit()),
+                                    ),
+                                    Stream.fromEffectSchedule(sample(child.supervisor), Schedule.spaced(QUIET.every)).pipe(
+                                        Stream.sliding(Math.round(Duration.toMillis(QUIET.after) / Duration.toMillis(QUIET.every)) + 1),
+                                        Stream.filter((window) => window.every((each) => Equal.equals(each, Array.headNonEmpty(window)))),
+                                        Stream.runHead,
+                                        Effect.flatMap(Effect.fromOption),
+                                        Effect.map((window) => Ending.Quiet({ sample: Array.lastNonEmpty(window) })),
+                                    ),
+                                ]);
+                                const report = (state: string, lines: readonly string[], end: DateTime.Utc): ToolCallResult => ({
+                                    result: [`${command.model.pipe(Option.match({ onNone: () => command.label, onSome: (model) => `${command.label} on ${model}` }))} ${state} after ${start.pipe(DateTime.distance(end), Duration.format)}`, ...lines].join('\n'),
+                                });
+                                const ended = (state: string, lines: readonly string[]) =>
+                                    detached.kill(child, 'SIGTERM').pipe(
+                                        Effect.andThen(DateTime.now),
+                                        Effect.map((end) => report(state, lines, end)),
                                     );
-                                    const written = yield* Effect.forEach(
-                                        fresh,
-                                        Effect.fnUntraced(function* ({ file, size }) {
-                                            const relative = path.relative(parsed.cwd, file);
-                                            const facts = yield* ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes)
-                                                ? Effect.map(fs.readFileString(file), (text) =>
-                                                      Match.value({ held: Option.getOrUndefined(readFields(text)), word: ANSWER.token.exec(text)?.groups?.['word'] }).pipe(
-                                                          Match.when({ held: Match.defined }, ({ held }) => Array.match(describe(held, true), { onEmpty: () => [], onNonEmpty: (fields) => [`fields ${FORMAT.list(fields)}`] })),
-                                                          Match.when({ word: Match.string }, ({ word }) => [`text ${word}`]),
-                                                          Match.orElse(() => {
-                                                              const count = Array.countBy(text.split('\n'), (line) => line.trim() !== '');
-                                                              return count === 0 ? [] : [FORMAT.count(count, { one: 'line', other: 'lines' })];
-                                                          }),
-                                                      ),
-                                                  )
-                                                : Effect.succeed(Array.empty<string>());
-                                            return [`wrote ${Option.match(path.resolveWithin(parsed.cwd, relative), { onNone: () => file, onSome: () => relative })}`, ByteSize.format(size), ...facts].join(', ');
-                                        }),
-                                    );
-                                    const stderr = code === 0 ? Option.none<string>() : yield* fs.readFileString(child.stderr).pipe(Effect.map((text) => Array.findLast(text.split('\n'), (line) => line.trim() !== '')));
-                                    return report(`exited ${code}`, [...written, ...Option.toArray(stderr).map((line) => `last stderr line: ${line}`)], end);
-                                }),
-                                Failed: ({ reason }) => Effect.map(DateTime.now, (end) => report('failed', [`failure: ${reason}`], end)),
-                                Limit: () => ended('ended at its limit', []),
-                                Quiet: ({ sample: { processes, cpu, write } }) =>
-                                    ended('ended quiet', [
-                                        `${FORMAT.count(processes.length, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(cpu)} of cpu time over ${Duration.format(QUIET.after)}`,
-                                        ...Option.toArray(write).map(({ path: file, modified }) => `last write to ${file} at ${DateTime.formatIso(modified)}`),
-                                    ]),
-                                Cut: () => Effect.succeed<ToolCallResult>({ deny: `${command.label} runs on as pid ${child.pid}: this plugin copy stopped watching it, and the next one takes it over` }),
-                            });
-                        }, Effect.catch(({ message }) => Effect.succeed<ToolCallResult>({ deny: `${input.description} failed: ${message}` }))),
+                                return yield* Ending.$match(ending, {
+                                    Exited: Effect.fnUntraced(function* ({ code, end }) {
+                                        const since = start.pipe(DateTime.startOf('second'), DateTime.toDate);
+                                        const fresh = yield* Effect.filterMapEffect(parsed.files, (file) =>
+                                            Effect.match(fs.stat(file), { onFailure: () => Result.failVoid, onSuccess: ({ type, mtime, size }) => (type === 'File' && Option.exists(mtime, (date) => date >= since) ? Result.succeed({ file, size }) : Result.failVoid) }),
+                                        );
+                                        const written = yield* Effect.forEach(
+                                            fresh,
+                                            Effect.fnUntraced(function* ({ file, size }) {
+                                                const relative = path.relative(parsed.cwd, file);
+                                                const facts = yield* ByteSize.isLessThanOrEqualTo(size, ANSWER.bytes)
+                                                    ? Effect.map(fs.readFileString(file), (text) =>
+                                                          Match.value({ held: Option.getOrUndefined(readFields(text)), word: ANSWER.token.exec(text)?.groups?.['word'] }).pipe(
+                                                              Match.when({ held: Match.defined }, ({ held }) => Array.match(describe(held, true), { onEmpty: () => [], onNonEmpty: (fields) => [`fields ${FORMAT.list(fields)}`] })),
+                                                              Match.when({ word: Match.string }, ({ word }) => [`text ${word}`]),
+                                                              Match.orElse(() => {
+                                                                  const count = Array.countBy(text.split('\n'), (line) => line.trim() !== '');
+                                                                  return count === 0 ? [] : [FORMAT.count(count, { one: 'line', other: 'lines' })];
+                                                              }),
+                                                          ),
+                                                      )
+                                                    : Effect.succeed(Array.empty<string>());
+                                                return [`wrote ${Option.match(path.resolveWithin(parsed.cwd, relative), { onNone: () => file, onSome: () => relative })}`, ByteSize.format(size), ...facts].join(', ');
+                                            }),
+                                        );
+                                        const stderr = code === 0 ? Option.none<string>() : yield* fs.readFileString(child.stderr).pipe(Effect.map((text) => Array.findLast(text.split('\n'), (line) => line.trim() !== '')));
+                                        return report(`exited ${code}`, [...written, ...Option.toArray(stderr).map((line) => `last stderr line: ${line}`)], end);
+                                    }),
+                                    Failed: ({ reason }) => Effect.map(DateTime.now, (end) => report('failed', [`failure: ${reason}`], end)),
+                                    Limit: () => ended('ended at its limit', []),
+                                    Quiet: ({ sample: { processes, cpu, write } }) =>
+                                        ended('ended quiet', [
+                                            `${FORMAT.count(processes.length, { one: 'process', other: 'processes' })} held unchanged at ${Duration.format(cpu)} of cpu time over ${Duration.format(QUIET.after)}`,
+                                            ...Option.toArray(write).map(({ path: file, modified }) => `last write to ${file} at ${DateTime.formatIso(modified)}`),
+                                        ]),
+                                    Cut: () => Effect.succeed<ToolCallResult>({ deny: `${command.label} runs on as pid ${child.pid}: this plugin copy stopped watching it, and the next one takes it over` }),
+                                });
+                            },
+                            Effect.catch(({ message }) => Effect.succeed<ToolCallResult>({ deny: `${input.description} failed: ${message}` })),
+                        ),
                     });
                 }),
             },

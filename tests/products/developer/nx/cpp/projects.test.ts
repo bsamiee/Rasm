@@ -7,7 +7,7 @@ import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { refused } from '@rasm/testing-nx/refused';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record } from 'effect';
+import { Formatter, Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { describe, expect, vi } from 'vitest';
 import { Fixtures } from '#/fixtures';
@@ -236,7 +236,7 @@ describe('graph cache', () => {
 
         await expect(Workspace.targetOptions(runCmake.options, { graph: first, project: 'fixture_tool', target: 'build', configuration: 'variant' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-one/libs/tool/fixture_tool']);
         await expect(Workspace.targetOptions(runCmake.options, { graph: second, project: 'fixture_tool', target: 'build', configuration: 'variant' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-two/libs/tool/fixture_tool']);
-        expect(Record.values(orphaned.nodes).flatMap(({ data }) => data.targets?.['clean']?.options?.patterns ?? [])).toContain('build/temporary');
+        expect(Schema.decodeUnknownSync(Schema.Struct({ patterns: Schema.Array(Schema.String) }))(orphaned.nodes['Fixture']?.data.targets?.['clean']?.options).patterns).toContain('build/temporary');
         expect([beforePrune, whileBuilt, afterPrune]).toStrictEqual([3, 3, 2]);
     });
 

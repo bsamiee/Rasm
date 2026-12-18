@@ -23,7 +23,6 @@ public sealed record PageTile(ViewCaptureSettings Page, Rectangle Area) {
 
     public unsafe IO<T> Read<T>(Func<PixelView, T> read)
         => IO.lift(() =>
-            from valid in Fault.Unless(Viewports.ContainsPixels(Area), RhinoReason.OutOfRange, Area)
             from tiles in Native.Sent(Mode, mode => Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read),
                 rows => HostNative.rhino_print_tile_draw((void*)Interop.NativeNonConstPointer(Page), mode, Area, *rows), this))
             from tile in tiles.Head.ToFin(Fault.Of(RhinoReason.Missing, this))
@@ -43,7 +42,8 @@ public static class Printers {
         => IO.lift(() => Conversions.Rows(HostUtils.GetPrinterFormNames(printer)).Choose(form =>
                 from size in Conversions.Present(HostUtils.GetPrinterFormSize(printer, form, out double width, out double height), (Width: width, Height: height))
                 select new PrinterForm(form, Millimeters(size.Width), Millimeters(size.Height), toHashMap(toSeq(SheetOrientation.Items).Choose(orientation => Conversions.Present(
-                    HostUtils.GetPrinterFormMargins(printer, form, orientation.Map(portrait: true, landscape: false), out double left, out double top, out double right, out double bottom),
+                    HostUtils.GetPrinterFormMargins(printer, form, orientation.Map(portrait: true, landscape: false),
+                        out double left, out double top, out double right, out double bottom),
                     (orientation, new PrinterMargins(Millimeters(left), Millimeters(top), Millimeters(right), Millimeters(bottom))))))))
             .Strict());
 

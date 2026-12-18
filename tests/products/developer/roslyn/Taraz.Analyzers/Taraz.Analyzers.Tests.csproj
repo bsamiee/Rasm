@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of Taraz.Analyzers rules and code fixes, one class per rule over inline sources</Description>
+        <Description>Taraz.Analyzers rules, suppressors, and code fixes over inline sources</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -13,10 +13,6 @@
         <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" />
     </ItemGroup>
 
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="QuikGraph" AdditionalReference="true" />
-    </ItemGroup>
-
     <ItemGroup Label="Testing">
         <PackageReference Include="Microsoft.CodeAnalysis.Analyzer.Testing" />
         <PackageReference Include="Microsoft.CodeAnalysis.CodeFix.Testing" />
@@ -24,10 +20,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino.CodeFixes/Taraz.Analyzers.Rhino.CodeFixes.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers.Rhino/Taraz.Analyzers.Rhino.csproj" Aliases="rhino" /> <!-- Both analyzers compile one engine, so the Rhino copy answers to its alias alone -->
-        <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.csproj" Aliases="global,code" />
+        <ProjectReference Include="../../../../../products/developer/roslyn/Taraz.Analyzers/Taraz.Analyzers.csproj" Aliases="global,code" />
+        <ProjectReference Include="../../../../../products/developer/roslyn/Taraz.Analyzers.CodeFixes/Taraz.Analyzers.CodeFixes.csproj" />
+        <ProjectReference Include="../../../../../products/developer/roslyn/Taraz.Analyzers.Rhino/Taraz.Analyzers.Rhino.csproj" Aliases="rhino" /> <!-- Both analyzers compile one engine, so the Rhino copy answers to its alias alone -->
+        <ProjectReference Include="../../../../../products/developer/roslyn/Taraz.Analyzers.Rhino.CodeFixes/Taraz.Analyzers.Rhino.CodeFixes.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Compiler Fixtures">
@@ -39,6 +35,7 @@
         <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" AdditionalReference="true" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="NodaTime" AdditionalReference="true" />
+        <PackageReference Include="QuikGraph" AdditionalReference="true" />
         <PackageReference Include="RhinoCommon" IncludeAssets="compile" AdditionalReference="true" />
         <PackageReference Include="Riok.Mapperly" AdditionalReference="true" ExcludeAssets="analyzers" GeneratePathProperty="true" PrivateAssets="all" />
         <PackageReference Include="SixLabors.ImageSharp" IncludeAssets="compile" AdditionalReference="true" />

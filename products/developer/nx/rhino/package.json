@@ -19,7 +19,6 @@
     },
     "dependencies": {
         "@rasm/nx": "workspace:*",
-        "@rasm/nx-dotnet": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:"
     },

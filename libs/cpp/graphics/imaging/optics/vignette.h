@@ -1,9 +1,12 @@
 #pragma once
 
 #include "../../shading/fields.h"
-#include "../../shading/optics.h"
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
+
+#ifdef __METAL_VERSION__
+#include "../../shading/optics.h"
+#endif
 
 // --- [MODELS] --------------------------------------------------------------------------
 

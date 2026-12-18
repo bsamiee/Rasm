@@ -10,13 +10,13 @@ namespace Rasm.RhinoCommon.UI.StockDialogs;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record LayerDialog(LocalizeStringPair Title, RhinoDoc Document) : StockDialog<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)>(Title) {
+public sealed record LayerDialog(LocalizeStringPair Title, RhinoDoc Document) : StockDialog<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> {
     public Seq<ComponentRef<Layer>> Initial { get; init; }
     public bool Several { get; init; }
     public bool OffersNewLayer { get; init; } = true;
     public Option<bool> SetsCurrent { get; init; }
 
-    internal override IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box) => Several ? Multiple() : Single();
+    internal override IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Shown(Option<RhinoDoc> owner) => Several ? Multiple() : Single();
 
     private IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Multiple()
         => Initial.MapM(layer => Layers.Table.Find(Document, layer).Map(static found => found.Index)).Bind(indices =>
@@ -37,19 +37,19 @@ public sealed record LayerDialog(LocalizeStringPair Title, RhinoDoc Document) : 
            }));
 }
 
-public sealed record LayerMaterialDialog(LocalizeStringPair Title, RhinoDoc Document, Seq<ComponentRef<Layer>> Targets) : StockDialog<Unit>(Title) {
-    internal override IO<Unit> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
+public sealed record LayerMaterialDialog(RhinoDoc Document, Seq<ComponentRef<Layer>> Targets) : StockDialog<Unit> {
+    internal override IO<Unit> Shown(Option<RhinoDoc> owner)
         => from indices in Targets.MapM(layer => Layers.Table.Find(Document, layer).Map(static found => found.Index))
            from changed in StockDialog.Answered(() => Conversions.Present(Dialogs.ShowLayerMaterialDialog(Document, indices), unit))
            select unit;
 }
 
-public sealed record LinetypeDialog(LocalizeStringPair Title, RhinoDoc Document) : StockDialog<LinetypeRef>(Title) {
+public sealed record LinetypeDialog(LocalizeStringPair Title, RhinoDoc Document) : StockDialog<LinetypeRef> {
     public Option<LinetypeRef> Initial { get; init; }
     public Option<LocalizeStringPair> Message { get; init; }
     public bool OffersByLayer { get; init; } = true;
 
-    internal override IO<LinetypeRef> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
+    internal override IO<LinetypeRef> Shown(Option<RhinoDoc> owner)
         => Initial.Match(Some: linetype => linetype.Resolve(Document), None: () => IO.lift(() => Document.Linetypes.CurrentLinetypeIndex))
             .Bind(start => Message.Match(Some: message => Listed(message.Local, start), None: () => Selected(start)));
 
@@ -65,20 +65,20 @@ public sealed record LinetypeDialog(LocalizeStringPair Title, RhinoDoc Document)
         });
 }
 
-public sealed record PrintWidthDialog(LocalizeStringPair Title) : StockDialog<PlotWeight>(Title) {
+public sealed record PrintWidthDialog(LocalizeStringPair Title) : StockDialog<PlotWeight> {
     public Option<PlotWeight> Initial { get; init; }
     public Option<LocalizeStringPair> Message { get; init; }
 
-    internal override IO<PlotWeight> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
+    internal override IO<PlotWeight> Shown(Option<RhinoDoc> owner)
         => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowPrintWidths(
             Title.Local, Conversions.Unset(Message.Map(static said => said.Local)), Initial.IfNone(PlotWeight.Default).ToHost())).Map(PlotWeight.FromHost));
 }
 
-public sealed record PaletteDialog(LocalizeStringPair Title, ColorList Palette) : StockDialog<ColorListEntry>(Title) {
+public sealed record PaletteDialog(ColorList Palette) : StockDialog<ColorListEntry> {
     public Option<Eto.Drawing.Color> Initial { get; init; }
     public bool Alpha { get; init; }
 
-    internal override IO<ColorListEntry> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
+    internal override IO<ColorListEntry> Shown(Option<RhinoDoc> owner)
         => use(() => new ColorListDialog { ColorList = Palette, Color = Initial.IfNone(Eto.Drawing.Colors.White), AllowAlpha = Alpha })
             .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(StockDialog.Parent(owner)) is Eto.Forms.DialogResult.Ok ? Optional(dialog.SelectedEntry) : None))
             .Bracket();

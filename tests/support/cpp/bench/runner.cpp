@@ -40,30 +40,6 @@
 #include "bench/metric.hpp"
 #include "bench/oracle.hpp"
 
-namespace bench {
-namespace {
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-enum class Defect : std::uint8_t { efficiency_core, host_stopped_counting, thermal_change };
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Call_site {
-    std::vector<std::string> stack;
-    double allocations;
-    double bytes;
-};
-
-struct Note {
-    std::vector<Defect> defects;
-    std::vector<Call_site> sites;
-    std::vector<std::string> counts;
-};
-
-}
-}
-
 // --- [CODECS] --------------------------------------------------------------------------
 
 template <>
@@ -247,8 +223,8 @@ auto boundary(Work work, Failure fail) noexcept -> int try {
 }
 
 auto counting_environment() -> std::string {
-    constexpr std::string_view value{BENCH_COUNTING_VALUE};
-    return glz::ex::write_json(value.empty() ? std::map<std::string_view, std::string_view>{} : std::map<std::string_view, std::string_view>{{BENCH_COUNTING_VARIABLE, value}});
+    constexpr std::array stated{std::pair<std::string_view, std::string_view>{BENCH_COUNTING_VARIABLE, BENCH_COUNTING_VALUE}};
+    return glz::ex::write_json(stated | std::views::filter([](const auto& row) static { return !row.second.empty(); }) | std::ranges::to<std::map>());
 }
 
 }

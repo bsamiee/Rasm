@@ -76,7 +76,7 @@ Swift also pushes a stream the Node server keeps current: installed applications
 - `Automation/Session/SessionLifecycle.swift` quits instances
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
 - `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps
-- `Automation/Input/InputRoute.swift` bounds allowed routes with `from` and `through`
+- `Automation/Input/InputRoute.swift` posts input to the target process or window, bounded by `from` and `through`, and leaves the pointer where it is
 - `Automation/Interface/InterfaceTree.swift` builds interface tree records from batched concurrent Accessibility reads
 - `Automation/Session/MenuNavigation.swift` reaches menu items and leaves opened panels, popovers, and dialogs shown
 - `Automation/Session/InstanceEvent.swift` lists every event a session can send

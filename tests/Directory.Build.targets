@@ -21,18 +21,9 @@
         <PackageReference Include="xunit.v3.mtp-v2" />
     </ItemGroup>
 
-    <ItemGroup Label="macOS Apps" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <FrameworkReference Update="Microsoft.NETCore.App" TargetingPackVersion="$(DotNetRuntimeVersion)" RuntimeFrameworkVersion="%(TargetingPackVersion)" />
-        <PackageVersion Update="Microsoft.Extensions.Logging.Abstractions" Version="$(DotNetRuntimeLine)" />
-    </ItemGroup>
-
     <ItemGroup Label="Metal Validation" Condition="'$(IsTestApplication)' == 'true' and ('$(TestHost)' == 'metal' or '$(MetalValidation)' == 'true')">
         <RuntimeEnvironmentVariable Include="MTL_DEBUG_LAYER;MTL_SHADER_VALIDATION;MTL_SHADER_VALIDATION_REPORT_TO_STDERR;MTL_SHADER_VALIDATION_ABORT_ON_FAULT" Value="1" />
     </ItemGroup>
-
-    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
-
-    <Import Project="support/dotnet/MacOSHost/MacOSHost.targets" Condition="'$(TargetPlatformIdentifier)' == 'macOS' and '$(IsTestApplication)' == 'true'" />
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 

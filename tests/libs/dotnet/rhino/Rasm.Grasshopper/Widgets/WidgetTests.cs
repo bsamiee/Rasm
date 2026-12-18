@@ -21,7 +21,8 @@ internal sealed record WidgetState(double Value) : IDefined<TypeDefinition> {
 internal sealed record WidgetRead(WidgetState State);
 
 internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
-    public static ObjectDefinition Definition { get; } = new ComponentDefinition(new(0xa3e7f2c9, 0x6d18, 0x4b05, 0x8f, 0x4e, 0x2c, 0x91, 0xd7, 0xb6, 0xe5, 0x08), static (WidgetRead read) => 2 * read.State.Value) {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0xa3e7f2c9, 0x6d18, 0x4b05, 0x8f, 0x4e, 0x2c, 0x91, 0xd7, 0xb6, 0xe5, 0x08), static (WidgetRead read) => 2 * read.State.Value) {
         Ports = static ports => ports.With(
             static (WidgetRead read) => read.State,
             static port => port with {
@@ -46,7 +47,7 @@ public sealed class WidgetTests {
             from stored in IO.lift(() => graph.Document.Store(archive, FileContents.Objects)).OnMainThread
             from stream in use(() => new MemoryStream(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null)))
             from reopened in new GrasshopperSource.Content(stream).Open(new Opening())
-            let restored = Assert.IsAssignableFrom<ModularComponent>(reopened.Objects.Find(graph.Component.InstanceId))
+            let restored = Assert.IsType<ModularComponent>(reopened.Objects.Find(graph.Component.InstanceId), exactMatch: false)
             from solved in Solutions.Solve(reopened, SolutionMode.Headless)
             from observed in IO.lift(() => {
                 Tree<double> output = Definition.Output<double>(restored);

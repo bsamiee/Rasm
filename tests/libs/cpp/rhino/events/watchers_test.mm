@@ -61,9 +61,9 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
         REQUIRE(rhino_watch_register(owner.get(), &watch, callbacks, &handle) == rhino_status_done);
         return handle;
     };
-    subscribe({&kept, headless});
-    subscribe({&visible, rhino_headless_flags_application});
-    const auto handle = subscribe({&detached, headless});
+    CHECK(subscribe({.listener = &kept, .audience = headless}).generation != 0U);
+    CHECK(subscribe({.listener = &visible, .audience = rhino_headless_flags_application}).generation != 0U);
+    const auto handle = subscribe({.listener = &detached, .audience = headless});
 
     const auto* original = document->AddPointObject(ON_3dPoint::Origin);
     REQUIRE(original != nullptr);
@@ -72,7 +72,7 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     REQUIRE(middle != nullptr);
     const auto second = middle->RuntimeSerialNumber();
     REQUIRE(rhino_release(owner.get(), handle) == rhino_status_done);
-    subscribe({&late, headless});
+    CHECK(subscribe({.listener = &late, .audience = headless}).generation != 0U);
     const auto* last = document->ReplaceObject(CRhinoObjRef{middle}, ON_3dPoint{7.0, 11.0, 13.0});
     REQUIRE(last != nullptr);
     const auto third = last->RuntimeSerialNumber();
@@ -100,13 +100,13 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
     REQUIRE(std::ranges::min(layers) >= 0);
 
     struct Vote {
-        int veto;
-        std::vector<int> offered{};
-        rhino_handle handle{};
         rhino_session* withdraw{};
+        std::vector<int> offered{};
+        int veto;
         rhino_status result = rhino_status_failed;
         unsigned releases{};
         unsigned during{};
+        rhino_handle handle{};
     };
 
     std::array votes{Vote{.veto = layers.front()}, Vote{.veto = layers[1]}, Vote{.veto = layers.back()}};
@@ -120,9 +120,10 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
             .on =
                 [](void* context, const rhino_event* event) {
                     auto& ballot = *static_cast<Vote*>(context);
-                    const auto offered = rhino::values::elements_of(event->layers, event->layer_count).value();
-                    ballot.offered.append_range(offered);
-                    std::ranges::replace(offered, ballot.veto, -1);
+                    const auto offered = rhino::values::elements_of(event->layers, event->layer_count);
+                    REQUIRE(offered.has_value());
+                    ballot.offered.append_range(*offered);
+                    std::ranges::replace(*offered, ballot.veto, -1);
                     ballot.result = ballot.withdraw == nullptr ? rhino_status_done : rhino_release(ballot.withdraw, ballot.handle);
                     ballot.during = ballot.releases;
                     return ballot.result;

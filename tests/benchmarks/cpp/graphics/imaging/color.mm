@@ -141,7 +141,8 @@ auto grading(const Compute_harness& harness, Extent extent) -> std::expected<Gpu
                 .shadows_end = 0.35F,
                 .highlights_start = 0.65F,
                 .highlights_end = 1.0F,
-                .luminance = rec709_luminance
+                .luminance = rec709_luminance,
+                .saturation = {.x = 1.0F, .y = 1.0F, .z = 1.0F}
             };
             const Channel_curve_parameters channel_curve{
                 .table = table_handle(shaper),

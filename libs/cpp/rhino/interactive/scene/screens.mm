@@ -32,6 +32,10 @@ namespace rhino::interactive::scene {
 
 namespace {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr auto skip = [] static noexcept {};
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Layer {
@@ -197,12 +201,13 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
         };
         std::ranges::for_each(run.lines, [&](const Line& line) {
             line.positions.empty() ? draw_text(line, line.text.Array(), ON_2dPoint{line.origin}, true) : spread(line);
-            std::ranges::for_each(std::span{&line, 1U}.first(line.refused ? 1UZ : 0UZ), [&](const Line& struck) {
-                const double below = struck.box.m_min.y - look.dpi;
-                const ON_2fPoint start{xform * ON_2dPoint{struck.box.m_min.x, below}};
-                const ON_2fPoint end{xform * ON_2dPoint{struck.box.m_max.x, below}};
+            const auto strike = [&] {
+                const double below = line.box.m_min.y - look.dpi;
+                const ON_2fPoint start{xform * ON_2dPoint{line.box.m_min.x, below}};
+                const ON_2fPoint end{xform * ON_2dPoint{line.box.m_max.x, below}};
                 pipeline.Draw2dLine(start.x, start.y, end.x, end.y, accent, static_cast<float>(2.0 * look.dpi), RhinoDashStyle::Solid, false);
-            });
+            };
+            line.refused ? strike() : skip();
         });
     };
     std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });

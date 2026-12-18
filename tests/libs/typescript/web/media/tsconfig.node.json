@@ -1,1 +1,1 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "lib": ["esnext", "dom"], "types": ["node"] }, "exclude": ["**/*.browser.test.ts"], "references": [{ "path": "../../../../../libs/typescript/web/media" }, { "path": "../../../../support/typescript/testing" }] }
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"] }, "exclude": ["**/*.browser.test.ts"], "references": [{ "path": "../../../../../libs/typescript/web/media" }, { "path": "../../../../support/typescript/testing" }] }

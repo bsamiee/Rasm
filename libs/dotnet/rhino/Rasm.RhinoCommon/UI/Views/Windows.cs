@@ -59,35 +59,38 @@ internal static class Windows {
 
     // --- [DIALOGS]
 
-    internal static IO<Option<Unit>> Asked(HostView.Dialog dialog, RhinoDoc doc)
-        => dialog.Suppression.Match(
-            Some: shows => StockDialog.Suppressing(shows, box => Presented(dialog, doc, Some(box))),
-            None: () => Presented(dialog, doc, None).Map(static answer => Some(answer)))
-            .OnMainThread;
-
-    private static IO<Unit> Presented(HostView.Dialog dialog, RhinoDoc doc, Option<Eto.Forms.CheckBox> box)
-        => IO.lift(static () => new Settlements()).Bind(held => Commanded(
-            Some(doc),
-            HostedView.Opened(dialog, new RowScope(dialog.Identity, Some(doc), dialog.Cancelable ? new CommitMode.Deferred(held) : new CommitMode.Immediate())),
-            content => new CommandDialog {
-                Title = dialog.Title.Local,
-                Content = content,
-                SavePosition = false,
-                Buttons = dialog.Cancelable ? CommandDialog.ShowButtons.OKCancel : CommandDialog.ShowButtons.Close,
-                ShowHelpButton = HelpTopic.Of(dialog.Help).IsSome,
-            },
-            shown =>
-                from configured in IO.lift(() => {
-                    box.Iter(held => shown.ButtonOptions = held);
-                    dialog.Configure.Iter(configure => configure(shown));
-                    shown.LocalizeAndRestore(dialog.Identity);
-                })
-                from help in HelpTopic.Of(dialog.Help).Traverse(topic => HostEvent.Of<EventArgs>(h => shown.HelpButtonClick += h, h => shown.HelpButtonClick -= h).Within(_ => topic.Show)).As()
-                select unit,
-            dialog.Redraw.Match(
-                Some: redraw => Commits.Commit(doc, dialog.Title.Local, held.Accept, redraw).Map(static _ => unit),
-                None: () => held.Accept),
-            held.Discard));
+    internal static IO<Unit> Asked(HostView.Dialog dialog, RhinoDoc doc)
+        => StockDialog.Suppressing(dialog.Suppression, unit, box =>
+            from held in IO.lift(static () => new Settlements())
+            let mode = dialog.Commit(held)
+            from presented in Commanded(
+                 Some(doc),
+                 HostedView.Opened(dialog, new RowScope(dialog.Identity, Some(doc), mode)),
+                 content => new CommandDialog {
+                     Title = dialog.Title.Local,
+                     Content = content,
+                     SavePosition = false,
+                     Buttons = mode switch {
+                         CommitMode.Deferred or CommitMode.Revertible => CommandDialog.ShowButtons.OKCancel,
+                         CommitMode.Immediate or CommitMode.Targets or CommitMode.Contents => CommandDialog.ShowButtons.Close,
+                     },
+                     ShowHelpButton = HelpTopic.Of(dialog.Help).IsSome,
+                 },
+                 shown =>
+                     from configured in IO.lift(() => {
+                         box.Iter(checkbox => shown.ButtonOptions = checkbox);
+                         dialog.Configure.Iter(configure => configure(shown));
+                         shown.LocalizeAndRestore(dialog.Identity);
+                     })
+                     from help in HelpTopic.Of(dialog.Help)
+                         .Traverse(topic => HostEvent.Of<EventArgs>(h => shown.HelpButtonClick += h, h => shown.HelpButtonClick -= h).Within(_ => topic.Show))
+                         .As()
+                     select unit,
+                 dialog.Redraw.Match(
+                     Some: redraw => Commits.Commit(doc, dialog.Title.Local, held.Accept, redraw).Map(static _ => unit),
+                     None: () => held.Accept),
+                 held.Discard)
+            select presented).OnMainThread;
 
     internal static IO<Unit> Commanded(
         Option<RhinoDoc> owner, IO<Mounted> mounting, Func<Eto.Forms.Control, CommandDialog> made, Func<CommandDialog, IO<Unit>> attached, IO<Unit> applied, IO<Unit> reverted)

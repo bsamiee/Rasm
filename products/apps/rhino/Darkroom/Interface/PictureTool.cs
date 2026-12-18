@@ -16,6 +16,7 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Mounting;
 using Rasm.UI.Plotting;
 using Rhino;
 using Wacton.Unicolour;
@@ -104,7 +105,7 @@ internal closed record StripSource {
 internal sealed record TestBand(int Index, string Label, bool Current, Option<EffectChain> Chain, Func<DarkroomState, Fin<IO<Unit>>> Pick);
 
 internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
-    Option<(int Index, long Started, Option<int> Hover, Fraction Progress)> Filling = default) {
+    Option<(int Index, long Started)> Filling = default) {
     public Fin<TestStrip> Zoom(Scale scale, int shift) {
         TestStrip next = this with { StepZoom = StepZoom + shift };
         return Step(scale) == next.Step(scale) ? Error.New(DarkroomWords.Write(LocalText.Culture,
@@ -117,7 +118,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
         QuantityFormat format = RhinoQuantities.Of(room.Document);
         return Source switch {
             StripSource.Looks => new TestBand(0, DarkroomWords.Write(format.Culture, "Strip.Model"),
-                Current: false, None, static state => DarkroomPanel.Interface.Switch(state.Document))
+                Current: false, None, static state => DarkroomPanel.Interface.Toggle(state.Document, PanelState.Closed))
                 .Cons(room.Looks.Stacks.Map((look, index) => {
                     bool current = room.BaseLook.Exists(held => held.Id == look.Id);
                     return new TestBand(index + 1, look.Name, current, current ? Some(room.Stack) : look.On(room.Stack).ToOption(),
@@ -217,9 +218,20 @@ internal closed record FrameRatio {
                 > 1f => new Vector2(1f, 1f / across),
                 _ => new Vector2(across, 1f),
             })
-            .Map(static share => new UnitRect(
-                new UnitPoint(Fraction.Clamped((1f - share.X) / 2f), Fraction.Clamped((1f - share.Y) / 2f)),
-                new UnitPoint(Fraction.Clamped((1f + share.X) / 2f), Fraction.Clamped((1f + share.Y) / 2f))));
+            .Map(static share => new UnitRect(UnitPoint.Clamped((Vector2.One - share) / 2f), UnitPoint.Clamped((Vector2.One + share) / 2f)));
+
+    public UnitRect Resized(UnitRect prior, UnitRect moved, Size view) {
+        Vector2 size = moved.High.Vector - moved.Low.Vector;
+        return size.X * view.Width < 1f || size.Y * view.Height < 1f
+            ? prior
+            : Area(view)
+                .Map(area => area.High.Vector - area.Low.Vector)
+                .Map(span => span * float.Min(size.X / span.X, size.Y / span.Y))
+                .Map(extent => prior.Low == moved.Low
+                    ? new UnitRect(prior.Low, UnitPoint.Clamped(prior.Low.Vector + extent))
+                    : new UnitRect(UnitPoint.Clamped(prior.High.Vector - extent), prior.High))
+                .IfNone(moved);
+    }
 }
 
 [SmartEnum]

@@ -37,7 +37,7 @@ public sealed class ValueHistoryTests {
             int[] levels = [.. toSeq(increments).Scan(0, static (level, gain) => level + gain)];
             ValueHistory history = levels.Zip(levels.Skip(1)).Aggregate(ValueHistory.Initial, (held, pair) =>
                 held.Committed(ValueSet.Fields("gain", pair.First).Diff(ValueSet.Fields("gain", pair.Second)), Instant.FromUnixTimeSeconds(0), limits));
-            Assert.Equal(levels.SkipLast(1).TakeLast(capacity).Reverse(), history.Done.Select(entry =>
+            Assert.Equal(levels[..^1].TakeLast(capacity).Reverse(), history.Done.Select(entry =>
                 Assert.Single(history.Toward(entry.Serial).ToSeq()).Recalled("gain", -1).ThrowIfFail()));
         });
 
@@ -86,37 +86,37 @@ public sealed class ValueHistoryTests {
     public async Task UndoingEverySuccessfulEditCannotRestoreAnUnrecordedConcurrentValue() {
         CancellationToken token = TestContext.Current.CancellationToken;
         FakeTimeProvider clock = new();
-        const int initial = 1;
-        const int firstValue = 5;
-        const int secondValue = 9;
-        Atom<int> current = Atom(initial);
+        const int Initial = 1;
+        const int FirstValue = 5;
+        const int SecondValue = 9;
+        Atom<int> current = Atom(Initial);
         TaskCompletionSource published = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Preference<int> gain = Preference.Of(current.ValueIO, value => writeIO(current, value).Map(unit)
-            >> when(value == firstValue, IO.liftAsync(async () => {
+            >> when(value == FirstValue, IO.liftAsync(async () => {
                 published.TrySetResult();
                 await resume.Task.WaitAsync(token).ConfigureAwait(false);
                 return unit;
             })).As());
-        BindingGroup group = new([ValueBinding.Of(nameof(gain), initial, gain.State)]);
+        BindingGroup group = new([ValueBinding.Of(nameof(gain), Initial, gain.State)]);
         HistoryBinding history = new(Guid.NewGuid(), "Exposure", group, new HistoryScope.ApplicationScope(Atom(HashMap<Guid, ValueHistory>())),
             HistoryLimits.Default, IO.lift(clock.GetCurrentInstant));
-        Task<Fin<ValueDiff>> first = Expect.RunSafeAsync(history.Commit(ValueSet.Fields(nameof(gain), firstValue), []));
+        Task<Fin<ValueDiff>> first = Expect.RunSafeAsync(history.Commit(ValueSet.Fields(nameof(gain), FirstValue), []));
         Task<Fin<ValueDiff>> second;
         try {
-            await published.Task.WaitAsync(token).ConfigureAwait(false);
+            await published.Task.WaitAsync(token);
             clock.Advance(history.Limits.Window.ToTimeSpan());
-            second = Expect.RunSafeAsync(history.Commit(ValueSet.Fields(nameof(gain), secondValue), []));
+            second = Expect.RunSafeAsync(history.Commit(ValueSet.Fields(nameof(gain), SecondValue), []));
         } finally {
             resume.TrySetResult();
         }
 
-        Fin<ValueDiff>[] edits = await Task.WhenAll(first, second).WaitAsync(token).ConfigureAwait(false);
+        Fin<ValueDiff>[] edits = await Task.WhenAll(first, second).WaitAsync(token);
         int successful = edits.Count(static result => result.IsSucc);
         Assert.True(successful > 0);
         await Enumerable.Repeat(history.Undo, successful)
             .Aggregate(unitIO, static (earlier, undo) => earlier >> undo.Map(unit))
-            .RunAsync(token).ConfigureAwait(false);
-        Assert.Equal(initial, current.Value);
+            .RunAsync(token);
+        Assert.Equal(Initial, current.Value);
     }
 }

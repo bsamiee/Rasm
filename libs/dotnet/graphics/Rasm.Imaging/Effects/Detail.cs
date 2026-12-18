@@ -120,6 +120,10 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
 
     public sealed record Anisotropic(float Sharpness = 8f, float Eccentricity = 1f) : Painterly {
         public ShortSideLength Uniformity { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
+
+        [Description("Relief of brush strokes drawn along the flow of the picture, in stops of reflected light")]
+        [Range(0d, 4d)]
+        public float Impasto { get; init; } = 0.5f;
     }
 
     public Varying<ShortSideLength> Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(14d));
@@ -154,7 +158,7 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
                : KuwaharaFinish.Validated(StrokeHold, EdgeBand, CanvasRelief, (float)CanvasPitch.Pixels(context.Extent)).Map(Some)
            from pass in this switch {
                Classic => Kuwahara.Quadrants(input, radius, finish),
-               Anisotropic brush => Kuwahara.Sectors(input, radius, brush.Uniformity.Pixels(context.Extent) / 3d, brush.Sharpness, brush.Eccentricity, finish),
+               Anisotropic brush => Kuwahara.Sectors(input, radius, brush.Uniformity.Pixels(context.Extent) / 3d, brush.Sharpness, brush.Eccentricity, brush.Impasto, finish),
            }
            select ReferenceEquals(pass, input) ? Option<EffectResult>.None : Some<EffectResult>(pass);
 }

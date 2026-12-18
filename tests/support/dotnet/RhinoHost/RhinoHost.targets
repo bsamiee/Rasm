@@ -1,4 +1,5 @@
 <Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Rhino Host">
         <TestHost Condition="'$(IsTestApplication)' == 'true'">rhino</TestHost>
@@ -17,7 +18,7 @@
         <TestingPlatformCommandLineArguments Condition="'$(RhinoMode)' == 'Headless'">$(TestingPlatformCommandLineArguments) --filter-not-trait RhinoMode=Interface</TestingPlatformCommandLineArguments>
     </PropertyGroup>
 
-    <PropertyGroup Label="Test Selection" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' == 'true' and '$(_IsHostTargetFramework)' != 'true'">
+    <PropertyGroup Label="Test Selection" Condition="'$(IsTestApplication)' == 'true' and '$(_IsHostTargetFramework)' != 'true'">
         <IsTestProject>false</IsTestProject>
         <IsTestingPlatformApplication>false</IsTestingPlatformApplication>
     </PropertyGroup>
@@ -30,25 +31,30 @@
         <_RhinoResources>$([MSBuild]::NormalizeDirectory($([System.IO.Path]::GetDirectoryName('$(RhinoApplication)')), 'netcore'))</_RhinoResources>
     </PropertyGroup>
 
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
     <ItemGroup Label="Rhino SDK" Condition="'$(RhinoInProcess)' == 'true'">
         <PackageReference Include="RhinoCommon" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Host" Condition="'$(RhinoInProcess)' == 'true'">
         <PackageReference Include="Rhino.Inside" />
-        <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute"><_Parameter1>$(RhinoHostId)</_Parameter1></AssemblyAttribute>
     </ItemGroup>
 
-    <ItemGroup Label="Platform References" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
+    <ItemGroup Label="Rhino Host" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
-    </ItemGroup>
-
-    <ItemGroup Label="Threading" Condition="'$(RhinoInProcess)' == 'true'">
-        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming" Condition="'$(RhinoInProcess)' == 'true'">
         <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Domain Modeling" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' != 'true'">
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory and Concurrency" Condition="'$(RhinoInProcess)' == 'true'">
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
     </ItemGroup>
 
     <ItemGroup Label="Application Hosting" Condition="'$(RhinoInProcess)' == 'true'">
@@ -75,11 +81,13 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino In Process" Condition="'$(RhinoInProcess)' == 'true'">
+        <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute"><_Parameter1>$(RhinoHostId)</_Parameter1></AssemblyAttribute>
         <Compile Include="$(MSBuildThisFileDirectory)RhinoPlatform.cs" Link="Host/RhinoPlatform.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2.cs" Link="Host/Grasshopper2.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
         <Using Include="Rasm.RhinoCommon.Host" />
+        <Using Include="Rasm.Testing" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' == 'true'">
@@ -88,12 +96,10 @@
         <Compile Include="$(MSBuildThisFileDirectory)ModelGrid.cs" Link="Host/ModelGrid.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))" />
         <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2PlugIn.cs" Link="Host/Grasshopper2PlugIn.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <RuntimeEnvironmentVariable Include="CsCheck_Threads" Value="1" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))" />
-        <Using Include="Rasm.Testing" />
         <Using Include="$(RootNamespace).SelfRegisteredExtensions" Static="true" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Benchmark Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' != 'true'">
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <Compile Include="$(MSBuildThisFileDirectory)RhinoBenchHost.cs" Link="Host/RhinoBenchHost.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)DisplayBenchHarness.cs" Link="Host/DisplayBenchHarness.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)DeterministicFixtures.cs" Link="Host/DeterministicFixtures.cs" />
@@ -122,6 +128,8 @@
         <Compile Include="$(MSBuildThisFileDirectory)Windows.cs" Link="Host/Windows.cs" />
     </ItemGroup>
 
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
     <Target Name="FilterRhinoRuntimeAssets" AfterTargets="ResolvePackageAssets" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'">
         <ItemGroup Condition="'$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
             <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="Exists('$(_RhinoResources)%(RuntimeCopyLocalItems.Filename)%(RuntimeCopyLocalItems.Extension)')" />
@@ -138,6 +146,13 @@
     <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" Condition="'$(_IsHostTargetFramework)' == 'true'">
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true'">
             <_RhinoArchitecture>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_RhinoArchitecture>
+        </PropertyGroup>
+        <ItemGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == 'windows' and Exists('$(_RhinoResources)../runtimes')">
+            <_RhinoRuntime Include="$([System.IO.Directory]::GetDirectories('$(_RhinoResources)../runtimes', 'win-*'))" /> <!-- Rhino for Windows names the one runtime it runs on, x64 on Arm64 Windows too, and its host process takes that architecture -->
+        </ItemGroup>
+        <PropertyGroup Condition="'@(_RhinoRuntime->Count())' == '1'">
+            <_RhinoRuntimeName>@(_RhinoRuntime->'%(Filename)')</_RhinoRuntimeName>
+            <_RhinoArchitecture>$(_RhinoRuntimeName.Substring(4))</_RhinoArchitecture>
         </PropertyGroup>
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
             <RunCommand>$(_RhinoResources)dotnet/$(_RhinoArchitecture)/dotnet</RunCommand>

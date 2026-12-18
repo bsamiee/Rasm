@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using BenchmarkDotNet.Columns;
@@ -35,16 +36,6 @@ public enum BenchHost {
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 internal sealed partial class BenchProfile {
-    public static readonly BenchProfile Default = new(nameof(Default), GatedJobs);
-    public static readonly BenchProfile Smoke = new(nameof(Smoke), SmokeJobs);
-    public static readonly BenchProfile Proxy = new(nameof(Proxy), ProxyJobs);
-    public static readonly BenchProfile Analysis = new(nameof(Analysis), AnalysisJobs);
-    public static readonly BenchProfile Simd = new(nameof(Simd), SimdJobs);
-    public static readonly BenchProfile Trace = new(nameof(Trace), TraceJobs);
-
-    [UseDelegateFromConstructor]
-    public partial ManualConfig Create(BenchHost host, string artifactsPath, Option<IDiagnoser> gpu);
-
     private static IToolchain SameThreadInProcess { get; } = InProcessEmitToolchain.From(new InProcessEmitSettings { ExecuteOnSeparateThread = false });
 
     private static Job Tiered { get; } = Job.Default.WithJitTieringMode(JitTieringMode.Force);
@@ -56,13 +47,22 @@ internal sealed partial class BenchProfile {
 
     private static Job Short { get; } = Tiered.WithWarmupCount(1).WithIterationCount(5);
 
-    private static ManualConfig GatedJobs(BenchHost host, string artifactsPath, Option<IDiagnoser> gpu)
+    public static readonly BenchProfile Default = new(nameof(Default), static (host, artifactsPath, gpu)
         => Base(artifactsPath, Hosted(host is BenchHost.Metal ? Measured : Measured.WithWarmupCount(0), host).AsDefault())
             .AddDiagnoser(
                 QosCollector.Default, MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default,
                 new NativeMemoryCollector(), new RuntimeCollector(), new RuntimeProfiler(EventPipeProfile.Jit),
                 new CpuCounterCollector(host))
-            .AddDiagnoser([.. gpu]);
+            .AddDiagnoser([.. gpu.ToSeq()]));
+
+    public static readonly BenchProfile Smoke = new(nameof(Smoke), SmokeJobs);
+    public static readonly BenchProfile Proxy = new(nameof(Proxy), ProxyJobs);
+    public static readonly BenchProfile Analysis = new(nameof(Analysis), AnalysisJobs);
+    public static readonly BenchProfile Simd = new(nameof(Simd), SimdJobs);
+    public static readonly BenchProfile Trace = new(nameof(Trace), TraceJobs);
+
+    [UseDelegateFromConstructor]
+    public partial ManualConfig Create(BenchHost host, string artifactsPath, Option<IDiagnoser> gpu);
 
     private static ManualConfig SmokeJobs(BenchHost _, string artifactsPath, Option<IDiagnoser> __)
         => Base(artifactsPath, Job.Dry.WithId(nameof(Smoke)).WithToolchain(SameThreadInProcess).AsDefault());
@@ -109,6 +109,7 @@ internal sealed partial class BenchProfile {
             .AddAnalyser([.. DefaultConfig.Instance.GetAnalysers()])
             .AddValidator([.. DefaultConfig.Instance.GetValidators()])
             .WithArtifactsPath(artifactsPath)
+            .WithBuildTimeout(Timeout.InfiniteTimeSpan)
             .WithOptions(ConfigOptions.DontOverwriteResults)
             .AddColumn(StatisticColumn.OperationsPerSecond, StatisticColumn.Median, StatisticColumn.P90, StatisticColumn.P95)
             .AddExporter(JsonExporter.Full)
@@ -127,9 +128,12 @@ file sealed class BenchmarkCases(int limit) : IValidator {
             .GroupBy(static benchmark => (benchmark.Descriptor, Job: benchmark.Job.ResolvedId))
             .SelectMany(group => {
                 string method = group.Key.Descriptor.DisplayInfo;
+                Seq<BenchmarkCase> cases = toSeq(group);
                 return Seq<Option<string>>(
                         group.Key.Descriptor.Categories.Length is 0 ? Some($"Benchmark '{method}' must declare a category.") : None,
-                        group.Count() > limit ? Some($"Benchmark '{method}' has {group.Count()} cases for job '{group.Key.Job}', exceeding {limit}.") : None)
+                        cases.Count > limit
+                            ? Some(string.Create(CultureInfo.InvariantCulture, $"Benchmark '{method}' has {cases.Count} cases for job '{group.Key.Job}', exceeding {limit}."))
+                            : None)
                     .Somes()
                     .Map(message => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, message, group.First()))
                     .AsEnumerable()

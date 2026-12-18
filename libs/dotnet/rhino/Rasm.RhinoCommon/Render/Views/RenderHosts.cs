@@ -66,16 +66,14 @@ internal static class SectionModels {
                 .As();
     }
 
-    public static IO<T> UndoRecord<T>(ICollapsibleSection section, string description, IO<T> body)
-        => Model(section).Bind(model => use(() => new UndoRecord(description, model)).Bind(_ => body).Bracket());
-
     public static HostEvent<Guid> DataChanged(EtoCollapsibleSection section)
         => HostEvent.Of<Rhino.UI.Controls.DataSource.EventArgs>(h => section.DataChanged += h, h => section.DataChanged -= h).Choose(static args => Some(args.DataType));
 
     private static IO<IRdkViewModel> Model(ICollapsibleSection section) => Calls.Of(() => section.ViewModel);
 
     private static IO<T> Data<T>(IRdkViewModel model, ProviderId<T> provider, bool forWrite) where T : class
-        => IO.lift(() => Conversions.Required(model.GetData(provider.Id, forWrite, bAutoChangeBracket: true), subject: provider.Id).Bind(data => Conversions.Cast<T>(data, provider.Id)));
+        => IO.lift(() => Conversions.Required(model.GetData(provider.Id, forWrite, bAutoChangeBracket: true), subject: provider.Id)
+            .Bind(data => Conversions.Cast<T>(data, provider.Id)));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -83,7 +81,10 @@ internal static class SectionModels {
 public abstract class DefinedTab<TSelf>(RhinoDoc document) : HostedPanel<TSelf, HostView.Tab>(document, HostedView.Styled)
     where TSelf : DefinedTab<TSelf>, IDefined<HostView.Tab> {
     public IO<Option<RenderFrame>> Frame
-        => IO.lift(() => Conversions.Present(RenderTabs.SessionIdFromTab(this)).Bind(static session => Optional(RenderWindow.FromSessionId(session))).Map(RenderFrame.Of)).OnMainThread;
+        => IO.lift(() => Conversions.Present(RenderTabs.SessionIdFromTab(this))
+                .Bind(static session => Optional(RenderWindow.FromSessionId(session)))
+                .Map(RenderFrame.Of))
+            .OnMainThread;
 
     public void OnVisibilityChanged(bool visible) => ignore(Session.Run(Hosted.Showing(visible)));
 

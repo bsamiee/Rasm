@@ -28,7 +28,7 @@ public class PointersBenchmarks : IDisposable {
     private SKRect _row;
     private ulong _expected;
 
-    [Params(40, 400)]
+    [Params(40, 160, 640)]
     public int Rows { get; init; }
 
     [ParamsAllValues]
@@ -46,8 +46,8 @@ public class PointersBenchmarks : IDisposable {
                 PointerMotion.Hover => new InputEvent.Hover(Some(at)),
                 PointerMotion.Scroll => new InputEvent.Scroll(EditPhase.Step, at, new Vector2(0f, -ScrollStep)) { Precise = true },
             };
-            (Mount next, Output output) = RoutePointer();
-            DigestValidator.Require(nameof(RoutePointer), Motion switch {
+            (Mount next, Dispatch output) = Route();
+            DigestValidator.Require(nameof(Route), Motion switch {
                 PointerMotion.Hover => next.Hovered.Exists(static key => key is Key.Path { Segments: var path } && path.Last == Some<Key>(new Key.Ordinal(TargetRow))),
                 PointerMotion.Scroll => output.Taken
                     && next.Panes.Exists(static pane => pane.Painting.Scrollers.Values.Any(static scroller => MathF.Abs(scroller.Value - ScrollStep) < 1e-3f))
@@ -61,12 +61,12 @@ public class PointersBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public (Mount Next, Output Output) RoutePointer() => DigestValidator.Required(_mount).Receive(MountedPanel.Pane, DigestValidator.Required(_input), NodaTime.Duration.Zero);
+    public (Mount Next, Dispatch Dispatch) Route() => DigestValidator.Required(_mount).Receive(MountedPanel.Pane, DigestValidator.Required(_input), NodaTime.Duration.Zero);
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(nameof(RoutePointer), _expected, MountedPanel.LayoutDigest(RoutePointer()));
+            DigestValidator.RequireEqual(nameof(Route), _expected, MountedPanel.LayoutDigest(Route()));
         } finally {
             Dispose();
         }

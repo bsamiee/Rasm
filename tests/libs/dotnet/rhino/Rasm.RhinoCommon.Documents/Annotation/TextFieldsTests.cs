@@ -31,21 +31,20 @@ public sealed class TextFieldsTests {
 
     [Fact]
     public Task LiteralRunsKeepTheirPositionsAmongEvaluatedFields() {
-        const string revision = "rev \"A\"";
-        const string number = "sheet-number";
-        string literal = $"%<{nameof(TextFields.DocumentText)}(\"{number}\")>%";
+        const string Revision = "rev \"A\"";
+        const string Number = "sheet-Number";
+        string literal = $"%<{nameof(TextFields.DocumentText)}(\"{Number}\")>%";
         (FieldRun Run, string Value)[] fields = [
             (literal, literal),
-            (FieldFormulas.Field(nameof(TextFields.DocumentText), revision), "Issued"),
+            (FieldFormulas.Field(nameof(TextFields.DocumentText), Revision), "Issued"),
             (" / ", " / "),
-            (FieldFormulas.Field(nameof(TextFields.DocumentText), number), "A2"),
+            (FieldFormulas.Field(nameof(TextFields.DocumentText), Number), "A2"),
         ];
 
         return Gen.Shuffle(fields).SampleAsync(async order => {
             Seq<Option<string>> values = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-                from stored in IO.lift(() => (doc.Strings.SetString(revision, "Issued"), doc.Strings.SetString(number, "A2")))
-                from parsed in FieldFormulas.Parse(doc, toSeq(order).Map(static row => row.Run))
-                select parsed));
+                IO.lift(() => (doc.Strings.SetString(Revision, "Issued"), doc.Strings.SetString(Number, "A2")))
+                    .Bind(stored => FieldFormulas.Parse(doc, toSeq(order).Map(static row => row.Run)))));
 
             Assert.Equal(toSeq(order).Map(static row => Some(row.Value)), values);
         });
@@ -59,9 +58,7 @@ public sealed class TextFieldsTests {
         string text = FieldFormulas.Text([expression, " ", FieldFormulas.Field(nameof(TextFields.DocumentText), "client")]);
 
         string formatted = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from stored in IO.lift(() => doc.Strings.SetString("client", "Studio"))
-            from result in FieldFormulas.Format(doc, text)
-            select result));
+            IO.lift(() => doc.Strings.SetString("client", "Studio")).Bind(stored => FieldFormulas.Format(doc, text))));
 
         Assert.Equal($"{expression} Studio", formatted);
     }

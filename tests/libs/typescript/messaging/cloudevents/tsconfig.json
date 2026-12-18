@@ -1,1 +1,1 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "lib": ["esnext", "dom"], "types": ["node"] }, "references": [{ "path": "../../../../../libs/typescript/messaging/cloudevents" }] }
+{ "extends": "../../../../tsconfig.base.json", "references": [{ "path": "../../../../../libs/typescript/messaging/cloudevents" }] }

@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
 
@@ -29,7 +30,7 @@ public sealed class LoftTests {
     [InlineData(false)]
     public async Task EitherLoftEndRefusesAnUnknownTangencyDirection(bool atStart) {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3));
-        using Brep face = surface.ToBrep();
+        using Brep face = surface.ToBrep() ?? throw NotNullException.ForNullValue();
         BrepTrim trim = face.Trims[0];
         BrepEdge edge = Assert.IsType<BrepEdge>(trim.Edge);
         using LineCurve other = new(edge.PointAtStart + 3d * Vector3d.ZAxis, edge.PointAtEnd + 3d * Vector3d.ZAxis);

@@ -1,6 +1,6 @@
 {
     "extends": "../../../tsconfig.base.json",
-    "compilerOptions": { "outDir": "${configDir}/.types", "noEmit": true, "lib": ["esnext", "dom"], "module": "preserve", "customConditions": ["workerd"], "types": ["@cloudflare/workers-types", "vite/client"] },
+    "compilerOptions": { "outDir": "${configDir}/.types", "noEmit": true, "module": "preserve", "customConditions": ["workerd"], "types": ["@cloudflare/workers-types", "vite/client"] },
     "include": ["server", ".cloudflare/types"],
     "references": [
         { "path": "./tsconfig.app.json" },

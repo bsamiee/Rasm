@@ -99,7 +99,7 @@ TEST_CASE("A malformed code point loses only itself while earlier UTF-16 rows re
     const auto later = rows.view(std::wstring_view{long_row});
     REQUIRE(later.count == long_row.size());
     constexpr std::u16string_view repaired = u"水�🦏";
-    CHECK(std::ranges::equal(rhino::values::elements_of(first.units, first.count).value(), repaired));
+    CHECK(rhino::values::elements_of(first.units, first.count).transform([&](auto units) { return std::ranges::equal(units, repaired); }).value_or(false));
     const auto decoded = rhino::values::wide_text(first);
     REQUIRE(decoded.has_value());
     CHECK(std::wstring_view{decoded->Array(), static_cast<std::size_t>(decoded->Length())} == L"水�🦏");

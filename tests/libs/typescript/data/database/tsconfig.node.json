@@ -1,1 +1,1 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "module": "preserve", "types": ["node"] }, "exclude": ["**/*.workers.test.ts", "**/*.worker.ts"], "references": [{ "path": "../../../../support/typescript/testing" }, { "path": "../../../../../libs/typescript/data/database" }] }
+{ "extends": "../../../../tsconfig.base.json", "exclude": ["**/*.workers.test.ts", "**/*.worker.ts"], "references": [{ "path": "../../../../support/typescript/testing" }, { "path": "../../../../../libs/typescript/data/database" }] }

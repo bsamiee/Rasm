@@ -24,31 +24,13 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
 
     public override View Drawn(Context context) {
         Seq<Row<TState>> shown = Shown(Rows, State).Strict();
-        return new Overflowing(Axis, shown.Map(Button),
-            hidden => new Opening(Glyphed(new Layers { Style = new(StyleRole.Overflow) }),
+        return new Overflowing(Axis, shown.Map(row => Badged(row, Form.Button(row, State)) with { Key = row.Key }),
+            hidden => new Opening(Form.Glyphed(new Layers { Style = new(StyleRole.Overflow) }),
                 new Lazy<View>(() => new Menu<TState>(shown.Filter(row => hidden.Exists(key => key == row.Key)), State)))) {
             Style = new(StyleRole.Strip),
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = Axis },
         };
     }
-
-    public View Button(Row<TState> row)
-        => Badged(row, Described(row, row switch {
-            Field<TState, bool> flag => Flagged(flag, flag.Member.In(State)),
-            Field<TState> field => Form.Control(field, State),
-            Command<TState> command => Offering(command, State).Fold<View>(Pressing(command, Ran(command, State)),
-                (face, offered) => new Opening(face, new Lazy<View>(() => new Menu<TState>(offered, State)))),
-            Display<TState> display => State.Targets.Head.Bind(state => display.View(state, None)).IfNone(() => new Layers()),
-            Group<TState> group => Divided(group),
-        })) with {
-            Key = row.Key,
-        };
-
-    private static View Described(Row<TState> row, View control)
-        => control with {
-            Spoken = control.Spoken.Combine(Accessible.Derived with { Label = row.Name, Help = row.Help, Shortcut = row.Keys }),
-            Behavior = control.Behavior with { Help = control.Behavior.Help || Helped(row.Help, row.Keys) },
-        };
 
     private View Badged(Row<TState> row, View control)
         => State.Targets.Head.Bind(state => row.Key.Bind(key => Badges(state, key))).Match(
@@ -57,55 +39,6 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                 Spoken = control.Spoken.Combine(Accessible.Derived with { Label = string.Join(' ', row.Name.ToSeq().Add(badge)) }),
             },
             None: () => control);
-
-    private static Toggle Flagged(Field<TState, bool> flag, Bound<bool> bound)
-        => new(bound with { Settable = bound.Settable && bound.Refused.IsNone }) {
-            Form = flag.Form.Exists(static form => form == ControlForm.Momentary) ? ControlForm.Momentary : ControlForm.Button,
-            Content = [Faced(flag)],
-            Behavior = Behavior.None with { Help = bound.Refused.Bind(reason => Helped(Some(reason.Message), flag.Keys)) },
-            Spoken = Accessible.Derived with { Help = bound.Refused.Map(static reason => reason.Message) },
-        };
-
-    private static Layers Pressing(Command<TState> command, Fin<Option<IO<Unit>>> ran) {
-        Option<Error> refusal = ran.Match(Succ: static _ => Option<Error>.None, Fail: static error => error);
-        return Glyphed(Faced(command)) with {
-            Style = new(StyleRole.Button) { States = Emphasized(command) + (refusal.IsSome ? [StyleState.Disabled] : []) },
-            Behavior = Behavior.None with {
-                Part = ran.ToOption().Bind(identity).Map(static effect => (Part)new Part.Press(_ => effect)),
-                Help = refusal.Bind(reason => Helped(Some(reason.Message), command.Keys)),
-            },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button, Help = refusal.Map(static reason => reason.Message) },
-        };
-    }
-
-    private Opening Divided(Group<TState> group)
-        => group.Rows.Choose(static Option<Command<TState>> (row) => row switch {
-            Command<TState> command => Some(command),
-            Field<TState> or Display<TState> or Group<TState> => None,
-        }).Head.Match(
-            Some: first => new Opening(Pressing(first, Ran(first, State)), new Lazy<View>(() => new Menu<TState>(group.Rows, State))) { Trigger = new Trigger.Held() },
-            None: () => new Opening(Glyphed(Faced(group)), new Lazy<View>(() => new Menu<TState>(group.Rows, State))));
-
-    private static Layers Glyphed(View face)
-        => new(face) {
-            Style = new(StyleRole.Button),
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
-        };
-
-    private static Fitted Faced(Row<TState> row)
-        => Faced(row.Icon.Map(static icon => (View)new Glyph(icon)), row.Name.Map(static name => (View)new Text(name) { Role = TypeRole.Label }));
-
-    private static Fitted Faced(Option<View> icon, Option<View> label)
-        => new(new Flex(PhysicalAxis.Horizontal, icon.ToSeq() + label.ToSeq()) { Align = UnitPoint.Center }, (icon || label).IfNone(static () => new Layers())) {
-            Along = PhysicalAxis.Horizontal,
-        };
-
-    private static Option<View> Helped(Option<string> help, Option<Shortcut> keys)
-        => help.IsSome || keys.IsSome
-            ? Some<View>(new Flex(PhysicalAxis.Horizontal,
-                help.Map(static text => (View)new Text(text) { Role = TypeRole.Note }).ToSeq()
-                + keys.Map(static chord => (View)new Text(chord.Spelled) { Style = new(StyleRole.Keycap) }).ToSeq()))
-            : None;
 
     // --- [ROWS]
 

@@ -1,7 +1,5 @@
 #pragma once
 
-#include "../../shading/primitives.h"
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Match_apply {

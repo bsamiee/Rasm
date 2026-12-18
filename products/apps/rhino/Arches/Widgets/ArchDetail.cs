@@ -42,14 +42,14 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
 
     private static DetailMark.Label Lettered(Point2d at, Readout text, double size = 11d) => new(at, text, s_ink, size);
 
-    private Widget Drawn(Point3d source, double radius, Readout title, double scale, Seq<DetailMark> marks) {
+    private Widget Drawn(WidgetState<ArchState> widget, Point3d source, double radius, Readout title, double scale, Seq<DetailMark> marks) {
         double step = Step(double.Min(19d, radius / 4d), scale);
-        return new Detail(source, radius, title, marks) {
+        return widget.Theme.Map(theme => new Detail(source, radius, title, marks) {
             Bar = Some((step * scale, Readout.Length(step))),
             Avoid = State.Arch.Contour,
             Sites = Seq(60d, 101d, 142d).Bind(gap => toSeq(Range(0, 16)).Map(index => new Vector2d(double.CosPi(index / 8d), double.SinPi(index / 8d)) * (radius + gap))),
             Paper = s_paper,
-        }.In(Viewport).ThrowIfFail();
+        }.In(Viewport, theme).ThrowIfFail()).IfNone(Widget.Empty);
     }
 
     private static bool Active(WidgetState<ArchState> widget, Property<ArchState> property)
@@ -76,11 +76,11 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         bool stone = Seq<Property<ArchState>>(ArchGuides.KeyProjection, ArchGuides.KeyWidth, ArchGuides.Count, ArchGuides.Joint, ArchGuides.Ring, ArchGuides.Foot)
             .Exists(property => Active(widget, property));
         return (Plan: left || depth || Active(widget, ArchParts.Right.Value), Full: widget.Inspecting || front) switch {
-            (true, _) when widget.Held || widget.Inspecting => Plan(left || (depth && start) ? -1d : 1d),
+            (true, _) when widget.Held || widget.Inspecting => Plan(widget, left || (depth && start) ? -1d : 1d),
             (true, _) => Widget.Empty,
             (_, true) when Active(widget, ArchGuides.Tilt) => Moved(State.Placed, widget),
             _ when stone && !front => State.Arch.Section.Map(section => Magnified(widget, section, cursor, pixels / Dpi)).IfNone(Widget.Empty),
-            (_, true) => Elevation(Active(widget, ArchGuides.Span) ? start ? State.Arch.Span.Start : State.Arch.Span.End : State.Arch.Top,
+            (_, true) => Elevation(widget, Active(widget, ArchGuides.Span) ? start ? State.Arch.Span.Start : State.Arch.Span.End : State.Arch.Top,
                 Active(widget, ArchGuides.Bays) || Active(widget, ArchGuides.Pier) ? State.Bays : 1,
                 stone ? State.Arch.Section.Map(section => Selected(widget, section, cursor)) : None),
             _ => Widget.Empty,
@@ -89,7 +89,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
 
     // --- [ORTHOGRAPHIC]
 
-    private Widget Plan(double side) {
+    private Widget Plan(WidgetState<ArchState> widget, double side) {
         ArchRing stone = State.Stone;
         (double depth, double width) = (stone.Depth, stone.Foot);
         double offset = side * depth * double.Tan(side < 0d ? stone.LeftJamb : stone.RightJamb);
@@ -108,7 +108,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
                     s_accent, 1.45d),
                 new DetailMark.Dot(rear, 2.7d, s_accent),
             ];
-        return Drawn(State.Arch.Deep(depth) * State.Arch.Span.At((side + 1d) / 2d), Radius, "Plan", scale, [
+        return Drawn(widget, State.Arch.Deep(depth) * State.Arch.Span.At((side + 1d) / 2d), Radius, "Plan", scale, [
             Grid(scale),
             new DetailMark.Path([inside, outside, far, rear], s_accent, 1.4d) { Fill = Faded(s_accent, 0.18d) },
             new DetailMark.Path([inside, square], s_ink, 1d) { Dash = (4d, 3d) },
@@ -118,7 +118,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         ]);
     }
 
-    private Widget Elevation(Point3d source, int bays, Option<int> selected) {
+    private Widget Elevation(WidgetState<ArchState> widget, Point3d source, int bays, Option<int> selected) {
         double height = State.Arch.Shape.Profile.Rise * State.Span + State.Arch.Stilt;
         double extension = (bays - 1) * (State.Span + State.Pier);
         double half = State.Span / 2d;
@@ -140,7 +140,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
                 Measured(At(0d, 0d), At(0d, State.Arch.Stilt), 0d, Readout.Length(State.Arch.Stilt)),
                 new DetailMark.Dot(At(0d, height), 2.7d, s_accent),
             ];
-        return Drawn(source, Radius, "Elevation", scale, [
+        return Drawn(widget, source, Radius, "Elevation", scale, [
             Grid(scale), .. bayMarks, Measured(At(-half, 0d), At(half + extension, 0d), -10d, Readout.Length(State.Span + extension)), .. heights,
         ]);
     }
@@ -198,7 +198,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             _ => Bearing(Face, first, second, foot ? "Foot" : "Ring"),
         };
         return widget.Held || widget.Inspecting || gap is < 26d and >= 0.25d
-            ? Drawn(State.Arch.At(second), radius, string.Create(CultureInfo.CurrentCulture, $"× {zoom:0.#}"), pixels * zoom, stones + marks)
+            ? Drawn(widget, State.Arch.At(second), radius, string.Create(CultureInfo.CurrentCulture, $"× {zoom:0.#}"), pixels * zoom, stones + marks)
             : Widget.Empty;
     }
 
@@ -318,10 +318,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
 
     public Widget Moved(Arch before, WidgetState<ArchState> widget)
         => Short >= 250d && (widget.Inspecting || !Viewport.GetWorldToScreenScale(State.Arch.Span.Frame.Origin, out double pixels) || Foreshortened(pixels))
-            ? Sectioned(before)
+            ? Sectioned(widget, before)
             : Widget.Empty;
 
-    private Widget Sectioned(Arch before) {
+    private Widget Sectioned(WidgetState<ArchState> widget, Arch before) {
         bool turn = double.Abs(before.Span.Heading - State.Arch.Span.Heading) > Rhino.RhinoMath.SqrtEpsilon;
         bool upright = before.Span.Tilt != State.Arch.Span.Tilt || double.Abs(before.Span.Start.Z - State.Arch.Span.Start.Z) > Rhino.RhinoMath.SqrtEpsilon;
         Vector3d across = State.Arch.Span.Turning.Map(static plane => plane.XAxis).IfNone(Vector3d.XAxis);
@@ -347,7 +347,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             _ => (Readout.Of($"X  {Readout.Length(delta.X)}"), Readout.Of($"Y  {Readout.Length(delta.Y)}")),
         };
         return extent > Rhino.RhinoMath.ZeroTolerance
-            ? Drawn(upright ? State.Arch.Top : State.Arch.Span.Start, Radius, upright ? "Section" : "Plan", scale, [
+            ? Drawn(widget, upright ? State.Arch.Top : State.Arch.Span.Start, Radius, upright ? "Section" : "Plan", scale, [
                 Grid(scale),
                 new DetailMark.Path(from.Add(from[0]), Faded(s_ink, 0.7d), 1d) { Dash = (4d, 3d) },
                 new DetailMark.Path(to, s_accent, 1.25d) { Fill = Faded(s_accent, 0.16d) },

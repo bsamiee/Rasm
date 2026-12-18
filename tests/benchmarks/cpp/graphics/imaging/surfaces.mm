@@ -138,7 +138,8 @@ auto texel_of(const test::metal::Compute_harness& harness, std::array<float, 4> 
     return texels_of(harness, MTLSizeMake(1, 1, 1), std::span{&value, 1U});
 }
 
-auto kernel(test::metal::Dispatch shape, Extent grid, id<MTLTexture> into, std::initializer_list<id<MTLTexture>> reading, std::initializer_list<id<MTLBuffer>> buffers) -> test::metal::Dispatch {
+auto kernel(test::metal::Dispatch shape, Extent grid, id<MTLTexture> _Nonnull into, std::initializer_list<id<MTLTexture>> reading, std::initializer_list<id<MTLBuffer>> buffers)
+    -> test::metal::Dispatch {
     shape.grid = grid.size();
     shape.textures.insert_range(shape.textures.begin(),
         std::views::zip_transform([](NSUInteger index, id<MTLTexture> texture) { return test::metal::Texture_binding{.index = index, .texture = texture}; },

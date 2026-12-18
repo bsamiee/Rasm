@@ -98,13 +98,13 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
         ENCODED(ETC2_RGB8, 8);
         ENCODED(ETC2_RGB8A1, 8);
         ENCODED(EAC_RGBA8, 16);
-        SIGNED(BC4_R, 8);
         SIGNED(BC5_RG, 16);
-        SIGNED(EAC_R11, 8);
-        SIGNED(EAC_RG11, 16);
+        SIGNED(BC4_R, 8);
     case MTLPixelFormatBC6H_RGBFloat:
     case MTLPixelFormatBC6H_RGBUfloat:
         BLOCK(16, 4, 4);
+        SIGNED(EAC_R11, 8);
+        SIGNED(EAC_RG11, 16);
         ASTC(4, 4);
         ASTC(5, 4);
         ASTC(5, 5);
@@ -119,8 +119,9 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
         ASTC(10, 10);
         ASTC(12, 10);
         ASTC(12, 12);
+    default:
+        return (pixel_layout){};
     }
-    return (pixel_layout){};
 }
 
 #undef ASTC

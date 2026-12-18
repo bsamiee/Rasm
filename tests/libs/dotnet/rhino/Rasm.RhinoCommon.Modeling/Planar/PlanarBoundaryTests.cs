@@ -3,12 +3,14 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Planar;
 using Rhino;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Planar;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PlanarBoundaryTests {
+
     // --- [ENCLOSURES]
 
     [Fact]
@@ -87,7 +89,7 @@ public sealed class PlanarBoundaryTests {
             Assert.Equal(sites.Points.Count, diagram.Values.Count);
             double middle = (left + right) / 2d;
             Assert.All(diagram.Values, (cell, index) => {
-                using AreaMassProperties mass = AreaMassProperties.Compute(cell);
+                using AreaMassProperties mass = AreaMassProperties.Compute(cell) ?? throw NotNullException.ForNullValue();
                 Interval span = sites.Points[index] == west ? new Interval(0, middle) : new Interval(middle, 10);
                 Assert.Equal(6d * span.Length, mass.Area, 2d * (6d + span.Length) * ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(new Point3d(span.Mid, 3, 0), mass.Centroid, ModelGrid.Model.Absolute);
@@ -130,6 +132,6 @@ public sealed class PlanarBoundaryTests {
         Assert.Equal(0d, plane.DistanceTo(circle.Center), ModelGrid.Model.Absolute);
     }
 
-    private static PolylineCurve Square(Plane plane, double halfSide) =>
-        new(new Rectangle3d(plane, new Interval(-halfSide, halfSide), new Interval(-halfSide, halfSide)).ToPolyline());
+    private static PolylineCurve Square(Plane plane, double halfSide)
+        => new(new Rectangle3d(plane, new Interval(-halfSide, halfSide), new Interval(-halfSide, halfSide)).ToPolyline());
 }

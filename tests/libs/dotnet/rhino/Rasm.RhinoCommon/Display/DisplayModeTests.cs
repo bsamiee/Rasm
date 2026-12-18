@@ -1,6 +1,7 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;
 using Xunit;
@@ -11,14 +12,17 @@ namespace Rasm.RhinoCommon.Tests.Display;
 public sealed class DisplayModeTests {
     [Fact]
     public Task ATechnicalStyleClearsInheritedLinesWithoutHidingLinesThatUseObjectColors() {
-        var full = TechnicalStyle.Edits(toSeq(TechnicalLine.Items).Map(static line => new TechnicalStyle(line, Some(Color.Black), 1)));
-        var sparse = TechnicalStyle.Edits([new(TechnicalLine.Hidden, None, 1), new(TechnicalLine.Intersections, Some(Color.Red), 2)]);
-        DisplayModeDefinition basis = new(nameof(TechnicalLine), DisplayModeDescription.TechId) { Steps = full.Steps, Keys = full.Keys };
+        (Seq<Step<DisplayModeDescription>> steps, HashMap<ModeKey, ModeValue> keys) =
+            TechnicalStyle.Edits(toSeq(TechnicalLine.Items).Map(static line => new TechnicalStyle(line, Some(Color.Black), 1)));
+        (Seq<Step<DisplayModeDescription>> sparseSteps, HashMap<ModeKey, ModeValue> sparseKeys) =
+            TechnicalStyle.Edits([new(TechnicalLine.Hidden, None, 1), new(TechnicalLine.Intersections, Some(Color.Red), 2)]);
+        DisplayModeDefinition basis = new(nameof(TechnicalLine), DisplayModeDescription.TechId) { Steps = steps, Keys = keys };
 
         return RhinoHost.RunAsync(RhinoHost.Native(DisplayModes.Temporary(basis, parent =>
-            DisplayModes.Temporary(new DisplayModeDefinition(nameof(TechnicalStyle), parent) { Steps = sparse.Steps, Keys = sparse.Keys },
+            DisplayModes.Temporary(new DisplayModeDefinition(nameof(TechnicalStyle), parent) { Steps = sparseSteps, Keys = sparseKeys },
                 id => IO.lift(() => {
                     using DisplayModeDescription actual = DisplayModeDescription.GetDisplayMode(id);
+                    Assert.NotNull(actual);
                     DisplayPipelineAttributes lines = actual.DisplayAttributes;
                     Assert.True(lines.ShowHiddenLines);
                     Assert.True(lines.ShowIntersections);
@@ -48,7 +52,7 @@ public sealed class DisplayModeTests {
     public async Task AFailedDrawingReleasesItsTemporaryModeWithoutRemovingTheOuterMode() {
         DisplayModeDefinition outer = new(nameof(DisplayModeTests), DisplayModeDescription.ShadedId);
         await RhinoHost.RunAsync(RhinoHost.Native(DisplayModes.Temporary(outer, parent =>
-            from child in IO.liftVAsync(async env => Expect.FailedReason(await DisplayModes.Temporary<Unit>(
+            from child in IO.liftVAsync(async env => Expect.FailedReason(await DisplayModes.Temporary(
                 outer with { Base = parent, Name = Guid.NewGuid().ToString() },
                 id => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, id))).RunSafeAsync(env), RhinoReason.Declined))
             let removed = Assert.IsType<Guid>(child.Subject)

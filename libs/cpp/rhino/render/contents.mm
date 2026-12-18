@@ -212,9 +212,9 @@ auto bake_texture(const rhino_bake_request& request, const rhino_rows& filename)
 extern "C" rhino_status rhino_content_discard(void* content) noexcept {
     return values::boundary(
         [](CRhRdkContent& held) static {
-            return values::require_main_thread()
-                .and_then([&] { return values::require(held.IsTopLevel() && !held.IsOwnedByDocument(), values::Rhino_error::declined); })
-                .transform([&] { CRhRdkContent::UninitializeAndDelete(&held); });
+            return values::require_main_thread().and_then([&] { return values::require(held.IsTopLevel() && !held.IsOwnedByDocument(), values::Rhino_error::declined); }).transform([&] {
+                CRhRdkContent::UninitializeAndDelete(&held);
+            });
         },
         values::borrowed(static_cast<CRhRdkContent*>(content)));
 }
@@ -339,6 +339,12 @@ extern "C" rhino_status rhino_texture_bake_need_read(const rhino_bake_surface* s
 
 extern "C" rhino_status rhino_texture_bake(const rhino_bake_request* request, rhino_rows filename, rhino_bake_state* state) noexcept {
     return values::boundary(values::borrowed(state), bake_texture, values::borrowed(request), values::receiver_of(filename));
+}
+
+// --- [ENGINES]
+
+extern "C" rhino_status rhino_universal_render_engine_read(rhino_uuid* id) noexcept {
+    return values::boundary(values::borrowed(id), [] static { return std::expected<rhino_uuid, values::Rhino_error>{std::bit_cast<rhino_uuid>(uuidUniversalRenderEngine)}; });
 }
 
 }

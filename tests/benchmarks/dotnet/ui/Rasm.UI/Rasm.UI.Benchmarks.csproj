@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Headless BenchmarkDotNet suite for Rasm.UI reconciliation, pointer routing, virtualized layout, paragraph wrapping, raster painting, and curve tracing</Description>
+        <Description>Reconciliation, pointer routing, virtualized layout, paragraph wrapping, raster painting, and curve tracing of Rasm.UI</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

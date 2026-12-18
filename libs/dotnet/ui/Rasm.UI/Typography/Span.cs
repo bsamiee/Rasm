@@ -53,7 +53,9 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
 
     private TextSelection Replaced(string text, int caret, Option<int> marked) {
         (int start, int end) = Marked.Map(range => Within(range.Start, range.End)).IfNone(Range);
-        return new TextSelection(string.Concat(Text.AsSpan(..start), text, Text.AsSpan(end..)), start + caret, start + caret) { Marked = marked.Map(length => (start, start + length)) };
+        return new TextSelection(string.Concat(Text.AsSpan(..start), text, Text.AsSpan(end..)), start + caret, start + caret) {
+            Marked = marked.Map(length => (start, start + length)),
+        };
     }
 }
 
@@ -70,6 +72,7 @@ public sealed record TextFace : Monoid<TextFace> {
     private TextFace(Unit _) { }
 
     public required Option<string> Family { get; init; }
+    public required Option<float> Size { get; init; }
     public required Option<SKFontStyleWeight> Weight { get; init; }
     public required Option<SKFontStyleWidth> Width { get; init; }
     public required Option<bool> Italic { get; init; }
@@ -90,6 +93,7 @@ public sealed record TextFace : Monoid<TextFace> {
     public TextFace Combine(TextFace rhs)
         => new(unit) {
             Family = rhs.Family | Family,
+            Size = rhs.Size | Size,
             Weight = rhs.Weight | Weight,
             Width = rhs.Width | Width,
             Italic = rhs.Italic | Italic,

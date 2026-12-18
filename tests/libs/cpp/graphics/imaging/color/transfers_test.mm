@@ -18,7 +18,10 @@
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
+
+extern "C" {
 #include "graphics/imaging/color/transfers.h"
+}
 
 namespace imaging {
 
@@ -26,10 +29,12 @@ namespace imaging {
 
 constexpr auto gray = [](double level) static { return std::array{float(level), float(level), float(level), 0.375F}; };
 
+constexpr auto uniform = [](float level) static { return packed_float3{.x = level, .y = level, .z = level}; };
+
 constexpr auto hlg_scene = [](double signal) static {
-    constexpr double a = 0.17883277;
-    const double c = 0.5 - a * std::log(4 * a);
-    return signal <= 0.5 ? std::pow(signal / std::numbers::sqrt3, 2.0) : (std::exp((signal - c) / a) + 1 - 4 * a) / 12;
+    constexpr double log_gain = 0.17883277;
+    const double log_offset = 0.5 - log_gain * std::log(4 * log_gain);
+    return signal <= 0.5 ? std::pow(signal / std::numbers::sqrt3, 2.0) : (std::exp((signal - log_offset) / log_gain) + 1 - 4 * log_gain) / 12;
 };
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -61,15 +66,15 @@ TEST_CASE("The BT.2100 HLG display gain follows scene luminance on both sides of
     const auto inverted = GENERATE(0U, 1U);
     constexpr std::array signals{std::array{0.4999F, 0.5F, 0.5001F, 1.0F}, std::array{0.75F, 0.25F, 0.875F, 0.25F}, gray(0.25)};
     const Image image{.extent = MTLSizeMake(signals.size(), 1, 1)};
-    const Transfer_hlg_parameters settings{.transfer = {.inverted = inverted}, .range = {.white = 200, .peak = peak}, .luminance = {0.2627F, 0.6780F, 0.0593F}};
+    const Transfer_hlg_parameters settings{.transfer = {.inverted = inverted}, .range = {.white = 200, .peak = peak}, .luminance = {.x = 0.2627F, .y = 0.6780F, .z = 0.0593F}};
     const auto display = signals | std::views::transform([&](const auto& signal) {
-        const auto r = hlg_scene(double(signal[0]));
-        const auto g = hlg_scene(double(signal[1]));
-        const auto b = hlg_scene(double(signal[2]));
-        const double luma = 0.2627 * r + 0.6780 * g + 0.0593 * b;
+        const auto red = hlg_scene(double(signal[0]));
+        const auto green = hlg_scene(double(signal[1]));
+        const auto blue = hlg_scene(double(signal[2]));
+        const double luma = 0.2627 * red + 0.6780 * green + 0.0593 * blue;
         const double gamma = 1.2 + 0.42 * std::log10(double(peak) / 1000);
         const double gain = std::pow(luma, gamma) * double(peak) / (luma * 200);
-        return std::array{float(r * gain), float(g * gain), float(b * gain), signal[3]};
+        return std::array{float(red * gain), float(green * gain), float(blue * gain), signal[3]};
     }) | std::ranges::to<std::vector>();
     const auto actual = image.color_program("transfer_hlg", settings, inverted == 0 ? std::span{display} : std::span{signals}.subspan(0));
     CAPTURE(peak, inverted);
@@ -110,8 +115,18 @@ TEST_CASE("Camera log joins the linear segment at the declared slope and exposur
     const auto inverted = GENERATE(0U, 1U);
     constexpr std::array lights{-0.5, 0.0, 0.4999, 0.5, 0.5001, 1.5};
     const auto signal = [](double x) { return x <= 0.5 ? 0.375 + 0.75 * x : 0.75 + 0.5 * std::log2(x + 0.5); };
-    const Log_parameters settings{.curve = {.log2_slope = {0.5F, 0.5F, 0.5F}, .log_side_offset = {0.25F, 0.25F, 0.25F},
-        .lin_side_slope = {2, 2, 2}, .lin_side_offset = {1, 1, 1}, .has_camera = 1, .lin_side_break = {0.5F, 0.5F, 0.5F}, .linear_slope = {0.75F, 0.75F, 0.75F}}, .inverted = inverted};
+    const Log_parameters settings{
+        .curve = {
+            .log2_slope = uniform(0.5F),
+            .log_side_offset = uniform(0.25F),
+            .lin_side_slope = uniform(2.0F),
+            .lin_side_offset = uniform(1.0F),
+            .has_camera = 1,
+            .lin_side_break = uniform(0.5F),
+            .linear_slope = uniform(0.75F)
+        },
+        .inverted = inverted
+    };
     const Image image{.extent = MTLSizeMake(lights.size(), 1, 1)};
     const auto input = lights | std::views::transform([&](double x) { return gray(inverted == 0 ? x : signal(x)); }) | std::ranges::to<std::vector>();
     const auto actual = image.color_program("log", settings, input);
@@ -126,7 +141,7 @@ TEST_CASE("The quadratic exponent extends negative light by clamping, reflection
     const auto [mirror, pass] = GENERATE(table<std::uint32_t, std::uint32_t>({{0, 0}, {1, 0}, {0, 1}}));
     const auto toe = GENERATE(0U, 1U);
     const auto forward = GENERATE(0U, 1U);
-    const Exponent_parameters settings{.mon_curve = toe, .mirror = mirror, .pass_thru = pass, .forward = forward, .power = {2, 2, 2}, .offset = {0.25F, 0.25F, 0.25F}};
+    const Exponent_parameters settings{.mon_curve = toe, .mirror = mirror, .pass_thru = pass, .forward = forward, .power = uniform(2.0F), .offset = uniform(0.25F)};
     constexpr std::array lights{-0.75, -0.125, 0.0, 0.125, 0.2499, 0.25, 0.2501, 0.75};
     const auto signal = [&](double x) {
         const double t = std::abs(x);

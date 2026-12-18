@@ -251,12 +251,52 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
 
 [[kernel]] void brush_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
-    metal::texture2d<float> paint [[texture(2)]],
-    constant Kuwahara_finish_parameters& finish [[buffer(0)]],
+    metal::texture2d<float, metal::access::read> paint [[texture(2)]],
+    metal::texture2d<float> structure [[texture(3)]],
+    constant Brush_resolve_parameters& brush [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
+    constexpr metal::sampler flow_sampler(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position(within, origin);
-    const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
-    const float4 stroke = float4(cubic_bspline(paint, uv).rgb, source.read(position).a);
-    output.write(brush_finish(stroke, position, finish, [&](const int2 tap) { return clamped(source, tap); }), position);
+    const float2 extent = float2(texture_extent(output));
+    const float4 pixel = source.read(position);
+    const float2 cells = float2(texture_extent(paint));
+    const float2 at = (float2(position) + 0.5F) * cells / extent - 0.5F;
+    const float2 corner = metal::floor(at);
+    const float2 blend = at - corner;
+    const float tone = 0.05F + metal::max(metal::dot(pixel.rgb, float3(1.0F / 3.0F)), 0.0F);
+    const auto agreed = [&](const int index) __attribute__((always_inline)) {
+        const int2 offset = int2(index & 1, index >> 1);
+        const float4 color = clamped(paint, int2(corner) + offset);
+        const float2 tent = metal::select(1.0F - blend, blend, bool2(offset));
+        const float3 apart = (color.rgb - pixel.rgb) / tone;
+        return float4(color.rgb, 1.0F) * (tent.x * tent.y * (metal::fast::exp(-4.0F * metal::length_squared(apart)) + 1e-4F));
+    };
+    const float4 gathered = agreed(0) + agreed(1) + agreed(2) + agreed(3);
+    const float3 stroke = gathered.rgb / gathered.a;
+    const auto grain = [&](const float2 point) __attribute__((always_inline)) {
+        const float2 lattice = point / brush.bristle;
+        const int2 cell = int2(metal::floor(lattice));
+        const float2 fraction = lattice - metal::floor(lattice);
+        const float2 smooth = fraction * fraction * (3.0F - 2.0F * fraction);
+        const auto draw = [&](const int2 shift) { return unit_draws(int4(cell + shift, 0, 0), 0x42727368U).x; };
+        return metal::mix(metal::mix(draw(int2(0, 0)), draw(int2(1, 0)), smooth.x), metal::mix(draw(int2(0, 1)), draw(int2(1, 1)), smooth.x), smooth.y);
+    };
+    const float reach = brush.length / 8.0F;
+    const auto streamline = [&](const auto& self, const float4 walker, const float sum, const uint step) -> float {
+        const float2 tangent = structure_frame(structure.sample(flow_sampler, walker.xy / extent), 1.0F, 0.0F).xy;
+        const float2 heading = metal::dot(tangent, walker.zw) < 0.0F ? -tangent : tangent;
+        const float4 next = float4(metal::fma(heading, float2(reach), walker.xy), heading);
+        return step < 8U ? self(self, next, sum + grain(next.xy), step + 1U) : sum;
+    };
+    const auto traced = [&](const float side) __attribute__((always_inline)) {
+        const float2 tangent = structure_frame(structure.sample(flow_sampler, (float2(position) + 0.5F) / extent), 1.0F, 0.0F).xy;
+        return streamline(streamline, float4(float2(position) + 0.5F, side * tangent), 0.0F, 0U);
+    };
+    const auto relief = [&] {
+        const float mean = (traced(1.0F) + traced(-1.0F) + grain(float2(position) + 0.5F)) / 17.0F;
+        return float3(stroke * metal::fast::exp2(0.5F * brush.impasto * metal::clamp(2.5F * (mean - 0.5F), -1.0F, 1.0F)));
+    };
+    const float4 painted = float4(brush.impasto > 0.0F && brush.length > 0.0F ? relief() : stroke, pixel.a);
+    output.write(brush_finish(painted, position, brush.finish, [&](const int2 tap) { return clamped(source, tap); }), position);
 }

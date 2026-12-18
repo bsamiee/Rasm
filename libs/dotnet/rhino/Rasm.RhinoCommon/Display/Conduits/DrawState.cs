@@ -98,21 +98,23 @@ public closed record DrawState {
             BackBuffer => new FrameState { Flags = rhino_frame_push_flags.saves_back_buffer },
             ColorLocked => new FrameState { Flags = rhino_frame_push_flags.disables_color_write },
             Attributes { Steps: var steps } => new FrameState { Steps = steps, Flags = rhino_frame_push_flags.saves_attributes },
-            Nested nested => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) => pipeline => Native.Sent(nested.Mode, mode => Framed(pipeline, nested, new() {
-                kind = rhino_frame_scope_kind.nested,
-                data = new() {
-                    nested = new() {
-                        mode = mode,
-                        channels = (uint)nested.Stages,
-                        level = nested.Level,
-                        active = nested.Active,
+            Nested nested => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) =>
+                pipeline => Native.Sent(nested.Mode, mode => Framed(pipeline, nested, new() {
+                    kind = rhino_frame_scope_kind.nested,
+                    data = new() {
+                        nested = new() {
+                            mode = mode,
+                            channels = (uint)nested.Stages,
+                            level = nested.Level,
+                            active = nested.Active,
+                        },
                     },
-                },
-            }, body))),
-            Captured { Destination: var destination } => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) => pipeline => Framed(pipeline, destination, new() {
-                kind = rhino_frame_scope_kind.captured,
-                data = new() { captured = (void*)Interop.NativeNonConstPointer(destination) },
-            }, body)),
+                }, body))),
+            Captured { Destination: var destination } => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) =>
+                pipeline => Framed(pipeline, destination, new() {
+                    kind = rhino_frame_scope_kind.captured,
+                    data = new() { captured = (void*)Interop.NativeNonConstPointer(destination) },
+                }, body)),
         };
 
     // --- [DRAWING]
@@ -157,17 +159,8 @@ public closed record DrawState {
     private static Fin<Unit> Remove(DisplayPipeline pipeline, Seq<int> indices)
         => toSeq(indices.Reverse()).Traverse(index => Try.lift(() => pipeline.RemoveClippingPlane(index)).Run()).As().Map(static _ => unit);
 
-    private static Fin<Unit> Popped(DisplayPipeline pipeline, Func<DisplayPipeline, Fin<Unit>> body, Func<Fin<Unit>> pop) {
-        Fin<Unit> drawn;
-        Fin<Unit> restored;
-        try {
-            drawn = Try.lift<Unit>(() => body(pipeline)).Run();
-        } finally {
-            restored = Try.lift<Unit>(pop).Run();
-        }
-
-        return (drawn, restored).Apply(static (_, _) => unit).As();
-    }
+    private static Fin<Unit> Popped(DisplayPipeline pipeline, Func<DisplayPipeline, Fin<Unit>> body, Func<Fin<Unit>> pop)
+        => (Try.lift<Unit>(() => body(pipeline)).Run(), Try.lift<Unit>(pop).Run()).Apply(static (_, _) => unit).As();
 
     // --- [NATIVE]
 

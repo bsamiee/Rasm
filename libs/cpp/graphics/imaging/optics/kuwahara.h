@@ -30,6 +30,13 @@ typedef struct Kuwahara_quadrants_varied_parameters {
     Kuwahara_finish_parameters finish;
 } Kuwahara_quadrants_varied_parameters;
 
+typedef struct Brush_resolve_parameters {
+    Kuwahara_finish_parameters finish;
+    float impasto;
+    float length;
+    float bristle;
+} Brush_resolve_parameters;
+
 typedef struct Kuwahara_sectors_parameters {
     metal_varying_parameters radius;
     float sharpness;
@@ -43,5 +50,6 @@ static_assert(sizeof(Kuwahara_finish_parameters) == 20U && alignof(Kuwahara_fini
 static_assert(sizeof(Kuwahara_quadrants_parameters) == 24U && alignof(Kuwahara_quadrants_parameters) == 4U);
 static_assert(sizeof(Kuwahara_quadrants_varied_parameters) == 40U && alignof(Kuwahara_quadrants_varied_parameters) == 8U);
 static_assert(__builtin_offsetof(Kuwahara_quadrants_varied_parameters, reach) == 0U);
+static_assert(sizeof(Brush_resolve_parameters) == 32U && alignof(Brush_resolve_parameters) == 4U);
 static_assert(sizeof(Kuwahara_sectors_parameters) == 48U && alignof(Kuwahara_sectors_parameters) == 8U);
 static_assert(__builtin_offsetof(Kuwahara_sectors_parameters, radius) == 0U && __builtin_offsetof(Kuwahara_sectors_parameters, sharpness) == 16U);

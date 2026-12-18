@@ -51,11 +51,12 @@ public sealed class BakeTests(Fixtures fixtures) {
             })
             select unit).Bracket().OnMainThread);
 
-    public static TheoryData<StashOverwriteMode, double[], BakeDataState[]> Reconciliation => new() {
-        { StashOverwriteMode.Overwrite, [31], [BakeDataState.Valid] },
-        { StashOverwriteMode.Skip, [13], [BakeDataState.Expired] },
-        { StashOverwriteMode.Sever, [13, 31], [BakeDataState.None, BakeDataState.Valid] },
-    };
+    public static TheoryData<StashOverwriteMode, double[], BakeDataState[]> Reconciliation
+        => new() {
+            { StashOverwriteMode.Overwrite, [31], [BakeDataState.Valid] },
+            { StashOverwriteMode.Skip, [13], [BakeDataState.Expired] },
+            { StashOverwriteMode.Sever, [13, 31], [BakeDataState.None, BakeDataState.Valid] },
+        };
 
     [Theory]
     [MemberData(nameof(Reconciliation))]
@@ -75,7 +76,7 @@ public sealed class BakeTests(Fixtures fixtures) {
                 Assert.Equal(states, points.Select(static point => BakeKey.HarvestFromObject(point, out _)));
                 Assert.Equal(id, points[0].Id);
                 Assert.Equal(mode is StashOverwriteMode.Skip ? [] : new[] { points[^1].Id }, written);
-                Assert.Equal(mode is StashOverwriteMode.Overwrite, written.Contains(id));
+                Assert.Equal(mode is StashOverwriteMode.Overwrite, written.Exists(row => row == id));
             })
             select unit));
 
@@ -121,7 +122,7 @@ public sealed class BakeTests(Fixtures fixtures) {
     public Task FillingAHoleAfterAnEmptyBranchKeepsTheLaterItemsObjectIdentity()
         => RhinoHost.RunAsync(RhinoHost.Headless(static target =>
             from process in IO.lift(Guid.NewGuid)
-            let sparse = Garden.TreeFromArrays<Point3d>([[], [Point3d.Origin, new(7, 0, 0)]], nulls: [[], [true, false]])
+            let sparse = Garden.TreeFromArrays([[], [Point3d.Origin, new(7, 0, 0)]], nulls: [[], [true, false]])
             from first in new Bake("stock", process, sparse).Into(target)
             let id = Assert.Single(first)
             let filled = Garden.TreeFromArrays<Point3d>([[], [new(5, 0, 0), new(13, 0, 0)]])

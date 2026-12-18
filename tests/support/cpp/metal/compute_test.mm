@@ -142,9 +142,9 @@ TEST_CASE("The final texture row needs no trailing padding and the shader never 
         REQUIRE(pixels.size() == grid.width * grid.height);
         std::ranges::for_each(std::views::indices(pixels.size()), [&](std::size_t at) {
             CAPTURE(at);
-            const auto& [r, g, b, a] = pixels[at];
+            const auto& [red, green, blue, alpha] = pixels[at];
             const auto index = at < grid.width ? at : at + padding;
-            CHECK(std::array{-r, -g, -b, a - 0.25F} == source[index]);
+            CHECK(std::array{-red, -green, -blue, alpha - 0.25F} == source[index]);
         });
         const auto partial = harness.texture(grid, input.pixelFormat, input.usage, bytes.first(bytes.size() - 1U), layout);
         REQUIRE_FALSE(partial.has_value());
@@ -164,7 +164,7 @@ TEST_CASE("An array whose total byte count wraps cannot upload a single slice", 
 }
 
 TEST_CASE("GPU readback excludes bit proxies, immutable elements and owning strings at compile time", "[gpu]") {
-    []<typename... Elements>() static {
+    [static]<typename... Elements> {
         STATIC_REQUIRE_FALSE((requires(const Compute_harness& gpu) { gpu.read<Elements>(nil); } || ...));
         STATIC_REQUIRE_FALSE((requires(const Compute_harness& gpu) { gpu.read_texture<Elements>(nil); } || ...));
     }.operator()<bool, const float, std::string>();
@@ -264,7 +264,7 @@ TEST_CASE("Completed commands release their allocations while the queue remains 
         @autoreleasepool {
             const auto buffer = checked(harness.upload(std::array{1U}));
             observed = buffer;
-            static_cast<void>(checked(harness.run(std::array<Step, 1>{Fill{.buffer = buffer}})));
+            REQUIRE(harness.run(std::array<Step, 1>{Fill{.buffer = buffer}}).has_value());
         }
         const id<MTLBuffer> retained = observed;
         CHECK(retained == nil);

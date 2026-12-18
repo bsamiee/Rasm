@@ -16,7 +16,10 @@
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
+
+extern "C" {
 #include "graphics/imaging/optics/outlines.h"
+}
 
 namespace imaging {
 
@@ -27,12 +30,14 @@ TEST_CASE("Earlier contour claims retain priority as later strokes expand by the
     constexpr int width = 7;
     const Image image{.extent = MTLSizeMake(width, 3, 1)};
     const auto mask = image.plane(std::array{std::array<float, 4>{}, std::array{0.5F, 0.0F, 0.0F, 1.0F}, std::array{1.0F, 0.0F, 0.0F, 1.0F}}, 1);
-    const auto seeds =
-        std::views::indices(width * 3) | std::views::transform([](int i) static { return std::array{3.0F, static_cast<float>(i / width), -1.0F, -1.0F}; }) | std::ranges::to<std::vector>();
+    const auto seeds = std::views::indices(3)
+                       | std::views::transform([width](int row) { return std::views::repeat(std::array{3.0F, static_cast<float>(row), -1.0F, -1.0F}, width); })
+                       | std::views::join
+                       | std::ranges::to<std::vector>();
     const auto layer = image.plane(std::vector(seeds.size(), std::array{0.0F, 0.25F, 0.0F, 0.25F}), width);
     const auto ink = image.plane(std::views::single(std::array{1.0F, 0.0F, 0.0F, 1.0F}), 1);
     const Outlines_parameters settings{
-        .pixels = {{mask.gpuResourceID._impl}, 5, 0.2F},
+        .pixels = {.coverage = {.handle = mask.gpuResourceID._impl}, .value = 5, .least = 0.2F},
         .alignment = 0,
         .first = first,
         .has_taper = 0,
@@ -52,14 +57,14 @@ TEST_CASE("Earlier contour claims retain priority as later strokes expand by the
             .textures =
                 {{.index = 1, .texture = image.plane(seeds, width)}, {.index = 2, .texture = layer}, {.index = 3, .texture = ink}, {.index = 4, .texture = ink}, {.index = 5, .texture = layer}},
             .indirect_resources = {mask}});
-    std::ranges::for_each(std::views::indices(seeds.size()), [&](std::size_t i) {
-        const int distance = std::abs(static_cast<int>(i % width) - 3);
-        const int y = static_cast<int>(i / width);
+    std::ranges::for_each(std::views::indices(seeds.size()), [&](std::size_t pixel) {
+        const int distance = std::abs(static_cast<int>(pixel % width) - 3);
+        const auto y = static_cast<int>(pixel / width);
         const float coverage = distance < y ? 1.0F : distance == y ? 0.5F : 0.0F;
         const float prior = first == 0 ? 0.25F : 0.0F;
         const float inked = coverage * (1 - prior);
         CAPTURE(first, distance, y);
-        CHECK_THAT(actual[i], Catch::Matchers::RangeEquals(std::array{inked, prior, 0.0F, inked + prior}, test::Tolerance{1e-6}));
+        CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(std::array{inked, prior, 0.0F, inked + prior}, test::Tolerance{1e-6}));
     });
 }
 

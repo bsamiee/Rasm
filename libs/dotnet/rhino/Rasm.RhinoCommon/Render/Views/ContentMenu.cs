@@ -13,13 +13,13 @@ namespace Rasm.RhinoCommon.Render.Views;
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class EngineScope {
-    public static readonly EngineScope Own = new(alwaysShow: false, static () => Session.PlugIn.Map(static plugIn => plugIn.Id).IfFail(Guid.Empty));
-    public static readonly EngineScope Every = new(alwaysShow: true, static () => new Guid(0x99999999, 0x9999, 0x9999, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99));
+    public static readonly EngineScope Own = new(alwaysShow: false, static () => Session.PlugIn.Map(static plugIn => plugIn.Id));
+    public static readonly unsafe EngineScope Every = new(alwaysShow: true, static () => Native.Value<Guid>(nameof(Every), HostNative.rhino_universal_render_engine_read));
 
     public bool AlwaysShow { get; }
 
     [UseDelegateFromConstructor]
-    public partial Guid TabEngineId();
+    public partial Fin<Guid> TabEngineId();
 }
 
 public sealed record ContentScope(RenderContentKind Kinds) {

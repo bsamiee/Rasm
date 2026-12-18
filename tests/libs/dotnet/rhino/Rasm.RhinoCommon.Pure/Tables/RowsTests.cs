@@ -13,8 +13,8 @@ public sealed class RowsTests {
     public void PruningKeepsTheFirstMatchingRowAliveWhenNamesDifferOnlyInCase()
         => Gen.Int[2, 12].Select(Gen.Int[1, 100]).Sample(static (count, start) => {
             Seq<(int Id, string Name)> matching = toSeq(Enumerable.Range(start, count).Reverse()
-                .Select(static id => (Id: id, Name: id % 2 == 0 ? "INK" : "Ink")));
-            Seq<(int Id, string Name)> rows = matching.Cons((0, "Pencil"));
+                .Select(static id => (Id: id, Name: int.IsEvenInteger(id) ? "INK" : "Ink")));
+            Seq<(int Id, string Name)> rows = Seq((Id: 0, Name: "Pencil")) + matching;
             Seq<RowPlan<(int Id, string Name), string>> plan = RowPlan.Of(
                 rows, Seq("ink"), static row => row.Name, identity, StringComparer.OrdinalIgnoreCase, Prune.Purge).ThrowIfFail();
             RowPlan<(int Id, string Name), string>.Change retained = Assert.IsType<RowPlan<(int Id, string Name), string>.Change>(plan[0]);

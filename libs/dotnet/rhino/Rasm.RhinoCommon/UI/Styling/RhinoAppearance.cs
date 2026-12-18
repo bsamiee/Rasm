@@ -1,5 +1,4 @@
 using System.ComponentModel.DataAnnotations;
-using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -10,6 +9,7 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Eto.Styling;
 using Rasm.UI.Hosting;
+using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using Rhino;
 using Rhino.ApplicationSettings;
@@ -94,15 +94,26 @@ public static class RhinoAppearance {
             };
         }).OnMainThread;
 
-    public static IO<Unit> Applied(Option<Control> owner, IO<Unit> apply)
+    public static IO<Option<SolvedTheme>> Solved(RhinoDoc doc, Shaping shaping)
+        => IO.lift(() => Optional(RhinoEtoApp.MainWindowForDocument(doc)))
+            .Bind(window => window.Traverse(main => Hosted(doc, shaping, main)).As())
+            .OnMainThread;
+
+    public static IO<Unit> Applied(Option<Eto.Forms.Control> owner, IO<Unit> apply)
         => (from watched in Changed.Within(_ => apply)
             from owned in owner.Traverse(control => Watching(control, apply)).As()
             from applied in apply
             select unit).BracketFail().OnMainThread;
 
-    private static IO<Unit> Watching(Control control, IO<Unit> apply)
+    private static IO<SolvedTheme> Hosted(RhinoDoc doc, Shaping shaping, Eto.Forms.Window main)
+        => from platform in EtoAppearance.Read(main, shaping)
+           from host in Over(platform, Some(doc))
+           from solved in IO.lift(Theme.Of(host).Solved(host))
+           select solved;
+
+    private static IO<Unit> Watching(Eto.Forms.Control control, IO<Unit> apply)
         => from themed in Scopes.Acquired(EtoAppearance.Watch(control, IO.lift(() => ignore(Session.Run(apply.OnMainThread)))))
-           from window in IO.lift(() => Optional(control as Window ?? control.ParentWindow))
+           from window in IO.lift(() => Optional(control as Eto.Forms.Window ?? control.ParentWindow))
            from scaled in window.Map(parent => HostEvent.Of<EventArgs>(
                    handler => parent.LogicalPixelSizeChanged += handler, handler => parent.LogicalPixelSizeChanged -= handler))
                .IfNone(HostEvent.Empty<EventArgs>()).Within(_ => apply)

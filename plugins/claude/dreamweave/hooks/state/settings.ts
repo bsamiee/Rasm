@@ -51,7 +51,6 @@ class Settings extends Context.Service<Settings>()('@rasm/dreamweave/hooks/state
                     Effect.flatMap((current) => applyEntry(prefix, current, { key, value })),
                     Effect.flatMap((next) => Ref.set(held, next)),
                 ),
-            resolveModel: (configured: string) => (configured === 'session' ? engine.model : Effect.succeed(configured)),
         };
     }),
 }) {}

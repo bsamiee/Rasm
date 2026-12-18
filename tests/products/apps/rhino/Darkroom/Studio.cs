@@ -16,7 +16,6 @@ using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Geometry;
 using Rhino.PlugIns;
 using Rhino.Render;
 using Xunit;
@@ -24,7 +23,7 @@ using Xunit;
 namespace Darkroom.Tests;
 
 [CollectionDefinition]
-public sealed class RenderCollection : ICollectionFixture<Studio>;
+public sealed class Renders : ICollectionFixture<Studio>;
 
 public sealed class Studio(Fixtures fixtures) : IAsyncLifetime {
     private bool _autoSave;
@@ -40,7 +39,7 @@ public sealed class Studio(Fixtures fixtures) : IAsyncLifetime {
         => _ = await when(_autoSave, IO.lift(static () => SupportOptions.SetAutoSaveRenderings(b: true))).As().OnMainThread.RunAsync(CancellationToken.None);
 
     internal static DarkroomState Room(RhinoDoc doc)
-        => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, RenderQueue.Empty, new RunReading(None, false, None, new RenderFindings([])),
+        => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, RenderQueue.Empty, new RunReading(None, false, None, new RenderFindings([]), []),
             DeliveryReading.Idle, new PictureReading(None), new DarkroomView());
 
     internal static WorkItem<QueueJob, QueueProgress> Work(WorkStatus status, Seq<QueuedRender> shots, Option<QueueProgress> checkpoint = default) {

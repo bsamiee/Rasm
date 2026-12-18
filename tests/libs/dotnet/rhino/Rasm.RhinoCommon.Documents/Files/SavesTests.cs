@@ -25,16 +25,16 @@ public sealed class SavesTests(Fixtures fixtures) {
 
     [Fact]
     public async Task SavingAnOlderTemplateDoesNotMakeItTheDocumentsSaveTarget() {
-        const int templateVersion = 7;
+        const int TemplateVersion = 7;
         FilePath path = FilePath.Create(await fixtures.PathAsync("template.3dm"));
 
         (string? previous, string? current) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from added in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             let previous = doc.Path
-            from saved in Exchange.Write(doc, new WriteTarget.Template(path), ModelFormat.Default with { Version = Some(templateVersion) })
+            from saved in Exchange.Write(doc, new WriteTarget.Template(path), ModelFormat.Default with { Version = Some(TemplateVersion) })
             select (previous, doc.Path)));
 
         Assert.Equal(previous, current);
-        Assert.Equal(10 * templateVersion, File3dm.ReadArchiveVersion(path));
+        Assert.Equal(10 * TemplateVersion, File3dm.ReadArchiveVersion(path));
     }
 }

@@ -9,13 +9,12 @@
 #endif
 
 #ifndef __METAL_VERSION__
-namespace rhino::interactive::scene {
-
+extern "C" {
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Gradient_mode : uint32_t { linear, radial };
+enum Gradient_mode : uint32_t { gradient_mode_linear, gradient_mode_radial };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -110,6 +109,5 @@ static_assert(__builtin_offsetof(Inset_uniforms, baseline) == 104U);
 static_assert(__builtin_offsetof(Inset_uniforms, weight) == 108U);
 
 #ifndef __METAL_VERSION__
-
 }
 #endif

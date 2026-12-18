@@ -33,12 +33,12 @@ const plugin = Plugin({
     versionActions: true,
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { options, workspaceRoot } = context;
-        const { Analyzer } = yield* Effect.promise(() => import('@rasm/nx-dotnet/analyzer'));
-        const evaluation = yield* Analyzer.evaluate(workspaceRoot, missed);
+        const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx/msbuild'));
+        const evaluation = yield* MSBuild.evaluate(workspaceRoot, missed);
         const buildName = context.targetName('build');
         const packName = context.targetName('pack');
         const table = yield* Result.match(evaluation, {
-            onFailure: () => Effect.succeed(Record.fromIterableWith(missed, (file) => [file, { sources: [escapeGlob(file), escapeGlob(context.relativize(Analyzer.packaged))], executables: ['dotnet'] }] as const)),
+            onFailure: () => Effect.succeed(Record.fromIterableWith(missed, (file) => [file, { sources: [escapeGlob(file), escapeGlob(context.relativize(MSBuild.packaged))], executables: ['dotnet'] }] as const)),
             onSuccess: Effect.fnUntraced(function* ({ analyzer, stdout, installed, sources }) {
                 const report = yield* decodeReport(stdout).pipe(Effect.catchTag('SchemaError', (error) => new Cause.UnknownError(error, `${context.relativize(analyzer)} report unreadable: ${error.message}`)));
                 const missedSet = new Set(missed);
@@ -46,7 +46,7 @@ const plugin = Plugin({
                     report.nodes.filter(({ file }) => missedSet.has(file)),
                     ({ file, name, targetExt, publishable, version, platforms, imports }) => {
                         const root = posix.dirname(file);
-                        const stamps = { sources: Array.dedupe([...NxWorkspace.ancestorsOrSelf(root).map((at) => posix.join(escapeGlob(at), Analyzer.settings)), ...[file, ...imports].map(escapeGlob), ...sources]), installed, executables: ['dotnet'], environment: Array.dedupe(['DOTNET_ROOT', ...report.variables]) };
+                        const stamps = { sources: Array.dedupe([...NxWorkspace.ancestorsOrSelf(root).map((at) => posix.join(escapeGlob(at), MSBuild.settings)), ...[file, ...imports].map(escapeGlob), ...sources]), installed, executables: ['dotnet'], environment: Array.dedupe(['DOTNET_ROOT', ...report.variables]) };
                         const isYak = publishable && YAK_EXTENSIONS.has(targetExt.toLowerCase());
                         const released = isYak && version !== null;
                         const outputPath = context.resolveOutput(options.outputPath, root, name).replaceAll('{version}', version ?? '');

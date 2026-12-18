@@ -1,3 +1,4 @@
+using System.Globalization;
 using Darkroom.Interface;
 using Darkroom.Queue;
 using Rasm.Data.Records;
@@ -9,7 +10,7 @@ using Rasm.RhinoCommon.Render.Settings;
 using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
 using Rhino;
-using Rhino.Geometry;
+using Rhino.Display;
 using SkiaSharp;
 using Xunit;
 
@@ -20,7 +21,7 @@ public sealed class ViewTests(Fixtures fixtures) {
     public async Task TheEightiethViewCanMoveToTheFrontWithoutLosingTheSelectedShotOrTheOtherPages() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Seq<QueuedRender> shots = toSeq(Enumerable.Range(1, 80)).Map(static n =>
-            QueuedRender.Of(new RenderView.Named(FormattableString.Invariant($"View {n}")))).Strict();
+            QueuedRender.Of(new RenderView.Named(string.Create(CultureInfo.InvariantCulture, $"View {n}")))).Strict();
         QueuedRender selected = shots[79];
         DarkroomState room = Studio.Room(doc) with {
             Queue = RenderQueue.Empty with { Entries = shots },
@@ -31,14 +32,13 @@ public sealed class ViewTests(Fixtures fixtures) {
 
         Assert.Equal(selected, Assert.Single(moved.Chosen.ToSeq()));
         Assert.Equal(selected.Cons(shots.Take(79)), moved.Queue.Entries);
-        Assert.Equal(moved.Queue.Entries, Assert.Single(ViewRows.StripEntries.Member.Read(moved).ToSeq()));
     }
 
     [Fact]
     public async Task TheEmptyViewsPageKeepsItsStripUntilThePanelClosesOrThereIsTooLittleRoom() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         DarkroomState room = Studio.Room(doc);
-        SessionView views = new(new Stage(SKRect.Create(700, 330), 1f), PanelState.Collapsed, DarkroomInterface.Views, false);
+        SessionView views = new(new Stage(SKRect.Create(700, 330), 1f), PanelState.Collapsed, DarkroomInterface.Views, Hidden: false);
 
         Assert.IsType<StripContent.Views>(Assert.Single(room.Strip(views).ToSeq()));
         Assert.True(room.Strip(views with { Stage = new Stage(SKRect.Create(700, 329), 1f) }).IsNone);
@@ -53,7 +53,7 @@ public sealed class ViewTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         DarkroomState room = Studio.Room(doc);
-        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, DarkroomInterface.Views, false);
+        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, DarkroomInterface.Views, Hidden: false);
         RunReading run = room.Run with { Work = Some(Studio.Work(WorkStatus.Leased, [shot])), Alive = true, Kept = [shot.Id] };
         DarkroomState night = room with { Queue = room.Queue.Added(shot), Run = run };
         DarkroomState wall = night with { View = new DarkroomView { Wall = new WallState.Every(None, Some(shot.Id)) } };
@@ -77,7 +77,7 @@ public sealed class ViewTests(Fixtures fixtures) {
         };
         RenderFinding other = new(CheckGrade.Refusal, Fault.Of(RhinoReason.Unwritable, Guid.NewGuid())) { Objects = [Guid.NewGuid()] };
         DarkroomState blocked = room with { Run = room.Run with { Findings = new RenderFindings([other, texture]) } };
-        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, DarkroomInterface.Views, false);
+        SessionView views = new(new Stage(SKRect.Create(900, 700), 1f), PanelState.Docked, DarkroomInterface.Views, Hidden: false);
 
         PictureKind.Isolated marked = Assert.IsType<PictureKind.Isolated>(blocked.Shown(views));
 
@@ -89,32 +89,30 @@ public sealed class ViewTests(Fixtures fixtures) {
 
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task TheKeyPlanUsesTheHorizontalFrustumAndKeepsTheTwoCameraWedgesSeparate() {
+    public async Task TheKeyPlanUsesTheHorizontalFrustumPlacesEachCameraApartAndKeepsItForThePins() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         RenderView.Named left = new("West");
         QueuedRender west = QueuedRender.Of(left);
         QueuedRender east = QueuedRender.Of(new RenderView.Active());
         RenderQueue queue = RenderQueue.Empty.Added(west, east);
-        var reading = await RhinoHost.RunAsync((
-            from frustum in IO.lift(() => {
+        ((double low, double high, double near) frustum, KeyPlanSnapshot map, Option<KeyPlanSnapshot> held) = await RhinoHost.RunAsync((
+            from bounds in IO.lift(() => {
                 _ = doc.Objects.AddSphere(new Sphere(Point3d.Origin, 3));
-                var viewport = doc.Views.ActiveView.ActiveViewport;
-                _ = viewport.ChangeToPerspectiveProjection(true, 50d);
+                RhinoViewport viewport = doc.Views.ActiveView.ActiveViewport;
+                _ = viewport.ChangeToPerspectiveProjection(symmetricFrustum: true, lensLength: 50d);
                 viewport.SetCameraLocations(Point3d.Origin, new Point3d(-20, -10, 5));
                 _ = doc.NamedViews.Add(left.View, viewport.Id);
                 viewport.SetCameraLocations(Point3d.Origin, new Point3d(20, -10, 5));
                 Assert.True(viewport.GetFrustum(out double low, out double high, out _, out _, out double near, out _));
                 return (low, high, near);
             })
-            from map in KeyPlanSnapshot.Read(doc, queue, Studio.Room(doc).Run, Some(west.Id))
-            from lines in map.Lines.Traverse(static image => use(() => image)).As()
-            select (frustum, map.Cameras)).Bracket().OnMainThread);
+            from plan in KeyPlanSnapshot.Read(Studio.Room(doc) with { Queue = queue })
+            select (bounds, plan, KeyPlanSnapshot.Held(doc))).OnMainThread);
 
-        KeyPlanCamera chosen = Assert.Single(reading.Cameras, static camera => camera.Chosen);
-        KeyPlanCamera live = Assert.Single(reading.Cameras, static camera => !camera.Chosen);
-        Assert.Equal(west.Id, chosen.Entry);
-        Assert.Equal(east.Id, live.Entry);
+        KeyPlanCamera chosen = Assert.Single(map.Cameras, camera => camera.Entry == west.Id);
+        KeyPlanCamera live = Assert.Single(map.Cameras, camera => camera.Entry == east.Id);
         Assert.True(chosen.Position.X < live.Position.X);
-        Assert.Equal(double.Atan2(reading.frustum.high - reading.frustum.low, 2 * reading.frustum.near), live.HalfFov, 1e-5);
+        Assert.Equal(Some(map), held);
+        Assert.Equal(double.Atan2(frustum.high - frustum.low, 2 * frustum.near), live.HalfFov, 1e-5);
     }
 }

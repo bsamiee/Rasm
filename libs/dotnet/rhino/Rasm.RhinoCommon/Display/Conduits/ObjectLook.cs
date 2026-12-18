@@ -6,7 +6,7 @@ namespace Rasm.RhinoCommon.Display.Conduits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum SelectionScope {
+public enum SelectionFilter {
     Any = (int)rhino_selection_scope.any,
     Selected = (int)rhino_selection_scope.selected,
     SelectedIncludingSubobjects = (int)rhino_selection_scope.selected_including_subobjects,
@@ -17,7 +17,7 @@ public enum SelectionScope {
 
 public sealed record ObjectScope {
     public ObjectType Geometry { get; init; } = ObjectType.AnyObject;
-    public SelectionScope Selection { get; init; }
+    public SelectionFilter Selection { get; init; }
     public Seq<Guid> Objects { get; init; }
 
     internal Func<RhinoObject, bool> Predicate {
@@ -30,10 +30,10 @@ public sealed record ObjectScope {
 
     internal bool Accepts(RhinoObject found)
         => Selection switch {
-            SelectionScope.Any => true,
-            SelectionScope.Selected => found.IsSelected(checkSubObjects: false) is not 0,
-            SelectionScope.SelectedIncludingSubobjects => found.IsSelected(checkSubObjects: true) is not 0,
-            SelectionScope.Unselected => found.IsSelected(checkSubObjects: true) is 0,
+            SelectionFilter.Any => true,
+            SelectionFilter.Selected => found.IsSelected(checkSubObjects: false) is not 0,
+            SelectionFilter.SelectedIncludingSubobjects => found.IsSelected(checkSubObjects: true) is not 0,
+            SelectionFilter.Unselected => found.IsSelected(checkSubObjects: true) is 0,
         };
 }
 
@@ -76,10 +76,13 @@ public closed record LookEffect {
     internal rhino_look_effect Row
         => this switch {
             Tinted { Color: var color } => new() { kind = rhino_look_kind.tinted, data = new() { tint = Native.Argb(color) } },
-            Faded { Toward: var toward, Amount: var amount } => new() { kind = rhino_look_kind.faded, data = new() { fade = new() { toward = Native.Argb(toward), amount = amount } } },
+            Faded { Toward: var toward, Amount: var amount }
+                => new() { kind = rhino_look_kind.faded, data = new() { fade = new() { toward = Native.Argb(toward), amount = amount } } },
             Dithered { Amount: var amount } => new() { kind = rhino_look_kind.dithered, data = new() { dither = amount } },
-            Hatched { Strength: var strength, WidthInPixels: var width } => new() { kind = rhino_look_kind.hatched, data = new() { hatch = new() { strength = strength, width = width } } },
-            Edged { Edge: var edge, Silhouette: var silhouette } => new() { kind = rhino_look_kind.edged, data = new() { edges = new() { edge = Native.Argb(edge), silhouette = Native.Argb(silhouette) } } },
+            Hatched { Strength: var strength, WidthInPixels: var width }
+                => new() { kind = rhino_look_kind.hatched, data = new() { hatch = new() { strength = strength, width = width } } },
+            Edged { Edge: var edge, Silhouette: var silhouette }
+                => new() { kind = rhino_look_kind.edged, data = new() { edges = new() { edge = Native.Argb(edge), silhouette = Native.Argb(silhouette) } } },
             Placed { Motion: var motion } => new() { kind = rhino_look_kind.placed, data = new() { pose = motion } },
             Hidden => new() { kind = rhino_look_kind.hidden },
         };

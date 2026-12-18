@@ -1,4 +1,3 @@
-using System.Drawing;
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -60,13 +59,13 @@ public sealed class MotionTests(Fixtures fixtures) {
     public async Task PausingRejectsOldTicksAndRetargetingRestartsFromTheLastVisiblePose() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Vector3d stride = new(8, -4, 0);
+        Atom<Seq<Func<NodaTime.Duration, bool>>> ticks = Atom(Seq<Func<NodaTime.Duration, bool>>());
         await RhinoHost.RunAsync(RhinoHost.Bound(
-            from view in RhinoHost.View(doc, nameof(MotionTests), DefinedViewportProjection.Perspective, new Size(320, 240))
+            from view in RhinoHost.View(doc, nameof(MotionTests), DefinedViewportProjection.Perspective, new System.Drawing.Size(320, 240))
             let target = new ViewportTarget.Serial(view.RuntimeSerialNumber)
             let viewport = view.ActiveViewport
             let opening = viewport.CameraLocation
             from camera in new CameraSource.Port(target).Read(doc)
-            from ticks in atomIO(Seq<Func<NodaTime.Duration, bool>>())
             let move = new CameraMove(new ViewportSet.One(target), Shift(camera.Pose, stride), NodaTime.Duration.FromSeconds(4), identity, new Redraw.Silent()) {
                 Clock = TimeProvider.System,
                 Frames = Some<Func<Func<NodaTime.Duration, bool>, IO<Unit>>>(tick => ticks.SwapIO(held => held.Add(tick)).Map(unit)),
@@ -90,7 +89,7 @@ public sealed class MotionTests(Fixtures fixtures) {
                 RhinoHost.PointsClose(opening - stride, viewport.CameraLocation, s_close.Absolute);
             })
             from completed in motion.Completed
-            select unit));
+            select unit)).WaitAsync(TestContext.Current.CancellationToken);
     }
 
     [Theory(Timeout = 30_000)]
@@ -102,7 +101,7 @@ public sealed class MotionTests(Fixtures fixtures) {
         Atom<Seq<double>> shares = Atom(Seq<double>());
         Vector3d offset = new(10, -4, 3);
         ((Point3d Eye, Point3d Target) opening, Point3d eye, Point3d targetPoint) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from view in RhinoHost.View(doc, nameof(MotionTests), DefinedViewportProjection.Perspective, new Size(300, 200))
+            from view in RhinoHost.View(doc, nameof(MotionTests), DefinedViewportProjection.Perspective, new System.Drawing.Size(300, 200))
             let target = new ViewportTarget.Serial(view.RuntimeSerialNumber)
             let port = view.ActiveViewport
             let original = (Eye: port.CameraLocation, Target: port.CameraTarget)
@@ -117,7 +116,7 @@ public sealed class MotionTests(Fixtures fixtures) {
             }
             from handle in move.Drive(doc)
             from completed in handle.Completed
-            select (original, port.CameraLocation, port.CameraTarget)));
+            select (original, port.CameraLocation, port.CameraTarget))).WaitAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(expected, shares.Value);
         RhinoHost.PointsClose(opening.Eye + offset / 2d, eye, s_close.Absolute);

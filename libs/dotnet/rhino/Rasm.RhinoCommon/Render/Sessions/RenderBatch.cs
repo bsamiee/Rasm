@@ -135,7 +135,7 @@ public closed record TakeFailure {
     [Range(0, int.MaxValue)] public int Retries { get; init; }
 
     public sealed record Last : TakeFailure {
-        [Range(1, int.MaxValue)] public new int Retries { get; init; } = 1;
+        public Last() => Retries = 1;
     }
 }
 
@@ -186,7 +186,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
         IO<TakeProgress> Failed(TakeProgress held, int retry, Error error)
             => shots.Find(moment => !held.Holds(moment)).Match(
                 Some: moment => Failure switch {
-                    TakeFailure.Last last when held.Attempts <= last.Retries =>
+                    TakeFailure.Last when held.Attempts <= Failure.Retries =>
                         Recorded(new BatchEvent.Deferred(index, moment, error), held),
                     TakeFailure.Stop or TakeFailure.Skip when retry < Failure.Retries => Attempt(held, retry + 1),
                     TakeFailure.Stop => IO.fail<TakeProgress>(error),

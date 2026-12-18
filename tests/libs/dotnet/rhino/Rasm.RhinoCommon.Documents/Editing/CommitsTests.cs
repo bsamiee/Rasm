@@ -14,7 +14,7 @@ public sealed class CommitsTests {
 
     [Fact]
     public async Task AJoinedCommitLeavesTheCallersRecordOpenAndAllThreeWritesUndoTogether() {
-        (uint serial, Option<uint> joined, string name, uint open, Guid[] present, Guid[] restored) =
+        (uint serial, Recording joined, string name, uint open, Guid[] present, Guid[] restored) =
             await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
                 from begun in IO.lift(() => doc.BeginUndoRecord("Outer"))
                 from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
@@ -24,11 +24,12 @@ public sealed class CommitsTests {
                 from ended in Calls.Accepted(() => doc.EndUndoRecord(begun))
                 let name = Assert.Single(doc.GetUndoRecords()).Description
                 let ids = new[] { first, middle.Value, last }
-                let present = ids.Select(id => doc.Objects.FindId(id).Id).ToArray()
+                let present = ids.Select(id => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Id).ToArray()
                 from undone in Calls.Accepted(doc.Undo)
-                select (begun, middle.Record, name, open, present, ids.Where(id => doc.Objects.FindId(id) is not null).ToArray())));
+                select (begun, middle.Recording, name, open, present, ids.Where(id => doc.Objects.FindId(id) is not null).ToArray())));
 
-        Assert.Equal((serial, "Outer", Option<uint>.None), (open, name, joined));
+        Assert.Equal((serial, "Outer"), (open, name));
+        Assert.IsType<Recording.Joined>(joined);
         Assert.Distinct(present);
         Assert.Empty(restored);
     }
@@ -53,14 +54,14 @@ public sealed class CommitsTests {
 
     [Fact]
     public async Task AnEmptyCommitCannotClaimThePreviousUndoRecord() {
-        (Option<uint> empty, uint previous, uint remaining) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+        (Recording empty, uint previous, uint remaining) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from previous in IO.lift(() => doc.BeginUndoRecord("Place datum"))
             from placed in Calls.Accepted(() => doc.Objects.AddPoint(Point3d.Origin) != Guid.Empty)
             from ended in Calls.Accepted(() => doc.EndUndoRecord(previous))
             from empty in Commits.Commit(doc, "Nothing", unitIO, new Redraw.Silent())
-            select (empty.Record, previous, Assert.Single(doc.GetUndoRecords()).SerialNumber)));
+            select (empty.Recording, previous, Assert.Single(doc.GetUndoRecords()).SerialNumber)));
 
-        Assert.Equal(Option<uint>.None, empty);
+        Assert.IsType<Recording.Empty>(empty);
         Assert.Equal(previous, remaining);
     }
 
@@ -82,13 +83,14 @@ public sealed class CommitsTests {
              select unit).Bracket()));
 
     [Fact]
-    public Task CommitInADocumentWithUndoRecordingOffFailsAsUnavailableBeforeWriting()
+    public Task CommitInADocumentWithUndoRecordingOffWritesWithoutARecordAndSaysSo()
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
-            from result in Commits.Commit(doc, "Place datum", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent()).Try().Run().As()
+            from committed in Commits.Commit(doc, "Place datum", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
             from verified in IO.lift(() => {
-                Expect.FailedReason(result, RhinoReason.Unavailable);
-                Assert.Empty(doc.Objects);
+                Assert.IsType<Recording.Unrecorded>(committed.Recording);
+                Assert.Equal(committed.Value, Assert.Single(doc.Objects).Id);
+                Assert.Empty(doc.GetUndoRecords());
             })
             select unit));
 

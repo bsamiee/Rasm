@@ -6,10 +6,7 @@
         flex-wrap: wrap;
         gap: var(--space-3xs);
 
-        &::after {
-            flex-grow: 1e9;
-            content: '';
-        }
+        &::after { flex-grow: 1e9; content: ''; }
     }
 
     [data-media-gallery-tile] {
@@ -20,11 +17,6 @@
         overflow: clip;
         cursor: zoom-in;
 
-        img {
-            display: block;
-            inline-size: 100%;
-            block-size: 100%;
-            object-fit: cover;
-        }
+        img { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
     }
 }

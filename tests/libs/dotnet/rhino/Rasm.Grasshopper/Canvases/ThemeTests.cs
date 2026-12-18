@@ -15,16 +15,17 @@ public sealed class ThemeTests {
         => RhinoHost.RunAsync(IO.lift(static () => {
             SkinDefinition skin = SkinDefinition.Default;
             PropertyId[] colours = [.. SkinProperties.All.Where(static id => SkinProperties.KindOf(id) is PropertyType.Colour)];
-            PropertyId[] shades = [.. colours.Where(static id => SkinProperties.Family(id) == PropertyId.Shade && !SkinProperties.Variant(id).HasFlag(PropertyId.Tentative) && SkinProperties.Mode(id) == PropertyId.Lit).Take(2)];
-            PropertyId message = colours.First(static id => SkinProperties.Family(id) == PropertyId.Messaging);
-            PropertyId icon = colours.First(static id => SkinProperties.Family(id) == PropertyId.Icons);
-            PropertyId tentative = colours.First(static id => SkinProperties.Family(id) == PropertyId.Shade && SkinProperties.Variant(id).HasFlag(PropertyId.Tentative));
+            PropertyId[] shades = [.. colours.Where(static id => SkinProperties.Family(id) is PropertyId.Shade
+                && !SkinProperties.Variant(id).HasFlag(PropertyId.Tentative) && SkinProperties.Mode(id) is PropertyId.Lit).Take(2)];
+            PropertyId message = colours.First(static id => SkinProperties.Family(id) is PropertyId.Messaging);
+            PropertyId icon = colours.First(static id => SkinProperties.Family(id) is PropertyId.Icons);
+            PropertyId tentative = colours.First(static id => SkinProperties.Family(id) is PropertyId.Shade && SkinProperties.Variant(id).HasFlag(PropertyId.Tentative));
             Color baseColour = Color.FromArgb(190, 95, 60, 127);
             Binding literal = Binding.Literal(SkinValue.From(baseColour));
-            Assert.All(new[] { shades[0], message, icon, tentative }, id => skin.Bind(id, literal));
+            Assert.All([shades[0], message, icon, tentative], id => skin.Bind(id, literal));
             skin.Bind(shades[1], Binding.Inherit(shades[0]));
             TintedSkin tint = new(new Unicolour(ColourSpace.Rgb, 0.5, 0.5, 0.5), new Unicolour(ColourSpace.Rgb, 0, 0, 1));
-            Assert.All(new[] { shades[1], message, icon, tentative }, id => Assert.True(tint.Bound(id, skin).IsNone));
+            Assert.All([shades[1], message, icon, tentative], id => Assert.True(tint.Bound(id, skin).IsNone));
             Color changed = Assert.Single(tint.Bound(shades[0], skin).ToSeq()).Value.ToEto();
             Assert.Equal(baseColour.Ab, changed.Ab);
             Assert.True(changed.B >= changed.R);

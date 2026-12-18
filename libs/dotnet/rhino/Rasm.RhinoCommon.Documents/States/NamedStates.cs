@@ -52,7 +52,10 @@ public sealed record NamedWrite(IO<Unit> Revert, IO<Unit> Release) {
 
 public sealed record NamedEntry(NamedTable Table, string Name, Option<Guid> Id) {
     internal static IEqualityComparer<NamedEntry> Identity { get; } = EqualityComparer<NamedEntry>.Create(
-        static (left, right) => (left, right) is ( { } held, { } next) && held.Table == next.Table && held.Id == next.Id && (held.Id.IsSome || held.Table.Comparer.Equals(held.Name, next.Name)),
+        static (left, right) => (left, right) is ( { } held, { } next)
+            && held.Table == next.Table
+            && held.Id == next.Id
+            && (held.Id.IsSome || held.Table.Comparer.Equals(held.Name, next.Name)),
         static entry => entry.Id.IsSome ? entry.Id.GetHashCode() : entry.Table.Comparer.GetHashCode(entry.Name));
 }
 
@@ -224,7 +227,12 @@ public abstract class NamedTable(IEqualityComparer<string> comparer) {
     // --- [RENAMES]
 
     protected static IO<NamedWrite> Reversible(RhinoDoc doc, NamedEntry entry, StateName name, Func<RhinoDoc, string, string, IO<Unit>> host)
-        => UndoRecords.Write(doc, $"{nameof(Rename)} {entry.Name}", IO.pure((From: (string)name, To: entry.Name)), names => host(doc, names.From, names.To), (From: entry.Name, To: (string)name))
+        => UndoRecords.Write(
+            doc,
+            $"{nameof(Rename)} {entry.Name}",
+            IO.pure((From: (string)name, To: entry.Name)),
+            names => host(doc, names.From, names.To),
+            (From: entry.Name, To: (string)name))
             .Map(static _ => NamedWrite.Undoable);
 
     // --- [EXCHANGE]
@@ -243,7 +251,10 @@ public abstract class NamedTable(IEqualityComparer<string> comparer) {
         => IO.lift(() => Fault.Unless(names.IsNone, RhinoReason.Unsupported, names)).Bind(_ => import);
 
     protected static Fin<double> Dilation(Transform xform)
-        => Fault.Unless(xform.DecomposeSimilarity(out _, out double dilation, out _, RhinoMath.SqrtEpsilon) is not TransformSimilarityType.NotSimilarity, RhinoReason.Invalid, xform)
+        => Fault.Unless(
+            xform.DecomposeSimilarity(out _, out double dilation, out _, RhinoMath.SqrtEpsilon) is not TransformSimilarityType.NotSimilarity,
+            RhinoReason.Invalid,
+            xform)
             .Map(_ => Math.Abs(dilation));
 }
 
@@ -279,10 +290,12 @@ public static class NamedStates {
             RhinoDoc doc => before.Bind(entries => Applied(doc, tables, changes, entries)
                 .Ensuring(s_applied.SwapIO(held => (doc.RuntimeSerialNumber, held.Run + 1)))).OnMainThread,
             File3dm file => from entries in before
-                            from writes in IO.lift(changes.Traverse(static change => change.Filed.ToFin(Fault.Of(RhinoReason.Unsupported, (change.Label, Source: typeof(File3dm))))).As())
+                            from writes in IO.lift(changes
+                                .Traverse(static change => change.Filed.ToFin(Fault.Of(RhinoReason.Unsupported, (change.Label, Source: typeof(File3dm)))))
+                                .As())
                             from written in writes.MapM(write => write(file))
                             from after in Read(file, tables)
-                            select Seq(new Committed<Seq<NamedEvent>>(NamedEvent.Between(entries, after), None)),
+                            select Seq(new Committed<Seq<NamedEvent>>(NamedEvent.Between(entries, after), new Recording.Unrecorded())),
         };
     }
 
@@ -299,11 +312,14 @@ public static class NamedStates {
         RhinoDoc doc, Seq<NamedTable> tables, EnvIO scope, (Seq<NamedEntry> Held, Seq<Committed<Seq<NamedEvent>>> Committed, Seq<NamedWrite> Writes) state,
         Seq<NamedChange> segment)
         => from ran in Recorded(doc, segment, NamedWrite.Sequence(segment, change => change.Run(doc)).Scoped(Some(scope)))
-           let step = NamedWrite.All([ran.Value, .. ran.Record.Map(serial => new NamedWrite(Rollback(doc, serial))).ToSeq()])
+           let step = NamedWrite.All([ran.Value, .. ran.Recording switch {
+               Recording.Own own => Seq(new NamedWrite(Rollback(doc, own.SerialNumber))),
+               Recording.Joined or Recording.Empty or Recording.Unrecorded => Seq<NamedWrite>(),
+           }])
            from after in step.OrUndo(Read(doc, tables).Scoped(Some(scope)))
            select (
                Held: after,
-               Committed: state.Committed.Add(new Committed<Seq<NamedEvent>>(NamedEvent.Between(state.Held, after), ran.Record)),
+               Committed: state.Committed.Add(new Committed<Seq<NamedEvent>>(NamedEvent.Between(state.Held, after), ran.Recording)),
                Writes: state.Writes.Add(step));
 
     private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, Seq<NamedChange> segment, IO<T> body)
@@ -317,7 +333,14 @@ public static class NamedStates {
                 from next in IO.lift(() => doc.NextUndoRecordSerialNumber)
                 from ran in body
                 from history in UndoRecords.Read(doc)
-                select new Committed<T>(ran, history.Undoable.Head.Map(static entry => entry.SerialNumber).Filter(serial => serial >= next)))
+                from recording in IO.lift(() => history.Undoable.Head.Map(static entry => entry.SerialNumber).Filter(serial => serial >= next).Match<Recording>(
+                    Some: static serial => new Recording.Own(serial),
+                    None: () => (doc.UndoRecordingEnabled, doc.UndoRecordingIsActive) switch {
+                        (false, _) => new Recording.Unrecorded(),
+                        (true, true) => new Recording.Joined(),
+                        (true, false) => new Recording.Empty(),
+                    }))
+                select new Committed<T>(ran, recording))
             .As();
 
     private static IO<Unit> Rollback(RhinoDoc doc, uint serial)

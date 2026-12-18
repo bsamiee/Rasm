@@ -128,7 +128,7 @@ public:
     auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override;
 
 private:
-    static thread_local const Defined_drag* active_;
+    static thread_local const Defined_drag* active;
 
     struct Sampled {
         Pointer pointer;

@@ -287,7 +287,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                 return copy.local().and_then([&](const CRhinoPickContext& local) -> std::optional<Pick_sample> {
                     const ON_Plane plane = *values::plane_of(field.plane);
                     double along{};
-                    const auto hit_plane = [&]() -> std::optional<Pick_sample> {
+                    const auto hit_plane = [&] -> std::optional<Pick_sample> {
                         ON_2dPoint uv{};
                         const ON_3dPoint point = local.m_pick_line.PointAt(along);
                         return plane.ClosestPointTo(point, &uv.x, &uv.y) && ON_Interval{field.left, field.right}.Includes(uv.x) && ON_Interval{field.bottom, field.top}.Includes(uv.y)

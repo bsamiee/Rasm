@@ -2,12 +2,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
+#include <memory>
 #include <ranges>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace test {
@@ -22,13 +24,12 @@ inline auto seeds_of(const std::filesystem::path& corpus) -> std::set<std::files
 }
 
 inline auto bytes_of(const std::filesystem::path& seed) -> std::vector<std::uint8_t> {
-    std::ifstream input{seed, std::ios::binary};
-    input.exceptions(std::ios::failbit | std::ios::badbit);
-    const auto size = std::filesystem::file_size(seed);
-    const auto bytes = std::ranges::subrange{std::istreambuf_iterator<char>{input}, std::istreambuf_iterator<char>{}}
-                       | std::views::transform([](char byte) static { return static_cast<std::uint8_t>(byte); })
-                       | std::ranges::to<std::vector>();
-    REQUIRE(bytes.size() == size);
+    const std::unique_ptr<std::FILE, decltype([](std::FILE* held) static noexcept { std::fclose(held); })> input{std::fopen(seed.c_str(), "rb")};
+    REQUIRE(input != nullptr);
+    std::vector<std::uint8_t> bytes(std::filesystem::file_size(seed));
+    std::ranges::generate(bytes, [&input] { return static_cast<std::uint8_t>(std::fgetc(input.get())); });
+    REQUIRE(std::cmp_equal(std::ftell(input.get()), bytes.size()));
+    REQUIRE(std::fgetc(input.get()) == EOF);
     return bytes;
 }
 

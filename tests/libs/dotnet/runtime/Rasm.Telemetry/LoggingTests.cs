@@ -47,7 +47,8 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
 
         string[] lines = await File.ReadAllLinesAsync(Path.Join(folder.FullName, "log", "plot.log"), TestContext.Current.CancellationToken);
         JsonElement[] attributes = [.. lines.Select(static line => JsonElement.Parse(line).GetProperty("attributes"))];
-        Assert.Equal(["invalid", "Plot=unknown"], attributes.Where(static row => row.TryGetProperty("variable", out _)).Select(static row => row.GetProperty("value").GetString()));
+        Assert.Equal(["invalid", "Plot=unknown"],
+            attributes.Where(static row => row.TryGetProperty("variable", out _)).Select(static row => row.GetProperty("value").GetString()), StringComparer.Ordinal);
         Assert.Equal(2, Assert.Single(attributes, static row => row.TryGetProperty("Frame", out _)).GetProperty("Frame").GetInt32());
     }
 
@@ -57,7 +58,8 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
     public async Task AnAggregateFailureRemainsOneCorrelatedRecordWithBothExceptionsAndTheStatedCause() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         using ConfigurationManager settings = new() { ["OUTPUT_DIR"] = folder.FullName };
-        using Activity span = new Activity("publish").SetIdFormat(ActivityIdFormat.W3C).Start();
+        using Activity span = new("publish");
+        span.Start();
         using (ILoggerFactory factory = LoggerFactory.Create(builder => builder.AddJsonLines(settings, "plot", ["Plot"]))) {
             ILogger logger = factory.CreateLogger("Plot");
             logger.Failed(Error.Many(Error.New(409, "name taken"), Error.New(new IOException("disk full")), Error.New(new FormatException("invalid date"))));
@@ -81,8 +83,10 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         using ConfigurationManager settings = new() { ["OUTPUT_DIR"] = folder.FullName, ["LOG_AGE"] = "None" };
         Action<ILoggingBuilder> configure = builder => builder.AddJsonLines(settings, "plot", ["Plot"]);
-        using (ILoggerFactory previous = LoggerFactory.Create(configure))
-            Saved(previous.CreateLogger("Plot"), 0);
+        using (ILoggerFactory previous = LoggerFactory.Create(configure)) {
+            ILogger logger = previous.CreateLogger("Plot");
+            Saved(logger, 0);
+        }
 
         using (ILoggerFactory first = LoggerFactory.Create(configure))
         using (ILoggerFactory second = LoggerFactory.Create(configure)) {

@@ -13,7 +13,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Diagnostics">
-        <NoWarn>$(NoWarn);RS2008</NoWarn> <!-- Release tracking lists rules a package publishes, so generators packed inside another package keep no AnalyzerReleases files -->
+        <NoWarn>$(NoWarn);RS2008</NoWarn> <!-- Release tracking lists rules a package publishes, and a generator packed inside another package keeps no AnalyzerReleases files -->
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -24,12 +24,15 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" />
+    </ItemGroup>
+
     <ItemGroup Label="Analyzer Authoring">
         <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" />
         <PackageReference Include="Microsoft.CodeAnalysis.Common" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
         <PackageReference Include="Roslynator.CodeAnalysis.Analyzers" />
         <PackageReference Include="System.Collections.Immutable" />
-        <PackageReference Include="PolySharp" />
     </ItemGroup>
 </Project>

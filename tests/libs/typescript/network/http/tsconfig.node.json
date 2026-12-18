@@ -1,1 +1,1 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "types": ["node"] }, "exclude": ["**/*.workers.test.ts"], "references": [{ "path": "../../../../support/typescript/testing" }, { "path": "../../../../../libs/typescript/network/http" }] }
+{ "extends": "../../../../tsconfig.base.json", "exclude": ["**/*.workers.test.ts"], "references": [{ "path": "../../../../support/typescript/testing" }, { "path": "../../../../../libs/typescript/network/http" }] }

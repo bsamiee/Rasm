@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Interfaces;
+using Rhino;
 
 namespace Rasm.RhinoCommon.Toolbars;
 
@@ -16,7 +17,9 @@ public sealed partial class ItemArrangement {
     public static readonly ItemArrangement FlyoutPerGroup = new(static (whole, rows) =>
         [Clusters(rows).Map<CommandItem<Macro>>(cluster => new CommandItem<Macro>.Choice(cluster.Group.IfNone(whole.Presentation), cluster.Runs))]);
     public static readonly ItemArrangement FlyoutUnderCommand = new(static (whole, rows) =>
-        [[new CommandItem<Macro>.Menu(whole.Presentation, Clusters(rows).Map(static cluster => cluster.Runs.Map<CommandItem<Macro>>(static run => run))) { Primary = Some(whole) }]]);
+        [[new CommandItem<Macro>.Menu(whole.Presentation, Clusters(rows).Map(static cluster => cluster.Runs.Map<CommandItem<Macro>>(static run => run))) {
+            Primary = Some(whole),
+        }]]);
 
     [UseDelegateFromConstructor]
     internal partial Seq<Seq<CommandItem<Macro>>> Arranged(CommandItem<Macro>.Run whole, Seq<(Option<Presentation> Group, CommandItem<Macro>.Run Run)> rows);
@@ -37,10 +40,11 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
     public Func<T, Presentation> Presented {
         get
             => _presented.IfNone(() => value => new Presentation((StateShape.Of<T>(), value) switch {
-            (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
-            (_, bool) => Property.Name,
-            (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
-        }));
+                (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
+                (_, bool) => Property.Name,
+                (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe, _)
+                    => string.Create(CultureInfo.InvariantCulture, $"{value}"),
+            }));
         init => _presented = Some(value);
     }
 
@@ -85,7 +89,7 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
 
     private CommandItem<Macro>.Run Run(Presentation presented, Seq<Assignment<TState>> assigned)
         => new(presented, Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)))) {
-            Marked = Marks.Map(marks => new ItemRule(_ => marks.Read.Map(state => assigned.ForAll(assignment => assignment.Holds(state)))) { Menus = true }),
+            Marked = Marks.Map(marks => Condition.Over((Option<RhinoDoc> _) => marks, state => assigned.ForAll(assignment => assignment.Holds(state))) with { Menus = true }),
         };
 }
 

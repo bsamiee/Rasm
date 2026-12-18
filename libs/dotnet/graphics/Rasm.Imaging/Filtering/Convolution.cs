@@ -41,7 +41,7 @@ public closed record ImageFilter {
     }
     public sealed record LocalTone(float Highlights, float Shadows, float Detail, double Cell, double Surround, Gamut Working, float BaseMix = 0.6f) : ImageFilter;
     public sealed record KuwaharaQuadrants(VaryingNumber Radius, Option<KuwaharaFinish> Finish = default) : ImageFilter;
-    public sealed record KuwaharaSectors(VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, Option<KuwaharaFinish> Finish = default) : ImageFilter;
+    public sealed record KuwaharaSectors(VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter;
     public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
     public sealed record Canny(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter;
     public sealed record Lines(
@@ -107,14 +107,14 @@ public static class Kuwahara {
             ? input
             : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaQuadrants(radius, finish)));
 
-    public static Fin<PixelPass> Sectors(PixelPass input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity, Option<KuwaharaFinish> finish = default) {
+    public static Fin<PixelPass> Sectors(PixelPass input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity, float impasto, Option<KuwaharaFinish> finish = default) {
         double stretch = 1d + eccentricity;
         return (Gaussian.Taps(Gaussian.Reach(radius) * double.Max(stretch, 1d / stretch)),
-                Fault.Unless(uniformity is >= 0d and < double.PositiveInfinity && float.IsFinite(sharpness) && stretch is > 0d and < double.PositiveInfinity,
-                    ImagingReason.Range, (uniformity, sharpness, eccentricity)))
-            .Apply((span, _) => span is 1 && finish.ForAll(static paper => paper.Relief is 0f)
+                Fault.Unless(uniformity is >= 0d and < double.PositiveInfinity && float.IsFinite(sharpness) && stretch is > 0d and < double.PositiveInfinity && impasto is >= 0f and <= 4f,
+                    ImagingReason.Range, (uniformity, sharpness, eccentricity, impasto)))
+            .Apply((span, _) => span is 1 && impasto is 0f && finish.ForAll(static paper => paper.Relief is 0f)
                 ? input
-                : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaSectors(radius, uniformity, sharpness, eccentricity, finish)))).As();
+                : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaSectors(radius, uniformity, sharpness, eccentricity, impasto, finish)))).As();
     }
 }
 

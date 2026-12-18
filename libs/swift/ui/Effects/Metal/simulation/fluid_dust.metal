@@ -76,17 +76,17 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
     metal::texture2d<float, metal::access::read> divergence [[texture(1)]],
     const metal::texture2d<float> obstacles [[texture(2)]],
     constant float2& parity_relaxation [[buffer(0)]],
-    const uint2 pair [[thread_position_in_grid]]) {
+    const uint index [[thread_position_in_grid]]) {
     const uint2 size(divergence.get_width(), divergence.get_height());
-    const uint2 p(2U * pair.x + ((pair.y + uint(parity_relaxation.x)) & 1U), pair.y);
-    if (p.x >= size.x) {
-        return;
-    }
+    const uint parity = uint(parity_relaxation.x);
+    const uint row = size.x / 2U;
+    const uint cell = 2U * index + parity;
+    const uint2 p = (size.x & 1U) != 0U ? uint2(cell % size.x, cell / size.x) : uint2(2U * (index % row) + ((index / row + parity) & 1U), index / row);
     const float own = pressure.read(p).r;
     const float4 open = open_faces(obstacles, p);
     const auto neighbor = [&](const bool within, const uint2 at, const float face) { return within && face > 0.0F ? float2(pressure.read(at).r, 1.0F) * face : float2(0.0F); };
-    const float2 around = neighbor(p.x + 1U < size.x, p + uint2(1U, 0U), open.x) + neighbor(p.y + 1U < size.y, p + uint2(0U, 1U), open.y) +
-                          neighbor(p.x > 0U, p - uint2(1U, 0U), open.z) + neighbor(p.y > 0U, p - uint2(0U, 1U), open.w);
+    const float2 around = neighbor(p.x + 1U < size.x, p + uint2(1U, 0U), open.x) + neighbor(p.y + 1U < size.y, p + uint2(0U, 1U), open.y) + neighbor(p.x > 0U, p - uint2(1U, 0U), open.z)
+                          + neighbor(p.y > 0U, p - uint2(0U, 1U), open.w);
     const float solved = around.y > 0.0F ? (around.x - divergence.read(p).r) / around.y : 0.0F;
     pressure.write(float4(around.y > 0.0F ? metal::mix(own, solved, parity_relaxation.y) : 0.0F), p);
 }

@@ -94,8 +94,7 @@ public struct ViewportDaylight: Sendable {
         try graph.encode(
             viewportComputePass(
                 stage, to: target, from: surface.textures, uniforms: .value(settings), device: graph.commandQueue.device, optionalScreen: [previous].compactMap(\.self), acceleration: scene,
-                arguments: [.array(positions.isEmpty ? [.zero] : positions)]),
-            label: "viewport_sunlight_hours")
+                arguments: [.array(positions.isEmpty ? [.zero] : positions)]), label: "viewport_sunlight_hours")
     }
 
     public func skyExposure(

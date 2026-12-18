@@ -427,7 +427,7 @@ auto extent_of(const Reader& reader, std::uint32_t primitive, const Primitive_ca
 // --- [PRIMITIVES]
 
 auto Stroke::lines(ON_Interval span) -> std::span<const ON_Line> {
-    const auto rebuild = [&]() -> std::span<const ON_Line> {
+    const auto rebuild = [&] -> std::span<const ON_Line> {
         const auto chords = [&] {
             ON_PolylineCurve polyline;
             const bool converted = (span == curve->Domain() && curve->IsPolyline(&polyline.m_pline) > 1)

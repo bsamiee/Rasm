@@ -16,11 +16,11 @@ using Xunit;
 namespace Rasm.Grasshopper.Tests.Components;
 
 internal sealed class Doubled : IDefined<ObjectDefinition> {
-    internal static ConditionalWeakTable<IDocumentObject, Atom<Seq<bool>>> Lifetimes { get; } = new();
+    internal static ConditionalWeakTable<IDocumentObject, Atom<Seq<bool>>> Lifetimes { get; } = [];
 
     public static ObjectDefinition Definition { get; } = new ParameterDefinition<double>(
         new(0xb1ca3072, 0x516f, 0x4ae4, 0xa4, 0x34, 0xa1, 0x3a, 0xeb, 0x0e, 0x56, 0xf7)) {
-        Collected = static tree => IO.pure(tree.ConvertItems(static value => value * 2)),
+        Collected = static tree => IO.lift(environment => tree.ConvertItems(static value => value * 2, environment.Token)),
         Grip = new Grip<double>(
             static value => new BoundingBox(new Point3d(value, 0, 0), new Point3d(value, 0, 0)),
             static (value, _) => Some(new Point3d(value, 0, 0)),
@@ -43,14 +43,14 @@ public sealed class ParameterTests(Fixtures fixtures) {
             from view in RhinoHost.View(rhino, nameof(ParameterTests), DefinedViewportProjection.Top, new System.Drawing.Size(480, 320))
             from document in GrasshopperHost.Inert
             from observed in IO.lift(() => {
-                IParameter<double> parameter = Assert.IsAssignableFrom<IParameter<double>>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Doubled.Definition.Id)));
+                IParameter<double> parameter = Assert.IsType<IParameter<double>>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Doubled.Definition.Id)), exactMatch: false);
                 Assert.True(document.Objects.Add(parameter));
-                Assert.True(MetaValue.TryCreate(true, out MetaValue flag, out _));
+                Assert.True(MetaValue.TryCreate(value: true, out MetaValue flag, out _));
                 MetaData hidden = new(("Hidden", flag));
                 Paths paths = Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(7, 4), 1);
                 parameter.PersistentData = Garden.TreeFromArrays<double>(paths, [[9, 0], [], [0, 2]],
                     [[MetaData.Empty, hidden], [], [MetaData.Empty, MetaData.Empty]], [[false, false], [], [true, false]]);
-                IDragAware grip = Assert.IsAssignableFrom<IDragAware>(parameter);
+                IDragAware grip = Assert.IsType<IDragAware>(parameter, exactMatch: false);
                 DragRay ray = new(view.ActiveViewport, new Line(new Point3d(0, 0, 10), new Point3d(0, 0, -10)), DragPickingMode.Default);
                 Assert.True(grip.HitShape(ray, static meta => meta?.ContainsName("Hidden") is true, out DragHit? picked));
                 DragHit hit = Assert.IsType<DragHit>(picked);
@@ -73,7 +73,7 @@ public sealed class ParameterTests(Fixtures fixtures) {
             from left in GrasshopperHost.Inert
             from right in GrasshopperHost.Inert
             from observed in IO.lift(() => {
-                IParameter<double> parameter = Assert.IsAssignableFrom<IParameter<double>>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Doubled.Definition.Id)));
+                IParameter<double> parameter = Assert.IsType<IParameter<double>>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Doubled.Definition.Id)), exactMatch: false);
                 Assert.True(left.Objects.Add(parameter));
                 Assert.True(Doubled.Lifetimes.TryGetValue(parameter, out Atom<Seq<bool>>? events));
                 Assert.Equal([true], events.Value);
@@ -90,7 +90,7 @@ public sealed class ParameterTests(Fixtures fixtures) {
     public Task UndoingAParameterModifierRestoresBranchBoundariesWithoutCollectingTheValuesTwice()
         => RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([100d]), Garden.TreeFromList([3d]))
-            let parameter = Assert.IsAssignableFrom<IParameter<double>>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Doubled.Definition.Id)))
+            let parameter = Assert.IsType<IParameter<double>>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(Doubled.Definition.Id)), exactMatch: false)
             from placed in DocumentEdit.Apply(graph.Document, ("Connect", "Stock"),
                 new DocumentEdit.Place(new ObjectSource.Instance(parameter), new PointF(-200, 0)),
                 new DocumentEdit.Assign(parameter, Garden.TreeFromArrays<double>([[5, 7], [11]])),

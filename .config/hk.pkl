@@ -253,6 +253,11 @@ local configured: Mapping<String, Step> = new {
           }
         }
   }
+  ["dprint"] = (rechecked(Builtins.dprint, List(".config/dprint.json", "pnpm-workspace.yaml"))) {
+    glob = (new json.Parser {}.parse(read("dprint.json").text) as Dynamic).includes.toList()
+    cache = true
+    depends = "stylelint"
+  }
   ["editorconfig-checker"] = (rechecked(Builtins.editorconfig_checker, List(".editorconfig"))) {
     glob =
       List(
@@ -318,7 +323,7 @@ local configured: Mapping<String, Step> = new {
         )
     cache = true
     apply_check_diff = false
-    depends = List("ryl", "ast-grep", "oxlint", "stylelint")
+    depends = List("ryl", "ast-grep", "oxlint")
   }
   ["pkl-format"] = (Builtins.pkl_format) {
     cache = true
@@ -346,7 +351,7 @@ local configured: Mapping<String, Step> = new {
         "plugins/shared/writing/skills/prose/scripts/prose.py",
         "plugins/shared/writing/skills/prose/references/word-map.md",
       )
-    depends = "oxfmt"
+    depends = List("oxfmt", "dprint")
     check = new CommandSpec {
       command = new Command { argv = prose + List("{{files}}") }
       effect = "read"
@@ -656,6 +661,34 @@ local configured: Mapping<String, Step> = new {
         }
       }
     }
+  }
+  ["dotnet-width"] = new Dependent {
+    local width =
+      Regex(#"(?m)^max_line_length\s*=\s*(\d+)"#)
+        .findMatchesIn(read("../.editorconfig").text)
+        .single
+        .groups[1].value
+    glob = "**/*.{cs,csx}"
+    cache = true
+    recheck_on = List(".editorconfig")
+    depends = "dotnet-format"
+    check = new CommandSpec {
+      command = new Command {
+        argv =
+          List(
+            "jq",
+            "-Rnr",
+            "--argjson",
+            "width",
+            width,
+            #"[inputs | select(length > $width) | "\(input_filename):\(input_line_number):\($width+1): error: \(length) characters exceed the limit of \($width)"] | .[], (select(length > 0) | "" | halt_error(1))"#,
+            "--",
+            "{{files}}",
+          )
+      }
+      effect = "read"
+    }
+    diagnostic_format = "gcc"
   }
   ["dotnet-format"] = new Dependent {
     local whitespace = List("dotnet", "format", "whitespace", "--folder")

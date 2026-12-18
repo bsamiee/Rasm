@@ -5,7 +5,7 @@ using Rasm.Telemetry;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Modeling.Tests.Drawings;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -28,9 +28,9 @@ public sealed class HiddenLinesTests {
         using HiddenLineShapes drawing = await RhinoHost.RunAsync(new HiddenLines(top) { HiddenCurves = true }
             .Run(ModelGrid.Model, [occluder, new DrawingSubject(line)]));
         int[] parts = [.. Enumerable.Range(0, drawing.Values.Count).Where(index => drawing.Lines[index].Subject == Some(1))];
-        int hidden = Assert.Single(parts, index => drawing.Lines[index].Visibility == HiddenLineDrawingSegment.Visibility.Hidden);
+        int hidden = Assert.Single(parts, index => drawing.Lines[index].Visibility is HiddenLineDrawingSegment.Visibility.Hidden);
         Assert.Equal(4d, drawing.Values[hidden].GetLength(), ModelGrid.Model.Absolute);
-        Assert.Equal(8d, parts.Where(index => drawing.Lines[index].Visibility == HiddenLineDrawingSegment.Visibility.Visible)
+        Assert.Equal(8d, parts.Where(index => drawing.Lines[index].Visibility is HiddenLineDrawingSegment.Visibility.Visible)
             .Sum(index => drawing.Values[index].GetLength()), ModelGrid.Model.Absolute);
         Assert.Single(parts.Select(index => drawing.Parents[index]).Distinct());
         Assert.All(parts, index => Assert.Contains(drawing.Parents[index], drawing.Partitions.Keys));

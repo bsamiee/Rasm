@@ -15,7 +15,7 @@ public sealed class CommandDefinitionTests {
     public void AnAmbiguousOptionCannotSilentlyChooseOneOfTwoMatchingProperties() {
         Property<Size, int> width = Property.Of<Size, int>(static size => size.Width);
         CommandProperties properties = CommandProperties.Of(Some(new Size(2, 3)), width, width);
-        MacroStep.Assign step = new(nameof(Size.Width).ToLowerInvariant(), new ScriptValue.Number(5));
+        MacroStep.Assign step = new(nameof(Size.Width).ToUpperInvariant(), new ScriptValue.Number(5));
 
         Expect.FailedReason(properties.Accepts(step), RhinoReason.Repeated);
     }

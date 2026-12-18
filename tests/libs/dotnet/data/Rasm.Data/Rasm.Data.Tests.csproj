@@ -1,11 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Package Metadata">
-        <Description>Storage contracts across files, object stores, PostgreSQL, caches and the remote wire</Description>
+        <Description>Storage operation contracts over files, object stores, PostgreSQL, Valkey, and remote stores</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
-        <TargetFramework>$(ToolTargetFramework)</TargetFramework>
+        <TargetFramework>$(ToolTargetFramework)</TargetFramework> <!-- Rasm.Data.Server builds for this framework alone -->
     </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
@@ -31,11 +35,11 @@
         <PackageReference Include="Npgsql" />
     </ItemGroup>
 
-    <ItemGroup Label="Testing">
-        <Compile Include="../Rasm.Data.Server/ValkeyServers.cs" Link="ValkeyServers.cs" />
-        <Compile Include="../Rasm.Data.S3/Buckets.cs" Link="Files/Buckets.cs" />
-        <Compile Include="../Rasm.Data.Server/PostgresCluster.cs" Link="PostgresCluster.cs" />
+    <ItemGroup Label="Application Hosting">
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="Testcontainers" />
@@ -49,5 +53,11 @@
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data.Server/Rasm.Data.Server.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Fixtures">
+        <Compile Include="../Rasm.Data.S3/Buckets.cs" Link="Files/Buckets.cs" />
+        <Compile Include="../Rasm.Data.Server/PostgresCluster.cs" Link="PostgresCluster.cs" />
+        <Compile Include="../Rasm.Data.Server/ValkeyServers.cs" Link="ValkeyServers.cs" />
     </ItemGroup>
 </Project>

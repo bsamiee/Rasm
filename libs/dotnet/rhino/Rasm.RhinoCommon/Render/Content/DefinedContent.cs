@@ -40,14 +40,14 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, stri
             Held(scope).Map(static held => held.Map(static defined => defined.State)),
             Edited(scope).Signal.Feed,
             commit => scope.DocumentIO.Bind(doc => Commits.Commit(doc, commit.Name,
-                (from undo in use(() => new ContentUndoHelper(doc))
-                 from held in Held(scope)
-                 from changed in held.MapM(defined => IO.lift(commit.Change(defined.State)).Bind(next => defined.Change(_ => next)))
-                 select unit).Bracket())).Map(static _ => unit));
+                from held in Held(scope)
+                from changed in held.MapM(defined => IO.lift(commit.Change(defined.State)).Bind(next => defined.Change(_ => next)))
+                select unit)).Map(static _ => unit));
 
     private static IO<Seq<IDefinedContent<TState>>> Held(RowScope scope)
         => scope.Mode switch {
-            CommitMode.Contents { Selected: var selected } => selected.Map(static contents => contents.Choose(static content => Optional(content as IDefinedContent<TState>)).Strict()),
+            CommitMode.Contents { Selected: var selected } =>
+                selected.Map(static contents => contents.Choose(static content => Optional(content as IDefinedContent<TState>)).Strict()),
             CommitMode.Immediate or CommitMode.Revertible or CommitMode.Deferred or CommitMode.Targets =>
                 IO.fail<Seq<IDefinedContent<TState>>>(Fault.Of(RhinoReason.Mismatched, (scope.Identity, scope.Mode.GetType()))),
         };
@@ -85,11 +85,12 @@ internal sealed class ContentBody<TState> where TState : notnull {
         => _fields.FoldM(_definition.Default, static (state, bound) => bound.Row.Read(bound.Field, state)).As()
             .IfFail(error => Session.Failed(error, _definition.Caption).Return(_definition.Default));
 
-    public IO<RenderContent> Changed(Func<TState, TState> change)
-        => Contents.Edit(_content, RenderContent.ChangeContexts.Program, Step.Then<RenderContent>(_ =>
-            from next in IO.lift(() => change(State))
-            from written in Calls.Each(_fields.Map(bound => new ParameterOwner.Content(_content).Write(bound.Row.Key, bound.Row.Value(next))))
-            select _content));
+    public IO<RenderContent> Changed(Func<TState, TState> change) => Contents.Edit(_content, RenderContent.ChangeContexts.Program, Step.Then<RenderContent>(_ => Written(change)));
+
+    private IO<RenderContent> Written(Func<TState, TState> change)
+        => from next in IO.lift(() => change(State))
+           from written in Calls.Each(_fields.Map(bound => new ParameterOwner.Content(_content).Write(bound.Row.Key, bound.Row.Value(next))))
+           select _content;
 
     // --- [HOST]
 
@@ -106,7 +107,7 @@ internal sealed class ContentBody<TState> where TState : notnull {
             .Map(section => Calls.Accepted(() => _content.AddAutomaticUserInterfaceSection(
                 _definition.Sections.At(section).Map(static caption => LocalText.Of(caption).Local).IfNone(TypeName), section))))));
 
-    public Unit ConvertUnits(LengthUnit from, LengthUnit to) => _definition.ConvertUnits.Iter(convert => ignore(Session.Run(Changed(state => convert(state, from, to)))));
+    public Unit ConvertUnits(LengthUnit from, LengthUnit to) => _definition.ConvertUnits.Iter(convert => ignore(Session.Run(Written(state => convert(state, from, to)))));
 
     public Option<bool> AcceptsChild(Guid type, string slot) => _definition.AcceptsChild.Map(accepts => Session.Run(IO.lift(() => accepts(type, slot))).IfFail(alternative: false));
 
@@ -202,7 +203,10 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture, IDefinedCon
         => base.CalculateRenderHash2(flags, _body.Excluded(excludeParameterNames));
 
     public sealed override TextureEvaluator CreateEvaluator(TextureEvaluatorFlags evaluatorFlags)
-        => new Evaluator(evaluatorFlags, this, _body.State, evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping) || LocalMappingTransform is not { IsIdentity: false } local ? null : local);
+        => new Evaluator(evaluatorFlags, this, _body.State, (evaluatorFlags.HasFlag(TextureEvaluatorFlags.DisableLocalMapping), LocalMappingTransform) switch {
+            (false, { IsIdentity: false } local) => local,
+            _ => null,
+        });
 
     private sealed class Evaluator(TextureEvaluatorFlags flags, DefinedTexture<TSelf, TState> texture, TState state, Transform? mapping) : TextureEvaluator(flags) {
         public override Color4f GetColor(Point3d uvw, Vector3d duvwdx, Vector3d duvwdy)

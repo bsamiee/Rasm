@@ -108,7 +108,8 @@ internal closed record OutputExport {
                 from view in camera.Map(static view => IO.pure(view)).IfNone(() =>
                     from extent in Framed(doc)
                     from live in new CameraSource.Rendered().Read(doc)
-                    select live.Sized(new Size(extent.Width, extent.Height)))
+                    from sized in IO.lift(live.Sized(new Size(extent.Width, extent.Height)))
+                    select sized)
                 from extent in IO.lift(PixelExtent.Validated(view.Pixels.Width, view.Pixels.Height))
                 from coordinates in Coordinates(view, stack, extent)
                 from metadata in OutputTarget.Metadata(doc, Some(view))

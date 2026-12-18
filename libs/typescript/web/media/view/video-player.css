@@ -15,10 +15,6 @@
             background-size: var(--media-object-fit, contain);
         }
 
-        [slot='poster'] img {
-            inline-size: 100%;
-            block-size: 100%;
-            object-fit: var(--media-object-fit, contain);
-        }
+        [slot='poster'] img { inline-size: 100%; block-size: 100%; object-fit: var(--media-object-fit, contain); }
     }
 }

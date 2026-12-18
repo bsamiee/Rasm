@@ -71,16 +71,18 @@ Cases name an event a person waits on (mouse move, drag step, camera turn, settl
 - Distributions that change the path (clustered, shuffled, stale) name their case
 - Expected values come from a closed formula, the fixture, or another program
 - Oracles that call the measured function, or compare a run with its own earlier output, pass on garbage
+- `ON_DepthImage` shades each pixel a triangle touches with depth from inside that triangle, so a shared edge takes the nearer edge's depth
+- Depth oracles accept the surface's depth range over each pixel's footprint, as the center depth fails on every triangle edge
 - Sizes cross the cache levels JSON `context.caches` records, one inside each and one past the last
 - Fixtures come from `Deterministic_lcg` with a fixed seed mixed with the size, and every process measures identical input
 - GPU cases measure CPU submission, GPU execution, and end-to-end latency as separate names
 
 ## [04]-[CASES]
 
-Authors state a workload, its sizes, and its expected result. `rasm::bench::add` builds the fixture, keeps it opaque to the compiler, loops, compares the last result with `expected`, and reports throughput and complexity:
+Authors state a workload, its sizes, and its expected result. `bench::add` builds the fixture, keeps it opaque to the compiler, loops, compares the last result with `expected`, and reports throughput and complexity:
 
 ```cpp
-auto rasm::bench::register_benchmarks() -> void {
+auto bench::register_benchmarks() -> void {
     add(Case{
         .name = "scene/pointer_move",
         .sizes = {.argument = "parts", .values = {64, 4'096, 262'144}},
@@ -160,6 +162,8 @@ Counting processes run the same executable under the environment JSON `context.c
 - `thread_selfcounts` and `perf_event_open` read the case's thread alone
 - `objc_msg_send` counts messages sent through the runtime entry points the interposer replaces
 - `instructions` are absent on virtual machines, where hardware counters read 0
+- Libraries handing work to a pool (`dispatch_apply`) count only the share their calling thread runs, which changes with size
+- Instruction growth of such a case states no complexity
 - Allocation call sites hold up to four frames from the function that asked, with functions inlined into them resolved by debug information
 - Linux and Windows call sites need frame unwinding data of each module on the stack
 
@@ -199,6 +203,9 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, and tolerances.
 - `paired` refuses battery power, Low Power Mode, and any thermal state but nominal
 - Measured runs refuse Metal validation, capture, and HUD variables
 - Projects take tag `bench:host` where an executable links Metal, AppKit, or a host package, else `bench:headless`
+- Rhino cases reaching documents, render windows, event watchers, or the geometry kernel a running Rhino installs decline outside one
+- Kernel calls include mesh clash search behind `ON_GetMeshMeshClosestPoint` and outline meshing behind `ON_Outline::GetOutlineMesh`
+- Cases calling openNURBS alone (morphs, cages, depth scenes) run in the plain executable
 
 Use `xcrun xctrace record --template 'CPU Counters'`, `'Processor Trace'`, or `'Metal System Trace'` to explain a regression in time.
 

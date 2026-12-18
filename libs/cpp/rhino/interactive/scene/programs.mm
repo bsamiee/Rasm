@@ -12,7 +12,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -26,6 +25,10 @@
 namespace rhino::interactive::scene {
 
 namespace {
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr auto skip = [] static noexcept {};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -250,8 +253,8 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
                                                 }) | std::views::transform(&rhino_operation::component)};
     const std::flat_set<std::uint32_t> moving = std::ranges::fold_left(order, std::flat_set<std::uint32_t>{}, [frames](std::flat_set<std::uint32_t> held, std::uint32_t part) {
         const bool moves = frames[part].measures || std::ranges::any_of(frames[part].parts, [&held](std::uint32_t source) { return held.contains(source); });
-        const std::array entry{part};
-        held.insert_range(std::span{entry}.first(moves ? 1UZ : 0UZ));
+        const auto add = [&held, part] { held.insert_range(std::views::single(part)); };
+        moves ? add() : skip();
         return held;
     });
     const auto redraws = [&](std::uint32_t primitive) {
@@ -322,7 +325,7 @@ auto drawn_of(const Rows& rows, const rhino_part& part) -> std::uint64_t {
                            }};
     walk(part.origin);
     std::ranges::for_each(slice(rows.primitives, part.primitives), [&](const Primitive& primitive) {
-        digest = primitive.shape.visit([digest](const auto& shape) { return mixed(digest, typeid(shape).hash_code()); });
+        digest = mixed(digest, primitive.shape.index());
         walk(primitive);
     });
     return digest;

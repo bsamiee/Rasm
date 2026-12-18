@@ -1,1 +1,1 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "types": ["node"] }, "references": [{ "path": "../../../../../products/developer/stylelint/taraz" }] }
+{ "extends": "../../../../tsconfig.base.json", "references": [{ "path": "../../../../../products/developer/stylelint/taraz" }] }

@@ -49,7 +49,7 @@ public struct FlowTrails: Sendable {
     }
 
     public func advance(
-        with velocity: any MTLTexture, deltaTime: Float, speed: Float, fadeHalfLife: Float, radius: Float? = nil, colorReferenceSpeed: Float, ramp: VisualizationRamp, depositsPerSecond: Float = 60
+        with velocity: any MTLTexture, deltaTime: Float, speed: Float, fadeHalfLife: Float, colorReferenceSpeed: Float, ramp: VisualizationRamp, radius: Float? = nil, depositsPerSecond: Float = 60
     ) throws(RenderingError) -> (next: Self, passes: [Pass]) {
         try writing.validateWrite(inputs: [velocity, texture], matchingSize: false, usage: .renderTarget)
         try RenderingError.require(!StorageIdentity.overlaps(velocity, texture), .disjointStorage)

@@ -9,6 +9,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -35,7 +36,7 @@ constexpr auto max_index = std::numeric_limits<std::uint32_t>::max();
 constexpr auto infinity = std::numeric_limits<double>::infinity();
 constexpr auto subnormal = std::numeric_limits<double>::denorm_min();
 constexpr auto nonfinite = std::numeric_limits<double>::quiet_NaN();
-constexpr rhino_plane xy{.origin = {}, .xaxis = {1.0, 0.0, 0.0}, .yaxis = {0.0, 1.0, 0.0}, .zaxis = {0.0, 0.0, 1.0}, .equation = {0.0, 0.0, 1.0, 0.0}};
+constexpr rhino_plane xy{.origin = {}, .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0}, .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0}, .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0}, .equation = {0.0, 0.0, 1.0, 0.0}};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -75,7 +76,7 @@ struct Display {
     std::unique_ptr<rhino_session, decltype(&rhino_close)> owner{nullptr, rhino_close};
     rhino_refused_row refusal{};
     rhino_handle handle{};
-    const rhino_display_callbacks callbacks{.on = [](void*, const rhino_display_event*) { return rhino_status_done; }, .released = [](void*) {}, .context = this};
+    rhino_display_callbacks callbacks{.on = [](void*, const rhino_display_event*) { return rhino_status_done; }, .released = [](void*) {}, .context = this};
 
     Display() {
         ON::Begin();
@@ -98,6 +99,13 @@ auto part_at(std::uint32_t group = 0U, rhino_range origin_x = {}) -> rhino_part 
     part.repeat.constant = 1.0;
     return part;
 }
+
+auto reissued(Display& display, const rhino_drawing& bitmap) -> void {
+    REQUIRE(rhino_release(display.owner.get(), display.handle) == rhino_status_done);
+    REQUIRE(rhino_drawing_add(display.owner.get(), &bitmap, &display.handle) == rhino_status_done);
+}
+
+auto kept(Display&, const rhino_drawing&) noexcept -> void {}
 
 auto Scene::list() const -> rhino_display_list {
     rhino_display_list spec{};
@@ -156,7 +164,7 @@ TEST_CASE_METHOD(Display, "Only a live bitmap can supply a shadow after a drawin
                 .data = &pixel,
                 .length = sizeof(pixel),
                 .stride = sizeof(pixel),
-                .region = {0, 0, 1, 1},
+                .region = {.x = 0, .y = 0, .width = 1, .height = 1},
                 .format = static_cast<rhino_pixel_format>(CRhinoDisplayEngine::PixelFormat::BGRA8),
                 .pixel_size = sizeof(pixel),
                 .bottom_up = false,
@@ -178,10 +186,7 @@ TEST_CASE_METHOD(Display, "Only a live bitmap can supply a shadow after a drawin
     REQUIRE(rhino_drawing_add(owner.get(), kind == rhino_drawing_kind_path ? &path : &bitmap, &handle) == rhino_status_done);
     Scene scene{};
     scene.styles.front().shadow.image = handle;
-    std::ranges::for_each(retired ? std::optional{handle} : std::nullopt, [&](rhino_handle old) {
-        REQUIRE(rhino_release(owner.get(), old) == rhino_status_done);
-        REQUIRE(rhino_drawing_add(owner.get(), &bitmap, &handle) == rhino_status_done);
-    });
+    std::invoke(retired ? &reissued : &kept, *this, bitmap);
     const auto list = scene.list();
     REQUIRE(rhino_display_list_refusal_read(owner.get(), &list, &refusal) == rhino_status_done);
     CHECK(refusal.status == reason);
@@ -342,7 +347,7 @@ TEST_CASE_METHOD(Display, "A unit conversion needs a normal factor and a dimensi
     Scene scene{};
     scene.formats.front().factor = factor;
     scene.formats.front().dimension = dimension;
-    auto list = scene.list();
+    const auto list = scene.list();
     REQUIRE(rhino_display_list_refusal_read(owner.get(), &list, &refusal) == rhino_status_done);
     CHECK(refusal.status == want);
 }
@@ -511,7 +516,7 @@ TEST_CASE_METHOD(Display, "A rail with explicit places requires at least two com
     Scene scene{};
     scene.rails.front().places = {.first = 0U, .count = count};
     scene.rails.front().degree = degree;
-    auto list = scene.list();
+    const auto list = scene.list();
     REQUIRE(rhino_display_list_refusal_read(owner.get(), &list, &refusal) == rhino_status_done);
     CHECK(refusal.status == want);
 }
@@ -567,7 +572,16 @@ TEST_CASE_METHOD(Display, "A failed edit leaves the last complete coordinate cha
         return rhino_operation{.constant = 0.0, .ordinate = 0.0, .component = index, .axis = 0U, .kind = rhino_operation_kind_component, .second = 0U};
     }) | std::ranges::to<std::vector>();
     const std::array primitives{rhino_primitive{
-        .data = {.point = {.x = {0.0, {0U, 1U}}, .y = {0.0, {1U, 1U}}, .z = {0.0, {2U, 1U}}}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U
+        .data =
+            {.point =
+                    {.x = {.constant = 0.0, .program = {.first = 0U, .count = 1U}},
+                        .y = {.constant = 0.0, .program = {.first = 1U, .count = 1U}},
+                        .z = {.constant = 0.0, .program = {.first = 2U, .count = 1U}}}},
+        .hatch_pitch = 0.0,
+        .hatch_angle = 0.0,
+        .fill = {},
+        .kind = rhino_primitive_kind_point,
+        .reserved = 0U
     }};
     std::array parts{part_at()};
     parts.front().primitives.count = 1U;

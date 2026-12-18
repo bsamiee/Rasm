@@ -19,14 +19,14 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.D
 
     public IO<MotionHandle> Drive(RhinoDoc document)
         => (from duration in IO.lift(Fault.Unless(Span >= NodaTime.Duration.Zero, RhinoReason.OutOfRange, Span))
-           from drawn in IO.lift(Fault.Unless(this is not { Redraw: Redraw.Silent, Frames.IsNone: true }, RhinoReason.Unsupported, (Redraw, Frames)))
-           from rows in Viewport.Viewports.Resolve(document, Viewports)
-           from present in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, Viewports))
-           from legs in rows.MapM(Captured)
-           from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
-           from handle in use(IO.lift(() => new MotionHandle(document, this, Frames.IfNone(tick => Drawn(rows, tick)), legs)), static motion => motion.Stop())
-           from resumed in handle.Resume()
-           select handle).OnMainThread;
+            from drawn in IO.lift(Fault.Unless(this is not { Redraw: Redraw.Silent, Frames.IsNone: true }, RhinoReason.Unsupported, (Redraw, Frames)))
+            from rows in Viewport.Viewports.Resolve(document, Viewports)
+            from present in IO.lift(Fault.Unless(!rows.IsEmpty, RhinoReason.Missing, Viewports))
+            from legs in rows.MapM(Captured)
+            from pushed in IO.lift(() => rows.Filter(static row => row.Pending.IsNone).Iter(static row => row.Viewport.PushViewProjection()))
+            from handle in use(IO.lift(() => new MotionHandle(document, this, Frames.IfNone(tick => Drawn(rows, tick)), legs)), static motion => motion.Stop())
+            from resumed in handle.Resume()
+            select handle).OnMainThread;
 
     private static IO<(ViewportRef Row, CameraPose Opening)> Captured(ViewportRef row)
         => (from unlocked in IO.lift(Fault.Unless(!row.Viewport.LockedProjection, RhinoReason.Declined, row.Viewport.Name))
@@ -79,7 +79,8 @@ public sealed class MotionHandle {
     private readonly Atom<(MotionState Prior, MotionState Next)> _state;
 
     internal MotionHandle(RhinoDoc document, CameraMove move, Func<Func<NodaTime.Duration, bool>, IO<Unit>> frames, Seq<(ViewportRef Row, CameraPose Opening)> legs) {
-        MotionState opening = new(legs.Map(leg => new ViewportMotion(leg.Row, leg.Opening, leg.Opening.Toward(move.To))).Strict(), NodaTime.Duration.Zero, NodaTime.Duration.Zero, None, new Phase.Paused());
+        MotionState opening = new(legs.Map(leg => new ViewportMotion(leg.Row, leg.Opening, leg.Opening.Toward(move.To))).Strict(),
+            NodaTime.Duration.Zero, NodaTime.Duration.Zero, None, new Phase.Paused());
         (_document, _move, _frames, _state) = (document, move, frames, Atom((Prior: opening, Next: opening)));
     }
 
@@ -98,16 +99,16 @@ public sealed class MotionHandle {
 
     public IO<Unit> Resume()
         => (from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
-           from moved in Transition(state => state.Phase switch {
-               Phase.Paused => state with { Phase = new Phase.Running(scope), Last = None },
-               Phase.Running or Phase.Stopped => state,
-           })
-           from started in moved.Prior.Phase switch {
-               Phase.Running => IO.lift(scope.Dispose),
-               Phase.Paused => Framed(moved.Next.Viewports, scope).Scoped(scope) | @catch(error => Halt(error) >> IO.fail<Unit>(error)),
-               Phase.Stopped => IO.lift(scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled),
-           }
-           select unit).OnMainThread.Uninterrupted;
+            from moved in Transition(state => state.Phase switch {
+                Phase.Paused => state with { Phase = new Phase.Running(scope), Last = None },
+                Phase.Running or Phase.Stopped => state,
+            })
+            from started in moved.Prior.Phase switch {
+                Phase.Running => IO.lift(scope.Dispose),
+                Phase.Paused => Framed(moved.Next.Viewports, scope).Scoped(scope) | @catch(error => Halt(error) >> IO.fail<Unit>(error)),
+                Phase.Stopped => IO.lift(scope.Dispose) >> IO.fail<Unit>(Errors.Cancelled),
+            }
+            select unit).OnMainThread.Uninterrupted;
 
     public IO<Unit> Retarget(CameraPose goal)
         => Transition(state => state.Phase switch {

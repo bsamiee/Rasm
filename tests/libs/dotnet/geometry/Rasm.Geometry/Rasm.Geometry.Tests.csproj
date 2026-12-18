@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of Rasm.Geometry pure mathematics</Description>
+        <Description>Arc chains, Bezier curves, fields, funicular forms, masonry rings, and transforms of Rasm.Geometry</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

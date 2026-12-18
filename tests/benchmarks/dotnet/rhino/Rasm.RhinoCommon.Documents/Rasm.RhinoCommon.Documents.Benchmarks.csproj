@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Package Metadata">
-        <Description>Document preflight, 3DM reference indexing and archive comparison in Rhino</Description>
+        <Description>Document preflight, 3DM reference indexing, archive comparison, and batch object commits in Rhino</Description>
     </PropertyGroup>
 </Project>

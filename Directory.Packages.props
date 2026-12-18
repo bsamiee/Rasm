@@ -4,15 +4,19 @@
     <PropertyGroup Label="Central Package Management">
         <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
         <CentralPackageVersionOverrideEnabled>false</CentralPackageVersionOverrideEnabled>
+        <CentralPackageTransitivePinningEnabled Condition="'$(CentralPackageTransitivePinningEnabled)' == ''">true</CentralPackageTransitivePinningEnabled> <!-- Roslyn components turn pinning off before this file, as the hosts loading them carry older versions -->
     </PropertyGroup>
 
     <!-- [PACKAGES] ────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Compiler">
+        <PackageVersion Include="Krafs.Publicizer"                                        Version="2.3.2" />                             <!-- Compiles calls to internal and private members of a referenced assembly -->
         <GlobalPackageReference Include="Microsoft.Net.Compilers.Toolset"                 Version="5.15.0-1.26577.1">                    <!-- Roslyn compiler matching the C# extension, so builds and the editor report alike on every SDK -->
             <!-- Newer SDKs hold a newer Roslyn than this pin, so they drop its build assets and compile with their own while the locked graph stays the same -->
             <ExcludeAssets Condition="$([MSBuild]::VersionGreaterThanOrEquals($(NETCoreSdkVersion.Split('-')[0]), '12.0.0'))">build;buildTransitive</ExcludeAssets>
         </GlobalPackageReference>
+        <PackageVersion Include="PolySharp"                                               Version="1.17.1" />                            <!-- Compiler types for closed hierarchies, unions, and Roslyn components targeting older frameworks -->
+        <PackageVersion Include="UltimateOrb.Private.IgnoresAccessChecksTo"               Version="1.0.1" />                             <!-- Compiled CoreCLR assembly attribute for the Object Manager callbacks -->
     </ItemGroup>
 
     <ItemGroup Label="Analyzers">
@@ -33,7 +37,6 @@
         <PackageVersion Include="Microsoft.CodeAnalysis.CSharp"                           Version="5.13.0" />                            <!-- C# syntax trees, semantic models, and compilation for analyzers and generators -->
         <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Workspaces"                Version="5.13.0" />                            <!-- C# language services of the solution and document model -->
         <PackageVersion Include="Microsoft.CodeAnalysis.Workspaces.Common"                Version="5.13.0" />                            <!-- Solution and document model code fixes and refactorings edit -->
-        <PackageVersion Include="PolySharp"                                               Version="1.17.1" />                            <!-- Compiler types for closed hierarchies, unions, and Roslyn components targeting older frameworks -->
         <PackageVersion Include="Roslynator.CodeAnalysis.Analyzers"                       Version="5.1.0" />                             <!-- Reports slow or incorrect Roslyn API calls in analyzer code -->
     </ItemGroup>
 
@@ -56,18 +59,16 @@
     <ItemGroup Label="Rhino SDK">
         <PackageVersion Include="Grasshopper"                                             Version="$(RhinoSdkLine)" />                   <!-- Keep Rhino.Inside's transitive host dependency on the same SDK line -->
         <PackageVersion Include="Grasshopper2"                                            Version="$(RhinoSdkLine)" />                   <!-- Grasshopper 2 reference assemblies Grasshopper2 and GrasshopperIO -->
-        <PackageVersion Include="Krafs.Publicizer"                                        Version="2.3.2" />                             <!-- Compiles calls to internal and private members of a referenced assembly -->
         <PackageVersion Include="Rhino3dm"                                                Version="9.3.0-beta.0" />                      <!-- Reads and writes 3dm files through openNURBS with no Rhino installed -->
         <PackageVersion Include="RhinoCommon"                                             Version="$(RhinoSdkLine)" />                   <!-- Rhino SDK reference assemblies RhinoCommon, Rhino.UI, and Eto for building plug-ins without Rhino -->
-        <PackageVersion Include="UltimateOrb.Private.IgnoresAccessChecksTo"               Version="1.0.1" />                             <!-- Compiled CoreCLR assembly attribute for the Object Manager callbacks -->
     </ItemGroup>
 
     <ItemGroup Label="Rhino Host">
-        <PackageVersion Include="Microsoft.macOS.Ref.net10.0_26.0"                        Version="26.0.11017" />                        <!-- AppKit and Metal bindings at the assembly version Rhino for Mac loads, compile-time only -->
         <PackageVersion Include="Rhino.Inside"                                            Version="9.0.26322.17400-beta" />              <!-- Starts RhinoCore inside a test or console process from the installed Rhino -->
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
+        <PackageVersion Include="Microsoft.macOS.Ref.net10.0_26.0"                        Version="26.0.11017" />                        <!-- AppKit and Metal bindings at the assembly version Rhino for Mac loads, compile-time only -->
         <PackageVersion Include="Microsoft.Win32.SystemEvents"                            Version="$(DotNetRuntimeVersion)" />           <!-- Display, power, and session change notifications System.Drawing.Common subscribes to -->
         <PackageVersion Include="Microsoft.WindowsDesktop.App.Ref"                        Version="$(DotNetRuntimeLine)" />              <!-- WPF and Windows Forms reference assemblies for compiling Rhino for Windows code on any OS -->
         <PackageVersion Include="System.Drawing.Common"                                   Version="$(DotNetRuntimeVersion)" />           <!-- GDI+ bitmap and icon types RhinoCommon signatures expose -->
@@ -83,7 +84,7 @@
 
     <ItemGroup Label="Domain Modeling">
         <PackageVersion Include="PolyType"                                                Version="2.0.0-rc.4" />                        <!-- Shapes of records, unions, enums, and collections read by reflection or generated at build -->
-        <PackageVersion Include="Riok.Mapperly"                                           Version="5.0.0-next.14" />                     <!-- Source-generated mapping between domain types and host or wire types, unmapped members reported at compile time -->
+        <PackageVersion Include="Riok.Mapperly"                                           Version="5.0.0-next.15" />                     <!-- Source-generated mapping between domain types and host or wire types, unmapped members reported at compile time -->
         <PackageVersion Include="Thinktecture.Runtime.Extensions"                         Version="11.0.0-beta02" />                     <!-- Smart enums, value objects, and unions with generated factories, equality, and exhaustive switches -->
         <PackageVersion Include="Thinktecture.Runtime.Extensions.EntityFrameworkCore10"   Version="11.0.0-beta02" />                     <!-- EF Core value converters storing smart enums and value objects as their keys -->
         <PackageVersion Include="Thinktecture.Runtime.Extensions.Json"                    Version="11.0.0-beta02" />                     <!-- System.Text.Json converters writing smart enums and value objects as their keys -->
@@ -463,7 +464,7 @@
 
     <ItemGroup Label="Parsing">
         <PackageVersion Include="ini-parser-netstandard"                                  Version="2.5.3" />                             <!-- INI sections, keys, comments, parsing, and writing -->
-        <PackageVersion Include="NCalc"                                                   Version="7.7.0" />                             <!-- Evaluates math and logic expressions users type -->
+        <PackageVersion Include="NCalc.Core"                                              Version="7.7.0" />                             <!-- Evaluates math and logic expressions users type -->
         <PackageVersion Include="Pidgin"                                                  Version="3.5.1" />                             <!-- Parser combinators for text and binary input with typed errors -->
     </ItemGroup>
 
@@ -556,10 +557,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">
-        <PackageVersion Include="AWSSDK.Core"                                             Version="4.1.100" />                           <!-- Credentials, signing, retries, and checksum settings of AWS clients -->
+        <PackageVersion Include="AWSSDK.Core"                                             Version="4.1.100.1" />                         <!-- Credentials, signing, retries, and checksum settings of AWS clients -->
         <PackageVersion Include="AWSSDK.Extensions.NETCore.Setup"                         Version="4.1.0.8" />                           <!-- Registers AWS clients from configuration -->
         <PackageVersion Include="AWSSDK.KeyManagementService"                             Version="4.1.1.6" />                           <!-- AWS KMS keys for envelope encryption and signing -->
-        <PackageVersion Include="AWSSDK.S3"                                               Version="4.1.100" />                           <!-- S3 client for AWS, Cloudflare R2, SeaweedFS, and RustFS, with multipart and presigned uploads -->
+        <PackageVersion Include="AWSSDK.S3"                                               Version="4.1.100.1" />                         <!-- S3 client for AWS, Cloudflare R2, SeaweedFS, and RustFS, with multipart and presigned uploads -->
         <PackageVersion Include="Azure.Identity"                                          Version="1.21.0" />                            <!-- Entra ID credentials for every Azure client -->
         <PackageVersion Include="Azure.Security.KeyVault.Keys"                            Version="4.11.0" />                            <!-- Azure Key Vault keys for envelope encryption and signing -->
         <PackageVersion Include="Azure.Storage.Blobs"                                     Version="12.31.0-beta.2" />                    <!-- Azure Blob Storage uploads, downloads, and leases -->
@@ -573,11 +574,11 @@
         <PackageVersion Include="Google.Cloud.Kms.V1"                                     Version="3.28.0" />                            <!-- Google Cloud KMS keys for envelope encryption and signing -->
         <PackageVersion Include="Google.Cloud.Storage.V1"                                 Version="5.1.0" />                             <!-- Google Cloud Storage uploads, downloads, and signed URLs -->
         <PackageVersion Include="HiraokaHyperTools.sqlite-vec"                            Version="0.1.10-alpha.4" />                    <!-- `vec0` vector tables for SQLite, loaded by `SqliteConnection.LoadExtension`, the embedded counterpart of pgvector -->
-        <PackageVersion Include="JasperFx"                                                Version="3.28.0" />                            <!-- Schema creation policy and telemetry levels Marten and Weasel read -->
-        <PackageVersion Include="JasperFx.Events"                                         Version="3.28.0" />                            <!-- Event, tag, projection, and daemon contracts under Marten's event store -->
+        <PackageVersion Include="JasperFx"                                                Version="3.30.0" />                            <!-- Schema creation policy and telemetry levels Marten and Weasel read -->
+        <PackageVersion Include="JasperFx.Events"                                         Version="3.30.0" />                            <!-- Event, tag, projection, and daemon contracts under Marten's event store -->
         <PackageVersion Include="linq2db"                                                 Version="6.6.0" />                             <!-- Typed queries, bulk copy, merge, and schema reads over one mapping -->
         <PackageVersion Include="linq2db.EntityFrameworkCore"                             Version="11.0.0" />                            <!-- MERGE, bulk copy, CTEs, and window functions over an EF Core model -->
-        <PackageVersion Include="Marten"                                                  Version="10.3.0" />                            <!-- JSON documents and event sourcing on PostgreSQL, in place of a document database -->
+        <PackageVersion Include="Marten"                                                  Version="10.4.0" />                            <!-- JSON documents and event sourcing on PostgreSQL, in place of a document database -->
         <PackageVersion Include="Marten.EntityFrameworkCore"                              Version="10.3.0" />                            <!-- Projects Marten events into EF Core entities -->
         <PackageVersion Include="Marten.NodaTime"                                         Version="10.3.0" />                            <!-- NodaTime values in Marten documents and events -->
         <PackageVersion Include="Microsoft.Data.Sqlite.Core"                              Version="$(DotNetRuntimeVersion)" />           <!-- SQLite driver over a native library the caller selects -->
@@ -596,7 +597,7 @@
         <PackageVersion Include="SQLite"                                                  Version="3.55.0" />                            <!-- SQLite native library for every platform, with FTS5, JSONB, and extension loading -->
         <PackageVersion Include="SQLitePCLRaw.core"                                       Version="3.0.5" />                             <!-- SQLite C API for extension loading, backup, and database images in memory -->
         <PackageVersion Include="SQLitePCLRaw.provider.dynamic_cdecl"                     Version="3.0.5" />                             <!-- SQLite C API over a native library loaded by path, so no OS or host copy decides the version -->
-        <PackageVersion Include="StackExchange.Redis"                                     Version="4.0.196-alpha" />                     <!-- Valkey client for caching, pub/sub, locks, and rate limits -->
+        <PackageVersion Include="StackExchange.Redis"                                     Version="4.0.237-alpha" />                     <!-- Valkey client for caching, pub/sub, locks, and rate limits -->
         <PackageVersion Include="VaultSharp"                                              Version="2.0.4.1-beta2" />                     <!-- HashiCorp Vault and OpenBao secrets, transit encryption, and PKI -->
         <PackageVersion Include="Weasel.Core"                                             Version="10.2.0" />                            <!-- Schema objects, deltas, and migrations every Weasel database shares -->
         <PackageVersion Include="Weasel.EntityFrameworkCore"                              Version="10.1.0" />                            <!-- Reconciles a live database to an EF Core model with no migration files -->
@@ -675,7 +676,7 @@
         <PackageVersion Include="OpenTelemetry.Instrumentation.GrpcNetClient"             Version="1.21.0-beta.1" />                     <!-- Spans of outgoing gRPC calls -->
         <PackageVersion Include="OpenTelemetry.Instrumentation.Http"                      Version="1.21.0" />                            <!-- Spans and metrics of outgoing HTTP requests -->
         <PackageVersion Include="OpenTelemetry.Instrumentation.Process"                   Version="1.21.0-rc.1" />                       <!-- CPU, memory, and thread metrics of the process -->
-        <PackageVersion Include="OpenTelemetry.Instrumentation.StackExchangeRedis"        Version="1.21.0-beta.1" />                     <!-- Spans of Valkey commands -->
+        <PackageVersion Include="OpenTelemetry.Instrumentation.StackExchangeRedis"        Version="1.22.0-beta.1" />                     <!-- Spans of Valkey commands -->
         <PackageVersion Include="OpenTelemetry.PersistentStorage.FileSystem"              Version="1.3.0" />                             <!-- Keeps unsent telemetry on disk across an outage -->
         <PackageVersion Include="OpenTelemetry.Resources.Container"                       Version="1.21.0-beta.1" />                     <!-- Container id on every signal -->
         <PackageVersion Include="OpenTelemetry.Resources.Host"                            Version="1.21.0-beta.1" />                     <!-- Host name and id on every signal -->
@@ -690,7 +691,7 @@
         <PackageVersion Include="Cronos"                                                  Version="0.13.0" />                            <!-- Cron expression parsing and occurrence calculation across time zones -->
         <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer"           Version="$(DotNetRuntimeVersion)" />           <!-- Accepts JWT access tokens on ASP.NET Core requests -->
         <PackageVersion Include="Microsoft.AspNetCore.Authorization"                      Version="$(DotNetRuntimeVersion)" />           <!-- Policy-based authorization primitives and handlers -->
-        <PackageVersion Include="Microsoft.Extensions.AmbientMetadata.Application"        Version="11.0.1" />                            <!-- Application name, version, and environment for telemetry enrichment -->
+        <PackageVersion Include="Microsoft.Extensions.AmbientMetadata.Application"        Version="11.1.0" />                            <!-- Application name, version, and environment for telemetry enrichment -->
         <PackageVersion Include="Microsoft.Extensions.Compliance.Abstractions"            Version="11.1.0" />                            <!-- Marks sensitive data by classification -->
         <PackageVersion Include="Microsoft.Extensions.Compliance.Redaction"               Version="11.1.0" />                            <!-- Redacts classified data in logs -->
         <PackageVersion Include="Microsoft.Extensions.Configuration"                      Version="$(DotNetRuntimeVersion)" />           <!-- Merges settings from files, environment, and command line -->
@@ -721,8 +722,8 @@
         <PackageVersion Include="Microsoft.Extensions.Primitives"                         Version="$(DotNetRuntimeVersion)" />           <!-- Change tokens and string segment primitives -->
         <PackageVersion Include="Microsoft.Extensions.Resilience"                         Version="11.1.0" />                            <!-- Telemetry enrichment for Polly pipelines -->
         <PackageVersion Include="Microsoft.Extensions.ServiceDiscovery"                   Version="11.1.0" />                            <!-- Endpoint resolution by service name from configuration and DNS -->
-        <PackageVersion Include="Microsoft.Extensions.Telemetry"                          Version="11.0.1" />                            <!-- Enriches, redacts, samples, and buffers logs -->
-        <PackageVersion Include="Microsoft.Extensions.Telemetry.Abstractions"             Version="11.0.1" />                            <!-- Enrichment and redaction interfaces for log methods -->
+        <PackageVersion Include="Microsoft.Extensions.Telemetry"                          Version="11.1.0" />                            <!-- Enriches, redacts, samples, and buffers logs -->
+        <PackageVersion Include="Microsoft.Extensions.Telemetry.Abstractions"             Version="11.1.0" />                            <!-- Enrichment and redaction interfaces for log methods -->
         <PackageVersion Include="Microsoft.IdentityModel.JsonWebTokens"                   Version="8.25.0" />                            <!-- Creates and validates JWTs -->
         <PackageVersion Include="Microsoft.IdentityModel.Protocols.OpenIdConnect"         Version="8.25.0" />                            <!-- Reads an OpenID provider's metadata and signing keys -->
         <PackageVersion Include="Microsoft.IdentityModel.Tokens"                          Version="8.25.0" />                            <!-- Keys and validation rules JWT handling uses -->
@@ -780,6 +781,7 @@
         <PackageVersion Include="FluentIcons.Avalonia"                                    Version="2.1.348-ci" />                        <!-- Fluent icons as Avalonia controls -->
         <PackageVersion Include="FluentIcons.Common"                                      Version="2.1.348-ci" />                        <!-- Fluent icon names and glyphs -->
         <PackageVersion Include="HotAvalonia"                                             Version="3.1.5" />                             <!-- XAML hot reload at application runtime -->
+        <PackageVersion Include="Humanizer.Core"                                          Version="3.0.10" />                            <!-- Human-readable formatting of strings, dates, numbers, and quantities -->
         <PackageVersion Include="IconPacks.Fluent"                                        Version="1.0.9768.17-build" />                 <!-- Fluent regular and filled icons as path data on a 20 unit grid -->
         <PackageVersion Include="IconPacks.Lucide"                                        Version="1.0.9768.17-build" />                 <!-- Lucide icons as path data on a 24 unit grid -->
         <PackageVersion Include="IconPacks.MaterialCommunity"                             Version="1.0.9768.17-build" />                 <!-- Material Design community icons as path data on a 24 unit grid -->
@@ -822,8 +824,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Testing">
-        <PackageVersion Include="BenchmarkDotNet"                                         Version="[0.16.0-nightly.20261213.708]" />     <!-- Time and allocation benchmarks from the nightly feed, an exact range since SemVer sorts nightly below preview -->
-        <PackageVersion Include="BenchmarkDotNet.Annotations"                             Version="[0.16.0-nightly.20261213.708]" />     <!-- Benchmark attributes for projects that run no benchmarks -->
+        <PackageVersion Include="BenchmarkDotNet"                                         Version="[0.16.0-nightly.20261217.711]" />     <!-- Time and allocation benchmarks from the nightly feed, an exact range since SemVer sorts nightly below preview -->
+        <PackageVersion Include="BenchmarkDotNet.Annotations"                             Version="[0.16.0-nightly.20261217.711]" />     <!-- Benchmark attributes for projects that run no benchmarks -->
         <PackageVersion Include="CsCheck"                                                 Version="5.0.2" />                             <!-- Property-based testing with shrinking, concurrency, and performance checks -->
         <PackageVersion Include="Microsoft.CodeAnalysis.Analyzer.Testing"                 Version="5.15.0-1.26614.118" />                <!-- Runs an analyzer over marked-up source and checks its diagnostics -->
         <PackageVersion Include="Microsoft.CodeAnalysis.CodeFix.Testing"                  Version="5.15.0-1.26614.118" />                <!-- Applies a code fix and checks the resulting source -->
@@ -850,16 +852,17 @@
     </ItemGroup>
 
     <ItemGroup Label="Transitive Pinning">
-        <PackageVersion Include="Humanizer.Core"                                          Version="3.0.10" />                            <!-- Human-readable formatting of strings, dates, numbers, and quantities -->
+        <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces"                           Version="$(DotNetRuntimeVersion)" />           <!-- Async streams and disposables older packages reference -->
         <PackageVersion Include="Microsoft.Extensions.Caching.Abstractions"               Version="$(DotNetRuntimeVersion)" />           <!-- Cache entry and distributed cache contracts -->
         <PackageVersion Include="Microsoft.Extensions.Caching.Memory"                     Version="$(DotNetRuntimeVersion)" />           <!-- In-memory cache EF Core and FusionCache build on -->
         <PackageVersion Include="Microsoft.Extensions.Diagnostics.Abstractions"           Version="$(DotNetRuntimeVersion)" />           <!-- Meter factory and diagnostics dependency injection contracts -->
         <PackageVersion Include="Microsoft.Extensions.Http"                               Version="$(DotNetRuntimeVersion)" />           <!-- HttpClient factory with named clients and handler pipelines -->
         <PackageVersion Include="Microsoft.Testing.Extensions.Telemetry"                  Version="2.5.3" />                             <!-- Usage reporting of Microsoft Testing Platform -->
         <PackageVersion Include="Microsoft.Testing.Platform.MSBuild"                      Version="2.5.3" />                             <!-- Generates the entry point of a test executable -->
+        <PackageVersion Include="Microsoft.VisualStudio.Validation"                       Version="18.7.19" />                           <!-- Argument and state checks the Visual Studio threading and composition libraries share -->
         <PackageVersion Include="Newtonsoft.Json"                                         Version="14.0.1-beta2" />                      <!-- JSON library older packages serialize through -->
         <PackageVersion Include="NuGet.Resolver"                                          Version="8.0.1" />                             <!-- Dependency resolution NuGet.Protocol consumers need -->
-        <PackageVersion Include="System.ClientModel"                                      Version="1.17.1" />                            <!-- HTTP pipeline under the OpenAI and Azure clients -->
+        <PackageVersion Include="System.ClientModel"                                      Version="1.18.0" />                            <!-- HTTP pipeline under the OpenAI and Azure clients -->
         <PackageVersion Include="System.ComponentModel.Annotations"                       Version="5.0.0" />                             <!-- Validation attributes older packages reference -->
         <PackageVersion Include="System.Composition"                                      Version="$(DotNetRuntimeVersion)" />           <!-- MEF container Roslyn workspaces load services through -->
         <PackageVersion Include="System.Composition.AttributedModel"                      Version="$(DotNetRuntimeVersion)" />           <!-- MEF export and import attributes -->
@@ -879,33 +882,33 @@
         <PackageVersion Update="EFCore.CheckConstraints"                                  Version="[10.0.0, 11)" />
         <PackageVersion Update="EFCore.NamingConventions"                                 Version="[10.0.1, 11)" />
         <PackageVersion Update="linq2db.EntityFrameworkCore"                              Version="[10.8.0, 11)" />
-        <PackageVersion Update="Microsoft.AspNetCore.Authentication.JwtBearer"            Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.EntityFrameworkCore.Design"                     Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Caching.Abstractions"                Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Caching.Memory"                      Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Configuration"                       Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Configuration.Abstractions"          Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Configuration.Binder"                Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Configuration.CommandLine"           Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Configuration.EnvironmentVariables"  Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Configuration.Json"                  Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Configuration.UserSecrets"           Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.DependencyInjection"                 Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.DependencyInjection.Abstractions"    Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Diagnostics"                         Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Diagnostics.Abstractions"            Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Hosting"                             Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Hosting.Abstractions"                Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Http"                                Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Logging"                             Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Logging.Abstractions"                Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Logging.Configuration"               Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Logging.Console"                     Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.ObjectPool"                          Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Options"                             Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Options.ConfigurationExtensions"     Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Extensions.Primitives"                          Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.Win32.SystemEvents"                             Version="$(DotNetRuntimeLine)" />
+        <PackageVersion Update="Microsoft.AspNetCore.Authentication.JwtBearer"            Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.EntityFrameworkCore.Design"                     Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Caching.Abstractions"                Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Caching.Memory"                      Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Configuration"                       Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Configuration.Abstractions"          Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Configuration.Binder"                Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Configuration.CommandLine"           Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Configuration.EnvironmentVariables"  Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Configuration.Json"                  Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Configuration.UserSecrets"           Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.DependencyInjection"                 Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.DependencyInjection.Abstractions"    Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Diagnostics"                         Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Diagnostics.Abstractions"            Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Hosting"                             Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Hosting.Abstractions"                Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Http"                                Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Logging"                             Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Logging.Abstractions"                Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Logging.Configuration"               Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Logging.Console"                     Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.ObjectPool"                          Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Options"                             Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Options.ConfigurationExtensions"     Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Extensions.Primitives"                          Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="Microsoft.Win32.SystemEvents"                             Version="$(DotNetRuntimeLineMinimum)" />
         <PackageVersion Update="Npgsql.EntityFrameworkCore.PostgreSQL"                    Version="[10.0.4, 11)" />
         <PackageVersion Update="Npgsql.EntityFrameworkCore.PostgreSQL.NetTopologySuite"   Version="[10.0.4, 11)" />
         <PackageVersion Update="Npgsql.EntityFrameworkCore.PostgreSQL.NodaTime"           Version="[10.0.4, 11)" />
@@ -920,9 +923,9 @@
         <PackageVersion Update="OpenTelemetry.Resources.OperatingSystem"                  Version="[1.20.1-beta.1, 1.21)" />
         <PackageVersion Update="OpenTelemetry.Resources.Process"                          Version="[1.20.1-rc.1, 1.21)" />
         <PackageVersion Update="OpenTelemetry.Resources.ProcessRuntime"                   Version="[1.20.1-beta.1, 1.21)" />
-        <PackageVersion Update="System.Collections.Immutable"                             Version="$(DotNetRuntimeLine)" />              <!-- Assembly version the editor's analyzer host loads -->
-        <PackageVersion Update="System.Diagnostics.DiagnosticSource"                      Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="System.Drawing.Common"                                    Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="System.Security.Permissions"                              Version="$(DotNetRuntimeLine)" />
+        <PackageVersion Update="System.Collections.Immutable"                             Version="$(DotNetRuntimeLineMinimum)" />       <!-- Assembly version the editor's analyzer host loads -->
+        <PackageVersion Update="System.Diagnostics.DiagnosticSource"                      Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="System.Drawing.Common"                                    Version="$(DotNetRuntimeLineMinimum)" />
+        <PackageVersion Update="System.Security.Permissions"                              Version="$(DotNetRuntimeLineMinimum)" />
     </ItemGroup>
 </Project>

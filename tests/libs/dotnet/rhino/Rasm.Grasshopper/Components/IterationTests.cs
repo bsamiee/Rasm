@@ -1,4 +1,5 @@
 using Grasshopper2.Data;
+using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
@@ -9,10 +10,16 @@ using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Components;
 
-internal sealed class SharedInput<T> : IDefined<ObjectDefinition> where T : notnull {
+internal sealed class SharedItem : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x2995d932, 0xfd55, 0x462e, 0x88, 0x59, 0xb8, 0xbc, 0x51, 0xc0, 0xab, 0x31),
-        static (Once<T> value) => value.Value);
+        static (Once<int> value) => value.Value);
+}
+
+internal sealed class SharedTwig : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x6f3c8a12, 0x4b7e, 0x4d91, 0x9a, 0x05, 0x3e, 0x62, 0xc1, 0x7d, 0x88, 0x4f),
+        static (Once<Seq<int>> value) => value.Value);
 }
 
 internal sealed class Stations : IDefined<ObjectDefinition> {
@@ -24,10 +31,11 @@ internal sealed class Stations : IDefined<ObjectDefinition> {
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class IterationTests {
-    public static TheoryData<Hosted, Access> VaryingInputs => new() {
-        { Hosting.Object<SharedInput<int>>(), Access.Item },
-        { Hosting.Object<SharedInput<Seq<int>>>(), Access.Twig },
-    };
+    public static TheoryData<Hosted, Access> VaryingInputs
+        => new() {
+            { Hosting.Object<SharedItem>(), Access.Item },
+            { Hosting.Object<SharedTwig>(), Access.Twig },
+        };
 
     [Theory]
     [MemberData(nameof(VaryingInputs), DisableDiscoveryEnumeration = true)]
@@ -40,7 +48,7 @@ public sealed class IterationTests {
     [Fact]
     public Task SameTypedSharedInputsStayDistinctAcrossIterationsAndAreReadAgainOnTheNextSolution()
         => RhinoHost.RunAsync((
-            from graph in Definition.With<Stations>(Garden.TreeFromList([2, -3, 5]), Garden.TreeFromArrays<int>([[4], [3]]), Garden.TreeFromList([11]))
+            from graph in Definition.With<Stations>(Garden.TreeFromList([2, -3, 5]), Garden.TreeFromArrays([[4], [3]]), Garden.TreeFromList([11]))
             from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
             from observed in IO.lift(() => Assert.Equal([25, -10, 46], Definition.Output<int>(graph.Component).AllItems))
             from changed in DocumentEdit.Apply(graph.Document, ("Change", "Scale"),
@@ -51,7 +59,7 @@ public sealed class IterationTests {
 
     [Fact]
     public async Task ParallelItemFailuresRetainTheirOriginalIndicesAndCausesEvenWhenValuesRepeat() {
-        Error failures = await Solving.Each<int, int>([4, 0, -2, 1, 0], static value => value switch {
+        Error failures = await Solving.Each([4, 0, -2, 1, 0], static value => value switch {
             0 => IO.fail<int>(Fault.Of(RhinoReason.Missing, value)),
             < 0 => IO.fail<int>(Fault.Of(RhinoReason.OutOfRange, value)),
             _ => IO.pure(value),

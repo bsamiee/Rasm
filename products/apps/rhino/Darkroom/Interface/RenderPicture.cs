@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Drawing;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using BitFaster.Caching;
@@ -312,7 +313,8 @@ internal static class RenderPicture {
 
     private static IO<TextureLease> Model(PictureCache cache, DarkroomState room, Guid source, PictureKind.ModelCapture model, PixelExtent extent)
         => DocumentEvents.Stamp(room.Document).Bind(stamp => cache.GetOrRender(new PictureKey(source, stamp.GetHashCode(), model, s_whole, extent), () =>
-               from rgba in FrameOverlay.Draw(room.Document, model.Camera.Sized(new Size(extent.Width, extent.Height)), model.Mode,
+               from sized in IO.lift(model.Camera.Sized(new Size(extent.Width, extent.Height)))
+               from rgba in FrameOverlay.Draw(room.Document, sized, model.Mode,
                    OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, new OverlayFormat.Rgba())
                from device in IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(RhinoReason.Missing, nameof(MTLDevice.SystemDefault))))
                from encoder in PassEncoder.For(device)
@@ -340,8 +342,8 @@ internal static class RenderPicture {
         int down = int.Clamp((int)float.Round(height, MidpointRounding.AwayFromZero), 1, extent.Height);
         int left = int.Clamp((int)((float)center.X * extent.Width) - across / 2, 0, extent.Width - across);
         int top = int.Clamp((int)((float)center.Y * extent.Height) - down / 2, 0, extent.Height - down);
-        return new(new UnitPoint(Fraction.Clamped((float)left / extent.Width), Fraction.Clamped((float)top / extent.Height)),
-            new UnitPoint(Fraction.Clamped((float)(left + across) / extent.Width), Fraction.Clamped((float)(top + down) / extent.Height)));
+        Vector2 whole = new(extent.Width, extent.Height);
+        return new(UnitPoint.Clamped(new Vector2(left, top) / whole), UnitPoint.Clamped(new Vector2(left + across, top + down) / whole));
     }
 
     private static Rectangle Pixels(PixelExtent extent, UnitRect area) {

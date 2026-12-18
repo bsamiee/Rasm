@@ -52,7 +52,7 @@ it('shares the tab URL and title once on a click on the Share link button', asyn
 
     await toast.getByRole('button', { name: 'Share link' }).click();
 
-    await expect.poll(shares).toEqual([{ url: PAGE.url, title: PAGE.title }]);
+    await expect.poll(shares).toStrictEqual([{ url: PAGE.url, title: PAGE.title }]);
 });
 
 it('shares only the link from a page that sets no title', async ({ page, context, armed, extension, toast, shares }) => {
@@ -63,7 +63,7 @@ it('shares only the link from a page that sets no title', async ({ page, context
 
     await toast.getByRole('button', { name: 'Share link' }).click();
 
-    await expect.poll(shares).toEqual([{ url: 'https://page.test/untitled' }]);
+    await expect.poll(shares).toStrictEqual([{ url: 'https://page.test/untitled' }]);
 });
 
 (
@@ -98,7 +98,7 @@ it('runs its hold on under the hover a tap leaves on a screen with no hovering p
 
     await button.hover();
 
-    expect(await toast.evaluate((element) => [matchMedia('(hover: none)').matches, element.matches(':hover')])).toEqual([true, true]);
+    expect(await toast.evaluate((element) => [matchMedia('(hover: none)').matches, element.matches(':hover')])).toStrictEqual([true, true]);
     await expect.poll(() => hold.state()).toMatchObject([{ state: 'running' }]);
 });
 

@@ -7,6 +7,7 @@ using System.Runtime.Versioning;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Win32.SafeHandles;
+using Rhino.Display;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
@@ -25,7 +26,8 @@ public delegate T SentEntry<TValue, out T>(TValue* value) where TValue : unmanag
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record HostArchive([property: JsonPropertyName("archive3dm")] int Version, [property: JsonPropertyName("opennurbs")] uint OpenNurbs, [property: JsonPropertyName("data")] byte[] Data);
+internal sealed record HostArchive(
+    [property: JsonPropertyName("archive3dm")] int Version, [property: JsonPropertyName("opennurbs")] uint OpenNurbs, [property: JsonPropertyName("data")] byte[] Data);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -113,6 +115,9 @@ public static unsafe class Native {
 
     public static string Text(rhino_text text) => text.count is 0 ? "" : new((char*)text.units, 0, checked((int)text.count));
 
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    public static extern DisplayPipeline Pipeline(nint pointer);
+
     public static T Sent<T>(Option<string> text, Func<rhino_text, T> call) => text.Match(Some: held => Sent(held, call), None: () => call(default));
 
     public static T Sent<TValue, T>(Option<TValue> value, SentEntry<TValue, T> call) where TValue : unmanaged
@@ -142,12 +147,15 @@ public static unsafe class Native {
             Some: held => Optional(held.ToJSON(options: null))
                 .Bind(static json => Optional(JsonSerializer.Deserialize(json, HostArchives.Default.HostArchive)))
                 .ToFin(Fault.Of(RhinoReason.Unreadable, held.GetType()))
-                .Map(archive => Pinned<byte, T>(archive.Data, data => call(new() { data = data, count = (nuint)archive.Data.Length, version = archive.Version, opennurbs = archive.OpenNurbs }))),
+                .Map(archive => Pinned<byte, T>(archive.Data, data =>
+                    call(new() { data = data, count = (nuint)archive.Data.Length, version = archive.Version, opennurbs = archive.OpenNurbs }))),
             None: () => call(default));
 
     public static Fin<T> Unarchived<T>(rhino_archive archive) where T : CommonObject
         => Calls.Checked<T>(
-            CommonObject.FromBase64String(archive.version, unchecked((int)archive.opennurbs), Convert.ToBase64String(new ReadOnlySpan<byte>(archive.data, checked((int)archive.count)))), typeof(T));
+            CommonObject.FromBase64String(
+                archive.version, unchecked((int)archive.opennurbs), Convert.ToBase64String(new ReadOnlySpan<byte>(archive.data, checked((int)archive.count)))),
+            typeof(T));
 
     // --- [STATUS]
 
@@ -201,7 +209,8 @@ public static unsafe class Native {
         using GCHandle<Action<nint, nuint>> retained = new((rows, count) =>
             result.Value = Some(Try.lift(() => read(new ReadOnlySpan<TRow>((void*)rows, checked((int)count)))).Run()));
         rhino_rows receiver = new() { context = (void*)GCHandle<Action<nint, nuint>>.ToIntPtr(retained), receive = &Delivered };
-        return Value<TValue>(subject, value => entry(value, receiver), held).Bind(value => result.Value.IfNone(() => Fault.Of(RhinoReason.Missing, subject)).Map(rows => (value, rows)));
+        return Value<TValue>(subject, value => entry(value, receiver), held)
+            .Bind(value => result.Value.IfNone(() => Fault.Of(RhinoReason.Missing, subject)).Map(rows => (value, rows)));
     }
 
     public static IO<T> Call<T>(object subject, SessionEntry<T> entry) where T : unmanaged

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -28,7 +29,9 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
             select unit).Scoped().OnMainThread;
 
     public static IO<Unit> ResetMessageBoxes
-        => Loaded<HostView.Dialog>().Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).MapM(static shows => shows.Write(value: true))).Map(static _ => unit);
+        => Loaded<HostView.Dialog>()
+            .Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).MapM(static shows => shows.Write(value: true)))
+            .Map(static _ => unit);
 
     private Seq<T> Listed<T>() where T : HostView => toSeq(Rows.OfType<T>()).Filter(static view => view.Presentation.Platforms.IsCurrent).Strict();
 
@@ -52,9 +55,11 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
                    .Within(args => IO.lift(() => sections.Iter(section => args.ExpandableContentUI.AddSection(new DefinedContentSection(section)))))).As()
            let byId = toHashMap(panels.Map(static panel => (panel.Identity.GUID, panel)))
            from notifications in when(!byId.IsEmpty,
-               HostEvent.Of<Eto.Forms.NotificationEventArgs>(static h => Eto.Forms.Application.Instance.NotificationActivated += h, static h => Eto.Forms.Application.Instance.NotificationActivated -= h)
+               HostEvent.Of<Eto.Forms.NotificationEventArgs>(
+                       static h => Eto.Forms.Application.Instance.NotificationActivated += h,
+                       static h => Eto.Forms.Application.Instance.NotificationActivated -= h)
                    .Choose(args => parseGuid(args.UserData).Bind(byId.Find))
-                   .Within(static panel => HostPanel.Show(panel, Panels.FloatPanelMode.Show))).As()
+                   .Within(static panel => panel.Show(Panels.FloatPanelMode.Show))).As()
            select unit;
 
     // --- [REGISTRATION]
@@ -66,7 +71,7 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
 
     internal static IO<Option<OptionsDialogPage>> Page(HostView.Page page, RowScope scope)
         => page.Presentation.Platforms.IsCurrent
-            ? RowRule.Applies(page.Visible, scope).Bind(shown => shown ? BuiltPage(page, scope) : IO.pure(Option<OptionsDialogPage>.None))
+            ? Condition.Applies(page.Visible, scope).Bind(shown => shown ? BuiltPage(page, scope) : IO.pure(Option<OptionsDialogPage>.None))
             : IO.pure(Option<OptionsDialogPage>.None);
 
     private static IO<Option<OptionsDialogPage>> BuiltPage(HostView.Page page, RowScope scope)
@@ -80,17 +85,20 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
 
     internal static IO<Unit> Sections(Seq<HostView.Section> sections, ICollection<ICollapsibleSection> into)
         => IO.lift(() => sections.Filter(static section => section.Presentation.Platforms.IsCurrent).Iter(section => into.Add(new DefinedSection(section, held =>
-            SectionModels.Read(held, Provider.RhinoSettings, static settings => IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static view => view.Document))))
+            SectionModels.Read(held, Provider.RhinoSettings, static settings =>
+                    IO.lift(() => Conversions.Required(Optional(settings.ActiveView()).Map(static view => view.Document))))
                 .Bind(document => HostedView.Opened(section, new RowScope(section.Identity, Some(document), new CommitMode.Immediate())))))));
 
     internal static IO<Unit> RenderTabs(RenderTabs tabs)
         => Loaded<HostView.Tab>().Bind(listed => Register(listed, (tab, plugIn) =>
-            tab.Presentation.Icon.Traverse(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
-                .Bind(icon => Register(tab, () => tabs.RegisterTab(plugIn, tab.Identity, tab.Scope.TabEngineId(), tab.Title.Local, icon.ValueUnsafe())))));
+            from icon in tab.Presentation.Icon.Traverse(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
+            from engine in IO.lift(tab.Scope.TabEngineId)
+            from registered in Register(tab, () => tabs.RegisterTab(plugIn, tab.Identity, engine, tab.Title.Local, icon.ValueUnsafe()))
+            select registered));
 
     internal static IO<Unit> RenderPanes(RenderPanels panes)
-        => Loaded<HostView.Pane>().Bind(listed => Register(listed, (pane, plugIn) => Register(pane, () => panes.RegisterPanel(
-            plugIn, RenderPanelType.RenderWindow, pane.Identity, pane.Scope.TabEngineId(), pane.Title.Local, pane.Scope.AlwaysShow, pane.InitialShow, pane.Position))));
+        => Loaded<HostView.Pane>().Bind(listed => Register(listed, (pane, plugIn) => IO.lift(pane.Scope.TabEngineId).Bind(engine => Register(pane, () => panes.RegisterPanel(
+            plugIn, RenderPanelType.RenderWindow, pane.Identity, engine, pane.Title.Local, pane.Scope.AlwaysShow, pane.InitialShow, pane.Position)))));
 
     private static IO<Unit> Register<T>(Seq<T> views, Func<T, Rhino.PlugIns.PlugIn, IO<Unit>> register) where T : HostView
         => when(!views.IsEmpty, IO.lift(static () => Session.PlugIn)

@@ -82,7 +82,7 @@ auto texels_of(const test::metal::Compute_harness& harness, MTLSize size, std::s
 
 auto texel_of(const test::metal::Compute_harness& harness, std::array<float, 4> value) -> std::expected<id<MTLTexture>, test::metal::Compute_error>;
 
-auto kernel(test::metal::Dispatch shape, Extent grid, id<MTLTexture> into, std::initializer_list<id<MTLTexture>> reading = {}, std::initializer_list<id<MTLBuffer>> buffers = {})
+auto kernel(test::metal::Dispatch shape, Extent grid, id<MTLTexture> _Nonnull into, std::initializer_list<id<MTLTexture>> reading = {}, std::initializer_list<id<MTLBuffer>> buffers = {})
     -> test::metal::Dispatch;
 
 auto generator_of(const test::metal::Compute_harness& harness,
@@ -126,7 +126,7 @@ auto step(std::string function, const Payload& payload, std::vector<id<MTLAlloca
 }
 
 constexpr auto reduced(Extent extent, std::size_t level) noexcept -> Extent {
-    const auto dimension = [level](std::uint32_t length) { return static_cast<std::size_t>(std::bit_width(length - 1U)) <= level ? 1U : 1U + ((length - 1U) >> level); };
+    const auto dimension = [level](std::uint32_t length) { return std::cmp_less_equal(std::bit_width(length - 1U), level) ? 1U : 1U + ((length - 1U) >> level); };
     return {.width = dimension(extent.width), .height = dimension(extent.height)};
 }
 

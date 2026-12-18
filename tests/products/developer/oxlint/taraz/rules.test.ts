@@ -13,7 +13,7 @@ import { describe, expect, it } from 'vitest';
 
 const CASES: Record.ReadonlyRecord<
     string,
-    { readonly valid: readonly string[]; readonly invalid: readonly (Pick<RuleTester.InvalidTestCase, 'code' | 'options'> & { readonly errors: readonly (readonly [messageId: string, line: number, suggestions?: RuleTester.ErrorSuggestion[] | null])[]; readonly output?: string })[] }
+    { readonly valid: readonly (string | Pick<RuleTester.ValidTestCase, 'code' | 'options'>)[]; readonly invalid: readonly (Pick<RuleTester.InvalidTestCase, 'code' | 'options'> & { readonly errors: readonly (readonly [messageId: string, line: number, suggestions?: RuleTester.ErrorSuggestion[] | null])[]; readonly output?: string })[] }
 > = {
     'binding-case': {
         valid: [
@@ -1388,6 +1388,32 @@ const CASES: Record.ReadonlyRecord<
                 errors: [
                     ['late', 2],
                     ['late', 3, [{ messageId: 'late', output: `import { Effect } from 'effect';\nEffect.forkIn(scope, { startImmediately: false })(Effect.uninterruptible(run));\nEffect.forkIn(run, scope, { uninterruptible: true });` }]],
+                ],
+            },
+        ],
+    },
+    'no-async-function': {
+        valid: [
+            `import { Effect } from 'effect'; const read = () => Effect.gen(function* () { return yield* load; }); function* walk() { yield 1; }`,
+            { code: `on('turn.step', {}, async function* ($, e, next) { return yield* next(e); });`, options: [{ streams: { on: ['turn.step'] } }] },
+        ],
+        invalid: [
+            { code: `const read = async () => fetch(url);`, errors: [['declared', 1]] },
+            {
+                code: `async function read() { return 1; }\nclass A { async run() { return 2; } }\non('turn.step', {}, async function* ($, e, next) { return yield* next(e); });`,
+                errors: [
+                    ['declared', 1],
+                    ['declared', 2],
+                    ['declared', 3],
+                ],
+            },
+            {
+                code: `on('turn.complete', async function* ($, e, next) { return yield* next(e); });\non('turn.step', {}, async ($, e, next) => next(e));\nconst stream = async function* () { yield 1; };`,
+                options: [{ streams: { on: ['turn.step'] } }],
+                errors: [
+                    ['declared', 1],
+                    ['declared', 2],
+                    ['declared', 3],
                 ],
             },
         ],

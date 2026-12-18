@@ -1,5 +1,17 @@
 <Project>
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Runtime">
+        <FrameworkReference Update="Microsoft.NETCore.App" TargetingPackVersion="$(DotNetRuntimeVersion)" RuntimeFrameworkVersion="%(TargetingPackVersion)" />
+    </ItemGroup>
+
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
     <Target Name="_XunitValidateBuild" /> <!-- xunit refuses a project without the .NET app host, which Apple SDKs replace with the bundle launcher that starts Microsoft Testing Platform in-process -->
+
+    <Target Name="KeepPackageNativeAssetsUnlinked" AfterTargets="ComputeResolvedFilesToPublishList">
+        <ItemGroup>
+            <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" PublishFolderType="Assembly" Condition="'%(Extension)' == '.dylib' and '%(ResolvedFileToPublish.PathInPackage)' != '' and '%(ResolvedFileToPublish.PublishFolderType)' == ''" /> <!-- The SDK links the executable against each guessed DynamicLibrary and rewrites its install name, which vendor libraries lacking header room refuse, while P/Invoke loads package libraries from MonoBundle unlinked -->
+        </ItemGroup>
+    </Target>
 </Project>

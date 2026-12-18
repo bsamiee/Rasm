@@ -33,9 +33,8 @@ public struct IsolineBands: InlineSurfaceEffect {
         let shader = Shader(
             function: function,
             arguments: [
-                .boundingRect, .float(Float(pixel)),
-                .float4(max(interval, 1e-6), origin, Float(max(1, indexEvery)), min(max(0, bandFill), 1)),
-                .float2(width, width * max(indexWidthScale, 0)), .color(low), .color(high), .color(ink)
+                .boundingRect, .float(Float(pixel)), .float4(max(interval, 1e-6), origin, Float(max(1, indexEvery)), min(max(0, bandFill), 1)), .float2(width, width * max(indexWidthScale, 0)),
+                .color(low), .color(high), .color(ink)
             ])
         return .layer(shader, maxSampleOffset: CGSize(width: pixel, height: pixel))
     }

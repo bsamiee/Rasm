@@ -418,6 +418,7 @@ public closed record Arrangement {
         public bool ScrollChosenIntoView { get; init; }
         public bool ExpandSelection { get; init; }
         public Option<BoxSizing> Thumbnail { get; init; }
+        public bool Separators { get; init; }
     }
 
     public sealed record Outline : Arrangement;

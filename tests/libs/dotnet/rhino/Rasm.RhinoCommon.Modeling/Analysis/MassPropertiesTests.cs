@@ -2,6 +2,7 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Xunit;
+using Xunit.Sdk;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
 
@@ -77,7 +78,7 @@ public sealed class MassPropertiesTests {
 
     [Fact]
     public async Task ASolidRemainsAvailableWhenALaterPartCannotSupplyVolume() {
-        using Brep box = new Box(new BoundingBox(0, 0, 0, 2, 3, 5)).ToBrep();
+        using Brep box = new Box(new BoundingBox(0, 0, 0, 2, 3, 5)).ToBrep() ?? throw NotNullException.ForNullValue();
         using ArcCurve rim = new(new Circle(3d));
         Fault<RhinoReason> failure = await Expect.FailReasonAsync(
             MassProperties.Volume.Run(ModelGrid.Model, [new MassSubject(box), new MassSubject(rim)]), RhinoReason.Mismatched);

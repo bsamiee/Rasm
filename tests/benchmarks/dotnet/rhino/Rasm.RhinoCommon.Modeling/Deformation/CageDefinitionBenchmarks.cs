@@ -6,12 +6,15 @@ using Rasm.RhinoCommon.Modeling.Deformation;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Deformation;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [BenchmarkCategory("Deformation", "macOS")]
 [SupportedOSPlatform("macos")]
 public class CageDefinitionBenchmarks {
     private EnvIO? _scope;
     private IO<CageDefinition>? _refine;
     private double _knot;
+    private ulong _expected;
 
     [Params(4, 8, 16, 32)]
     public int PointsPerAxis { get; init; }
@@ -24,15 +27,13 @@ public class CageDefinitionBenchmarks {
         CageDirection direction = CageDirection.Validated(order: 4, pointCount: PointsPerAxis).ThrowIfFail();
         CageDefinition volume = CageDefinition.Validated(frame, direction, direction, direction).ThrowIfFail();
         (CageDefinition cage, _scope) = RhinoBenchHost.OpenSession(
-            from native in RhinoBenchHost.Native
-            from lattice in new CageControl.Volume(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket()
-            select lattice);
+            RhinoBenchHost.Native >> new CageControl.Volume(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket());
         try {
             _knot = (cage.R.Knots[direction.Order - 2] + cage.R.Knots[direction.Order - 1]) / 2d;
             _refine = cage.Refine(CageAxis.R, _knot).OnMainThread;
-            Validate();
+            _expected = Digest();
         } catch {
-            _ = RhinoBenchHost.OnMainThread(_scope.Dispose);
+            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
             throw;
         }
     }
@@ -43,15 +44,17 @@ public class CageDefinitionBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         try {
-            Validate();
+            DigestValidator.RequireEqual(nameof(Refine), _expected, Digest());
         } finally {
-            _ = RhinoBenchHost.OnMainThread(() => _scope?.Dispose());
+            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
         }
     }
 
-    private void Validate() {
+    private ulong Digest() {
         CageDefinition refined = Refine();
-        DigestValidator.Require(nameof(Refine), refined.R.PointCount == PointsPerAxis + 1 && refined.R.Knots.Contains(_knot)
+        DigestValidator.Require(nameof(Refine), refined.R.PointCount == PointsPerAxis + 1 && refined.R.Knots.Exists(knot => knot == _knot)
             && refined.Points.Count == (PointsPerAxis + 1) * PointsPerAxis * PointsPerAxis);
+        Point3d[] locations = [.. refined.Points.Map(static point => point.Location)];
+        return DigestValidator.RequireNonZeroDigest(nameof(Refine), DigestValidator.HashSpan<Point3d>(locations));
     }
 }

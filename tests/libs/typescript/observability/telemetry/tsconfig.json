@@ -1,1 +1,1 @@
-{ "extends": "../../../../../tsconfig.base.json", "compilerOptions": { "noEmit": true, "lib": ["esnext", "dom"], "types": ["node"] }, "references": [{ "path": "../../../../../libs/typescript/observability/telemetry" }] }
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"] }, "references": [{ "path": "../../../../../libs/typescript/observability/telemetry" }] }

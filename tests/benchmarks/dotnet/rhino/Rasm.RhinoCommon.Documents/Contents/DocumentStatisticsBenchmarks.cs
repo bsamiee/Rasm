@@ -5,12 +5,15 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Benchmarks.Contents;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 [BenchmarkCategory("Contents")]
 public class DocumentStatisticsBenchmarks {
     private RhinoDoc? _document;
     private IO<DocumentStatistics>? _read;
     private int _objects;
     private int _placements;
+    private ulong _expected;
 
     [Params(256, 1_024, 4_096, 16_384)]
     public int Curves { get; init; }
@@ -28,9 +31,9 @@ public class DocumentStatisticsBenchmarks {
                 + document.InstanceDefinitions.GetList(ignoreDeleted: true).Sum(static definition => definition.ObjectCount));
             _placements = scene.BlockDefinitionCount * scene.InstancesPerBlock;
             _read = DocumentStatistics.Read(document);
-            Validate();
+            _expected = Digest();
         } catch {
-            _ = RhinoBenchHost.CloseDocument(document);
+            _ = Optional(Interlocked.Exchange(ref _document, value: null)).Map(RhinoBenchHost.CloseDocument);
             throw;
         }
     }
@@ -41,15 +44,24 @@ public class DocumentStatisticsBenchmarks {
     [GlobalCleanup]
     public void Verify() {
         try {
-            Validate();
+            DigestValidator.RequireEqual(nameof(Read), _expected, Digest());
         } finally {
-            _ = Optional(_document).Map(RhinoBenchHost.CloseDocument);
+            _ = Optional(Interlocked.Exchange(ref _document, value: null)).Map(RhinoBenchHost.CloseDocument);
         }
     }
 
-    private void Validate() {
+    private ulong Digest() {
         DocumentStatistics statistics = Read();
         DigestValidator.Require(nameof(Read), statistics.ObjectCount == _objects && statistics.PlacementCount == _placements
             && Enumerable.Sum(statistics.LayerUsage.Values) == _objects && statistics.MemoryEstimate > 0);
+        ulong[] summary = [
+            (ulong)statistics.ObjectCount,
+            (ulong)statistics.PlacementCount,
+            (ulong)statistics.LayerLevelCount,
+            statistics.MemoryEstimate,
+            .. statistics.Kinds.AsIterable().OrderBy(static pair => (uint)pair.Key).Select(static pair => ((ulong)(uint)pair.Key << 32) | (uint)pair.Value),
+            .. statistics.LayerUsage.AsIterable().OrderBy(static pair => pair.Key).Select(static pair => (ulong)pair.Value),
+        ];
+        return DigestValidator.RequireNonZeroDigest(nameof(Read), DigestValidator.HashSpan<ulong>(summary));
     }
 }

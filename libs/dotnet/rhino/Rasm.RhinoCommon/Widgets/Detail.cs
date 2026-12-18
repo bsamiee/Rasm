@@ -1,9 +1,15 @@
-using Rasm.RhinoCommon.Display.Conduits;
+using System.Numerics;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.UI;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Layout;
+using Rasm.UI.Media;
+using Rasm.UI.Plotting;
+using Rasm.UI.Styling;
+using Rasm.UI.Typography;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -70,21 +76,22 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
 
     // --- [DRAWING]
 
-    public Fin<Widget> In(RhinoViewport viewport) {
+    public Fin<Widget> In(RhinoViewport viewport, SolvedTheme theme) {
         double dpi = viewport.ParentView.DisplayPipeline.DpiScale;
         RhinoDoc document = viewport.ParentView.Document;
         QuantityFormat format = RhinoQuantities.Of(document).Rescaled(LengthUnit.Scale(in LengthUnit.Meters, document.ModelUnits));
+        SKSize side = new((float)(2d * Radius), (float)(2d * Radius));
         return from valid in Fault.Unless(Radius is > 0d and < double.PositiveInfinity && !Sites.IsEmpty, RhinoReason.OutOfRange, (Radius, Sites.Count))
                from palette in RhinoTheme.HostPalette.RunSafe()
                let read = (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)))
                from ground in read(RhinoTheme.ViewportBackground)
-               let sheet = new Sheet(Radius, binding => RhinoTheme.Resolved(binding, read, ground, 0d).Map(static color => new SKColorF(
-                   (float)color.Rgb.R, (float)color.Rgb.G, (float)color.Rgb.B, (float)color.Alpha.A)), readout => readout.Written(format, ScalarScope.Still))
-               from pixels in sheet.Painted(Paper, Marks.Bind(mark => mark.Drafted(Radius)), (int)double.Ceiling(2d * Radius * dpi), (float)dpi)
+               let sheet = new Sheet(Radius, theme, binding => RhinoTheme.Resolved(binding, read, ground, 0d), readout => readout.Written(format, ScalarScope.Still))
+               from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius)))
+               from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, side, Some((float)dpi)).RunSafe()
                select Framed(pixels, Sited(viewport, dpi));
     }
 
-    private Widget Framed(DisplayImage.Pixels pixels, Vector2d shift) {
+    private Widget Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift) {
         PartFrame facing = new PartFrame.Facing(Source);
         double below = shift.Y + double.CopySign(Radius + 16d, shift.Y);
         double end = shift.X + 0.6d * Radius;
@@ -109,85 +116,77 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
 
     // --- [SHEET]
 
-    private sealed class Sheet(double radius, Func<ColorBinding, Fin<SKColorF>> color, Func<Readout, string> written) {
-        public Fin<DisplayImage.Pixels> Painted(ColorBinding paper, Seq<DetailMark> marks, int side, float scale) {
-            using SKSurface surface = SKSurface.Create(new SKImageInfo(side, side));
-            using SKTypeface face = SKTypeface.FromFamilyName(AppearanceSettings.DefaultFontFaceName, SKFontStyleWeight.Medium, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright);
-            SKCanvas canvas = surface.Canvas;
-            canvas.Translate(side / 2f, side / 2f);
-            canvas.Scale(scale);
-            return from ground in color(paper).Map(held => fun(() => canvas.Clear(held))().Return(held))
-                   from drawn in marks.Traverse(mark => Drawn(canvas, face, ground, mark)).As()
-                   from pixels in Snapshot(surface)
-                   select pixels;
-        }
+    private sealed record Sheet(double Radius, SolvedTheme Theme, Func<ColorBinding, Fin<Unicolour>> Color, Func<Readout, string> Written) {
+        private static readonly StyleRole s_paper = new();
+        private static readonly StyleRole s_traced = new();
+        private static readonly StyleRole s_lettered = new();
 
-        private Fin<Unit> Drawn(SKCanvas canvas, SKTypeface face, SKColorF ground, DetailMark mark)
+        public Fin<View> Drawn(ColorBinding paper, Seq<DetailMark> marks)
+            => from ground in Color(paper)
+               from range in AxisRange.Validated(-(float)Radius, (float)Radius)
+               from side in Metric.Points.Validated((float)(2d * Radius))
+               from pins in marks.Traverse(mark => Pins(mark, ground)).As()
+               select (View)new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(range), new Axis.Linear(range)), pins.Flatten()) {
+                   BoxSizing = new BoxSizing(new Sizing.Fixed(side), new Sizing.Fixed(side)),
+                   Style = Styled(s_paper, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(ground))) }),
+               };
+
+        private Fin<Seq<Pinned>> Pins(DetailMark mark, Unicolour paper)
             => mark switch {
-                DetailMark.Path path => from stroke in color(path.Stroke)
-                                        from fill in path.Fill.Traverse(color).As()
-                                        from hatch in path.Hatch.Traverse(held => color(held.Ink).Map(ink => (held.Pitch, held.Width, Ink: ink))).As()
-                                        select fun(() => Traced(canvas, path, stroke, fill, hatch))(),
-                DetailMark.Dot dot => color(dot.Color).Map(ink => fun(() => Dotted(canvas, dot, ink))()),
-                DetailMark.Label label => color(label.Ink).Map(ink => fun(() => Lettered(canvas, face, label, ink, ground))()),
-                DetailMark.Dimension or DetailMark.Grid => unit,
+                DetailMark.Path path => from stroke in Color(path.Stroke)
+                                        from fill in path.Fill.Traverse(Color).As()
+                                        from hatch in path.Hatch.Traverse(held => Color(held.Ink).Map(ink => (held.Pitch, held.Width, Ink: ink))).As()
+                                        from dash in path.Dash.Filter(_ => path.Width > 0d)
+                                            .Traverse(held => PathEffect.Dash.Validated([(float)(held.On / path.Width), (float)(held.Off / path.Width)])).As()
+                                        from width in Metric.Points.Validated((float)path.Width)
+                                        select Seq(Traced(new Figure.Path(path.Through.Map(At)) { Closed = fill.IsSome || hatch.IsSome }, ViewStyle.Unpainted with {
+                                            Strokes = path.Width > 0d
+                                                ? Seq(new Stroke(new ColorValue.Fixed(stroke)) {
+                                                    Cap = SKStrokeCap.Butt,
+                                                    Patterns = dash.Map(static held => Seq<PathEffect>(held)).ToSeq(),
+                                                })
+                                                : Seq<Stroke>(),
+                                            Fills = fill.Map(static color => (Material)new Material.Solid(new ColorValue.Fixed(color))).ToSeq()
+                                                + hatch.Filter(static held => held.Pitch > 0d).Map(static held => (Material)new Material.Hatch(
+                                                    new ColorValue.Fixed(held.Ink), -45f, (float)(held.Pitch / double.Sqrt(2d)), (float)held.Width)).ToSeq(),
+                                            Lengths = [(StyleLength.Stroke, width)],
+                                        })),
+                DetailMark.Dot dot => from color in Color(dot.Color)
+                                      from diameter in Metric.Points.Validated((float)(2d * dot.Radius))
+                                      select Seq(Traced(new Figure.Points([At(dot.Center)]), ViewStyle.Unpainted with {
+                                          Strokes = Seq(new Stroke(new ColorValue.Fixed(color))),
+                                          Lengths = [(StyleLength.Stroke, diameter)],
+                                      })),
+                DetailMark.Label label => Color(label.Ink).Map(ink => Seq(Lettered(label, ink, paper))),
+                DetailMark.Dimension or DetailMark.Grid => Seq<Pinned>(),
             };
 
-        private static Fin<DisplayImage.Pixels> Snapshot(SKSurface surface) {
-            using SKImage image = surface.Snapshot();
-            return DisplayImage.Pixels.Of(image);
-        }
-
-        private static SKPaint Paint(SKColorF color, double width)
-            => new() {
-                ColorF = color, IsAntialias = true, StrokeJoin = SKStrokeJoin.Round, Style = width > 0d ? SKPaintStyle.Stroke : SKPaintStyle.Fill, StrokeWidth = (float)width,
-            };
-
-        private static void Traced(SKCanvas canvas, DetailMark.Path mark, SKColorF stroke, Option<SKColorF> fill, Option<(double Pitch, double Width, SKColorF Ink)> hatch) {
-            using SKPathBuilder builder = new();
-            builder.AddPoly([.. mark.Through.Map(Pixel)], fill.IsSome);
-            using SKPath path = builder.Detach();
-            using SKPathEffect? dash = mark.Dash.Map(static pair => SKPathEffect.CreateDash([(float)pair.On, (float)pair.Off], 0f)).ValueUnsafe();
-            using SKPaint filled = Paint(fill.IfNone(SKColorF.Empty), 0d);
-            using SKPaint stroked = Paint(mark.Width > 0d ? stroke : SKColorF.Empty, mark.Width);
-            stroked.PathEffect = dash;
-            canvas.DrawPath(path, filled);
-            hatch.Filter(static held => held.Pitch > 0d).Iter(held => Hatched(canvas, path, held.Pitch, held.Width, held.Ink));
-            canvas.DrawPath(path, stroked);
-        }
-
-        private static void Hatched(SKCanvas canvas, SKPath path, double pitch, double width, SKColorF color) {
-            using SKPaint ink = Paint(color, width);
-            using SKAutoCanvasRestore saved = new(canvas);
-            SKRect bounds = path.Bounds;
-            canvas.ClipPath(path, antialias: true);
-            toSeq(Range(0, (int)double.Ceiling((bounds.Width + bounds.Height) / pitch) + 1)).Map(step => bounds.Left + (float)(step * pitch))
-                .Iter(at => canvas.DrawLine(at - bounds.Height, bounds.Bottom, at, bounds.Top, ink));
-        }
-
-        private static void Dotted(SKCanvas canvas, DetailMark.Dot mark, SKColorF ink) {
-            using SKPaint paint = Paint(ink, 0d);
-            canvas.DrawCircle(Pixel(mark.Center), (float)mark.Radius, paint);
-        }
-
-        private void Lettered(SKCanvas canvas, SKTypeface face, DetailMark.Label mark, SKColorF ink, SKColorF ground) {
-            string text = written(mark.Text);
-            using SKFont font = new(face, (float)mark.Size);
-            using SKPaint halo = Paint(ground.WithAlpha(0.75f), 2d);
-            using SKPaint lettered = Paint(ink, 0d);
+        private Pinned Lettered(DetailMark.Label mark, Unicolour ink, Unicolour paper) {
+            string text = Written(mark.Text);
             Vector2d along = new(double.Cos(mark.Angle), double.Sin(mark.Angle));
             Vector2d offset = mark.Center - Point2d.Origin;
-            double fit = double.Min(1d, radius / double.Hypot(double.Abs(offset * along) + font.MeasureText(text) / 2d,
-                double.Abs(offset * new Vector2d(-along.Y, along.X)) + 0.63d * mark.Size));
-            float baseline = -(font.Metrics.Ascent + font.Metrics.Descent) / 2f;
-            using SKAutoCanvasRestore saved = new(canvas);
-            canvas.Translate(Pixel(Point2d.Origin + offset * fit));
-            canvas.RotateRadians((float)(along.X < 0d ? double.Pi - mark.Angle : -mark.Angle));
-            canvas.Scale((float)fit);
-            canvas.DrawText(text, 0f, baseline, SKTextAlign.Center, font, halo);
-            canvas.DrawText(text, 0f, baseline, SKTextAlign.Center, font, lettered);
+            double wide = Theme.Host.Shaping.Width(text, AppearanceSettings.DefaultFontFaceName, (float)mark.Size, SKFontStyleWeight.Medium, Theme.Host.Format.Culture);
+            float fit = (float)double.Min(1d, Radius / double.Hypot(double.Abs(offset * along) + wide / 2d, double.Abs(offset * new Vector2d(-along.Y,
+                along.X)) + 0.63d * mark.Size));
+            return new Pinned(At(Point2d.Origin + offset * fit), new View.Text(text) {
+                Role = TypeRole.Body,
+                MaxLines = 1,
+                Style = Styled(s_lettered, ViewStyle.Unpainted with {
+                    Text = new ColorValue.Fixed(ink),
+                    Face = new TextFace {
+                        Family = AppearanceSettings.DefaultFontFaceName,
+                        Weight = SKFontStyleWeight.Medium,
+                        Size = (float)mark.Size,
+                        Halo = new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), 2f, 0f),
+                    },
+                }) with { Transform = SKMatrix.CreateRotation((float)(along.X < 0d ? double.Pi - mark.Angle : -mark.Angle)).PostConcat(SKMatrix.CreateScale(fit, fit)) },
+            }) { Align = UnitPoint.Center };
         }
 
-        private static SKPoint Pixel(Point2d point) => new((float)point.X, (float)-point.Y);
+        private static Pinned Traced(Figure figure, ViewStyle style) => new(Vector2.Zero, new View.Mark(figure) { Style = Styled(s_traced, style) });
+
+        private static Look Styled(StyleRole role, ViewStyle style) => new(role) { Rules = new StyleSheet(HashMap((role, style))) };
+
+        private static Vector2 At(Point2d point) => new((float)point.X, (float)point.Y);
     }
 }

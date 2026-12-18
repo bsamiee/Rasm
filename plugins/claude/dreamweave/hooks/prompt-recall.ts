@@ -1,6 +1,7 @@
 import type { HarnessError } from '@rasm/claude-harness/errors';
 import type { Args, EventResult, Frozen } from 'claude-code';
 import { Array, Effect, Match, Option, Path, Struct } from 'effect';
+import { Activity } from '#/hooks/state/activity';
 import { Memories } from '#/hooks/state/memories';
 import { RecallIndex } from '#/hooks/state/recall-index';
 
@@ -24,7 +25,7 @@ const promptRecall = {
                 e.isMeta === true || e.command !== undefined
                     ? next(e)
                     : Effect.gen(function* () {
-                          const [memories, index] = yield* Effect.all([Memories, RecallIndex]);
+                          const [memories, index, activity] = yield* Effect.all([Memories, RecallIndex, Activity]);
                           const query = (SHELL.exec(e.text)?.groups?.['command'] ?? e.text).replaceAll(MARKUP, ' ').trim();
                           const folder = query === '' ? Option.none<string>() : yield* memories.resolveRoot;
                           const picked = yield* Option.map(
@@ -48,7 +49,11 @@ const promptRecall = {
                           });
                           yield* answer.drop === undefined
                               ? Effect.all(
-                                    [memories.recordCues(Option.match(picked, { onNone: Array.empty, onSome: Struct.get('hits') })), Option.map(picked, ({ hits }) => Effect.logDebug('prompt recall cued').pipe(Effect.annotateLogs({ stems: hits.map(({ file }) => file.stem).join(',') }))).pipe(Effect.transposeOption)],
+                                    [
+                                        memories.recordCues(Option.match(picked, { onNone: Array.empty, onSome: Struct.get('hits') })),
+                                        activity.report(Option.map(picked, ({ hits }) => Activity.Outcome.Recalled({ count: hits.length }))),
+                                        Option.map(picked, ({ hits }) => Effect.logDebug('prompt recall cued').pipe(Effect.annotateLogs({ stems: hits.map(({ file }) => file.stem).join(',') }))).pipe(Effect.transposeOption),
+                                    ],
                                     { discard: true },
                                 )
                               : Effect.void;

@@ -1,6 +1,7 @@
 #include "lists_fuzzer.hpp"
 
 #include <fuzzer/FuzzedDataProvider.h>
+#include <magic_enum/magic_enum.hpp>
 
 #include <algorithm>
 #include <array>
@@ -89,12 +90,24 @@ constexpr auto parse = [](this const auto& self, std::span<const Token> tokens) 
     });
 };
 
+constexpr auto kind_of(Token token) -> rhino_operation_kind {
+    switch (token) {
+    case Token::literal:
+        return rhino_operation_kind_constant;
+    case Token::add:
+        return rhino_operation_kind_add;
+    case Token::unknown:
+        return std::bit_cast<rhino_operation_kind>(99U);
+    }
+    __builtin_verbose_trap("display list fuzzer", "unknown token");
+}
+
 auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
-    static constexpr std::array kinds{rhino_operation_kind_constant, rhino_operation_kind_add, std::bit_cast<rhino_operation_kind>(99U)};
-    const auto tokens = input.ConsumeBytes<std::uint8_t>(64UZ) | std::views::transform([](std::uint8_t value) { return static_cast<Token>(value % kinds.size()); }) | std::ranges::to<std::vector>();
-    const auto operations = tokens | std::views::transform([](Token token) {
-        return rhino_operation{.constant = 7.0, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = kinds[std::to_underlying(token)], .second = 0U};
-    }) | std::ranges::to<std::vector>();
+    const auto tokens =
+        input.ConsumeBytes<std::uint8_t>(64UZ) | std::views::transform([](std::uint8_t value) { return static_cast<Token>(value % magic_enum::enum_count<Token>()); }) | std::ranges::to<std::vector>();
+    const auto operations = tokens
+                            | std::views::transform([](Token token) { return rhino_operation{.constant = 7.0, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = kind_of(token), .second = 0U}; })
+                            | std::ranges::to<std::vector>();
     const std::array scalars{rhino_scalar{.constant = -3.5, .program = {.first = 0U, .count = static_cast<std::uint32_t>(operations.size())}}};
     rhino_display_list list{};
     list.scale = 1.0;
@@ -132,7 +145,8 @@ auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t*, std::size_t);
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length) {
-    std::ranges::for_each(rhino::interactive::scene::violation(rhino::values::elements_of(bytes, length).value()), [](std::string_view failure) static {
+    const auto found = rhino::values::elements_of(bytes, length).transform(rhino::interactive::scene::violation).value_or(std::optional<std::string_view>{"fuzzer input"});
+    std::ranges::for_each(found, [](std::string_view failure) static {
         std::println(stderr, "Display list oracle failed: {}", failure);
         std::abort();
     });

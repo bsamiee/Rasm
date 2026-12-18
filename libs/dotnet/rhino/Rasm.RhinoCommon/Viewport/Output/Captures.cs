@@ -43,11 +43,13 @@ public static class Captures {
             CaptureDestination.Files { Output: var files } =>
                 from names in IO.lift(files.Names(planned.Extension, planned.Items.Count))
                 from rows in files.Resolve(doc, names)
-                from staged in rows.Zip(planned.Items).MapM(pair => Staged(pair.Second, planned.Extension, pair.First.Path.Folder).Map(path => (Staged: path, Target: pair.First.Path)))
+                from staged in rows.Zip(planned.Items).MapM(pair => Staged(pair.Second, planned.Extension, pair.First.Path.Folder)
+                    .Map(path => (Staged: path, Target: pair.First.Path)))
                 from published in FilePublication.Together(staged, files.Mode)
                 select rows,
             CaptureDestination.Streams { Open: var open } => planned.Items.Map((item, index) =>
-                use(open(index)).Bind(stream => Streamed(item, planned.Extension, stream)).Bracket()).MapM(static write => write).Map(static _ => Seq<(OutputName Name, FilePath Path)>()),
+                use(open(index)).Bind(stream => Streamed(item, planned.Extension, stream)).Bracket())
+                    .MapM(static write => write).Map(static _ => Seq<(OutputName Name, FilePath Path)>()),
         }).Bracket();
 
     public static IO<Unit> Print(RhinoDoc doc, IterableNE<PageSource> pages, PageText text, string printer, int copies = 1)
@@ -68,11 +70,13 @@ public static class Captures {
                 from added in toSeq(pdf.Pages).MapM(page => page.Added(doc, file, pdf).OnMainThread)
                 from written in IO.lift(() => file.Write(stream))
                 select written)))),
-            CaptureOutput.Svg svg => Paged(doc, svg.Pages).Map(pages => (FileExtension.Create(".svg"), pages.Map(page => Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
-                page.Decorated(svg.Text).Bind(settings => Calls.Of(() => ViewCapture.CaptureToSvg(settings)).OnMainThread).Bind(xml => IO.lift(() => xml.Save(stream))))))),
+            CaptureOutput.Svg svg => Paged(doc, svg.Pages).Map(pages => (FileExtension.Create(".svg"),
+                pages.Map(page => Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
+                    page.Decorated(svg.Text).Bind(settings => Calls.Of(() => ViewCapture.CaptureToSvg(settings)).OnMainThread).Bind(xml => IO.lift(() => xml.Save(stream))))))),
             CaptureOutput.Pictures pictures => toSeq(pictures.Sources).MapM(source => source.Shots(doc)).Map(shots => (pictures.Extension, shots.Flatten().Map(shot =>
                 Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream => shot.Bind(taken => pictures.Encode(taken.Bitmap, taken.Density, stream)))))),
-            CaptureOutput.Video video => IO.pure((video.Extension, Seq(Right<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(staged => video.Source.Recorded(doc, staged, video.Settings))))),
+            CaptureOutput.Video video => IO.pure((video.Extension,
+                Seq(Right<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(staged => video.Source.Recorded(doc, staged, video.Settings))))),
         };
 
     private static IO<Unit> Streamed(Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>> item, FileExtension extension, Stream stream)

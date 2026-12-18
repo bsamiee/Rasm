@@ -10,12 +10,13 @@ namespace Rasm.Grasshopper.Tests.Canvases;
 
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class RouteTests {
-    public static TheoryData<float, float, double> ForwardRuns => new() {
-        { 20, 2, Math.Sqrt(404) },
-        { 20, -3, 23 },
-        { 100, -4, Math.Sqrt(10016) },
-        { 100, 5, 105 },
-    };
+    public static TheoryData<float, float, double> ForwardRuns
+        => new() {
+            { 20, 2, Math.Sqrt(404) },
+            { 20, -3, 23 },
+            { 100, -4, Math.Sqrt(10016) },
+            { 100, 5, 105 },
+        };
 
     [Theory]
     [MemberData(nameof(ForwardRuns))]
@@ -28,13 +29,13 @@ public sealed class RouteTests {
 
     [Fact]
     public void ABackwardWireClearsBothEndsAndTurnsOnlyAtRightAngles()
-        => Gen.Select(Gen.Int[1, 200], Gen.Int[1, 200], Gen.Int[-300, 300]).Sample(static (width, stub, rise) => {
+        => Gen.Int[1, 200].Select(Gen.Int[1, 200], Gen.Int[-300, 300]).Sample(static (width, stub, rise) => {
             Polyline path = WireRoute.Orthogonal(stub).Path(new PointF(width, 0), new PointF(0, rise));
             Assert.Equal(new Point3d(width, 0, 0), path.First);
             Assert.Equal(new Point3d(0, rise, 0), path.Last);
             Assert.True(path.BoundingBox.Max.X >= width + stub);
             Assert.True(path.BoundingBox.Min.X <= -stub);
-            Assert.All(path.GetSegments(), static line => Assert.True((line.FromX == line.ToX) != (line.FromY == line.ToY)));
+            Assert.All(path.GetSegments(), static line => Assert.True(line.FromX == line.ToX != (line.FromY == line.ToY)));
             Assert.All(path.GetSegments().Zip(path.GetSegments().Skip(1)), static corner =>
                 Assert.Equal(0d, corner.First.Direction * corner.Second.Direction));
         });

@@ -73,10 +73,10 @@ it('copies on the first action after its service worker stopped', async ({ page,
 
         await extension.act(tab);
 
-        await expect.poll(() => extension.toolbar(tab)).toEqual({ badge, title: messages[reason].message });
+        await expect.poll(() => extension.toolbar(tab)).toStrictEqual({ badge, title: messages[reason].message });
         await expect(tab.locator('mezrab-toast')).toHaveCount(0);
         await tab.goto('https://page.test/after');
-        await expect.poll(() => extension.toolbar(tab)).toEqual(CLEARED);
+        await expect.poll(() => extension.toolbar(tab)).toStrictEqual(CLEARED);
         await page.bringToFront();
         expect(await copied()).toBe(clipboard);
     }),

@@ -1,4 +1,4 @@
-import type { HarnessError } from '@rasm/claude-harness/errors';
+import { HarnessError } from '@rasm/claude-harness/errors';
 import { Engine } from '@rasm/claude-harness/session/engine';
 import type { Args, EventResult, Frozen, ToolCallResult } from 'claude-code';
 import { Array, Effect, FileSystem, Match, Option, Path, Record, Schema, Struct } from 'effect';
@@ -13,12 +13,12 @@ type NextOf<N extends 'prompt.section' | 'prompt.context' | 'prompt.attachment' 
 
 const GENERATED = `Memory writes run silently without asking the owner. After writing the file, stop: each write generates \`${Memories.indexName}\`, which loads into context each session, from the \`description\` of every memory file, so never write \`${Memories.indexName}\`. Keep each \`description\` to one specific line of at most 150 characters.`;
 const POINTER: readonly (readonly [RegExp, string])[] = [
-    [new RegExp(`^(?:After writing the file, add a one-line pointer in \`${RegExp.escape(Memories.indexName)}\`|\\*\\*Step 2\\*\\* — add a pointer to that file in ).*$`, 'mu'), GENERATED],
+    [new RegExp(`^(?:After writing the file, add a one-line pointer in \`${RegExp.escape(Memories.indexName)}\`|\\*\\*Step 2\\*\\* — add a pointer to that file in ).*$`, 'mv'), GENERATED],
     [/^Saving a memory is a two-step process:\n\n\*\*Step 1\*\* — write /mv, 'Write '],
-    [new RegExp(`^- \`${RegExp.escape(Memories.indexName)}\` is always loaded into your conversation context.*\\n`, 'mu'), ''],
+    [new RegExp(`^- \`${RegExp.escape(Memories.indexName)}\` is always loaded into your conversation context.*\\n`, 'mv'), ''],
 ];
 const MARKER = '\n\n[... skill content truncated for compaction; use Read on the skill path if you need the full text]';
-const CUT = new RegExp(`(?<head>### Skill: (?<name>[^\\n]+)(?:(?!\\n\\n)[^])*?\\n\\n)(?<prefix>(?:(?!### Skill: )[^])*?)${RegExp.escape(MARKER)}`, 'gu');
+const CUT = new RegExp(`(?<head>### Skill: (?<name>[^\\n]+)(?:(?!\\n\\n)[^])*?\\n\\n)(?<prefix>(?:(?!### Skill: )[^])*?)${RegExp.escape(MARKER)}`, 'gv');
 const RECALLED_FILE = /\b(?<stem>[0-9a-z]+(?:-[0-9a-z]+)*)\.md\b/gv;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -53,35 +53,16 @@ const indexGuard = {
         memory_remove: {
             input: Schema.Struct({ stem: Schema.NonEmptyString.annotate({ description: 'Kebab-case memory file stem without .md extension' }) }),
             description: 'Removes one topic memory file from the memory directory after verifying no other memory links to it, then regenerates MEMORY.md',
-            run: Effect.fnUntraced(function* ({ stem }: { readonly stem: string }, e: Frozen<Args<'tool.run'>>) {
-                const [memories, fs, path] = yield* Effect.all([Memories, FileSystem.FileSystem, Path.Path]);
-                const valid = Memories.validStem.test(stem) && stem !== 'MEMORY';
-                return yield* valid
-                    ? Option.match(yield* memories.resolveRoot, {
-                          onNone: () => Effect.succeed<ToolCallResult>({ deny: 'memory_remove: memory directory is not resolved' }),
-                          onSome: Effect.fnUntraced(function* (folder) {
-                              const target = path.join(folder, `${stem}.md`);
-                              const exists = yield* fs.exists(target);
-                              return yield* exists
-                                  ? Effect.gen(function* () {
-                                        const linkPattern = new RegExp(`\\[\\[${RegExp.escape(stem)}(?:[|#][^\\]]*)?\\]\\]`, 'u');
-                                        const others = (yield* memories.listFiles(folder)).filter((file) => file.stem !== stem);
-                                        const linkers = yield* Effect.filter(others, ({ fullPath }) => Effect.map(fs.readFileString(fullPath), (content) => linkPattern.test(content)), { concurrency: 'unbounded' });
-                                        return yield* Array.match(linkers, {
-                                            onNonEmpty: (refs) => Effect.succeed<ToolCallResult>({ deny: `memory_remove: ${stem} is still linked by ${refs.map(Struct.get('stem')).join(', ')}; update or remove those links first` }),
-                                            onEmpty: Effect.fnUntraced(function* () {
-                                                const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
-                                                yield* fs.remove(target);
-                                                const outcome = yield* memories.reindex(folder, { source: Option.getOrElse(role, () => 'manual' as const) });
-                                                return { result: [`removed ${stem}.md`, ...Option.toArray(Memories.report(outcome))].join('\n') };
-                                            }),
-                                        });
-                                    })
-                                  : Effect.succeed<ToolCallResult>({ deny: `memory_remove: ${stem}.md does not exist` });
-                          }),
-                      })
-                    : Effect.succeed<ToolCallResult>({ deny: `memory_remove: invalid memory stem "${stem}"` });
-            }),
+            run: Effect.fnUntraced(
+                function* ({ stem }: { readonly stem: string }, e: Frozen<Args<'tool.run'>>) {
+                    const memories = yield* Memories;
+                    const role = yield* Option.fromUndefinedOr(e.agentId).pipe(Option.map(memories.agentRole), Effect.transposeOption, Effect.map(Option.flatten));
+                    const folder = yield* Effect.flatMap(memories.resolveRoot, (root) => Effect.fromOption(root, () => HarnessError.of({ _tag: 'Refused', event: 'tool.run', detail: 'memory directory is not resolved' }, stem)));
+                    const outcome = yield* memories.removeTopic(folder, stem, Option.getOrElse(role, () => 'manual' as const));
+                    return { result: [`removed ${stem}.md`, ...Option.toArray(Memories.report(outcome))].join('\n') } satisfies ToolCallResult;
+                },
+                Effect.catchReason('HarnessError', 'Refused', ({ detail }) => Effect.succeed<ToolCallResult>({ deny: `memory_remove: ${detail ?? 'refused'}` })),
+            ),
         },
     },
     hooks: {
@@ -161,7 +142,7 @@ const indexGuard = {
         'prompt.submit': (e: Frozen<Args<'prompt.submit'>>, next: NextOf<'prompt.submit'>) =>
             Effect.tap(next(e), (answer) => {
                 const isOwner = (e.origin.kind === 'composer' || e.origin.kind === 'bridge' || e.origin.kind === 'sdk') && e.isMeta !== true && e.command === undefined;
-                return answer.drop === undefined ? Memories.use((m) => m.recordPromptOrigin(isOwner, e.turnId !== undefined)) : Effect.void;
+                return answer.drop === undefined ? Memories.use((m) => m.recordPrompt(isOwner ? Option.some(e.text) : Option.none(), e.turnId !== undefined)) : Effect.void;
             }),
         'turn.start': (e: Frozen<Args<'turn.start'>>, next: NextOf<'turn.start'>) =>
             (e.agentId === undefined
@@ -223,7 +204,7 @@ const indexGuard = {
                 ),
         },
         'tool.offer': {
-            match: { tool: /memory_remove/v },
+            match: { tool: /memory_[a-z]+$/v },
             run: Effect.fnUntraced(function* (e: Frozen<Args<'tool.offer'>>, next: NextOf<'tool.offer'>) {
                 const [engine, memories] = yield* Effect.all([Engine, Memories]);
                 const own = e.provider.plugin === engine.plugin.name;

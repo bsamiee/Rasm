@@ -37,9 +37,9 @@ public sealed class DocumentsTests {
             (Fin<SolutionReport> refused, double difference) = await RhinoHost.RunAsync((
                 from graph in Definition.With<Subtraction>(Garden.TreeFromList([11d]), Garden.TreeFromList([3d]))
                 from blocked in Solutions.Solve(graph.Document, SolutionMode.Headless).Try().Run().As()
-                from resumed in IO.liftAsync(async () => {
+                from resumed in IO.liftAsync(() => {
                     release.SetResult();
-                    return await second;
+                    return second.WaitAsync(token);
                 })
                 from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
                 select (blocked, Assert.Single(Definition.Output<double>(graph.Component).AllItems))).Bracket());
@@ -57,7 +57,7 @@ public sealed class DocumentsTests {
 
     [Fact]
     public Task EvaluatingNamedInputsInReverseOrderMatchesAnIndependentlyWiredDefinition()
-        => Gen.Select(Gen.Int[1, 999], Gen.Int[1, 999]).Array[1, 16].SampleAsync(static async pairs => {
+        => Gen.Int[1, 999].Select(Gen.Int[1, 999]).Array[1, 16].SampleAsync(static async pairs => {
             double[] differences = [.. pairs.Select(static pair => (double)pair.Item1)];
             Tree<double> costs = Garden.TreeFromList(pairs.Select(static pair => (double)pair.Item2));
             Tree<double> totals = Garden.TreeFromList(pairs.Select(static pair => (double)(pair.Item1 + pair.Item2)));
@@ -95,11 +95,12 @@ public sealed class DocumentsTests {
             Assert.Equal(differences, named);
         });
 
-    public static TheoryData<string, string, string, string, string, RhinoReason, string> AmbiguousPorts => new() {
-        { "a", "a", "c", "d", "a", RhinoReason.Repeated, "a" },
-        { "a", "b", "c", "c", "a", RhinoReason.Repeated, "c" },
-        { "a", "b", "c", "d", "A", RhinoReason.Missing, "A" },
-    };
+    public static TheoryData<string, string, string, string, string, RhinoReason, string> AmbiguousPorts
+        => new() {
+            { "a", "a", "c", "d", "a", RhinoReason.Repeated, "a" },
+            { "a", "b", "c", "c", "a", RhinoReason.Repeated, "c" },
+            { "a", "b", "c", "d", "A", RhinoReason.Missing, "A" },
+        };
 
     [Theory]
     [MemberData(nameof(AmbiguousPorts), DisableDiscoveryEnumeration = true)]
@@ -112,7 +113,7 @@ public sealed class DocumentsTests {
                 new DocumentEdit.Place(new ObjectSource.Instance(new Listen { UserName = second, ClusterInput = true }), new PointF(0, 100)),
                 new DocumentEdit.Place(new ObjectSource.Instance(new Shout { UserName = left, ClusterOutput = true }), new PointF(300, 0)),
                 new DocumentEdit.Place(new ObjectSource.Instance(new Shout { UserName = right, ClusterOutput = true }), new PointF(300, 100)))
-            from evaluated in Solutions.Evaluate(document, Map((input, Garden.ITreeFromList([1d]))))
+            from evaluated in Solutions.Evaluate(document, Map((input, Garden.ITreeFromList(Seq(1d)))))
             select evaluated.Report).Bracket());
         Assert.Equal(offending, Expect.FailedReason(result, reason).Subject);
     }
@@ -134,7 +135,7 @@ public sealed class DocumentsTests {
     public async Task UndoAndRedoRecomputeTheDownstreamStageAfterGrasshopperReopensTheArchive() {
         (double[] before, double[] after, double[] undo, double[] redo) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
-            let downstream = Assert.IsAssignableFrom<Component>(Activator.CreateInstance(graph.Component.GetType()))
+            let downstream = Assert.IsType<Component>(Activator.CreateInstance(graph.Component.GetType()), exactMatch: false)
             from wired in DocumentEdit.Apply(graph.Document, ("Add", "Stage"),
                 new DocumentEdit.Place(new ObjectSource.Instance(downstream), new PointF(300, 0)),
                 new DocumentEdit.Assign(downstream.Parameters.Input(1), Garden.TreeFromList([1d, 8.25])),
@@ -142,8 +143,8 @@ public sealed class DocumentsTests {
             from stream in use(static () => new MemoryStream())
             from stored in new GrasshopperTarget.Content(stream).Write(graph.Document, FileContents.Objects)
             from read in use(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(stream.ToArray(), pathHint: null)), static held => IO.lift(held.Close))
-            let upstream = Assert.IsAssignableFrom<Component>(read.Objects.Find(graph.Component.InstanceId))
-            let output = Assert.IsAssignableFrom<Component>(read.Objects.Find(downstream.InstanceId))
+            let upstream = Assert.IsType<Component>(read.Objects.Find(graph.Component.InstanceId), exactMatch: false)
+            let output = Assert.IsType<Component>(read.Objects.Find(downstream.InstanceId), exactMatch: false)
             from solved in Solutions.Solve(read, SolutionMode.Headless)
             let original = Definition.Output<double>(output).AllItems.ToArray()
             from edited in DocumentEdit.Apply(read, ("Change", "Minuend"),
@@ -164,10 +165,10 @@ public sealed class DocumentsTests {
 
     [Fact]
     public async Task CallerCancellationReachesTheRunningSolutionAndTheDocumentCanSolveAgain() {
+        Atom<Seq<SolutionReport>> finished = Atom(Seq<SolutionReport>());
         (Fin<SolutionReport> canceled, bool hostCanceled, Seq<double> outputs) = await RhinoHost.RunAsync((
             from placed in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
             from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
-            from finished in IO.lift(static () => Atom(Seq<SolutionReport>()))
             from watching in Solutions.Finished(placed.Document).Subscribe(report => ignore(finished.Swap(rows => rows.Add(report))))
             from stopped in IO.liftVAsync(async outer => {
                 SolutionServer server = placed.Document.Solution;
@@ -183,7 +184,8 @@ public sealed class DocumentsTests {
                 server.SolutionStarted += Watch;
                 try {
                     using EnvIO environment = EnvIO.New(token: source.Token);
-                    Fin<SolutionReport> result = await IO.liftVAsync(() => Solutions.Solve(placed.Document, SolutionMode.Headless).RunAsync(environment)).Try().Run().As().RunAsync(outer);
+                    Fin<SolutionReport> result = await IO.liftVAsync(() => Solutions.Solve(placed.Document, SolutionMode.Headless).RunAsync(environment))
+                        .Try().Run().As().RunAsync(outer);
                     return (result, HostCanceled: interrupted.Value.Exists(static solution => solution.Phase is SolutionPhase.Cancelled));
                 } finally {
                     server.SolutionStarted -= Watch;
@@ -238,7 +240,7 @@ public sealed class DocumentsTests {
 
         static async Task<double> EvaluateAsync(Document document, double value) {
             (Map<string, ITree> outputs, SolutionReport report) = await RhinoHost.RunAsync(
-                Solutions.Evaluate(document, Map((nameof(Listen), Garden.ITreeFromList([value])))));
+                Solutions.Evaluate(document, Map((nameof(Listen), Garden.ITreeFromList(Seq(value))))));
             _ = report.Valid.ThrowIfFail();
             return Assert.IsType<double>(Assert.Single(outputs[nameof(Shout)].AllItems));
         }

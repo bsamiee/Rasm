@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -16,6 +17,15 @@ struct Image {
 
     constexpr auto holds(std::uintptr_t address) const noexcept -> bool { return address - begin < size; }
 };
+
+#ifdef __APPLE__
+struct Objc_traffic {
+    static std::atomic<std::uint64_t> retain __asm__("_bench_objc_retain");
+    static std::atomic<std::uint64_t> release __asm__("_bench_objc_release");
+    static std::atomic<std::uint64_t> autorelease __asm__("_bench_objc_autorelease");
+    static std::atomic<std::uint64_t> msg_send __asm__("_bench_objc_msg_send");
+};
+#endif
 
 // --- [RECORDING] -----------------------------------------------------------------------
 

@@ -10,8 +10,7 @@ namespace Rasm.RhinoCommon.Pure.Tests.Files;
 
 public sealed class FileOutputTests {
     [Fact]
-    public void ARelativeOutputFolderRequiresASavedDocument()
-        => Expect.FailedReason(OutputFolder.Validated("//renders/final").ThrowIfFail().Of(None), RhinoReason.Missing);
+    public void ARelativeOutputFolderRequiresASavedDocument() => Expect.FailedReason(OutputFolder.Validated("//renders/final").ThrowIfFail().Of(None), RhinoReason.Missing);
 
     [Fact]
     public void SavingAsADifferentVersionMovesRelativeOutputAndPreservesDotsInTheFileStem() {

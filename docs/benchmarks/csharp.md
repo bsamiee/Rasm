@@ -22,6 +22,8 @@ BenchmarkDotNet behavior the harness builds on:
 - JIT stage watches tier-up through `JitListener`, an `EventListener` on runtime events, and falls back to fixed delays when EventSource is off
 - App TFMs for macOS default to the out-of-process `CsProj` toolchain, which builds nothing launchable for an app
 - `InProcessValidator` refuses `[Arguments]` and `[ArgumentsSource]` and never checks environment variables, which an in-process job ignores
+- Generated-project builds end at `IConfig.BuildTimeout`, 2 minutes by default, so the harness sets no limit and a queued build waits its turn
+- Benchmarks return a public type, so an internal result leaves as `object` and a private typed member serves setup and cleanup
 
 Rejected packages and features:
 - `BenchmarkDotNet.Diagnostics.Windows` (`HardwareCounters`, `EtwProfiler`) -> ETW needs Windows and administrator rights
@@ -57,6 +59,8 @@ Layout rules:
 - Classes cover one library type, and `And` in a class name marks a split
 - Benchmark assemblies receive the library's internals through the same friend grant as `$(AssemblyName).Tests`, for internal stages
 - `Rasm.Benchmarking` stays free of host SDKs, so Metal and Rhino helpers sit with their host
+- Suites declaring `[LoggerMessage]` reference `Microsoft.Extensions.Telemetry.Abstractions` directly when a library brings it
+- Its build targets turn off the logging generator transitively, and its own generator reaches direct references alone
 
 Metal projects import `MacOSHost.props` for the shared app and unhosted settings, and keep only their own:
 - On Apple silicon the project builds a `net11.0-macos` app: the workload sets the platform and `MacOSDeploymentTarget` the minimum runtime

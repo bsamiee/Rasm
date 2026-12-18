@@ -4,7 +4,7 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import type { Policy } from '@rasm/benchmark/policy';
 import { Suite } from '@rasm/benchmark/suite';
-import { Array, Cause, Effect, Option, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, flow, Option, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
 import { searchForWorkspaceRoot } from 'vite';
 
@@ -80,7 +80,7 @@ const BenchCli = {
                         });
                     }),
                     { discard: true },
-                ).pipe(Effect.catch((failures) => Effect.failCause(Cause.fromReasons(Array.map(failures, Cause.makeFailReason)))));
+                ).pipe(Effect.catch(flow(Array.map(Cause.makeFailReason), Cause.fromReasons, Effect.failCause)));
             }),
         ).pipe(Command.withDescription(description), Command.run({ version: '0.1.0' })),
 };

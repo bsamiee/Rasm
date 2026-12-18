@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
     <PropertyGroup Label="Package Metadata">
-        <Description>Object publication, recovery and conditional writes on S3 servers</Description>
+        <Description>Conditional writes, publication, recovery, and transfers on S3 servers</Description>
     </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
@@ -16,8 +20,11 @@
         <PackageReference Include="AWSSDK.S3" />
     </ItemGroup>
 
-    <ItemGroup Label="Testing">
+    <ItemGroup Label="Application Hosting">
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
         <PackageReference Include="Testcontainers" />
     </ItemGroup>
 

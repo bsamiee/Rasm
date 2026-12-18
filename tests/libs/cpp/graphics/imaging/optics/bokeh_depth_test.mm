@@ -16,7 +16,10 @@
 
 #include "../image.hpp"
 #include "catch2/tolerance.hpp"
+
+extern "C" {
 #include "graphics/imaging/optics/bokeh.h"
+}
 
 namespace imaging {
 
@@ -27,7 +30,9 @@ TEST_CASE("Defocus changes sign through the split focal plane and clips only aft
     CAPTURE(distance);
     const Image image{.extent = MTLSizeMake(4, 1, 1)};
     const auto mask = image.plane(std::array{std::array<float, 4>{}, std::array{1.0F, 0.0F, 0.0F, 1.0F}}, 2);
-    const Bokeh_depth_parameters settings{.radius_scale = {{mask.gpuResourceID._impl}, 10, 0.2F}, .focus_distance = 4, .focus_distance_residual = 0.5F, .cap = 6, .pad = 0};
+    const Bokeh_depth_parameters settings{
+        .radius_scale = {.coverage = {.handle = mask.gpuResourceID._impl}, .value = 10, .least = 0.2F}, .focus_distance = 4, .focus_distance_residual = 0.5F, .cap = 6, .pad = 0
+    };
     const auto actual = image.color_program("bokeh_depth", settings, std::vector(4, std::array{distance, 0.0F, 0.0F, 1.0F}), {mask});
     constexpr std::array scales{2.0F, 4.0F, 8.0F, 10.0F};
     std::ranges::for_each(std::views::indices(scales.size()), [&](std::size_t x) {

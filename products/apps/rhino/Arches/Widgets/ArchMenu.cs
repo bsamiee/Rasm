@@ -4,11 +4,11 @@ using Arches.Masonry;
 using Arches.Profiles;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Interfaces;
+using Rasm.UI.Media;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Wacton.Unicolour;
@@ -54,7 +54,7 @@ internal static class ArchMenu {
             Rank = 0,
             Input = new PartInput.Press(state.Press("Family", Toggle)),
             Style = new WidgetStyle {
-                Reveal = WidgetReveal.Always, PickboxRadius = 1d, Width = Some<Scalar>(0d), Corners = new Corners(9f, 9f, 9f, 9f),
+                Reveal = WidgetReveal.Always, PickboxRadius = 1d, Width = Some<Scalar>(0d), Corners = Corners.Round(9f).ThrowIfFail(),
                 Fill = WidgetStyleSheet.Tint(new ColorBinding.Inherit(new ThemeKey.Ground(), []), open ? 0.72d : 0d),
                 States = HashMap((WidgetStyleState.Hover, new WidgetStyle { Fill = WidgetStyleSheet.Tint(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.72d) })),
             },
@@ -110,12 +110,12 @@ internal static class ArchMenu {
             + reason.Map<Readout>(static message => $"   ·   Cut opening unavailable — {message}").IfNone(new Readout());
         WidgetStyle surface = new() {
             Fill = GuideDrawing.Wash(s_surface, 0.94d, 0.93d),
-            Width = Some<Scalar>(1d), Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Corners = new Corners(8f, 8f, 8f, 8f),
+            Width = Some<Scalar>(1d), Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Corners = Corners.Round(8f).ThrowIfFail(),
             Shadow = new WidgetShadow(new Vector2d(0d, -10d), 28d, 0.13d), HaloWidth = 0d,
         };
         StateEdit close = state.Press("Close", static held => held with { Relatives = None });
-        return Handles.Strip(viewport, top, caption, new Vector2d(694d, 21d), new Vector2d(8d, 4d), 40d, surface, close,
-            [forms, .. options, families, Actions(state, reason, close)]);
+        return state.Theme.Map(theme => Handles.Strip(viewport, theme, top, caption, new Vector2d(694d, 21d), new Vector2d(8d, 4d), 40d, surface, close,
+            [forms, .. options, families, Actions(state, reason, close)]).ThrowIfFail()).IfNone(Widget.Empty);
     }
 
     private static StripRow Options(WidgetState<ArchState> state) {
@@ -152,7 +152,7 @@ internal static class ArchMenu {
         => new() {
             Width = Some<Scalar>(1.05d), Stroke = Some<WidgetPaint>(ink), Ink = Some<WidgetPaint>(ink),
             FontSize = Some<Scalar>(size), Weight = weight,
-            Fill = WidgetStyleSheet.Tint(ink, 0d), HaloWidth = 0d, PickboxRadius = 0d, Corners = new Corners(4f, 4f, 4f, 4f),
+            Fill = WidgetStyleSheet.Tint(ink, 0d), HaloWidth = 0d, PickboxRadius = 0d, Corners = Corners.Round(4f).ThrowIfFail(),
             States = HashMap((WidgetStyleState.Hover, new WidgetStyle { Fill = WidgetStyleSheet.Tint(s_ink, 0.14d) }),
                 (WidgetStyleState.Focused, new WidgetStyle { Fill = WidgetStyleSheet.Tint(s_ink, 0.14d) })),
         };

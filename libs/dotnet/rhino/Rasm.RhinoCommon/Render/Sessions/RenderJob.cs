@@ -58,7 +58,7 @@ public closed record RenderStart {
     public sealed record Region(ViewportTarget Viewport, RenderRegion Area, RegionOutput Output = RegionOutput.Window) : RenderStart {
         public IO<T> Framed<T>(RhinoDoc doc, Func<ViewportRef, Fin<Rectangle>, IO<T>> body)
             => Viewports.With(doc, Viewport, port => RenderSettingsSource
-                .Read(doc, scope => use(() => scope.Settings.SafeFrame).Map(frame => Area.Of(port.Viewport.Size, frame)).Bracket())
+                .Read(doc, settings => use(() => settings.SafeFrame).Map(frame => Area.Of(port.Viewport.Size, frame)).Bracket())
                 .Bind(area => body(port, area)));
     }
 }
@@ -139,7 +139,7 @@ public sealed unsafe record RenderJob {
            let view = View.IfNone(new RenderView.Active())
            from camera in new CameraSource.Rendered().Read(doc)
            from extent in RenderFraming.Extent.Read(doc)
-           from padded in IO.lift(camera.Sized(extent).Overscanned(Overscan))
+           from padded in IO.lift(camera.Sized(extent).Bind(sized => sized.Overscanned(Overscan)))
            from value in RenderSettingsSource.Within(doc, [.. Activated(view), new RenderSize.Fixed(padded.Padded.Pixels).Chosen],
                padded.Padded.Within(doc, view.Target, Rendered(doc, Some(padded.DataWindow), finished)))
            select value;

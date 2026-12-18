@@ -1,65 +1,154 @@
 using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Typography;
 
 namespace Rasm.RhinoCommon.Benchmarks.Widgets.Hosts;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum DragFrameRegime {
+    ValuesOnly = 0,
+    ShapeChanged = 1,
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal sealed record BaySlot(double Offset);
+
+internal sealed record BaySpan(Seq<BaySlot> Slots);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Widgets", "Interface", "macOS")]
 [SupportedOSPlatform("macos")]
 public class DisplayListBenchmarks {
-    private EnvIO? _scope;
-    private ShownWidget? _shown;
-    private IO<Unit>? _refresh;
+    private const double MarkerElevation = 20d;
+    private const double DragShift = 6d;
 
-    [Params(64, 256, 1_024, 4_096)]
-    public int Segments { get; init; }
+    private EnvIO? _scope;
+    private WidgetPeer<BaySpan>? _peer;
+    private ShownWidget? _shown;
+    private Store<BaySpan>? _store;
+    private double[] _poseA = [];
+    private double[] _poseB = [];
+    private BoundingBox _boundsA;
+    private BoundingBox _boundsB;
+    private bool _toSecond;
+
+    [Params(4, 16, 64, 256)]
+    public int Grips { get; init; }
+
+    [ParamsAllValues]
+    public DragFrameRegime Regime { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
-        Widget lines = new(toSeq(new DeterministicLcg(352u).Generate(Segments, static (rng, index) => {
-            (double length, DeterministicLcg next) = rng.NextRange(1d, 4d);
-            return (new WidgetPart(new Primitive.Path(new ScalarPoint(index, 0d, 0d), new ScalarPoint(index, length, 0d))), next);
-        }).Items)) { Output = true };
-        ((_shown, _refresh), _scope) = RhinoBenchHost.OpenSession(
+        ImmutableArray<double> initialOffsets = new DeterministicLcg(352u).Generate(Grips, static (rng, _) => rng.NextRange(1d, 2.5d)).Items;
+        _poseA = [.. initialOffsets];
+        _poseB = [.. initialOffsets];
+        _poseB[0] = _poseA[0] + DragShift;
+        BaySpan initial = new(toSeq(_poseA).Map(static offset => new BaySlot(offset)).Strict());
+        ((_peer, _shown, _store), _scope) = RhinoBenchHost.OpenSession(
             from native in RhinoBenchHost.Native
             from document in Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Interface), RhinoProcess.Closed)
-            let source = StateSource.Held(unit)
+            let source = StateSource.Held(initial)
             from store in Scopes.Acquired(Store.Open(source, RhinoQuantities.Of(document)))
-            from snapshot in store.Now
-            from units in DocumentUnits.Read(document)
-            let state = new WidgetState<Unit>(snapshot, source.Write, document, units, None)
-            let overlay = new WidgetSource<Unit>.State(source, new Residence.Overlay { Document = Some(document) }) { Together = store.Together }
-            from hosted in DisplayList.Open(overlay, document, IO.pure((lines, state)))
-            select hosted);
+            from history in IO.lift(static () => new WidgetHistory())
+            from shaping in Scopes.Acquired(IO.lift(static () => new Shaping()))
+            let drawn = new WidgetSource<BaySpan>.State(source, new WidgetHost.Drawn(document)) { Together = store.Together }
+            let defined =
+                from snapshot in store.Now
+                from units in DocumentUnits.Read(document)
+                let state = new WidgetState<BaySpan>(snapshot, source.Write, document, units, None, None, None, history, shaping)
+                select (Build(state), state)
+            from scope in IO.env
+            from peer in IO.lift(() => new WidgetPeer<BaySpan>(drawn, document, defined, scope))
+            from shown in peer.Added
+            select (peer, shown, store));
         try {
-            Validate();
+            _toSecond = true;
+            _ = Drag();
+            _boundsB = CurrentBounds(_poseB[0]);
+            _ = Drag();
+            _boundsA = CurrentBounds(_poseA[0]);
+            DigestValidator.Require(nameof(Drag), _boundsA.IsValid && _boundsB.IsValid
+                && double.Abs(_boundsB.Max.Y - _boundsA.Max.Y - DragShift) <= 1e-3d);
         } catch {
-            _ = RhinoBenchHost.OnMainThread(_scope.Dispose);
+            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
             throw;
         }
     }
 
     [Benchmark]
-    public Unit RefreshUnchanged() => RhinoBenchHost.Run(DigestValidator.Required(_refresh));
+    public Unit Drag() {
+        double[] values = _toSecond ? _poseB : _poseA;
+        _toSecond = !_toSecond;
+        WidgetPeer<BaySpan> peer = DigestValidator.Required(_peer);
+        unsafe {
+            fixed (double* data = values) {
+                rhino_display_event moved = new() {
+                    kind = rhino_display_event_kind.moved,
+                    values = data,
+                    value_count = (nuint)values.Length,
+                    held = 0u,
+                };
+                rhino_status status = RhinoBenchHost.Run(peer.On(moved));
+                DigestValidator.Require(nameof(Drag), status is rhino_status.done);
+            }
+        }
+
+        return RhinoBenchHost.Run(peer.Refreshed);
+    }
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            Validate();
+            ValidateCurrent();
+            _ = Drag();
+            ValidateCurrent();
         } finally {
-            _ = RhinoBenchHost.OnMainThread(() => _scope?.Dispose());
+            _ = Optional(Interlocked.Exchange(ref _scope, value: null)).Map(static scope => RhinoBenchHost.OnMainThread(scope.Dispose));
         }
     }
 
-    private void Validate() {
-        _ = RefreshUnchanged();
-        BoundingBox bounds = RhinoBenchHost.Run(DigestValidator.Required(_shown).Bounds);
-        DigestValidator.Require(nameof(RefreshUnchanged), bounds.IsValid && bounds.Contains(Point3d.Origin) && bounds.Contains(new Point3d(Segments - 1, 1d, 0d)));
+    private Widget Build(WidgetState<BaySpan> state) {
+        Seq<Bound<double>> bounds = state
+            .Each(static span => span.Slots, static (_, slots) => new BaySpan(slots))
+            .Map(static slot => slot.Of(static item => item.Offset).Within(0d, 10d))
+            .Strict();
+        Widget handles = Monoid.combine(bounds.Map(static (bound, index) => (Widget)Handles.Along(bound, new Ray3d(new Point3d(index * 4d, 0d, 0d), Vector3d.YAxis))));
+        WidgetPart marker = Regime switch {
+            DragFrameRegime.ValuesOnly => new WidgetPart(new Primitive.Path(new ScalarPoint(0d, MarkerElevation, 0d))) {
+                Motions = [new Motion.Translate(bounds[0], Plane.WorldXY, Axes.Y)],
+            },
+            DragFrameRegime.ShapeChanged => new WidgetPart(new Primitive.Path(
+                new Point3d(0d, state.Value.Slots[0].Offset + MarkerElevation, 0d),
+                new Point3d((Grips - 1) * 4d, state.Value.Slots[0].Offset + MarkerElevation, 0d))),
+        };
+        return handles + marker;
+    }
+
+    private void ValidateCurrent() {
+        (double expectedOffset, BoundingBox expectedBounds) = _toSecond ? (_poseA[0], _boundsA) : (_poseB[0], _boundsB);
+        BoundingBox actual = CurrentBounds(expectedOffset);
+        DigestValidator.Require(nameof(Drag), actual.IsValid
+            && actual.Min.DistanceTo(expectedBounds.Min) <= 1e-3d
+            && actual.Max.DistanceTo(expectedBounds.Max) <= 1e-3d);
+    }
+
+    private BoundingBox CurrentBounds(double expectedOffset) {
+        Snapshot<BaySpan> snapshot = RhinoBenchHost.Run(DigestValidator.Required(_store).Now);
+        DigestValidator.Require(nameof(Drag), !snapshot.Targets.IsEmpty
+            && double.Abs(snapshot.Targets[0].Slots[0].Offset - expectedOffset) <= 1e-9d);
+        return RhinoBenchHost.Run(DigestValidator.Required(_shown).Bounds);
     }
 }
