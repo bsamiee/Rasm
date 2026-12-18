@@ -13,6 +13,7 @@ using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
 using Rasm.UI.Styling;
+using Rasm.UI.Typography;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -533,7 +534,7 @@ public static class Handles {
                     return new Widget((background with { Style = background.Style.Combine(style) }).Cons(dividers)) {
                         Menus = [(viewport.Id, new System.Drawing.RectangleF((float)(left * dpi), (float)(top * dpi), (float)(width * dpi), (float)(height * dpi)), dismiss)],
                     } + Monoid.combine(choices.Map(static tile => (Widget)tile.Placed + tile.Choice.Preview.While(tile.Active)))
-                        + Caption(choices, resting, at, new Vector2d(center.X, center.Y - height + padding.Y + extent.Y / 2d));
+                        + Caption(choices, resting, theme, inside, at, new Vector2d(center.X, center.Y - height + padding.Y + extent.Y / 2d));
                 }));
     }
 
@@ -607,8 +608,14 @@ public static class Handles {
             Role = WidgetRole.Readout, Frame = new PartFrame.Facing(at), Style = new WidgetStyle { Width = Some<Scalar>(0d), Reveal = WidgetReveal.Always },
         };
 
-    private static WidgetPart Caption(Seq<(StripTile Choice, Handle Placed, Scalar Active)> tiles, (Readout Text, WidgetStyle Style) resting, ScalarPoint at, Vector2d middle) {
-        Seq<(Readout Name, Scalar When)> named = tiles.Choose(static tile => tile.Choice.Help.Map(help => (help, tile.Active))).Strict();
+    private static WidgetPart Caption(Seq<(StripTile Choice, Handle Placed, Scalar Active)> tiles, (Readout Text, WidgetStyle Style) resting,
+        SolvedTheme theme, double width, ScalarPoint at, Vector2d middle) {
+        float size = (float)resting.Style.FontSize.Map(static points => points.Value(ScalarScope.Still)).IfNone(theme.Typed(TypeRole.Note).Size);
+        TextFace face = resting.Style.Typeface(WidgetStyle.DefaultFace(Some(theme)));
+        QuantityFormat format = theme.Host.Format;
+        bool Fits(Readout text) => theme.Host.Shaping.Width(text.Written(format, ScalarScope.Still), face, size, format.Culture) <= width;
+        Seq<(Readout Name, Scalar When)> named = tiles.Choose(tile => tile.Choice.Help.Bind(help =>
+            (Some(help).Filter(Fits) || Some(tile.Choice.Label).Filter(Fits)).Map(name => (name, tile.Active)))).Strict();
         return new WidgetPart(new Primitive.Label(
             named.Fold(resting.Text.Shown(named.Fold((Scalar)1d, static (rest, row) => rest - row.When)), static (said, row) => said + row.Name.Shown(row.When)),
             new Point3d(middle.X, middle.Y, 0d))) {

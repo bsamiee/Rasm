@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using Arches.Commands;
 using Arches.Masonry;
 using Arches.Profiles;
@@ -13,6 +14,7 @@ using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
+using Rasm.UI.Styling;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Wacton.Unicolour;
@@ -81,80 +83,95 @@ internal static class ArchMenu {
                 Extent = Some(2.96d + 0.4d * lit), Opacity = Some(0.63d + 0.37d * lit), Reveal = WidgetReveal.Always, Width = Some<Scalar>(0d),
             },
         };
-        return new Widget(mark, dots).In(viewport) + (open ? Strip(state, viewport, top, viewport.Size.Width / dpi, viewport.Size.Height / dpi) : Widget.Empty);
+        return new Widget(mark, dots).In(viewport) + state.Theme.Filter(_ => open)
+            .Map(theme => Strip(state, viewport, theme, top, viewport.Size.Width / dpi)).IfNone(Widget.Empty);
     }
 
     // --- [CHOICES]
 
-    private static Widget Strip(WidgetState<ArchState> state, RhinoViewport viewport, Point3d top, double width, double height) {
+    private static Widget Strip(WidgetState<ArchState> state, RhinoViewport viewport, SolvedTheme theme, Point3d top, double width) {
         ArchState current = state.Value;
         Arch arch = current.Arch;
-        Seq<Arch> views = current.Family.Types.Map(type => type == current.Type ? arch : arch with { Shape = arch.Shape.Taking(type) }).Strict();
-        double peak = double.Max(0.6d, views.Max(view => view.Shape.Profile.Rise + current.Ring / current.Span));
-        bool compact = width <= 720d;
-        bool stacked = compact && height > 375d;
-        bool many = views.Count > 3;
-        double pad = compact ? 4d : many ? 5d : 12d;
-        double gap = stacked ? 2d : 6d;
-        double size = compact ? 11.5d : 13d;
-        double smallest = compact ? 66d : 112d;
-        double widest = many ? 157d : double.PositiveInfinity;
-        Vector2d art = height <= 375d ? new Vector2d(32d, 26d) : new Vector2d(52d, 36d);
-        StripRow forms = new(stacked ? 60d : height <= 375d ? 38d : 44d, compact ? 3d : 7d, views.Map(view => {
-            ArchType type = view.Shape.Type;
+        double gap = theme.Points(Gap.Row);
+        double pad = theme.Points(Gap.Cell);
+        double size = theme.Typed(TypeRole.Label).Size;
+        double note = theme.Typed(TypeRole.Note).Size;
+        double room = double.Max(0d, width - 4d * pad);
+        double control = double.Max(theme.Control, size + 2d * gap);
+        StateEdit close = state.Press("Close", Close);
+        Option<string> reason = WallOpening.Unavailable(state.Document, arch);
+        Seq<(StripTile Tile, Seq<Seq<Complex>> Lines)> choices = current.Family.Types.Map(type => {
+            Arch view = type == current.Type ? arch : arch with { Shape = arch.Shape.Taking(type) };
             bool selected = type == current.Type;
             WidgetStyle style = Lettered(selected ? s_accent : s_quiet, size, selected);
-            double textRoom = widest - 2d * pad - (stacked ? 0d : art.X + gap);
-            double natural = state.Width(type.Title, size, style);
-            string title = natural > textRoom ? type.Title.Replace(' ', '\n') : type.Title;
-            double advance = natural > textRoom ? state.Width(title, size, style) : natural;
-            double tile = double.Clamp(2d * pad + (stacked ? double.Max(art.X, advance) : art.X + gap + advance), smallest, widest);
-            Seq<Seq<System.Numerics.Complex>> outlines = view.Section.Map(section => toSeq(Range(0, section.Ring.Count)).Map(section.Face))
+            Seq<Seq<Complex>> outlines = view.Section.Map(section => toSeq(Range(0, section.Ring.Count)).Map(section.Face))
                 .IfNone(() => [view.Shape.Profile.Line.Sampled()]);
             StateEdit choose = state.Press(type.Title, held => (held.Touched, held.Type == type) switch {
                 (true, true) => Close(held),
                 (true, false) => held.Shaped(held.Arch.Shape.Taking(type)),
                 _ => held,
             });
-            return Choice(tile, title, type.Help, choose, selected ? Widget.Empty : Preview(arch, view, GuideDrawing.Caught), style, selected) with {
-                Artwork = new StripArtwork(stacked ? PhysicalAxis.Vertical : PhysicalAxis.Horizontal, art, new Vector2d(pad, 2d), gap, (at, room) => {
-                    double scale = double.Min(room.X, room.Y / peak);
-                    return outlines.Map(line => (Primitive)new Primitive.Path(line.Map(point =>
-                        (ScalarPoint)new Point3d(at.X + point.Real * scale, at.Y - room.Y / 2d + point.Imaginary * scale, 0d)).Strict())).Strict();
-                }),
-            };
-        }).Strict()) { Uniform = true };
-        double tabSize = compact ? 11d : 11.5d;
-        StripRow families = new(22d, 3d, toSeq(ArchFamily.Items).Map(family => {
+            return (Choice(state.Width(type.Title, size, style), type.Title, type.Help, choose,
+                selected ? Widget.Empty : Preview(arch, view, GuideDrawing.Caught), style, selected), outlines.Strict());
+        }).Strict();
+        double advance = choices.Max(static choice => choice.Tile.Width);
+        Vector2d art = new(2d * control, control);
+        double inline = 2d * pad + advance + gap + art.X;
+        double stacked = 2d * pad + double.Max(advance, art.X);
+        double inlineHeight = art.Y + 2d * gap;
+        double stackedHeight = inlineHeight + control;
+        double Depth(double tile, double high) => high * double.Ceiling(choices.Count / double.Max(1d, double.Floor((room + gap) / (tile + gap))));
+        double artRoom = room - 2d * pad - gap - advance;
+        bool below = artRoom <= 0d || Depth(stacked, stackedHeight) < Depth(inline, inlineHeight);
+        Vector2d illustration = below ? art : new(double.Min(artRoom, art.X), art.Y);
+        Seq<Complex> points = choices.Bind(static choice => choice.Lines.Flatten()).Strict();
+        double span = 2d * points.Map(static point => double.Abs(point.Real)).Max(0d);
+        double lowest = points.MinBy(static point => point.Imaginary).Imaginary;
+        double rise = points.MaxBy(static point => point.Imaginary).Imaginary - lowest;
+        StripRow forms = new(below ? stackedHeight : inlineHeight, gap, choices.Map(choice => choice.Tile with {
+            Width = below ? stacked : inline - art.X + illustration.X,
+            Artwork = new StripArtwork(below ? PhysicalAxis.Vertical : PhysicalAxis.Horizontal, illustration, new Vector2d(pad, gap), gap, (at, frame) => {
+                double scale = double.Min(span > 0d ? frame.X / span : frame.X, rise > 0d ? frame.Y / rise : frame.Y);
+                return choice.Lines.Map(line => (Primitive)new Primitive.Path(line.Map(point =>
+                    (ScalarPoint)new Point3d(at.X + point.Real * scale, at.Y + (point.Imaginary - lowest - rise / 2d) * scale, 0d)).Strict())).Strict();
+            }),
+        }).Strict());
+        StripRow families = new(control, gap, toSeq(ArchFamily.Items).Map(family => {
             bool selected = current.Family == family;
-            WidgetStyle style = Lettered(selected ? s_accent : s_quiet, tabSize, selected);
-            return Choice((compact ? 8d : 14d) + state.Width(family.Title, tabSize, style), family.Title, family.Forms,
+            WidgetStyle style = Lettered(selected ? s_accent : s_quiet, note, selected);
+            return Choice(2d * pad + state.Width(family.Title, note, style), family.Title, family.Forms,
                 state.Press(ArchGuides.Family, _ => family), Widget.Empty, style, selected);
         }).Strict());
-        Seq<StripRow> options = current.Type.Crowns.Count > 1 || current.Type.Lobes.IsSome ? [Options(state)] : [];
-        Option<string> reason = WallOpening.Unavailable(state.Document, arch);
-        Readout caption = Readout.Of($"{current.Type.Title}   ·   {Readout.Length(current.Span)} span   ·   {Readout.Length(current.Rise)} rise")
-            + reason.Map<Readout>(static message => $"   ·   Cut opening unavailable — {message}").IfNone(new Readout());
+        Seq<StripRow> rows = [
+            forms,
+            .. current.Type.Crowns.Count > 1 || current.Type.Lobes.IsSome ? Seq(Options(state, note, control, gap, pad)) : [],
+            families,
+            Actions(state, reason, close, note, control, gap, pad),
+        ];
+        WidgetStyle captionStyle = new() { FontSize = Some<Scalar>(note), Ink = Some<WidgetPaint>(s_quiet), Weight = Font.FontWeight.Normal };
+        Readout measures = Readout.Of($"{Readout.Length(current.Span)} span · {Readout.Length(current.Rise)} rise");
+        Readout detail = Readout.Of($"{current.Type.Title} · {measures}");
+        double Width(Readout text) => state.Width(text.Written(theme.Host.Format, ScalarScope.Still), note, captionStyle);
+        Readout caption = Seq(detail, measures).Find(text => Width(text) + 2d * pad <= room).IfNone((Readout)current.Type.Title);
+        double content = double.Max(Width(caption) + 2d * pad,
+            rows.Max(row => (row.Uniform ? row.Tiles.Max(static tile => tile.Width) * row.Tiles.Count : row.Tiles.Sum(static tile => tile.Width))
+                + row.Gap * double.Max(0d, row.Tiles.Count - 1)));
         WidgetStyle surface = new() {
             Fill = GuideDrawing.Wash(s_surface, 0.94d, 0.93d),
             Width = Some<Scalar>(1d), Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Corners = Corners.Round(8f).ThrowIfFail(),
             Shadow = new WidgetShadow(new Vector2d(0d, -10d), 28d, 0.13d), HaloWidth = 0d,
         };
-        StateEdit close = state.Press("Close", Close);
-        WidgetStyle captionStyle = new() { FontSize = Some<Scalar>(11.5d), Ink = Some<WidgetPaint>(s_quiet), Weight = Font.FontWeight.Normal };
-        return state.Theme.Map(theme => Handles.Strip(viewport, theme, top, (caption, captionStyle),
-            new Vector2d(694d, 21d), new Vector2d(8d, 4d), 40d, surface, close, state.Of(s_scroll),
-            [forms, .. options, families, Actions(state, reason, close, compact)]).ThrowIfFail()).IfNone(Widget.Empty);
+        return Handles.Strip(viewport, theme, top, (caption, captionStyle),
+            new Vector2d(content + 2d * pad, note + 2d * gap), new Vector2d(pad, gap), control + 2d * gap, surface, close, state.Of(s_scroll), rows).ThrowIfFail();
     }
 
-    private static StripRow Options(WidgetState<ArchState> state) {
+    private static StripRow Options(WidgetState<ArchState> state, double size, double height, double gap, double pad) {
         ArchState current = state.Value;
         ArchFamily family = current.Family;
-        const double Size = 12d;
-        WidgetStyle style = Lettered(s_quiet, Size, selected: false);
+        WidgetStyle style = Lettered(s_quiet, size, selected: false);
         StateEdit Kept(string name, Func<ArchState, Fin<ArchState>> change) => state.Press(name, held => held.Touched ? change(held).Map(next => next with { Relatives = Some(family) }) : held);
         StripTile Edit(string name, string help, Option<StateEdit> action, Widget preview)
-            => Choice(16d + state.Width(name, Size, style), name, help, action, preview, style);
+            => Choice(2d * pad + state.Width(name, size, style), name, help, action, preview, style);
 
         Seq<StripTile> crowns = current.Type.Crowns.Filter(crown => crown != current.Crown)
             .Map(crown => {
@@ -176,11 +193,11 @@ internal static class ArchMenu {
 
         Seq<StripTile> lobes = current.Type.Lobes.ToSeq().Bind(_ => {
             string count = string.Create(CultureInfo.CurrentCulture, $"{current.Lobes} lobes");
-            return Seq(Stepped(-1, "−"), new StripTile(state.Width(count, Size, style), count) {
+            return Seq(Stepped(-1, "−"), new StripTile(state.Width(count, size, style), count) {
                 Style = style with { States = [] },
             }, Stepped(1, "+"));
         });
-        return new StripRow(22d, 3d, (crowns + lobes).Strict());
+        return new StripRow(height, gap, (crowns + lobes).Strict());
     }
 
     private static WidgetStyle Lettered(ColorBinding ink, double size, bool selected) {
@@ -205,7 +222,7 @@ internal static class ArchMenu {
 
     // --- [ACTIONS]
 
-    private static StripRow Actions(WidgetState<ArchState> state, Option<string> opening, StateEdit close, bool compact) {
+    private static StripRow Actions(WidgetState<ArchState> state, Option<string> opening, StateEdit close, double size, double height, double gap, double pad) {
         ArchState current = state.Value;
         bool stone = current.Arch.Ring.IsSome;
         bool keyed = current.Stone.Keystone;
@@ -236,15 +253,14 @@ internal static class ArchMenu {
             ("Cut opening", "Cut the wall behind this arch", opening, WallOpening.Definition),
             ("Split stones", "Make each stone a solid, numbered from the left foot", Requires("A line has no stones"), ArchEditing.Stones),
         ];
-        double size = compact ? 11d : 12d;
         WidgetStyle style = Lettered(s_ink, size, selected: false);
-        return new StripRow(23d, 5d, actions.Map(action => {
+        return new StripRow(height, gap, actions.Map(action => {
             (Option<StateEdit> edit, Widget preview, Option<string> reason) = action.Reason.Match(
                 Some: static message => (Option<StateEdit>.None, Widget.Empty, Some(message)),
                 None: () => action.Action.Match(
                     Left: command => (Some(Run(command)), command == ArchEditing.Stones ? Numbered(current.Arch) : GuideDrawing.Plan(current.Arch), Option<string>.None),
                     Right: change => Change(action.Name, change)));
-            return Choice((compact ? 8d : 16d) + state.Width(action.Name, size, style), action.Name, reason.IfNone(action.Help), edit, preview, style);
+            return Choice(2d * pad + state.Width(action.Name, size, style), action.Name, reason.IfNone(action.Help), edit, preview, style);
         }).Strict()) { Uniform = true, Divider = new WidgetStyle { Stroke = WidgetStyleSheet.Tint(s_ink, 0.14d), Width = Some<Scalar>(1d), HaloWidth = 0d } };
     }
 
