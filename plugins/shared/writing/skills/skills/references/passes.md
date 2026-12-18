@@ -16,7 +16,7 @@ Stages read what the last one committed:
 Adversary intents differ by pass:
 - Coverage: every owner rule and trap of the evidence sits at its owning line
 - Reader: a newcomer follows each line on first read and acts correctly
-- Reduction: fewest lines hold every fact, with no line compacted past its meaning
+- Reduction: every line holds a fact no other line holds, with none compacted past its meaning
 - Coupling: no line names a machine, repository, account, or version, and every literal derives from its source
 
 ## [02]-[BRIEFS]

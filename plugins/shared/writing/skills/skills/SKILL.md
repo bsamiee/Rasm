@@ -124,6 +124,7 @@ Folders hold one skill and the files its tasks load:
 `SKILL.md` and references:
 - `SKILL.md` carries what about 90% of tasks need, steps included, and reads complete with no reference open
 - References hold one category of information a niche task loads, split by category over one file per element
+- References holding one member each of a category (language, host) share sections and order, and a new one takes its closest sibling as its form
 - New references need a category no file holds, and a skill without references grows inside its sections first
 - Skills hold 4 or 5 references at most, and a reference too small to stand alone folds into `SKILL.md`
 - Cuts dropping a fact or a step are regressions
@@ -138,6 +139,7 @@ Scripts:
 - Code is production grade, runs faster than the hand steps it replaces, and returns results a later step acts on
 
 Templates and assets:
+- Templates are forms a step of the skill fills in for its user, and a form for writing the skill itself stays out of its folder
 - Templates enter where they raise consistency across outputs, 6 at most, in text form unless research proves code the right form
 - Assets hold files a step copies or reads unchanged
 

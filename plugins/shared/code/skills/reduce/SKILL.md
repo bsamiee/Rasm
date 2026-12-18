@@ -18,9 +18,6 @@ Targets are files, folders, or packages, and every pass leaves them with simpler
 - [04]-[PYTHON](references/python.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of Python targets
 - [05]-[SWIFT](references/swift.md): Skills, sources, mapping, mechanisms, patterns, and tool behavior of Swift targets
 
-[TEMPLATES]:
-- [01]-[REFERENCE](templates/reference.md): Sections and order of each language reference
-
 ## [01]-[TARGET]
 
 Target `$target` (first argument, else path named in request) sets what sessions read, and concern `$concern` (second argument, else empty) names one category by its lowercase heading (`redundant-code`, `exports`):
