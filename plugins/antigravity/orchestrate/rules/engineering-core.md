@@ -13,7 +13,7 @@ Invariants apply across every conversation, plan, workflow, swarm, teamwork run,
 - Libraries hold no product names, consumer paths, or tuned values; pass caller data and configuration at product boundaries
 - Apply Concept vs. Instance to every library module: state what varies, what must hold, and what callers do; refuse snapshots or behaviorless shells
 - Name folders, files, types, and functions from domain concepts (verbs=functions, nouns=values); ban `utils|helpers|common|misc|drivers|types`
-- Run `fd . docs/functional` and read each touched language file in full; keep domain logic pure, expression-oriented, and boundary-isolated
+- Read each language guide the repository instruction file names in full; keep domain logic pure, expression-oriented, and boundary-isolated
 - Reject imperative drift (`if`/`else` chains, loops, boundary-escaping `try`) and cosmetic substitutes (mutable folds, wrappers, checker swaps)
 - Derive from highest owner: language -> stdlib -> host SDK -> newest installed package (prereleases included) -> repo lib -> target
 - Omit arbitrary fixed numbers (timeouts, retries, intervals, magic constants) and restated defaults; drive waits by host events or defaults
@@ -32,7 +32,7 @@ Invariants apply across every conversation, plan, workflow, swarm, teamwork run,
     - Pass 1 (Counterfactual Rebuild): collapse wrappers, delete unjustified files, fix folder smells, lift owning-lib models, tighten pure FP
     - Pass 2 (Dependency Depth): inventory full installed SDK/package APIs whole, extend higher-order lib capabilities, add durable benchmarks
     - Pass 3+ (Convergence): rebuild Pass-2 extensions as fresh scaffolding and optimize
-- Pass 2 and Pass 3+ rebuilds read `git diff`, owning plan, `docs/functional/<Lang>.md`, and `references/*.md`
+- Pass 2 and Pass 3+ rebuilds read `git diff`, owning plan, guides the repository instruction file names, and `references/*.md`
 - Pipeline waves: launch downstream tracks once upstream contracts compile and run Pass 2/3 on disjoint trees without Council or CodeRabbit gates
 - Measure reader load (indirection layers and mutable state); relocating code without removing concepts fails simplification
 - Enforce `floor-guard`: ban lowered thresholds, skipped or stripped tests, silenced checkers, empty catches, and unproved "intentional" claims

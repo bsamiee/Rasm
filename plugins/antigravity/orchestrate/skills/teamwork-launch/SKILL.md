@@ -85,7 +85,7 @@ Allowlisted mutable paths: <paths>.
 
 Attach this contract in project context (or Phase-1 confirmation) so every Teamwork role enforces `engineering-core.md` and plugin skills:
 - Enforce `engineering-core.md` per milestone: `libs/<lang>/<domain>/` design, `ls -la` hygiene, N-pass convergence
-- Run `fd . docs/functional` and read each touched language file beside `plugins/shared/<lang>/skills/coding/SKILL.md` and `references/*.md`
+- Read the target repository's instruction file and each guide it names for touched languages, beside each language's coding skill and references
 - Read `plugins/shared/code/skills/{rebuild,reduce}/SKILL.md` and `plugins/shared/writing/skills/names/SKILL.md` for rebuilds and naming
 - Read `plugins/shared/writing/skills/prose/SKILL.md` only on Markdown, docs, comments, or user-facing prose
 - Write tests only when requested, as outside-oracle detectors per `plugins/shared/code/skills/test/SKILL.md`

@@ -273,7 +273,7 @@ Executables are classified once from the link graph:
 |  [12]   | `clean`      | `rasm`                        | Build trees and installed ports, `-c cache` adding port staging and vcpkg caches |
 
 - `test` skips the cache where a CTest file or link names a macOS application's frameworks, since the application is no task input
-- `bench` takes configurations `update`, `paired`, and `smoke`, and tags its project `bench:host` or `bench:headless` by the hosted classification
+- `bench` tags its project `bench:host` or `bench:headless` by the hosted classification
 - `install` takes `--prefix` and `--component`, and removes files an earlier install of the same prefix wrote and this one leaves out
 - `clean` removes the tree of a recorded preset no longer declared, `-c cache` its port staging, and the next graph drops its record
 
@@ -309,11 +309,7 @@ Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(
 - `test_consumer(<package> SYMBOLS <prefix>)` checks the relocated prefix, includes, interface digest, standalone headers, exports, and load commands
 - `rhino_sdk_cpp` component `Runtime` finds the Rhino app of the SDK's major release, and `rhino_sdk_cpp_Runtime_ROOT` names another
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
-
-Benchmarks sit at `tests/benchmarks/cpp/<category>/<suite>/`:
-- Executables link the `tests/support/cpp/bench` harness, Google Benchmark with allocation tracking, PMU counters, and a macOS allocation interposer
-- Rhino benchmarks link the Rhino benchmark harness of `tests/support/cpp/rhino`
-- `bench` runs in presets with build type `Release` (`release`, `xcode`)
+- Use `docs/benchmarks/cpp.md` for C++ benchmarks
 
 ## [07]-[PUBLISHING]
 

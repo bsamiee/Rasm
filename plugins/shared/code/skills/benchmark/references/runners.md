@@ -12,7 +12,7 @@ Repetitions inside one process share layout, seeds, and compiled code, so each r
 |  [02]   | Google Benchmark    | Each invocation, repetitions share one | `--benchmark_out`, one row per repetition   |
 |  [03]   | `criterion`         | Each invocation                        | `sample.json`, `times` over `iters`         |
 |  [04]   | `gungraun`          | Each case                              | Event counts per case                       |
-|  [05]   | `tango`             | Each invocation, both builds inside    | Sample dump option                          |
+|  [05]   | `tango`             | Each invocation, one process a build   | Sample dump option                          |
 |  [06]   | `package-benchmark` | Each benchmark                         | Histogram sorted by value, order lost       |
 |  [07]   | BenchmarkDotNet     | `LaunchCount`, one by default          | Actual workload measurements of full JSON   |
 |  [08]   | `pytest-benchmark`  | Each invocation                        | `stats.data` of `--benchmark-json`          |
@@ -106,13 +106,14 @@ gungraun:
 - Cases are named by position in their list, and reordering rows compares one case with another
 - Runner binary and library need one version, and benchmark binaries keep their symbols, as collection starts at one
 - Valgrind has no arm64 macOS port, so counts for such a host come from a Linux machine or hardware counters
+- `cargo test --benches` runs each case once without Valgrind, so oracles run on hosts lacking it
 
 libtest-mimic:
 - `Trial::bench` lists itself as `: bench`, which nextest refuses to parse, so a benchmark harness run under nextest registers `Trial::test` alone
 
 tango:
 - Identical code built twice can part by more than its own threshold, so a verdict takes many process pairs
-- Both builds load in one process and alternate call by call, which cancels drift and fixes one layout for the whole run
+- Each build runs in its own process, and both sample in step over shared memory, which cancels drift and fixes one layout a side for the run
 - Shared pools, files, and devices meet both builds at once, and such operations need alternating processes
 - `hw-timer` reports processor ticks as nanoseconds, and exists on x86 alone
 - Its noise threshold takes the tolerance judging the run, as a second limit decides some cases differently
@@ -120,6 +121,7 @@ tango:
 ## [05]-[SWIFT]
 
 - `package-benchmark` runs a case until `maxDuration` or `maxIterations`, whichever comes first, after one warmup iteration by default
+- Benchmark targets sit directly in `Benchmarks/`, the one folder its plugin searches
 - `setup:` runs once per benchmark, so input consumed in warmup leaves later iterations empty, and `startMeasurement` excludes earlier work of a body
 - Bodies loop over `scaledIterations`, and reported values stay per block of `scalingFactor` calls until a reader divides them
 - Errors thrown in a body or setup drop their case from the report with a clean exit, so a reader compares reported cases with declared ones
@@ -127,9 +129,12 @@ tango:
 - Resident peak is sampled every few milliseconds for the whole process, so a short case reports its setup
 - Histograms keep 3 significant digits, so large exact counts need raw values
 - Automatic units divide and round large values, and fixed units keep exact counts exact
+- `--time-units` reaches built-in time metrics alone, and `.custom` metrics export as counts
 - `--run-count` writes each run over the last export, so rounds are separate invocations with a path apiece
 - Filters address cases by name, and exports write its spaces and slashes as `_`, merging names that differ there alone
 - Package trait `MallocInterposer` is on by default and enlarges every allocation, so timing builds take the package without default traits
+- SwiftPM unites traits of every dependent, so a shared support package also declares its benchmark dependency with empty traits
+- Built executables run alone with `--filter`, which lets a profiler attach to matching cases
 - Instruction counting adds a system call per sample
 - Closures are nonisolated unless marked, so an actor's hop enters the sample of a main-actor operation
 - Copy-on-write values copy only while shared, so a mutation over unique storage and one over shared storage are separate cases
@@ -151,8 +156,14 @@ XCTest `measure` serves what a package benchmark cannot start (application launc
 - `[IterationSetup]` forces one call per iteration, which suits operations of many milliseconds alone
 - `OperationsPerInvoke` divides a batch, loop cost included in each reported operation
 - In-process toolchains keep heap, caches, and tiered code from earlier cases, for hosts a child process cannot start
+- App frameworks for macOS default to a child-process toolchain that builds nothing launchable, so cases there run in process
+- In-process jobs ignore environment variables with no message
 - In-process validation refuses `[Arguments]`, and `[Params]` or `[ParamsSource]` supplies case inputs there
 - Child projects build under a time limit, and a large dependency tree passes it unless `BuildTimeout` rises
+- Diagnosers attach to the last launch alone, so earlier rounds hold no readings
+- `EngineEventSource` raises `WorkloadActualStart` and `WorkloadActualStop` outside the clock once a listener enables them, for counters per iteration
+- Optimized macOS apps turn EventSource off unless `EnableDiagnostics` is set, which ends those events and tier-up detection
+- `WakeLock` does nothing on macOS, where `caffeinate` around the run keeps the machine awake
 - Memory diagnoser reads process-wide allocation, so background threads enter it, and rounds bytes per operation
 - Case ids include parameter text, so a parameter type with no text form names every row alike
 
@@ -163,6 +174,10 @@ XCTest `measure` serves what a package benchmark cannot start (application launc
 - Returned value comes from an extra untimed call once a round holds more than one iteration
 - Timed loop unpacks arguments and calls through Python each time, so work of nanoseconds batches inside its function
 - Generators, views, and lazy frames return before any work
+- `--benchmark-precision` never passes the round cap `--benchmark-max-time` and `--benchmark-min-rounds` set
+- `--benchmark-json` holds raw values with or without `--benchmark-save-data`
+- Storage opens at startup, collection and disabled runs included, so its path must be writable there
+- `pytest-memray` marks (`limit_memory`, `limit_leaks`, `limit_leaked_objects`) run apart from timing, as tracking slows each allocation
 - `--benchmark-compare-fail` compares one statistic with a stored time and runs no test
 - Tables sort by minimum, the one sample luck favored most
 - JSON leaves out failed cases and never lists skipped ones, so a reader compares it with collected cases
@@ -192,6 +207,11 @@ XCTest `measure` serves what a package benchmark cannot start (application launc
 - Programs detect a discarded output and skip formatting, so `--output=pipe` keeps the work a caller receives
 - First start of a newly written binary can include a system scan, which a warmup run takes
 - Nonzero exits stop a run unless ignored, and ignoring them times failures, so a separate call checks output first
-- Preset `all` leaves out metrics a host cannot read with no message, so a report's reader names each metric it requires
+- Metric preset `all` leaves out what a host cannot read with no message, and a metric named in `--metrics` fails the run there
+- Hardware counters exist without a shell alone, and naming one beside `-S` fails
+- Linux counters need `perf_event_paranoid` at 2 or below, and containers need `CAP_PERFMON`
+- Fixed `--runs` keeps sample counts equal between builds, where the default fits runs to elapsed time
+- Exported values use base units (seconds, bytes)
+- Cold page cache comes from `--prepare` (`sudo purge` on macOS, `drop_caches` on Linux)
 - Counters cover the child alone on some systems, and a launcher starting its real program in another process reads nearly empty
 - Peak memory of a small program can report the parent's own size at fork

@@ -21,7 +21,7 @@ _PEAK_UNITS = {"": 1, "K": 1024, "M": 1024**2, "G": 1024**3, "T": 1024**4, "P": 
 
 
 class CyclesMetrics(msgspec.Struct, frozen=True, kw_only=True):
-    """One completed Cycles render under gate.md's render names: time without synchronization, time per sample, and device memory peak."""
+    """One completed Cycles render: time without synchronization, time per sample, and device memory peak."""
 
     render_ns: int
     render_sample_ns: int | None = None

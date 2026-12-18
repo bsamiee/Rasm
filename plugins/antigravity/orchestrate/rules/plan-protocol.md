@@ -30,7 +30,7 @@ Phased discovery, focused interview, and zero-decision specification before writ
 ## [03]-[CONCRETE_PLAN_AND_CONTRACTS]
 
 - Enforce Zero-Decision Rule: plans fail if implementers must invent schemas, public APIs, dependencies, file paths, or edge cases
-- Refuse frozen snapshots, hardcoded library presentation, or behaviorless shells (`docs/architecture/*.md`, `docs/Quality.md`)
+- Refuse frozen snapshots, hardcoded library presentation, or behaviorless shells (quality guides the repository instruction file names)
 - Declare a `Create | Modify | Delete` allowlist: each `Create` proves no native host, CLI, or declarative tool eliminates it and fits folder layout
 - Specify exact symbol contracts, owning library vs product placement, and higher-order abstractions unifying sibling operations
 - Split the plan into one core file and one sub-plan a concept, each sub-plan enough to build from with the core alone open

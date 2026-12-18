@@ -26,7 +26,7 @@ Rasm/
 │   ├── products/
 │   ├── libs/
 │   ├── tools/
-│   ├── benchmarks/           # Benchmark suites by language, baselines, and ledger
+│   ├── benchmarks/           # Benchmark suites by language
 │   ├── e2e/                  # Suites against a served or installed product
 │   └── support/              # Test and benchmark harnesses by language
 ├── tools/                    # Checks other checkers lack
@@ -187,11 +187,10 @@ Host prerequisites:
 
 ### [06.1]-[BENCHMARKS]
 
-Benchmarks sit under `tests/benchmarks/<lang>/` beside `baselines/` and `ledger/`, run locally with caching and parallelism disabled, and `nx show projects --withTarget=bench` lists them.
+Benchmarks sit under `tests/benchmarks/<lang>/` and run locally alone, without caching or parallelism. List projects with `nx show projects --withTarget=bench`.
 
-Gated counts compare with the committed baseline for their host and toolchain. Timing uses paired builds.
-- `-c update` records a count baseline and refuses one looser than `HEAD` without `--forceBaselineReset`
-- `-c smoke` runs each benchmark once without a baseline and takes runner flags after `--`, which compared runs refuse as partial
+- `nx bench <project>` compares counts with a stored baseline, and `-c paired` compares time with the merge base
+- Use `docs/benchmarks/gate.md` for configurations, baselines, and the decision ledger
 
 ## [07]-[DELIVERY]
 

@@ -70,23 +70,23 @@ Xcode and SwiftPM ownership:
 
 Root `Package.swift` declares targets as data under these constants:
 
-| [INDEX] | [CONSTANT]              | [HOLDS]                                                                                                                          |
-| :-----: | :---------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
-|  [01]   | `cLanguageStandard`     | C standard of C targets and of the Clang importer                                                                                |
-|  [02]   | `languageSwiftSettings` | Swift features and diagnostic settings every Swift target takes                                                                  |
-|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and `-warn-soft-deprecated`, for suites and `TestSupport`                                                |
-|  [04]   | `resourceSwiftSettings` | `languageSwiftSettings` and `UntypedThrows` as error, for targets with resource accessors                                        |
-|  [05]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target                                                |
-|  [06]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)                                              |
-|  [07]   | `silencedWarnings`      | Clang groups `-Weverything` drops: old-standard compat, padding, selector clashes, unbuilt `-I` paths, unneeded `default` labels |
-|  [08]   | `cSettings`             | `-Weverything` as errors without `silencedWarnings`, for C and Objective-C sources                                               |
-|  [09]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                                                           |
-|  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                                                       |
-|  [11]   | `catalog`               | One `(.package(...), [products])` row per remote package, grouped by field dividers                                              |
-|  [12]   | `exported`              | `(target, suite)` rows under `[LIBRARIES]` and `[APPLICATIONS]`                                                                  |
-|  [13]   | `darwinExportsSuite`    | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition`                                      |
-|  [14]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin`                                        |
-|  [15]   | `unexported`            | Rows under `[NATIVE]`, `[PLUGINS_AND_MACROS]`, and `[SUPPORT]`, which publish no product                                         |
+| [INDEX] | [CONSTANT]              | [HOLDS]                                                                                     |
+| :-----: | :---------------------- | :------------------------------------------------------------------------------------------ |
+|  [01]   | `cLanguageStandard`     | C standard of C targets and of the Clang importer                                           |
+|  [02]   | `languageSwiftSettings` | Swift features and diagnostic settings every Swift target takes                             |
+|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and `-warn-soft-deprecated`, for suites and `TestSupport`           |
+|  [04]   | `resourceSwiftSettings` | `languageSwiftSettings` and `UntypedThrows` as error, for targets with resource accessors   |
+|  [05]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target           |
+|  [06]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)         |
+|  [07]   | `silencedWarnings`      | Clang groups `-Weverything` leaves out                                                      |
+|  [08]   | `cSettings`             | `-Weverything` as errors without `silencedWarnings`, for C and Objective-C sources          |
+|  [09]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                      |
+|  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                  |
+|  [11]   | `catalog`               | One `(.package(...), [products])` row per remote package, grouped by field dividers         |
+|  [12]   | `exported`              | `(target, suite)` rows under `[LIBRARIES]` and `[APPLICATIONS]`                             |
+|  [13]   | `darwinExportsSuite`    | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition` |
+|  [14]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin`   |
+|  [15]   | `unexported`            | Rows under `[NATIVE]`, `[PLUGINS_AND_MACROS]`, and `[SUPPORT]`, which publish no product    |
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
@@ -245,11 +245,7 @@ Suites, fixtures, and runs:
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` through `xcodebuild` switches
 - Results go to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<configuration>].xcresult`
-
-Benchmarks:
-- Suites are `package-benchmark` executables at `Benchmarks/<Suite>/` of a benchmark package
-- `bench` exports histogram samples and gates each suite against committed baselines through the `@rasm/nx` benchmark gate
-- Executable targets without `BenchmarkPlugin` become projects whose `bench` runs them in release, ungated
+- Use `docs/benchmarks/swift.md` for Swift benchmarks
 
 ## [07]-[PUBLISHING]
 
