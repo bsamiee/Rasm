@@ -1,4 +1,3 @@
-using Rasm.Traversals;
 using NodaTime;
 
 namespace Rasm.Data;
@@ -86,20 +85,18 @@ public sealed class LiveView<T> : IAsyncDisposable {
     // --- [LIFECYCLE]
 
     public ValueTask DisposeAsync() {
-        lock (_lifecycle) {
+        lock (_lifecycle)
             return new(_stopping ??= StopAsync());
-        }
     }
 
     private async Task StopAsync() {
         using (_closing)
-        using (_ticks) {
+        using (_ticks)
             await Task.WhenAll([_closing.CancelAsync(), _watch ?? Task.CompletedTask]).ConfigureAwait(false);
-        }
     }
 
     internal IO<LiveView<T>> Watching(Source<ChangeNotice> notices)
-        => IO.lift((EnvIO env) => {
+        => IO.lift(env => {
             lock (_lifecycle) {
                 ObjectDisposedException.ThrowIf(_stopping is not null, this);
                 _watch ??= Task.Run(() => WatchAsync(notices, env), CancellationToken.None);
@@ -112,7 +109,7 @@ public sealed class LiveView<T> : IAsyncDisposable {
         using EnvIO scope = EnvIO.New(token: lifetime.Token, source: lifetime, syncContext: env.SyncContext);
         IO<Unit> refresh = notices.ReduceIO(unit, (_, _) => Refreshed.Map(static held => Reduced.Continue(held)));
         _ = await (IO.liftVAsync(() => refresh.RunAsync(scope))
-                | @catch(static error => error.Code == Errors.Cancelled.Code, static _ => unitIO))
+                | @catch(static error => error.Is(Errors.Cancelled), static _ => unitIO))
             .RunAsync(CancellationToken.None).ConfigureAwait(false);
     }
 
