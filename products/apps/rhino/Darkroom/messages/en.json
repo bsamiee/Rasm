@@ -446,6 +446,7 @@
     "Views.CameraWidth": "{width} view width",
     "Views.CameraFocal": "{lens} (35 mm equivalent)",
     "Views.CameraTarget": "{distance} to target",
+    "Views.CameraEntry": "{view} · {size}",
     "Views.Stand": "Stand here",
     "Views.Size": "Size",
     "Views.Clay": "Clay",

@@ -56,7 +56,7 @@ internal sealed record KeyPlanCamera(Option<Guid> Entry, Vector2 Position, Seq<V
     internal Option<UnitsNet.Length> Focal { get; init; }
 }
 
-internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<Vector2> Bounds, Seq<KeyPlanCamera> Cameras) {
+internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> Cameras, DocumentUnits Units) {
 
     // --- [CAPTURE]
 
@@ -102,27 +102,28 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<Vector2> Bounds
                        ? camera.Sized(pixels).IfFail(camera)
                        : camera)).Map(camera => (Entry: Some(entry.Id), Camera: camera)))
                let located = stations.IsEmpty ? Current(room).Map(static camera => (Entry: Option<Guid>.None, Camera: camera)).ToSeq() : stations
-               from model in IO.lift(() => (Bounds: doc.Objects.BoundingBoxVisible, Units: doc.ModelUnits)).OnMainThread
+               from units in DocumentUnits.Read(doc)
+               from model in IO.lift(() => doc.Objects.BoundingBoxVisible).OnMainThread
                let marks = located.Map(station => (station.Entry,
-                   Camera: LengthUnit.IsNone(station.Camera.Unit) || LengthUnit.IsNone(model.Units)
-                       ? station.Camera : station.Camera.In(model.Units)))
+                   Camera: LengthUnit.IsNone(station.Camera.Unit) || LengthUnit.IsNone(units.Length)
+                       ? station.Camera : station.Camera.In(units.Length)))
                    .Map(static station => (station.Entry, station.Camera,
                        Footprint: station.Camera.Footprint(Rhino.Geometry.Plane.WorldXY, new Rhino.Geometry.Interval(0d, station.Camera.TargetDepth))
                            .IfFail([]).Map(point => new Point3d(point.X, point.Y, station.Camera.Pose.Target.Z)))).Strict()
-               let box = BoundingBox.Union(model.Bounds, new BoundingBox(marks.Bind(static mark =>
+               let box = BoundingBox.Union(model, new BoundingBox(marks.Bind(static mark =>
                    mark.Footprint.Add(mark.Camera.Pose.Frame.Origin).Add(mark.Camera.Pose.Target))))
                from plan in box.IsValid ? Fitted(doc, box).Map(Some) : IO.pure(Option<CameraView>.None)
                from drawn in plan.Traverse(camera => (FrameOverlay.Draw(doc, camera, DisplayModeDescription.WireframeId,
-                           OverlayFeatures.Edges | OverlayFeatures.Curves | OverlayFeatures.Isocurves, new OverlayFormat.Coverage()).Map(static raster => {
+                           OverlayFeatures.Edges | OverlayFeatures.Curves, new OverlayFormat.Coverage()).Map(static raster => {
                                byte[] flat = GC.AllocateUninitializedArray<byte>(checked(raster.Width * raster.Height));
                                raster.CopyTo(flat.AsMemory());
                                return Some(flat);
                            })
                        | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
                            static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<byte[]>.None)))
-                   .Map(lines => Placed(camera, model.Bounds, marks, lines)))
+                   .Map(lines => Placed(camera, marks, lines, units)))
                    .As()
-               select drawn.IfNone(static () => new KeyPlanSnapshot(None, [], []));
+               select drawn.IfNone(() => new KeyPlanSnapshot(None, [], units));
     }
 
     private static IO<CameraView> Fitted(RhinoDoc doc, BoundingBox model)
@@ -137,17 +138,16 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<Vector2> Bounds
             from camera in new CameraSource.Projected(view, Pixels).Read(doc)
             select camera).Bracket().OnMainThread;
 
-    private static KeyPlanSnapshot Placed(CameraView plan, BoundingBox bounds,
-        Seq<(Option<Guid> Entry, CameraView Camera, Seq<Point3d> Footprint)> views, Option<byte[]> lines) {
+    private static KeyPlanSnapshot Placed(CameraView plan,
+        Seq<(Option<Guid> Entry, CameraView Camera, Seq<Point3d> Footprint)> views, Option<byte[]> lines, DocumentUnits units) {
         Rectangle3d sheet = plan.Sheet;
         Point3d corner = sheet.Corner(0);
         Vector2 At(Point3d point)
             => new((float)(Vector3d.Multiply(point - corner, sheet.Plane.XAxis) / sheet.Width * Points.Width),
                 (float)((1d - Vector3d.Multiply(point - corner, sheet.Plane.YAxis) / sheet.Height) * Points.Height));
-        Seq<Vector2> outline = bounds.IsValid ? toSeq(bounds.GetCorners()).Take(4).Map(At).Strict() : [];
-        return new(lines, outline, views.Map(row => new KeyPlanCamera(row.Entry, At(row.Camera.Pose.Frame.Origin), row.Footprint.Map(At).Strict(), row.Camera) {
+        return new(lines, views.Map(row => new KeyPlanCamera(row.Entry, At(row.Camera.Pose.Frame.Origin), row.Footprint.Map(At).Strict(), row.Camera) {
             Focal = row.Camera.Pose.Lens.Focal(row.Camera.Window.Aspect).ToOption().Flatten(),
-        }).Strict());
+        }).Strict(), units);
     }
 }
 
@@ -551,16 +551,10 @@ internal static class ViewRows {
         Option<Guid> linked = indicated.Map(static entry => entry.Id);
         View time = Timeline(room, form.State, spans, linked, estimate, start, end);
         bool wide = layout.Axis == PhysicalAxis.Horizontal;
-        View camera = new View.Flex(PhysicalAxis.Vertical,
-            new Plan(room) { Linked = linked },
-            new View.Text(DarkroomPanes.CameraName(room, indicated)) { Role = TypeRole.Note, MaxLines = 1 }) {
-            Gap = Gap.Inner,
-            BoxSizing = new BoxSizing(Plan.Width, Sizing.Content),
-        };
+        View camera = new Plan(room) { Linked = linked, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) } };
         View overview = new View.Flex(PhysicalAxis.Vertical, Rule,
-            new View.Fitted(
-                new View.Flex(PhysicalAxis.Horizontal, camera, time) { Gap = Gap.Group, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal),
-                new View.Flex(PhysicalAxis.Vertical, camera, time) { Gap = Gap.Inner }),
+            camera,
+            time.Stretched(PhysicalAxis.Horizontal),
             Button(DarkroomWords.Write(LocalText.Culture, "Views.CompareStyles"), Some(ViewportComparison.Open(room))).Stretched(PhysicalAxis.Horizontal),
             new View.Flex(PhysicalAxis.Horizontal, [
                 Button(DarkroomWords.Write(LocalText.Culture, "Views.ViewportStyle"), Some(ChooseViewportStyle(room))).Stretched(PhysicalAxis.Horizontal),
@@ -1048,7 +1042,7 @@ internal static class ViewRows {
                     KeyPlanSnapshot.Held(Room).Map(snapshot => Drawn(image, snapshot)).IfNone(() => new Image(image).Grown()))),
                 BoxSizing = BoxSizing == BoxSizing.Content
                     ? new BoxSizing(Width, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) }
-                    : new BoxSizing(Sizing.Fill, Sizing.Fill) { Aspect = BoxSizing.Aspect },
+                    : BoxSizing,
             };
 
         private bool Chosen(KeyPlanCamera camera)
@@ -1057,23 +1051,19 @@ internal static class ViewRows {
         private View Drawn(ImageSource image, KeyPlanSnapshot snapshot) {
             HashMap<Guid, QueuedRender> entries = toHashMap(Room.Queue.Entries.Map(static entry => (entry.Id, entry)));
             bool interactive = Behavior.Part.IsNone;
+            Seq<KeyPlanCamera> cameras = snapshot.Cameras.Filter(static camera => !camera.Footprint.IsEmpty).Strict();
+            bool SameStation(KeyPlanCamera first, KeyPlanCamera second)
+                => snapshot.Units.Tolerances.Matches(first.Camera.Pose.Frame, second.Camera.Pose.Frame);
+            Seq<KeyPlanCamera> stations = toSeq(cameras.OrderBy(camera => Linked == camera.Entry).ThenBy(Chosen).Reverse())
+                .Fold(Seq<KeyPlanCamera>(), (kept, camera) => kept.Exists(prior => SameStation(prior, camera)) ? kept : camera.Cons(kept));
             return new Layers(new Image(image).Grown(), new Plotted(s_plane,
-                Conversions.Present(snapshot.Lines.IsNone && !snapshot.Bounds.IsEmpty,
-                    new Pinned(s_plane.Center, new Mark(new Figure.Path(snapshot.Bounds) { Closed = true }) {
-                        Style = new(s_coverage) {
-                            Rules = new([(s_coverage, ViewStyle.Unpainted with {
-                            Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Soft) { Alpha = Fraction.Create(0.25f) })),
-                        })])
-                        },
-                    })).ToSeq()
-                + toSeq(snapshot.Cameras.Filter(static camera => !camera.Footprint.IsEmpty).OrderBy(Chosen))
-                    .Map(camera => Covered(camera, camera.Entry.Bind(entries.Find), interactive))) {
+                stations.Map(camera => Covered(camera, cameras.Filter(other => SameStation(other, camera)).Choose(other => other.Entry.Bind(entries.Find)),
+                    snapshot.Units, interactive, indicated: Chosen(camera) || Linked == camera.Entry))) {
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
             }).Grown();
         }
 
-        private Pinned Covered(KeyPlanCamera camera, Option<QueuedRender> entry, bool interactive) {
-            bool indicated = Chosen(camera) || Linked == camera.Entry;
+        private Pinned Covered(KeyPlanCamera camera, Seq<QueuedRender> station, DocumentUnits units, bool interactive, bool indicated) {
             ColorValue ink = (camera.Entry.Exists(Room.Run.Refusals.ContainsKey), indicated) switch {
                 (true, _) => new ColorValue.Hue(PaletteHue.Failed),
                 (false, true) => new ColorValue.Hue(PaletteHue.Accent),
@@ -1086,39 +1076,47 @@ internal static class ViewRows {
             Mark mark = new(new Figure.Path(camera.Footprint) { Closed = true }) {
                 Style = new(s_coverage) {
                     Rules = new([(s_coverage, ViewStyle.Unpainted with {
-                        Fills = indicated ? emphasis.Fills : Seq<Material>(new Material.Solid(ink with { Alpha = Fraction.Create(0.08f) })),
-                        Strokes = indicated ? emphasis.Strokes : Seq(new Stroke(ink with { Alpha = Fraction.Create(0.4f) })),
-                        Lengths = [(StyleLength.Stroke, new Metric.Stems(1f)), (StyleLength.Reach, new Metric.Stems(2f))],
+                        Fills = indicated ? emphasis.Fills : Seq<Material>(new Material.Solid(ink with { Alpha = Fraction.Create(0.05f) })),
+                        Strokes = indicated ? emphasis.Strokes : Seq(new Stroke(ink with { Alpha = Fraction.Create(0.38f) })),
+                        Lengths = [(StyleLength.Stroke, new Metric.Stems(1f)), (StyleLength.Reach, new Metric.Stems(3f))],
                         States = [(StyleState.Hovered, emphasis), (StyleState.Focused, emphasis)],
+                        Transition = DarkroomInterface.Move,
                     })]),
                 },
             };
             Mark Inspectable() {
+                Option<QueuedRender> entry = camera.Entry.Bind(id => station.Find(queued => queued.Id == id));
                 string caption = DarkroomPanes.CameraName(Room, entry);
-                QuantityFormat format = RhinoQuantities.Of(Room.Document);
-                LengthUnit unit = camera.Camera.Unit;
-                double scale = LengthUnit.IsNone(in unit) ? 1d : LengthUnit.Scale(in unit, in LengthUnit.Meters);
-                string distance = format.Write(new Notation.Spatial(), camera.Camera.Pose.Frame.Origin.DistanceTo(camera.Camera.Pose.Target) * scale);
-                string lens = camera.HorizontalAngle.Map(angle => DarkroomWords.Write(format.Culture, "Views.CameraAngle",
-                    ("angle", format.Write(new Notation.Angle { Places = Some(1) }, angle)))).IfNone(() =>
-                    DarkroomWords.Write(format.Culture, "Views.CameraWidth",
-                        ("width", format.Write(new Notation.Spatial(), camera.Camera.Window.Right * scale - camera.Camera.Window.Left * scale))));
+                QuantityFormat format = new(LocalText.Culture);
+                string distance = Distance(camera.Camera.Pose.Frame.Origin.DistanceTo(camera.Camera.Pose.Target));
+                string lens = camera.HorizontalAngle.Map(angle => {
+                    (string figure, Option<string> unit) = format.Parts(new Notation.Angle { Places = Some(1) }, angle);
+                    return DarkroomWords.Write(format.Culture, "Views.CameraAngle", ("angle", unit.Fold(figure, static (text, symbol) => text + symbol)));
+                }).IfNone(() => DarkroomWords.Write(format.Culture, "Views.CameraWidth",
+                    ("width", Distance(camera.Camera.Window.Right - camera.Camera.Window.Left))));
                 Seq<string> details = [
                     lens,
                     .. camera.Focal.Map(focal => DarkroomWords.Write(format.Culture, "Views.CameraFocal",
-                        ("lens", format.Write(new Notation.Physical(UnitsNet.UnitKey.ForUnit(UnitsNet.Units.LengthUnit.Millimeter)), focal.Meters.ToDouble())))).ToSeq(),
+                        ("lens", format.Write(new Notation.Physical(UnitsNet.UnitKey.ForUnit(UnitsNet.Units.LengthUnit.Millimeter)) { Places = Some(1) }, focal.Meters.ToDouble())))).ToSeq(),
                     DarkroomWords.Write(format.Culture, "Views.CameraTarget", ("distance", distance)),
                 ];
                 return mark with {
-                    Key = entry.Map(queued => DarkroomInterface.KeyOf(queued.Id)),
+                    Key = entry.Map(static queued => DarkroomInterface.KeyOf(queued.Id)),
                     Behavior = Behavior.None with {
                         Part = entry.Map<Part>(queued => new Part.Press(_ => Stand(Room, queued))),
+                        Menu = station.Count > 1 ? station.Map<Command<Unit>>(queued =>
+                            Row.Run<Unit>(DarkroomWords.Write(format.Culture, "Views.CameraEntry",
+                                ("view", queued.Label), ("size", SizeOf(Room, queued.Size))), _ => Stand(Room, queued))) : [],
                         Help = new Flex(PhysicalAxis.Vertical, [
                             new Text(caption) { Role = TypeRole.Label }, .. details.Map<View>(Note),
                         ]) { Gap = Gap.Inner },
                     },
                     Spoken = Accessible.Derived with { Role = entry.IsSome ? AccessRole.Button : AccessRole.Image, Label = caption, Help = string.Join(". ", details) },
                 };
+
+                string Distance(double value) => format.Write(new Notation.Number(units.Precision) {
+                    Suffix = LengthUnit.IsNone(camera.Camera.Unit) ? "" : $" {camera.Camera.Unit.DisplaySymbol}",
+                }, value);
             }
 
             return new(s_plane.Center, interactive ? Inspectable() : mark);
