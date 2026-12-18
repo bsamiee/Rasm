@@ -436,6 +436,7 @@ public closed record Arrangement {
         public Option<Metric> Spacing { get; init; }
         public Option<Metric> DenseGap { get; init; }
         public Option<Metric> CaptionMin { get; init; }
+        public UnitPoint CaptionAlignment { get; init; } = UnitPoint.Bottom;
         public Option<(Metric BelowWidth, Metric BelowHeight, Frames Compact)> Compact { get; init; }
     }
 

@@ -230,7 +230,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 Spoken = Accessible.Derived with { Role = AccessRole.TextBox, Label = name.Name, Value = name.Value.Map(static text => (AccessValue)new AccessValue.Text(text)) },
             }).IfNone(caption);
 
-    private View Carded(OutlineRow<(T Item, Item<T> Face)> row, int index, BoxSizing sizing, Look style, Option<Metric> minimum = default,
+    private View Carded(OutlineRow<(T Item, Item<T> Face)> row, int index, BoxSizing sizing, Look style, Arrangement.Frames? film = null,
         Option<Look> overlay = default) {
         Snapshot<T> held = Held([row.Item.Item]);
         Item<T> face = row.Item.Face;
@@ -239,14 +239,14 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             : None;
         View name = Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label, MaxLines = 1 });
         Option<View> caption = Arrangement is Arrangement.Sheets { Callouts: true } ? None
-            : Some(minimum.Map(width => (View)new Fitted(name with {
+            : Some((film?.CaptionMin ?? None).Map(width => (View)new Fitted(name with {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill with { Limits = new Limits(width, None) } },
             }, new Layers())).IfNone(name));
         Seq<View> body = Arrangement is Arrangement.Sheets ? [] : Bodied(face, held, row.Key, Layout, Relaid, Pictures);
-        Item<T> shown = Arrangement is Arrangement.Sheets or Arrangement.Frames { CaptionMin.IsSome: true }
+        Item<T> shown = Arrangement is Arrangement.Sheets || film is { CaptionMin.IsSome: true }
             ? face with { Actions = [], Note = Arrangement is Arrangement.Sheets { Callouts: true } ? None : face.Note }
             : face;
-        View card = Card(shown, held, body, shortcut, Pictures, caption, overlay);
+        View card = Card(shown, held, body, shortcut, Pictures, caption, overlay, film?.CaptionAlignment);
         return card with {
             BoxSizing = sizing,
             Style = style,
@@ -391,7 +391,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     States = Marks(row.Item.Face),
                 };
                 BoxSizing sizing = new(preserve ? new Sizing.Fixed(new Metric.Points(width)) : Sizing.Content, new Sizing.Fixed(new Metric.Points(height)));
-                return Carded(row, index, sizing, style, film.CaptionMin, overlay);
+                return Carded(row, index, sizing, style, film, overlay);
             }
 
             Seq<View> addition = Addition.Map(add => preserve ? add with {
@@ -539,7 +539,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     // --- [CARDS]
 
     internal static View Card(Item<T> face, Snapshot<T> held, Seq<View> body, Option<Shortcut> shortcut,
-        Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, Option<View> caption, Option<Look> overlay = default)
+        Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, Option<View> caption, Option<Look> overlay = default, UnitPoint? alignment = null)
         => new Layers(
             face.Picture.Map(picture => LivePicture.Pictured(picture, pictures)).IfNone(() => new Layers { Style = new(StyleRole.Well) }).Grown(),
             new Flex(PhysicalAxis.Vertical,
@@ -556,7 +556,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 + Actioned(face.Actions, held)) {
                 Key = overlay.Map(static _ => s_caption),
                 Style = overlay.IfNone(static () => new Look(StyleRole.OverlayCaption)),
-                Align = UnitPoint.Bottom,
+                Align = alignment ?? UnitPoint.Bottom,
             }.Grown()) {
             Style = new(StyleRole.Card),
             Spoken = Accessible.Derived with { Label = face.Name, Help = face.Note, Shortcut = shortcut },

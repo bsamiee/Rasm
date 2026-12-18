@@ -91,6 +91,7 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
                 Spacing = new Metric.Points(Spacing),
                 DenseGap = new Metric.Points(1f),
                 CaptionMin = new Metric.Points(Rest),
+                CaptionAlignment = UnitPoint.BottomLeading,
             },
             BoxSizing = new BoxSizing(DarkroomInterface.Fixed(float.Max(1f, room)), Sizing.Content),
         };
