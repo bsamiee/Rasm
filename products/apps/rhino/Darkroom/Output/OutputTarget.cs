@@ -358,7 +358,7 @@ internal closed record OutputTarget {
 
     private static IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(FramePrint print, EffectChain stack, OutputDepth depth, Option<DisplayDevice> display = default)
         => DarkroomEffect.Definition.Run(Some(print.Document), stack)
-            .Bind(run => (run with { Time = print.Time, Camera = print.Camera, Depth = depth, Rendering = true, Display = display.IfNone(run.Display) }).Prepared(print.Frame));
+            .Bind(run => (run with { Time = print.Time, Camera = print.Camera, Depth = depth, Display = display.IfNone(run.Display) }).Prepared(print.Frame));
 
     private static Fin<(PixelPass Pass, ColorEncoding Encoding)> Formed(PixelPass pass, EffectContext context, ImageFormation formation)
         => context.Formed
