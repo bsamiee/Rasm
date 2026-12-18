@@ -387,6 +387,50 @@ struct AccessibilityAndCaptureTests {
         expectNoDifference(outcomes, [.success(1), .success(2)])
     }
 
+    @Test(.timeLimit(.minutes(1))) func processAXWorkerBoundsConcurrencyAndCancelsQueuedWorkImmediately() async {
+        let limit = 2
+        let worker = ProcessAXWorker(pid: 500, connectionID: 1, policy: AXWorkerPolicy(maxConcurrentRequests: limit), responsivenessProbe: { _, _ in nil }, startObserver: { _, _, _ in {} })
+        let state = Mutex<(active: Int, peak: Int)>((0, 0))
+        let (started, entered) = AsyncStream<Void>.makeStream()
+        let release = DispatchSemaphore(value: 0)
+        let blocked = (0..<limit).map { index in
+            Task {
+                await worker.outcome {
+                    state.withLock { current in
+                        current.active += 1
+                        current.peak = max(current.peak, current.active)
+                    }
+                    entered.yield(())
+                    release.wait()
+                    state.withLock { current in current.active -= 1 }
+                    return index
+                }
+            }
+        }
+        let saturated = await started.dropFirst(limit - 1).contains { _ in true }
+        #expect(saturated)
+        let queued = Task { await worker.outcome { 99 } }
+        queued.cancel()
+        let cancelled = await queued.value
+        expectNoDifference(cancelled, .failure(WindowServerError(.cancelled)))
+        let overflow = (limit..<(limit + 4)).map { index in
+            Task {
+                await worker.outcome {
+                    state.withLock { current in
+                        current.active += 1
+                        current.peak = max(current.peak, current.active)
+                    }
+                    state.withLock { current in current.active -= 1 }
+                    return index
+                }
+            }
+        }
+        (0..<limit).forEach { _ in release.signal() }
+        let results = await Array((blocked + overflow).async.map { task in await task.value })
+        expectNoDifference(results, (0..<(limit + 4)).map(Result<Int, WindowServerError>.success))
+        expectNoDifference(state.withLock(\.peak), limit)
+    }
+
     @Test(.metal4) func capturePreservesChildStackingAndQuartzCoordinates() async throws {
         let rootImage = try CGImage.bitmap(width: 200, height: 100, fill: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
         let childImage = try CGImage.bitmap(width: 50, height: 40, fill: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
