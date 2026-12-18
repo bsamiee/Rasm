@@ -5,10 +5,13 @@ using Xunit;
 namespace Taraz.Tests.CSharp.IntermediateValue;
 
 public sealed class EncodedHandoffTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
+    private static readonly (string Path, string Content) s_roles = MetadataReferences.Table(typeof(CSharpCodeFix).Assembly, "MemberRoles.txt");
+    private static readonly (string Path, string Content) s_rhinoRoles = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "MemberRoles.Rhino.txt");
+
     [Fact]
     public Task OnlyLosslessBytesThatReachTheDecoderConstituteARasterHandoff()
-        => VerifyAnalyzerAsync(
-            """
+        => new CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix> {
+            TestCode = """
             using System.IO;
             using SkiaSharp;
 
@@ -108,19 +111,23 @@ public sealed class EncodedHandoffTests : CodeFixVerifier<IntermediateValueRule,
                 }
             }
             """,
-            Diagnostic("TRZ3055").WithLocation(0).WithArguments("SKImage.Encode", "copy the pixels between the rasters in place of `SKImage.FromEncodedData`"),
-            Diagnostic("TRZ3055").WithLocation(1).WithArguments("SKBitmap.Encode", "copy the pixels between the rasters in place of `SKBitmap.Decode`"),
-            Diagnostic("TRZ3055").WithLocation(2).WithArguments("Bitmap.ToByteArray", "copy the pixels between the rasters in place of `new Bitmap`"),
-            Diagnostic("TRZ3055").WithLocation(3).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
-            Diagnostic("TRZ3055").WithLocation(4).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
-            Diagnostic("TRZ3055").WithLocation(5).WithArguments("SKImage.Encode", "copy the pixels between the rasters in place of `SKImage.FromEncodedData`"),
-            Diagnostic("TRZ3055").WithLocation(6).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
-            Diagnostic("TRZ3055").WithLocation(7).WithArguments("SKPixmap.Encode", "copy the pixels between the rasters in place of `SKBitmap.Decode`"));
+            TestState = { AdditionalFiles = { s_roles, s_rhinoRoles } },
+            ExpectedDiagnostics = {
+                Diagnostic("TRZ3055").WithLocation(0).WithArguments("SKImage.Encode", "copy the pixels between the rasters in place of `SKImage.FromEncodedData`"),
+                Diagnostic("TRZ3055").WithLocation(1).WithArguments("SKBitmap.Encode", "copy the pixels between the rasters in place of `SKBitmap.Decode`"),
+                Diagnostic("TRZ3055").WithLocation(2).WithArguments("Bitmap.ToByteArray", "copy the pixels between the rasters in place of `new Bitmap`"),
+                Diagnostic("TRZ3055").WithLocation(3).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
+                Diagnostic("TRZ3055").WithLocation(4).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
+                Diagnostic("TRZ3055").WithLocation(5).WithArguments("SKImage.Encode", "copy the pixels between the rasters in place of `SKImage.FromEncodedData`"),
+                Diagnostic("TRZ3055").WithLocation(6).WithArguments("Image.Save", "copy the pixels between the rasters in place of `new Bitmap`"),
+                Diagnostic("TRZ3055").WithLocation(7).WithArguments("SKPixmap.Encode", "copy the pixels between the rasters in place of `SKBitmap.Decode`"),
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]
     public Task CopyingIntoThePngStreamReplacesItsContentsButCopyingOutLeavesThemIntact()
-        => VerifyAnalyzerAsync(
-            """
+        => new CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix> {
+            TestCode = """
         using System.Drawing;
         using System.Drawing.Imaging;
         using System.IO;
@@ -143,5 +150,7 @@ public sealed class EncodedHandoffTests : CodeFixVerifier<IntermediateValueRule,
                 return {|TRZ3055:new Bitmap(buffer)|};
             }
         }
-        """);
+        """,
+            TestState = { AdditionalFiles = { s_roles } },
+        }.RunAsync(TestContext.Current.CancellationToken);
 }

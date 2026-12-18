@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -9,22 +8,22 @@ namespace Taraz.CSharp;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-file static class Drops {
-    internal static readonly ImmutableArray<OperationKind> s_sites = [OperationKind.ExpressionStatement, OperationKind.SimpleAssignment];
+file static class DroppedCalls {
+    internal static readonly ImmutableArray<OperationKind> s_kinds = [OperationKind.ExpressionStatement, OperationKind.SimpleAssignment];
 
-    internal static IInvocationOperation? At(IOperation site)
-        => Result(site switch {
+    internal static IInvocationOperation? DroppedCall(IOperation operation)
+        => LastCall(operation switch {
             IExpressionStatementOperation { Operation: var value } => value,
             ISimpleAssignmentOperation { Target: IDiscardOperation, Value: var value } => value,
             ISimpleAssignmentOperation { Target: IParameterReferenceOperation { Parameter: var parameter }, Value: var value }
-                when parameter.IsDiscard || (string.Equals(parameter.Name, "_", StringComparison.Ordinal) && References(site, parameter).All(IsWrite)) => value,
+                when parameter.IsDiscard || (string.Equals(parameter.Name, "_", StringComparison.Ordinal) && References(operation, parameter).All(IsWrite)) => value,
             _ => null,
         });
 
-    private static IInvocationOperation? Result(IOperation? value)
+    private static IInvocationOperation? LastCall(IOperation? value)
         => value is null ? null : SkipConversions(value) switch {
-            IConditionalAccessOperation { WhenNotNull: var rest } => Result(rest),
-            var held => held as IInvocationOperation,
+            IConditionalAccessOperation { WhenNotNull: var access } => LastCall(access),
+            var result => result as IInvocationOperation,
         };
 }
 
@@ -33,132 +32,116 @@ file static class Drops {
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DroppedOutcomeRule() : CompilationStartAnalyzer(Descriptors.DroppedOutcome) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ThinktectureSymbols generated = host.Table(static held => new ThinktectureSymbols(held));
-        TestSymbols tests = host.Table(static held => new TestSymbols(held));
-        bool Outcome(IMethodSymbol method) => method.ReturnType.SpecialType is SpecialType.System_Boolean || method.ReturnType.AllInterfaces.Any(face => IsSame(face, generated.ValidationError));
+        ThinktectureSymbols generated = host.Table(static start => new ThinktectureSymbols(start));
+        TestSymbols tests = host.Table(static start => new TestSymbols(start));
+        ImmutableArray<ISymbol> filled = host.Members(MemberRole.FilledOutput);
         return [
-            new AnalyzerAction.Operation(Drops.s_sites, (site, analysis) => {
-                if (Drops.At(site) is { TargetMethod: var method } call && Outcome(method)
-                    && call.Arguments.Any(static argument => argument.Parameter?.RefKind is RefKind.Out) && !host.Defined(method, analysis.CancellationToken)
+            new AnalyzerAction.Operation(DroppedCalls.s_kinds, (operation, analysis)
+                => DroppedCalls.DroppedCall(operation) is { TargetMethod: var method } call
+                    && (method.ReturnType.SpecialType is SpecialType.System_Boolean
+                        || method.ReturnType.AllInterfaces.Any(contract => IsSame(contract, generated.ValidationError)))
+                    && call.Arguments.Any(static argument => argument.Parameter?.RefKind is RefKind.Out)
+                    && !OverridesOrImplements(method, member => IsOneOf(member, filled))
                     && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     && call.Arguments.Where(static argument => argument.Parameter?.RefKind is RefKind.Out
                         && argument.Value is IDeclarationExpressionOperation { Expression: ILocalReferenceOperation } or ILocalReferenceOperation)
-                        .SelectMany(argument => flow.Reads(argument)).Any(read => !Checked(read, tests, flow)))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DroppedOutcome, call.Syntax.GetLocation(), method.Name));
-            }),
+                        .SelectMany(argument => flow.Reads(argument)).Any(read => !IsTested(read, tests, flow))
+                        ? [Diagnostic.Create(Descriptors.DroppedOutcome, call.Syntax.GetLocation(), method.Name)]
+                        : []),
         ];
     }
 
-    private static bool Checked(IOperation read, TestSymbols tests, DataFlow flow) {
-        AssumedValue missing = new(flow, tests, AssumedValue.Default(read.Type), tested => IsSame(Variable(SkipConversions(tested)), Variable(read)));
-        bool Asked(IOperation? condition)
-            => (condition is null ? null : SkipConversions(condition)) switch {
-                IMemberReferenceOperation { Type.SpecialType: SpecialType.System_Boolean, Instance: { Type.IsValueType: true } subject } => IsSame(Variable(SkipConversions(subject)), Variable(read)),
-                IInvocationOperation { Type.SpecialType: SpecialType.System_Boolean, Instance: { Type.IsValueType: true } subject } => IsSame(Variable(SkipConversions(subject)), Variable(read)),
-                _ => false,
-            };
+    private static bool IsTested(IOperation read, TestSymbols tests, DataFlow flow) {
+        AssumedValue missing = new(flow, tests, AssumedValue.Default(read.Type), value => IsSame(Variable(SkipConversions(value)), Variable(read)));
+        bool ReadsMember(IOperation? condition)
+            => (condition is null ? null : SkipConversions(condition)) is { Type.SpecialType: SpecialType.System_Boolean } test
+            && ((test as IMemberReferenceOperation)?.Instance ?? (test as IInvocationOperation)?.Instance) is { Type.IsValueType: true } subject
+            && IsSame(Variable(SkipConversions(subject)), Variable(read));
         return ExplicitParent(read) switch {
-            IConditionalAccessOperation { Operation: var held } => SkipConversions(held) == read,
-            ICoalesceOperation { Value: var held } => SkipConversions(held) == read,
-            ICoalesceAssignmentOperation { Target: var held } => held == read,
-            ISwitchExpressionOperation { Value: var held } => SkipConversions(held) == read,
-            ISwitchOperation { Value: var held } => SkipConversions(held) == read,
+            IConditionalAccessOperation { Operation: var subject } => SkipConversions(subject) == read,
+            ICoalesceOperation { Value: var subject } => SkipConversions(subject) == read,
+            ICoalesceAssignmentOperation { Target: var subject } => subject == read,
+            ISwitchExpressionOperation { Value: var subject } => SkipConversions(subject) == read,
+            ISwitchOperation { Value: var subject } => SkipConversions(subject) == read,
             var test => read.Type?.SpecialType is not SpecialType.System_Boolean
-                && (Asked(test) || missing.Truth(test is IArgumentOperation { Parent: var call } ? call : test) is not null),
-        } || flow.Guarded(read, (condition, outcome) => missing.Refutes(condition, outcome) || Asked(condition));
+                && (ReadsMember(test) || missing.Truth(test is IArgumentOperation { Parent: var call } ? call : test) is not null),
+        } || flow.Guarded(read, (condition, outcome) => missing.Refutes(condition, outcome) || ReadsMember(condition));
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DroppedStructEditRule() : CompilationStartAnalyzer(Descriptors.DroppedStructEdit) {
-    private static readonly ImmutableArray<string> s_edits = [
-        .. from row in new (string Type, string[] Names)[] {
-               ("System.HashCode", ["Add", "AddBytes"]),
-               ("System.Threading.SpinWait", ["SpinOnce"]),
-               ("System.Drawing.Point", ["Offset"]),
-               ("System.Drawing.Rectangle", ["Inflate", "Intersect", "Offset"]),
-               ("System.Drawing.RectangleF", ["Inflate", "Intersect", "Offset"]),
-               ("Eto.Drawing.Point", ["Offset", "Restrict"]),
-               ("Eto.Drawing.PointF", ["Offset", "Restrict", "Rotate"]),
-               ("Eto.Drawing.Rectangle", ["Align", "Inflate", "Inset", "Intersect", "Normalize", "Offset", "Restrict", "Union"]),
-               ("Eto.Drawing.RectangleF", ["Align", "Inflate", "Inset", "Intersect", "Normalize", "Offset", "Restrict", "Union"]),
-               ("Rhino.Geometry.Arc", ["Reverse", "Rotate", "Transform", "Translate", "Trim"]),
-               ("Rhino.Geometry.BoundingBox", ["Inflate", "MakeValid", "Transform", "Union"]),
-               ("Rhino.Geometry.Box", ["Inflate", "MakeValid", "RepositionBasePlane", "Transform", "Union"]),
-               ("Rhino.Geometry.Circle", ["Reverse", "Rotate", "Transform", "Translate"]),
-               ("Rhino.Geometry.Cylinder", ["Transform"]),
-               ("Rhino.Geometry.Interval", ["Expand", "Grow", "MakeIncreasing", "Reverse", "Swap"]),
-               ("Rhino.Geometry.Line", ["Extend", "ExtendThroughBox", "ExtendThroughPointSet", "Flip", "Transform"]),
-               ("Rhino.Geometry.MeshFace", ["Repair", "RepairEx", "Set"]),
-               ("Rhino.Geometry.Plane", ["Flip", "Rotate", "Transform", "Translate", "UpdateEquation"]),
-               ("Rhino.Geometry.Point2d", ["Transform"]),
-               ("Rhino.Geometry.Point3d", ["Interpolate", "Transform"]),
-               ("Rhino.Geometry.Point3f", ["Transform"]),
-               ("Rhino.Geometry.Point4d", ["Transform"]),
-               ("Rhino.Geometry.Quaternion", ["Invert", "Set", "SetRotation", "Unitize"]),
-               ("Rhino.Geometry.Rectangle3d", ["MakeIncreasing", "RecenterPlane", "Transform"]),
-               ("Rhino.Geometry.Sphere", ["Rotate", "Transform", "Translate"]),
-               ("Rhino.Geometry.Transform", ["Affineize", "Linearize", "Orthogonalize"]),
-               ("Rhino.Geometry.Vector2d", ["Rotate", "Unitize"]),
-               ("Rhino.Geometry.Vector2f", ["PerpendicularTo", "Reverse", "Unitize"]),
-               ("Rhino.Geometry.Vector3d", ["PerpendicularTo", "Reverse", "Rotate", "Transform", "Unitize"]),
-               ("Rhino.Geometry.Vector3f", ["PerpendicularTo", "Reverse", "Rotate", "Transform", "Unitize"]),
-           }
-           from name in row.Names
-           select $"O:{row.Type}.{name}",
-    ];
-
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RuntimeSymbols runtime = host.Table(static held => new RuntimeSymbols(held));
-        ImmutableArray<ISymbol> edits = host.Members(s_edits);
-        ConcurrentDictionary<IMethodSymbol, bool> editing = new(SymbolEqualityComparer.Default);
-        IEnumerable<IOperation> Receivers(IMethodSymbol method, CancellationToken cancellation)
-            => from reference in method.DeclaringSyntaxReferences
-               from operation in host.Operation(reference.GetSyntax(cancellation), cancellation)?.DescendantsAndSelf() ?? []
-               where operation is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
-               from part in Iterate(operation, static held => held is { Type.IsValueType: true, Parent: IMemberReferenceOperation member } && member.Instance == held ? member : null)
-               select part;
-        bool Edits(IMethodSymbol method, CancellationToken cancellation)
-            => TraverseBreadthFirst<IMethodSymbol>([method], held => Receivers(held, cancellation).Select(static part
-                    => part is { Type.IsValueType: true, Parent: IInvocationOperation { TargetMethod: { IsReadOnly: false } called, Instance: var instance } } && instance == part
-                        ? called.OriginalDefinition : null).OfType<IMethodSymbol>(), SymbolEqualityComparer.Default)
-                .Any(held => IsOneOf(held, edits)
-                    || Receivers(held, cancellation).Any(static part => IsWrite(part) && part is not IPropertyReferenceOperation { Property.SetMethod.IsReadOnly: true }));
+        RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
+        ReceiverEdits edits = host.Table(static start => new ReceiverEdits(start));
         return [
-            new AnalyzerAction.Operation(Drops.s_sites, (site, analysis) => {
-                if (Drops.At(site) is {
-                    TargetMethod: { IsStatic: false, IsReadOnly: false, ContainingType: { TypeKind: TypeKind.Struct, IsReadOnly: false } owner } method,
+            new AnalyzerAction.Operation(DroppedCalls.s_kinds, (operation, analysis)
+                => DroppedCalls.DroppedCall(operation) is {
+                    TargetMethod: { IsStatic: false, IsReadOnly: false, ContainingType: { TypeKind: TypeKind.Struct, IsReadOnly: false } } method,
                     Instance: { } instance,
                 } call
                     && !call.Arguments.Any(static argument => argument.Parameter?.RefKind is RefKind.Out)
-                    && Copied(SkipConversions(instance), IsInside<IAnonymousFunctionOperation>(call) || IsInside<ILocalFunctionOperation>(call) ? null : analysis.ContainingSymbol as IMethodSymbol)
-                    && !ImplementedInterfaceMembers(method).Any(contract => IsOneOf(contract, runtime.Releases)) && !Addresses(owner)
-                    && editing.GetOrAdd(method.OriginalDefinition, held => Edits(held, analysis.CancellationToken)))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DroppedStructEdit, call.Syntax.GetLocation(), method.Name, instance.Syntax));
-            }),
+                    && IsCopy(SkipConversions(instance), IsInside<IAnonymousFunctionOperation>(call) || IsInside<ILocalFunctionOperation>(call) ? null : analysis.ContainingSymbol as IMethodSymbol)
+                    && !runtime.IsDispose(method) && edits.IsEdit(method.OriginalDefinition, analysis.CancellationToken)
+                        ? [Diagnostic.Create(Descriptors.DroppedStructEdit, call.Syntax.GetLocation(), method.Name, instance.Syntax)]
+                        : []),
         ];
     }
 
-    private static bool Copied(IOperation instance, IMethodSymbol? writer)
+    private static bool IsCopy(IOperation instance, IMethodSymbol? writer)
         => instance switch {
             IPropertyReferenceOperation { Property.ReturnsByRef: false } => true,
             IInvocationOperation { TargetMethod.ReturnsByRef: false } => true,
             IConversionOperation { Operand.Type.IsReferenceType: true } => true,
-            IFieldReferenceOperation { Field: { IsReadOnly: true } field, Instance: var holder }
+            IFieldReferenceOperation { Field: { IsReadOnly: true } field, Instance: var owner }
                 => !(IsSame(writer?.ContainingType, field.ContainingType) && (field.IsStatic
                     ? writer is { MethodKind: MethodKind.StaticConstructor }
-                    : writer is { MethodKind: MethodKind.Constructor } or { IsInitOnly: true } && holder is IInstanceReferenceOperation)),
-            IFieldReferenceOperation { Instance: { Type.IsValueType: true } holder } => Copied(SkipConversions(holder), writer),
+                    : writer is { MethodKind: MethodKind.Constructor } or { IsInitOnly: true } && owner is IInstanceReferenceOperation)),
+            IFieldReferenceOperation { Instance: { Type.IsValueType: true } owner } => IsCopy(SkipConversions(owner), writer),
             IParameterReferenceOperation { Parameter.RefKind: RefKind.In or RefKind.RefReadOnlyParameter } => true,
             ILocalReferenceOperation { Local: { IsForEach: true, RefKind: RefKind.None } or { RefKind: RefKind.RefReadOnly } } => true,
             _ => false,
         };
 
-    private static bool Addresses(ITypeSymbol owner)
-        => TraverseBreadthFirst<ITypeSymbol>([owner], static type => type is { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None }
-                ? type.GetMembers().OfType<IFieldSymbol>().Where(static field => !field.IsStatic).Select(static field => field.Type)
-                : [], SymbolEqualityComparer.Default)
-            .Any(static type => type is IPointerTypeSymbol or IFunctionPointerTypeSymbol or { SpecialType: SpecialType.System_IntPtr or SpecialType.System_UIntPtr });
+    // --- [TABLES]
+
+    private sealed class ReceiverEdits(CompilationStart host) {
+        private readonly ImmutableArray<ISymbol> _declaredEdits = host.Members(MemberRole.ReceiverEdit);
+        private readonly INamedTypeSymbol? _span = host.Type(typeof(Span<>));
+
+        internal bool IsEdit(IMethodSymbol method, CancellationToken token)
+            => !HasPointer(method.ContainingType) && TraverseBreadthFirst<IMethodSymbol>([method], caller => Receivers(caller, token).Select(static receiver
+                    => receiver is { Type.IsValueType: true, Parent: IInvocationOperation { TargetMethod: { IsReadOnly: false } target, Instance: var instance } } && instance == receiver
+                        ? target.OriginalDefinition : null).OfType<IMethodSymbol>(), SymbolEqualityComparer.Default)
+                .Any(target => IsOneOf(target, _declaredEdits) || IsEditBySignature(target)
+                    || Receivers(target, token).Any(static receiver => IsWrite(receiver) && receiver is not IPropertyReferenceOperation { Property.SetMethod.IsReadOnly: true }));
+
+        private bool IsEditBySignature(IMethodSymbol method)
+            => method is {
+                DeclaringSyntaxReferences.IsEmpty: true, MethodKind: MethodKind.Ordinary, IsOverride: false, ReturnType.SpecialType: SpecialType.System_Void or SpecialType.System_Boolean,
+                ContainingType: { IsUnmanagedType: true, IsReadOnly: false },
+            } && !ImplementsInterfaceMember(method)
+            && method.Parameters.All(parameter => parameter is { RefKind: RefKind.None or RefKind.In or RefKind.RefReadOnlyParameter, Type: var type }
+                && !IsSame(type, _span) && type switch { { SpecialType: SpecialType.System_String } or ITypeParameterSymbol => true,
+                    { TypeKind: TypeKind.Interface } => !type.AllInterfaces.Prepend(type).SelectMany(static contract => contract.GetMembers())
+                        .Any(static member => member is IMethodSymbol { ReturnsVoid: true }),
+                    _ => type is { IsReferenceType: false, TypeKind: not (TypeKind.Pointer or TypeKind.FunctionPointer) },
+                });
+
+        private IEnumerable<IOperation> Receivers(IMethodSymbol method, CancellationToken token)
+            => from declaration in method.DeclaringSyntaxReferences
+               from operation in host.Operation(declaration.GetSyntax(token), token)?.DescendantsAndSelf() ?? []
+               where operation is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
+               from receiver in Iterate(
+                   operation, static value => value is { Type.IsValueType: true, Parent: IMemberReferenceOperation member } && member.Instance == value ? member : null)
+               select receiver;
+
+        private static bool HasPointer(ITypeSymbol type)
+            => TraverseBreadthFirst<ITypeSymbol>([type], static part => part is { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None }
+                    ? part.GetMembers().OfType<IFieldSymbol>().Where(static field => !field.IsStatic).Select(static field => field.Type)
+                    : [], SymbolEqualityComparer.Default)
+                .Any(static part => part is IPointerTypeSymbol or IFunctionPointerTypeSymbol or { SpecialType: SpecialType.System_IntPtr or SpecialType.System_UIntPtr });
+    }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -195,31 +178,29 @@ public sealed class UntestedResultRule() : UntestedResultAnalyzer(Descriptors.Un
 public sealed class AllocatedTypeCastRule() : CompilationStartAnalyzer(Descriptors.AllocatedTypeCast) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
         => [
-            new AnalyzerAction.MemberReference(host.Members("M:Foundation.NSObject.Alloc(ObjCRuntime.Class)"), (found, analysis) => {
-                if (found is IInvocationOperation { TargetMethod: { ReturnType: INamedTypeSymbol made } method })
-                    foreach (Diagnostic finding in
-                        from value in host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken).Copies(found)
-                        where value == found || Variable(value) is not null
-                        from wanted in Wanted(value)
-                        where InheritsFrom(wanted, made) && !IsSame(wanted, made)
-                        select Diagnostic.Create(Descriptors.AllocatedTypeCast, ExplicitParent(value)!.Syntax.GetLocation(), DisplayName(method), made.Name, wanted.Name))
-                        analysis.ReportDiagnostic(finding);
-            }),
+            new AnalyzerAction.MemberReference(host.Members("M:Foundation.NSObject.Alloc(ObjCRuntime.Class)"), (operation, analysis)
+                => operation is IInvocationOperation { TargetMethod: { ReturnType: INamedTypeSymbol allocated } method }
+                    ? from value in host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).Copies(operation)
+                      where value == operation || Variable(value) is not null
+                      from target in TestedTypes(value)
+                      where InheritsFrom(target, allocated) && !IsSame(target, allocated)
+                      select Diagnostic.Create(Descriptors.AllocatedTypeCast, ExplicitParent(value)!.Syntax.GetLocation(), DisplayName(method), allocated.Name, target.Name)
+                    : []),
         ];
 
-    private static IEnumerable<ITypeSymbol> Wanted(IOperation value)
+    private static IEnumerable<ITypeSymbol> TestedTypes(IOperation value)
         => (ExplicitParent(value) switch {
             IConversionOperation { OperatorMethod: null, Type: { } target } => [target],
             IIsTypeOperation { TypeOperand: var target } => [target],
-            IIsPatternOperation { Pattern: var pattern } => Matched(pattern),
-            ISwitchExpressionOperation { Value: var subject, Arms: var arms } when SkipConversions(subject) == value => arms.SelectMany(static arm => Matched(arm.Pattern)),
+            IIsPatternOperation { Pattern: var pattern } => MatchedTypes(pattern),
+            ISwitchExpressionOperation { Value: var subject, Arms: var arms } when SkipConversions(subject) == value => arms.SelectMany(static arm => MatchedTypes(arm.Pattern)),
             _ => [],
         }).OfType<ITypeSymbol>();
 
-    private static IEnumerable<ITypeSymbol?> Matched(IPatternOperation pattern)
+    private static IEnumerable<ITypeSymbol?> MatchedTypes(IPatternOperation pattern)
         => pattern switch {
-            INegatedPatternOperation { Pattern: var negated } => Matched(negated),
-            IBinaryPatternOperation { LeftPattern: var left, RightPattern: var right } => Matched(left).Concat(Matched(right)),
+            INegatedPatternOperation { Pattern: var inner } => MatchedTypes(inner),
+            IBinaryPatternOperation { LeftPattern: var left, RightPattern: var right } => MatchedTypes(left).Concat(MatchedTypes(right)),
             IDeclarationPatternOperation { MatchedType: var target } => [target],
             IRecursivePatternOperation { MatchedType: var target } => [target],
             ITypePatternOperation { MatchedType: var target } => [target],

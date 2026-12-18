@@ -99,15 +99,20 @@ public sealed class OptionHandlerNullableTests : CodeFixVerifier<OptionHandlerRu
         """);
 
     [Fact]
-    public Task AReferenceOptionStillNeedsANullConversionWhenTheExtensionIsOutOfScope()
-        => new CSharpCodeFixTest<OptionHandlerRule, CSharpCodeFix> {
-            TestCode = """
-            using LanguageExt;
+    public Task AnExtensionOutOfScopeIsCalledThroughItsQualifiedType()
+        => VerifyCodeFixAsync(
+            """
+        using LanguageExt;
 
-            internal static class Names {
-                internal static string? Read(Option<string> name) => {|TRZ1009:name.IsNone ? null : (string)name|};
-            }
-            """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        internal static class Names {
+            internal static string? Read(Option<string> name) => {|TRZ1009:name.IsNone ? null : (string)name|};
+        }
+        """,
+            """
+        using LanguageExt;
+
+        internal static class Names {
+            internal static string? Read(Option<string> name) => LanguageExt.UnsafeValueAccess.UnsafeValueAccessExtensions.ValueUnsafe(name);
+        }
+        """);
 }

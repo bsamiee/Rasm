@@ -6,33 +6,33 @@ namespace Taraz;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record Combination(BinaryOperatorKind Family, double Factor, ImmutableArray<(IOperation Term, bool Inverse)> Terms) {
-    internal bool Commutes => Terms.All(static term => IsSideEffectFree(term.Term));
+internal sealed record Combination(BinaryOperatorKind Operator, double Constant, ImmutableArray<(IOperation Operand, bool Inverse)> Terms) {
+    internal bool CanReorder => Terms.All(static term => IsSideEffectFree(term.Operand));
 
     internal static Combination? Of(IOperation operation) {
-        if (FamilyOf(operation) is not { } family) return null;
+        if (OperatorOf(operation) is not { } combining) return null;
 
-        IEnumerable<(IOperation Term, bool Inverse)> terms = Flattened(operation, family, inverse: false);
-        if (family is not (BinaryOperatorKind.Add or BinaryOperatorKind.Multiply)) return new(family, 0d, [.. terms]);
+        IEnumerable<(IOperation Operand, bool Inverse)> terms = Flatten(operation, combining, inverse: false);
+        if (combining is not (BinaryOperatorKind.Add or BinaryOperatorKind.Multiply)) return new(combining, 0d, [.. terms]);
 
-        ILookup<bool, (IOperation Term, bool Inverse, double? Number)> values = terms
-            .Select(static term => (term.Term, term.Inverse, Number: Number(term.Term))).ToLookup(static term => term.Number is not null);
-        double factor = values[true].Aggregate(family is BinaryOperatorKind.Multiply ? 1d : 0d, (held, term) => (family, term.Inverse) switch {
-            (BinaryOperatorKind.Multiply, true) => held / term.Number.GetValueOrDefault(),
-            (BinaryOperatorKind.Multiply, false) => held * term.Number.GetValueOrDefault(),
-            (_, true) => held - term.Number.GetValueOrDefault(),
-            (_, false) => held + term.Number.GetValueOrDefault(),
+        ILookup<bool, (IOperation Operand, bool Inverse, double? Number)> termsByConstancy = terms
+            .Select(static term => (term.Operand, term.Inverse, Number: ConstantNumber(term.Operand))).ToLookup(static term => term.Number is not null);
+        double constant = termsByConstancy[true].Aggregate(combining is BinaryOperatorKind.Multiply ? 1d : 0d, (total, term) => (combining, term.Inverse) switch {
+            (BinaryOperatorKind.Multiply, true) => total / term.Number.GetValueOrDefault(),
+            (BinaryOperatorKind.Multiply, false) => total * term.Number.GetValueOrDefault(),
+            (_, true) => total - term.Number.GetValueOrDefault(),
+            (_, false) => total + term.Number.GetValueOrDefault(),
         });
-        return new(family, operation.Type?.SpecialType is SpecialType.System_Single ? (float)factor : factor,
-            [.. values[false].Select(static term => (term.Term, term.Inverse))]);
+        return new(combining, operation.Type?.SpecialType is SpecialType.System_Single ? (float)constant : constant,
+            [.. termsByConstancy[false].Select(static term => (term.Operand, term.Inverse))]);
     }
 
-    internal bool Covers(Combination pattern)
-        => Family == pattern.Family && Terms.Length == pattern.Terms.Length
-        && Factor is > double.NegativeInfinity and < double.PositiveInfinity
-        && BitConverter.DoubleToInt64Bits(Factor) == BitConverter.DoubleToInt64Bits(pattern.Factor);
+    internal bool HasShapeOf(Combination pattern)
+        => Operator == pattern.Operator && Terms.Length == pattern.Terms.Length
+        && Constant is > double.NegativeInfinity and < double.PositiveInfinity
+        && BitConverter.DoubleToInt64Bits(Constant) == BitConverter.DoubleToInt64Bits(pattern.Constant);
 
-    internal static BinaryOperatorKind? FamilyOf(IOperation operation)
+    internal static BinaryOperatorKind? OperatorOf(IOperation operation)
         => (operation, operation.Type?.SpecialType) switch {
             (_, null or SpecialType.System_String or SpecialType.System_Decimal) => null,
             (IBinaryOperation { OperatorMethod: not null } or IBinaryOperation { IsLifted: true } or IBinaryOperation { IsChecked: true }, _) => null,
@@ -48,17 +48,17 @@ internal sealed record Combination(BinaryOperatorKind Family, double Factor, Imm
             _ => null,
         };
 
-    private static IEnumerable<(IOperation Term, bool Inverse)> Flattened(IOperation operation, BinaryOperatorKind family, bool inverse)
-        => SkipConversions(operation) is { ConstantValue.HasValue: false } held && FamilyOf(held) == family && SymbolEqualityComparer.Default.Equals(held.Type, operation.Type)
-            ? held switch {
-                IBinaryOperation binary => Flattened(binary.LeftOperand, family, inverse)
-                    .Concat(Flattened(binary.RightOperand, family, inverse ^ binary.OperatorKind is BinaryOperatorKind.Subtract or BinaryOperatorKind.Divide)),
-                IUnaryOperation unary => Flattened(unary.Operand, family, !inverse),
+    private static IEnumerable<(IOperation Operand, bool Inverse)> Flatten(IOperation operation, BinaryOperatorKind combining, bool inverse)
+        => SkipConversions(operation) is { ConstantValue.HasValue: false } inner && OperatorOf(inner) == combining && SymbolEqualityComparer.Default.Equals(inner.Type, operation.Type)
+            ? inner switch {
+                IBinaryOperation binary => Flatten(binary.LeftOperand, combining, inverse)
+                    .Concat(Flatten(binary.RightOperand, combining, inverse ^ binary.OperatorKind is BinaryOperatorKind.Subtract or BinaryOperatorKind.Divide)),
+                IUnaryOperation unary => Flatten(unary.Operand, combining, !inverse),
                 _ => [(operation, inverse)],
             }
             : [(operation, inverse)];
 
-    private static double? Number(IOperation operation)
+    private static double? ConstantNumber(IOperation operation)
         => operation.ConstantValue is { HasValue: true, Value: var value } ? value switch {
             double number => number,
             float number => number,

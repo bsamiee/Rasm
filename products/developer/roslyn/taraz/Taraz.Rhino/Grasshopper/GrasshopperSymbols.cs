@@ -58,15 +58,15 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> Stores { get; } = host.Members("M:Grasshopper2.Doc.DocumentObject.Store(GrasshopperIO.IWriter)");
 
-    internal ImmutableArray<ISymbol> Restorations { get; } = host.Members("O:GrasshopperIO.IO.RegisterRestorableType");
+    internal ImmutableArray<ISymbol> TypeRegistrations { get; } = host.Members("O:GrasshopperIO.IO.RegisterRestorableType");
 
-    internal ImmutableArray<ISymbol> Constructions { get; } = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.MakeGenericType)}");
+    internal ImmutableArray<ISymbol> GenericConstructions { get; } = host.Members($"O:{typeof(Type).FullName}.{nameof(Type.MakeGenericType)}");
 
-    private ImmutableArray<ISymbol> Definitions { get; } = host.Members($"M:{typeof(Type).FullName}.{nameof(Type.GetGenericTypeDefinition)}");
+    private readonly ImmutableArray<ISymbol> _genericDefinitions = host.Members($"M:{typeof(Type).FullName}.{nameof(Type.GetGenericTypeDefinition)}");
 
-    internal bool OpenType(IOperation value)
+    internal bool IsOpenType(IOperation value)
         => value is ITypeOfOperation { TypeOperand: INamedTypeSymbol { IsUnboundGenericType: true } }
-            || (value is IInvocationOperation call && IsOneOf(call.TargetMethod, Definitions));
+            || (value is IInvocationOperation call && IsOneOf(call.TargetMethod, _genericDefinitions));
 
     // --- [THREADS]
 
@@ -88,8 +88,6 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
         $"O:{typeof(Parallel).FullName}.{nameof(Parallel.Invoke)}",
         $"O:{typeof(ParallelEnumerable).FullName}.{nameof(ParallelEnumerable.AsParallel)}");
 
-    internal ImmutableArray<ISymbol> Budgets { get; } = host.Members("O:Grasshopper2.Parallel.ParallelBudget.For");
-
     internal ImmutableArray<ISymbol> Tokens { get; } = host.Members("P:Grasshopper2.Doc.Solution.Token");
 
     // --- [DECLARATIONS]
@@ -101,11 +99,11 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
     internal ImmutableArray<ISymbol> Registrations { get; } = host.Members(
         "M:Grasshopper2.Types.Conversion.ConversionServer.TryAddConversion(System.Reflection.MethodInfo)", "O:Grasshopper2.Types.Assistant.TypeAssistantServer.Register");
 
-    internal ImmutableArray<ISymbol> Errors { get; } = host.Members("O:Grasshopper2.Types.Conversion.ConversionRepository.CustomError");
+    internal ImmutableArray<ISymbol> CustomErrors { get; } = host.Members("O:Grasshopper2.Types.Conversion.ConversionRepository.CustomError");
 
     internal INamedTypeSymbol? Setting { get; } = host.Type("T:Grasshopper2.Settings.Setting`1");
 
-    internal ImmutableArray<ITypeSymbol> Settled { get; } = [
+    internal ImmutableArray<ITypeSymbol> SettingTypes { get; } = [
         .. new[] { SpecialType.System_String, SpecialType.System_Boolean, SpecialType.System_Int32,
             SpecialType.System_Single, SpecialType.System_Double, SpecialType.System_DateTime }
             .Select(host.Compilation.GetSpecialType),
@@ -113,11 +111,13 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
             "T:Eto.Drawing.SizeF", "T:Eto.Drawing.PointF", "T:Eto.Drawing.RectangleF").OfType<ITypeSymbol>(),
     ];
 
-    internal INamedTypeSymbol? Storable { get; } = host.Type("T:GrasshopperIO.IStorable");
+    private readonly INamedTypeSymbol? _storable = host.Type("T:GrasshopperIO.IStorable");
 
-    internal ImmutableArray<ISymbol> SandBox { get; } = host.Members("F:Grasshopper2.Settings.SandBoxChanged");
+    internal bool IsStorable(ITypeSymbol type) => type.AllInterfaces.Prepend(type).Any(contract => IsSame(contract, _storable));
 
-    internal ImmutableArray<ISymbol> Adders { get; } = host.Members(
+    internal ImmutableArray<ISymbol> SandBoxEvents { get; } = host.Members("F:Grasshopper2.Settings.SandBoxChanged");
+
+    internal ImmutableArray<ISymbol> ParameterAdders { get; } = host.Members(
         "O:Grasshopper2.Components.InputAdder.Add", "O:Grasshopper2.Components.OutputAdder.Add", "O:Grasshopper2.Components.ModularInputAdder.Add",
         "O:Grasshopper2.Components.ModularInputAdder.AddHidden", "O:Grasshopper2.Components.ModularOutputAdder.Add", "O:Grasshopper2.Components.ComponentParameters.AddInput",
         "O:Grasshopper2.Components.ComponentParameters.AddOutput");
@@ -132,26 +132,26 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> UnitScales { get; } = host.Members("O:Grasshopper2.Components.IDataAccess.GetUnitScaling");
 
-    internal ImmutableArray<(ISymbol Access, ISymbol Fitted, ImmutableArray<ISymbol> Members)> Reads { get; } = [
+    internal ImmutableArray<(ISymbol Access, ISymbol Preferred, ImmutableArray<ISymbol> Members)> Reads { get; } = [
         .. from row in s_accesses
            from access in host.Members(row.Access)
            from read in host.Members(row.Read)
            select (access, read, host.Members([row.Read, .. row.Reads])),
     ];
 
-    internal ImmutableArray<(ISymbol Access, ISymbol Fitted, ImmutableArray<ISymbol> Members)> Writes { get; } = [
+    internal ImmutableArray<(ISymbol Access, ISymbol Preferred, ImmutableArray<ISymbol> Members)> Writes { get; } = [
         .. from row in s_accesses
            from access in host.Members(row.Access)
            from write in host.Members(row.Write)
            select (access, write, host.Members([row.Write, .. row.Writes])),
     ];
 
-    internal ImmutableArray<ISymbol> Variability { get; } = host.Members(
+    internal ImmutableArray<ISymbol> AccessVariability { get; } = host.Members(
         "P:Grasshopper2.Parameters.IParameter.AccessVariability", "P:Grasshopper2.Parameters.AbstractParameter.AccessVariability");
 
-    internal ImmutableArray<(object Value, ImmutableArray<ISymbol> Accesses)> Variabilities { get; } = [
+    internal ImmutableArray<(object Value, ImmutableArray<ISymbol> Accesses)> VariabilityAccesses { get; } = [
         .. from row in s_variabilities
-           from value in host.Members(row.Variability).OfType<IFieldSymbol>().Select(static mode => mode.ConstantValue).OfType<object>()
+           from value in host.Members(row.Variability).OfType<IFieldSymbol>().Select(static variability => variability.ConstantValue).OfType<object>()
            select (value, host.Members(row.Accesses)),
     ];
 
@@ -165,7 +165,7 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
                 .. from owner in _trees.OfType<INamedTypeSymbol>()
                    from method in owner.GetMembers().OfType<IMethodSymbol>()
                    where method is { MethodKind: MethodKind.Ordinary, IsStatic: false }
-                       && (IsSame(owner, method.ReturnType) || (IsOneOf(method.ReturnType, _trees) && owner.AllInterfaces.Any(face => IsSame(face, method.ReturnType))))
+                       && (IsSame(owner, method.ReturnType) || (IsOneOf(method.ReturnType, _trees) && owner.AllInterfaces.Any(contract => IsSame(contract, method.ReturnType))))
                    select method,
             ]
             : field;

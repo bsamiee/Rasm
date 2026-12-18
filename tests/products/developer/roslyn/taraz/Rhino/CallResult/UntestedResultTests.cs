@@ -5,9 +5,11 @@ using Xunit;
 namespace Taraz.Tests.Rhino.CallResult;
 
 public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, RhinoCodeFix, CSharpCodeFixTest<UntestedResultRule, RhinoCodeFix>, DefaultVerifier> {
+    private static readonly (string Path, string Content) s_nullResults = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "NullResults.Rhino.txt");
+
     [Fact]
     public Task AnUnsuccessfulSearchCannotSupplyAnArrayIndex()
-        => VerifyAnalyzerAsync("""
+        => VerifyAsync("""
         using Grasshopper2.Geometry.SpatialTree;
 
         internal static class Stations {
@@ -27,7 +29,7 @@ public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, Rh
 
     [Fact]
     public Task ANullGuardMustDominateTheReadEvenForAnUnannotatedHostResult()
-        => VerifyAnalyzerAsync("""
+        => VerifyAsync("""
         using System;
         using Rhino.Geometry;
 
@@ -52,7 +54,7 @@ public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, Rh
 
     [Fact]
     public Task RulingOutNullDoesNotProveThatAJoinProducedACurve()
-        => VerifyAnalyzerAsync("""
+        => VerifyAsync("""
         using Rhino.Geometry;
 
         internal static class Results {
@@ -70,7 +72,7 @@ public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, Rh
 
     [Fact]
     public Task ExcludingOneCollapseFailureStillLeavesANegativeArraySize()
-        => VerifyAnalyzerAsync("""
+        => VerifyAsync("""
         using Rhino.Geometry;
 
         internal static class Edges {
@@ -89,7 +91,7 @@ public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, Rh
 
     [Fact]
     public Task ReassigningAValidatedJoinInvalidatesItsLengthTest()
-        => VerifyAnalyzerAsync("""
+        => VerifyAsync("""
         using Rhino.Geometry;
 
         internal static class Joins {
@@ -102,4 +104,13 @@ public sealed class UntestedResultTests : CodeFixVerifier<UntestedResultRule, Rh
             }
         }
         """);
+
+    private static Task VerifyAsync(string source, params DiagnosticResult[] expected) {
+        CSharpCodeFixTest<UntestedResultRule, RhinoCodeFix> test = new() {
+            TestState = { AdditionalFiles = { s_nullResults } },
+            TestCode = source,
+        };
+        test.ExpectedDiagnostics.AddRange(expected);
+        return test.RunAsync(TestContext.Current.CancellationToken);
+    }
 }

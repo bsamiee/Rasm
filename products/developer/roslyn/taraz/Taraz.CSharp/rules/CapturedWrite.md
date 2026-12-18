@@ -2,7 +2,7 @@
 
 Callback value passed out through a captured write, so return it in the result.
 
-Overrides of collection mutators carry the same write as the member they override. Nested queries own their own writes. Counters a callback increments on every run record calls and are left alone.
+Overrides of collection mutators carry the same write as the member they override. Nested queries own their own writes. Counters a callback increments on every run record calls and are left alone. Work given to a call that returns no value carries no result out, so only a read inside that work counts. A method with a `Cleanup` row in an additional file named `MemberRoles.txt` or `MemberRoles.<name>.txt` runs its last argument after a failure, and a cell that argument reads stays.
 
 ## [01]-[REPORTS]
 
@@ -35,6 +35,10 @@ IO<Seq<Change>> Applied(Seq<Change> changes)
        from applied in changes.TraverseM(change => change.Run.Bind(_ => journal.SwapIO(held => held.Add(change)))).As()
            .Catch(error => Undone(journal.Value) >> IO.fail<Seq<Change>>(error)).As()
        select applied;
+
+IO<Seq<int>> Posted(Atom<Seq<int>> journal, IO<int> read)
+    => from posted in Queue.Post(read.Bind(value => journal.SwapIO(held => held.Add(value))).Map(static _ => unit))
+       select journal.Value;
 
 Source Deferred(Source source) {
     Atom<Seq<int>> pending = Atom(Seq<int>());

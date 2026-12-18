@@ -5,120 +5,154 @@ using Microsoft.CodeAnalysis.Operations;
 
 namespace Taraz.Rhino;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+file sealed record KeyContract(IMethodSymbol Attempt, ImmutableArray<ISymbol> Tests, ImmutableArray<ISymbol> Removals, IPropertySymbol? Keys);
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+file sealed class KeySymbols(CompilationStart host) {
+    private readonly ISymbol? _enumReader = host.Members("M:Rhino.Collections.ArchivableDictionary.GetEnumValue``1").SingleOrDefault();
+
+    private readonly ISymbol? _childReader = host.Members("M:Rhino.PersistentSettings.GetChild(System.String)").SingleOrDefault();
+
+    private readonly ImmutableArray<ISymbol> _childRemovals = host.Members("M:Rhino.PersistentSettings.DeleteChild(System.String)");
+
+    private readonly ImmutableArray<ISymbol> _valueRemovals = host.Members(
+        "M:Rhino.PersistentSettings.DeleteItem(System.String)", "M:Rhino.Collections.ArchivableDictionary.Remove(System.String)",
+        "O:Rhino.Collections.ArchivableDictionary.RemoveEnumValue", "M:Rhino.Collections.ArchivableDictionary.Clear");
+
+    internal INamedTypeSymbol? MissingKey { get; } = host.Type(typeof(KeyNotFoundException));
+
+    internal ImmutableArray<ISymbol> Projections { get; } = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}");
+
+    internal ImmutableArray<ISymbol> Containments { get; } = host.Members(
+        $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Contains)}", $"M:{typeof(ICollection<>).FullName}.{nameof(ICollection<>.Contains)}(`0)");
+
+    internal ImmutableDictionary<ISymbol, KeyContract> Contracts
+        => field ??= (
+        from owner in host.Members("T:Rhino.PersistentSettings", "T:Rhino.Collections.ArchivableDictionary").OfType<INamedTypeSymbol>()
+        let methods = owner.GetMembers().OfType<IMethodSymbol>().Where(static method => method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public })
+            .ToLookup(static method => method.Name, StringComparer.Ordinal)
+        from reader in methods.SelectMany(static overloads => overloads)
+        from attempt in methods[AttemptName(reader)]
+        where IsAttemptOf(attempt, reader)
+        let member = AssociatedMember(reader)
+        select (Reader: member, Contract: IsSame(member, _childReader)
+            ? new KeyContract(attempt, [attempt], _childRemovals, owner.GetMembers("ChildKeys").OfType<IPropertySymbol>().SingleOrDefault())
+            : new KeyContract(attempt, [
+                .. methods["ContainsKey"], .. methods.Where(static overloads => overloads.Key is not "TryGetChild").SelectMany(static overloads => overloads).Where(IsKeyAttempt),
+            ], _valueRemovals, owner.GetMembers("Keys").OfType<IPropertySymbol>().SingleOrDefault())))
+        .ToImmutableDictionary(static row => row.Reader, static row => row.Contract, SymbolEqualityComparer.Default);
+
+    internal (IOperation? Owner, IOperation? Key, IOperation? Fallback, string? EnumName) Read(IOperation operation)
+        => operation switch {
+            IInvocationOperation { Instance: var owner, TargetMethod: { TypeArguments: [{ TypeKind: TypeKind.Enum } enumeration] } method } when IsSame(method, _enumReader)
+                => (owner, null, null, enumeration.MetadataName),
+            IInvocationOperation { Instance: var owner } call when Argument(call, 0) is { } key => (owner, key, Argument(call, 1), null),
+            IPropertyReferenceOperation { Instance: var owner, Arguments: [{ Value: var key }] } access when !IsWriteOnly(access) => (owner, key, null, null),
+            _ => default,
+        };
+
+    private static string AttemptName(IMethodSymbol reader)
+        => reader switch {
+            { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol { IsIndexer: true } } => "TryGetValue",
+            { MethodKind: MethodKind.Ordinary, Name: ['G', 'e', 't', ..] } => $"Try{reader.Name}",
+            _ => "",
+        };
+
+    private static bool IsKeyAttempt(IMethodSymbol method)
+        => method is {
+            Name: ['T', 'r', 'y', 'G', 'e', 't', ..], ReturnType.SpecialType: SpecialType.System_Boolean,
+            Parameters: [{ Type.SpecialType: SpecialType.System_String }, { RefKind: RefKind.Out }],
+        };
+
+    private bool IsAttemptOf(IMethodSymbol attempt, IMethodSymbol reader)
+        => attempt.Arity == reader.Arity && attempt.ReturnType.SpecialType is SpecialType.System_Boolean
+        && (attempt.IsGenericMethod ? attempt.Construct([.. reader.TypeParameters]) : attempt).Parameters
+            is [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_String } key, { RefKind: RefKind.Out, Type: var result }, .. var fallbacks]
+        && SymbolEqualityComparer.Default.Equals(result, reader.ReturnType)
+        && (IsSame(reader, _enumReader)
+            ? fallbacks.IsEmpty
+            : reader.Parameters.Length == fallbacks.Length + 1 && reader.Parameters.Zip([key, .. fallbacks], static (parameter, counterpart)
+                => parameter.RefKind == counterpart.RefKind && SymbolEqualityComparer.Default.Equals(parameter.Type, counterpart.Type)).All(static isSame => isSame));
+}
+
+file sealed class KeyRead(
+    IOperation read, IOperation owner, IOperation? key, IOperation? fallback, string? enumName, KeyContract contract, KeySymbols sdk, DataFlow flow) {
+    private readonly ImmutableArray<IOperation> _keys = key is null ? [] : flow.ReachingDefinitions(key);
+
+    internal bool IsUnchecked
+        => !IsListed()
+        && (!flow.Guarded(read, (condition, outcome) => outcome && IsTest(condition))
+            || flow.Before(read, step => IsTest(step) || IsRemoval(step)).Nearest.Any(step => IsRemoval(step) && flow.Reaches(step, read, IsTest)));
+
+    // --- [KEYS]
+
+    private static bool IsText(ImmutableArray<IOperation> origins, object? text) => origins is [{ ConstantValue: { HasValue: true, Value: var constant } }] && Equals(constant, text);
+
+    private bool IsSameOwner(IOperation other) => flow.SameOrigin(owner, other, static _ => true);
+
+    private bool IsSameKey(IOperation other)
+        => (enumName, _keys) switch {
+            ( { } name, _) => IsText(flow.ReachingDefinitions(other), name),
+            (null, [{ ConstantValue: { HasValue: true, Value: var text } }]) => IsText(flow.ReachingDefinitions(other), text),
+            _ => flow.SameOrigin(key, other, static _ => true),
+        };
+
+    private bool IsKeyList(IOperation source)
+        => flow.ReachingDefinitions(source) is [IPropertyReferenceOperation { Instance: { } listed, Property: var keys }] && IsSame(keys, contract.Keys) && IsSameOwner(listed);
+
+    private bool IsListed()
+        => ((key is not null && Variable(SkipConversions(key)) is ILocalSymbol { IsForEach: true, RefKind: RefKind.None } iterator ? iterator
+            : _keys is [var origin] ? Variable(origin) : null) is { } variable && Iterate(read.Parent, static child => child.Parent)
+            .TakeWhile(static ancestor => ancestor is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+            .OfType<IForEachLoopOperation>().Any(loop => loop.Locals.Any(local => IsSame(local, variable)) && IsKeyList(loop.Collection)))
+        || (_keys is [IParameterReferenceOperation { Parameter: { Ordinal: 0, ContainingSymbol: var function } }]
+            && FirstAncestor<IAnonymousFunctionOperation>(read, static _ => true) is {
+                Symbol: var selector, Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation projection } },
+            }
+            && IsSame(function, selector) && IsOneOf(projection.TargetMethod, sdk.Projections) && Receiver(projection) is { } source && IsKeyList(source));
+
+    // --- [TESTS]
+
+    private bool IsTest(IOperation operation)
+        => SkipConversions(operation) is IInvocationOperation { TargetMethod: var method, Arguments: var arguments } test && (IsOneOf(method, sdk.Containments)
+            ? arguments.Length == (test.Instance is null ? 2 : 1) && Argument(test, arguments.Length - 1) is { } element && IsSameKey(element)
+                && Receiver(test) is { } listed && IsKeyList(listed)
+            : test.Instance is { } tested && Argument(test, 0) is { } name && IsSameKey(name) && IsSameOwner(tested)
+                && (IsOneOf(method, contract.Tests) || (IsSame(method, contract.Attempt)
+                    && fallback is not null && Argument(test, 2) is { } alternative && flow.SameOrigin(fallback, alternative, static _ => true))));
+
+    private bool IsRemoval(IOperation operation)
+        => operation is IInvocationOperation { Instance: { } edited, TargetMethod: var method } edit && IsOneOf(method, contract.Removals) && IsSameOwner(edited)
+        && (Argument(edit, 0), method.TypeArguments) switch {
+            ( { } removed, _) => IsSameKey(removed),
+            (_, [{ MetadataName: var name }]) => enumName is null ? IsText(_keys, name) : string.Equals(enumName, name, StringComparison.Ordinal),
+            _ => true,
+        };
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UncheckedKeyReadRule() : CompilationStartAnalyzer(Descriptors.UncheckedKeyRead) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        INamedTypeSymbol? settings = host.Type("T:Rhino.PersistentSettings");
-        INamedTypeSymbol? archive = host.Type("T:Rhino.Collections.ArchivableDictionary");
-        ISymbol? child = host.Members("M:Rhino.PersistentSettings.GetChild(System.String)").SingleOrDefault();
-        ISymbol? implicitEnum = host.Members("M:Rhino.Collections.ArchivableDictionary.GetEnumValue``1").SingleOrDefault();
-        INamedTypeSymbol? missing = host.Type(typeof(KeyNotFoundException));
-        ImmutableArray<ISymbol> projections = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}");
-        ImmutableArray<ISymbol> contains = host.Members(
-            $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Contains)}", "M:System.Collections.Generic.ICollection`1.Contains(`0)");
-        ImmutableArray<ISymbol> dropped = host.Members("M:Rhino.PersistentSettings.DeleteChild(System.String)");
-        ImmutableArray<ISymbol> deleted = host.Members(
-            "M:Rhino.PersistentSettings.DeleteItem(System.String)", "M:Rhino.Collections.ArchivableDictionary.Remove(System.String)",
-            "O:Rhino.Collections.ArchivableDictionary.RemoveEnumValue", "M:Rhino.Collections.ArchivableDictionary.Clear");
-        ImmutableDictionary<ISymbol, (IMethodSymbol Attempt, ImmutableArray<ISymbol> Tests, ImmutableArray<ISymbol> Removals, IPropertySymbol? Keys)> contracts = (
-            from owner in new[] { settings, archive }.OfType<INamedTypeSymbol>()
-            let methods = owner.GetMembers().OfType<IMethodSymbol>().Where(static method => method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public })
-                .ToLookup(static method => method.Name, StringComparer.Ordinal)
-            let values = owner.GetMembers("Keys").OfType<IPropertySymbol>().SingleOrDefault()
-            let children = owner.GetMembers("ChildKeys").OfType<IPropertySymbol>().SingleOrDefault()
-            let childTest = methods["TryGetChild"].SingleOrDefault()
-            let tests = methods["ContainsKey"].Cast<ISymbol>().Concat(from attempt in methods.SelectMany(static named => named)
-                                                                      where attempt is {
-                                                                          ReturnType.SpecialType: SpecialType.System_Boolean,
-                                                                          Parameters: [{ Type.SpecialType: SpecialType.System_String }, { RefKind: RefKind.Out }],
-                                                                      }
-                                                                          && attempt.Name.StartsWith("TryGet", StringComparison.Ordinal) && !IsSame(attempt, childTest)
-                                                                      select attempt).ToImmutableArray()
-            from getter in methods.SelectMany(static row => row)
-            let read = AssociatedMember(getter)
-            let implicitKey = IsSame(read, implicitEnum)
-            let attemptName = getter.AssociatedSymbol is IPropertySymbol { IsIndexer: true } && getter.MethodKind is MethodKind.PropertyGet ? "TryGetValue"
-                : getter.MethodKind is MethodKind.Ordinary && getter.Name.StartsWith("Get", StringComparison.Ordinal) ? $"Try{getter.Name}" : null
-            where attemptName is not null
-            from attempt in methods[attemptName]
-            where attempt.Arity == getter.Arity && attempt.ReturnType.SpecialType is SpecialType.System_Boolean
-            let inputs = implicitKey ? 1 : getter.Parameters.Length
-            let parameters = (attempt.IsGenericMethod ? attempt.Construct([.. getter.TypeParameters]) : attempt).Parameters
-            where inputs > 0 && parameters.Length == inputs + 1
-                && parameters[0] is { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_String }
-                && parameters[1] is { RefKind: RefKind.Out, Type: var result } && SymbolEqualityComparer.Default.Equals(result, getter.ReturnType)
-                && (implicitKey || getter.Parameters.Zip(parameters.RemoveAt(1), static (left, right)
-                    => left.RefKind == right.RefKind && SymbolEqualityComparer.Default.Equals(left.Type, right.Type)).All(static same => same))
-            select (Read: read, Contract: IsSame(read, child)
-                ? (Attempt: attempt, Tests: [attempt], Removals: dropped, Keys: children)
-                : (Attempt: attempt, Tests: tests, Removals: deleted, Keys: values))
-        ).ToImmutableDictionary(static row => row.Read, static row => row.Contract, SymbolEqualityComparer.Default);
+        KeySymbols sdk = host.Table(static start => new KeySymbols(start));
 
-        return [new AnalyzerAction.MemberReference([.. contracts.Keys], (found, analysis) => {
-            if (TargetSymbol(found) is not { } member
-                || !contracts.TryGetValue(OriginalDeclaration(member), out (IMethodSymbol Attempt, ImmutableArray<ISymbol> Tests, ImmutableArray<ISymbol> Removals, IPropertySymbol? Keys) contract)
-                || IsCapturedAsSyntax(found, host) || Handled(found, missing))
-                return;
+        bool IsCaught(IOperation read)
+            => Iterate(read.Parent, static child => child.Parent).TakeWhile(static ancestor => ancestor is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+                .Any(ancestor => ancestor.Parent is ITryOperation attempt && ancestor == attempt.Body
+                    && attempt.Catches.Any(handler => IsSame(handler.ExceptionType, sdk.MissingKey) && SingleOperation(handler.Handler) is not IThrowOperation
+                        && handler.Filter is null or { ConstantValue: { HasValue: true, Value: true } }));
 
-            (IOperation? Receiver, IOperation? Key, IOperation? Legacy, string? Inferred) read = found switch {
-                IInvocationOperation call when IsSame(member, implicitEnum) && call.TargetMethod.TypeArguments is [{ TypeKind: TypeKind.Enum } enumeration]
-                    => (call.Instance, null, null, enumeration.MetadataName),
-                IInvocationOperation call => (call.Instance, Argument(call, 0), Argument(call, 1), null),
-                IPropertyReferenceOperation { Arguments: [var index] } access when !IsWriteOnly(access) => (access.Instance, index.Value, null, null),
-                _ => default,
-            };
-            if ((read.Key is null && read.Inferred is null) || read.Receiver is not { } receiver)
-                return;
-
-            DataFlow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-            ImmutableArray<IOperation> keys = read.Key is { } key ? flow.ReachingDefinitions(key) : [];
-            bool Owned(IOperation owner) => flow.SameOrigin(receiver, owner, static _ => true);
-            bool Spelled(ImmutableArray<IOperation> origins, object? text) => origins is [{ ConstantValue: { HasValue: true, Value: var stated } }] && Equals(stated, text);
-            bool SameKey(IOperation stated)
-                => read.Inferred is { } inferred ? Spelled(flow.ReachingDefinitions(stated), inferred)
-                : keys is [{ ConstantValue: { HasValue: true, Value: var text } }] ? Spelled(flow.ReachingDefinitions(stated), text)
-                : flow.SameOrigin(read.Key, stated, static _ => true);
-            bool Listed(IOperation source)
-                => flow.ReachingDefinitions(source) is [IPropertyReferenceOperation { Instance: { } owner } property] && IsSame(property.Property, contract.Keys) && Owned(owner);
-            bool Tested(IOperation held)
-                => SkipConversions(held) is IInvocationOperation test && (
-                    (test.Instance is { } tested && Argument(test, 0) is { } stated && SameKey(stated) && Owned(tested)
-                        && (IsOneOf(test.TargetMethod, contract.Tests)
-                            || (IsSame(test.TargetMethod, contract.Attempt) && read.Legacy is { } legacy && Argument(test, 2) is { } old && flow.SameOrigin(legacy, old, static _ => true))))
-                    || (IsOneOf(test.TargetMethod, contains) && test.Arguments.Length == (test.Instance is null ? 2 : 1)
-                        && Argument(test, test.Arguments.Length - 1) is { } element && SameKey(element) && Receiver(test) is { } listed && Listed(listed)));
-            bool Removed(IOperation held)
-                => held is IInvocationOperation { Instance: { } edited } edit && IsOneOf(edit.TargetMethod, contract.Removals) && Owned(edited)
-                && (Argument(edit, 0), edit.TargetMethod.TypeArguments) switch {
-                        ( { } removed, _) => SameKey(removed),
-                        (_, [{ MetadataName: var inferred }]) => read.Inferred is { } name ? string.Equals(name, inferred, StringComparison.Ordinal) : Spelled(keys, inferred),
-                        _ => true,
-                    };
-
-            if (!Enumerated(found, read.Key, keys, projections, Listed)
-                && (!flow.Guarded(found, (condition, outcome) => outcome && Tested(condition))
-                    || flow.Before(found, held => Tested(held) || Removed(held)).Nearest.Any(held => Removed(held) && flow.Reaches(held, found, Tested))))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UncheckedKeyRead, found.Syntax.GetLocation(), found.Syntax, DisplayName(contract.Attempt)));
-        })];
+        return [
+            new AnalyzerAction.MemberReference([.. sdk.Contracts.Keys], (read, analysis)
+                => TargetSymbol(read) is { } member && sdk.Contracts.TryGetValue(OriginalDeclaration(member), out KeyContract? contract)
+                    && sdk.Read(read) is ({ } owner, var key, var fallback, var enumName) && !IsCapturedAsSyntax(read, host) && !IsCaught(read)
+                    && new KeyRead(read, owner, key, fallback, enumName, contract, sdk, host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken)).IsUnchecked
+                    ? [Diagnostic.Create(Descriptors.UncheckedKeyRead, read.Syntax.GetLocation(), read.Syntax, DisplayName(contract.Attempt))]
+                    : []),
+        ];
     }
-
-    private static bool Enumerated(IOperation read, IOperation? key, ImmutableArray<IOperation> origins, ImmutableArray<ISymbol> projections, Func<IOperation, bool> listed)
-        => ((key is not null && Variable(SkipConversions(key)) is ILocalSymbol { IsForEach: true, RefKind: RefKind.None } iterator ? iterator
-            : origins is [var origin] ? Variable(origin) : null) is { } variable && Iterate(read.Parent, static parent => parent.Parent)
-            .TakeWhile(static parent => parent is not IAnonymousFunctionOperation and not ILocalFunctionOperation)
-            .OfType<IForEachLoopOperation>().Any(loop => loop.Locals.Any(local => IsSame(local, variable)) && listed(loop.Collection)))
-        || (origins is [IParameterReferenceOperation { Parameter: { Ordinal: 0, ContainingSymbol: var owner } }]
-            && FirstAncestor<IAnonymousFunctionOperation>(read, static _ => true) is {
-                Symbol: var selector, Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation projection } },
-            }
-            && IsSame(owner, selector) && IsOneOf(projection.TargetMethod, projections) && Receiver(projection) is { } source && listed(source));
-
-    private static bool Handled(IOperation read, INamedTypeSymbol? missing)
-        => Iterate(read.Parent, static parent => parent.Parent).TakeWhile(static parent => parent is not IAnonymousFunctionOperation and not ILocalFunctionOperation)
-            .Any(parent => parent.Parent is ITryOperation attempt && parent == attempt.Body
-                && attempt.Catches.Any(catchClause => IsSame(catchClause.ExceptionType, missing)
-                    && SingleOperation(catchClause.Handler) is not IThrowOperation
-                    && (catchClause.Filter is null || catchClause.Filter.ConstantValue is { HasValue: true, Value: true })));
 }

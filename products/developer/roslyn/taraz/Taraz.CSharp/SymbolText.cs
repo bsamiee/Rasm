@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -15,202 +14,213 @@ namespace Taraz.CSharp;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.TypeNameText) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => host.Type(typeof(Type)) is null ? [] : [new AnalyzerAction.CompilationEnd(() => new Names(host.Table(static held => new TypeNames(held))))];
+        => host.Type(typeof(Type)) is { } type ? [new AnalyzerAction.CompilationEnd(() => new TypeNames(host, type))] : [];
 
-    private sealed class TypeNames(CompilationStart host) {
-        private readonly INamedTypeSymbol _text = host.Compilation.GetSpecialType(SpecialType.System_String);
+    private closed record TextFlow {
+        internal sealed record TypeName(SyntaxReference Site, ImmutableArray<ISymbol> Destinations) : TextFlow;
 
-        private readonly INamedTypeSymbol? _contract = host.Type("T:System.Runtime.Serialization.DataContractAttribute");
+        internal sealed record Parameter(ISymbol Symbol, ImmutableArray<ISymbol> Destinations) : TextFlow;
 
-        private readonly INamedTypeSymbol? _serializable = host.Type("T:System.Text.Json.Serialization.JsonSerializableAttribute");
+        internal sealed record SerializedType(ISymbol Type) : TextFlow;
+    }
 
-        private INamedTypeSymbol? Reflected { get; } = host.Type(typeof(Type));
+    private sealed class TypeNames(CompilationStart host, INamedTypeSymbol type) : ScopeAnalyzer<TextFlow, CompilationAnalysisContext> {
+        private readonly INamedTypeSymbol _string = host.Compilation.GetSpecialType(SpecialType.System_String);
 
-        private ImmutableArray<ISymbol> Spellings { get; } = Spelled(host.Type(typeof(Type)));
+        private readonly INamedTypeSymbol? _dataContract = host.Type("T:System.Runtime.Serialization.DataContractAttribute");
 
-        private ImmutableArray<IMethodSymbol> Transforms { get; } = GetMethods(
+        private readonly INamedTypeSymbol? _jsonSerializable = host.Type("T:System.Text.Json.Serialization.JsonSerializableAttribute");
+
+        private readonly LanguageExtSymbols _package = host.Table(static start => new LanguageExtSymbols(start));
+
+        private readonly ImmutableArray<IMethodSymbol> _failures
+            = host.Table(static start => new LanguageExtSymbols(start)).Methods("ToFin", "ToValidation", "ToEither", "Fail", "fail", "guard", "guardnot");
+
+        private readonly ImmutableArray<IMethodSymbol> _transforms = GetMethods(
             host.Compilation.GetSpecialType(SpecialType.System_String),
             nameof(string.ToUpperInvariant), nameof(string.ToLowerInvariant), nameof(string.Trim), nameof(string.TrimEnd), nameof(string.TrimStart));
 
-        private ImmutableArray<IMethodSymbol> Failures { get; }
-            = host.Table(static held => new LanguageExtSymbols(held)).Methods("ToFin", "ToValidation", "ToEither", "Fail", "fail", "guard", "guardnot");
-
-        private LanguageExtSymbols Package { get; } = host.Table(static held => new LanguageExtSymbols(held));
-
-        internal bool Source(IOperation found, CancellationToken token)
-            => found switch {
-                IPropertyReferenceOperation { Instance: var receiver, Property: var property } => Typed(receiver) && OverriddenMembersAndSelf(property).Any(member => IsOneOf(member, Spellings)),
-                IInvocationOperation { Instance: var receiver, TargetMethod: var method } => Typed(receiver) && OverriddenMembersAndSelf(method).Any(member => IsOneOf(member, Spellings)),
-                INameOfOperation { Argument.Syntax: var named, SemanticModel: { } model } => model.GetSymbolInfo(named, token).Symbol is ITypeParameterSymbol,
-                _ => false,
-            };
-
-        internal ITypeSymbol? Serialized(IOperation found)
-            => found is IAttributeOperation { Operation: IObjectCreationOperation { Type: var mark, Arguments: [{ Value: var listed }, ..] } } && IsSame(mark, _serializable)
-                && SkipConversions(listed) is ITypeOfOperation { TypeOperand: var named } ? named.OriginalDefinition : null;
-
-        internal bool Receives(IParameterReferenceOperation read)
-            => !IsWrite(read) && !IsInside<INameOfOperation>(read)
-            && (read.Parameter.Type is ITypeParameterSymbol || host.Compilation.ClassifyCommonConversion(_text, read.Parameter.Type) is { IsImplicit: true, IsUserDefined: false });
-
-        internal ImmutableArray<ISymbol> Ahead(IOperation value, OperationAnalysisContext analysis)
-            => [
-                .. TraverseBreadthFirst<(IOperation? Value, DataFlow.Step? Along, ISymbol? End)>([(value, null, null)], row => row.Value is { } held ? Step(held, row.Along, analysis) : [])
-                    .Select(static row => row.End).OfType<ISymbol>(),
-            ];
-
-        private IEnumerable<(IOperation? Value, DataFlow.Step? Along, ISymbol? End)> Step(IOperation value, DataFlow.Step? along, OperationAnalysisContext analysis)
-            => ExplicitParent(value) switch {
-                IArgumentOperation { Parent: IObjectCreationOperation { Type: INamedTypeSymbol made } } when !Rendered(made) && !Failure(value) => [(null, null, made)],
-                ISimpleAssignmentOperation { Target: IMemberReferenceOperation, Parent: IObjectOrCollectionInitializerOperation { Parent.Type: INamedTypeSymbol made } }
-                    when !Rendered(made) && !Failure(value) => [(null, null, made)],
-                ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: { IsStatic: false, ContainingType: { IsRecord: true } made } stored } }
-                    when Backed(stored, made) && !Rendered(made) && !Failure(value) => [(null, null, made)],
-                (IVariableInitializerOperation { Parent: IVariableDeclaratorOperation } or ISimpleAssignmentOperation { Target: ILocalReferenceOperation }) and var write
-                    => host.Flow(write, analysis.GetControlFlowGraph(), analysis.CancellationToken)
-                        .Carries(write is IVariableInitializerOperation { Parent: { } declarator } ? declarator : write, along)
-                        .Select(static row => ((IOperation?)row.Read, row.Along, (ISymbol?)null)),
-                IArgumentOperation { Parameter: { } parameter, Parent: IInvocationOperation call } when !Failure(value) && Carries(call.TargetMethod.ReturnType)
-                    => [(null, null, parameter.OriginalDefinition)],
-                IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call
-                    when SkipConversions(receiver) == value && IsOneOf(method, Transforms) => [(call, along, null)],
-                IInvocationOperation { Instance: { } receiver, TargetMethod.ContainingType.ExtensionParameter: { } given } when SkipConversions(receiver) == value
-                    => [(null, null, given.OriginalDefinition)],
-                IConditionalAccessOperation access when access.WhenNotNull == value
-                    || (access.WhenNotNull is IInvocationOperation { TargetMethod: var method } && IsOneOf(method, Transforms))
-                    => [(access, along, null)],
-                (ICoalesceOperation or IConditionalOperation or IInterpolationOperation or IInterpolatedStringOperation
-                    or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }) and var joined => [(joined, along, null)],
-                _ => [],
-            };
-
-        internal bool Entered(IParameterReferenceOperation read, OperationAnalysisContext analysis)
-            => host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken).Definitions(read).IsEmpty;
-
-        private bool Typed(IOperation? receiver) => receiver is not null && Reflected is not null && InheritsFrom(SkipConversions(receiver).Type, Reflected);
-
-        private bool Carries(ITypeSymbol returned)
-            => TraverseBreadthFirst<ITypeSymbol>([returned], static held => held switch {
-                INamedTypeSymbol named => named.TypeArguments,
-                IArrayTypeSymbol array => [array.ElementType],
-                _ => [],
-            }, SymbolEqualityComparer.Default).Any(held => !Rendered(held));
-
-        private bool Rendered(ITypeSymbol made)
-            => !IsInSource(made) || Package.Failure(made) || FindAttribute(made, _contract) is not null
-            || made.GetMembers(WellKnownMemberNames.ImplicitConversionName).OfType<IMethodSymbol>().Any(static conversion
-                => conversion.Parameters is [{ Type.SpecialType: SpecialType.System_String }]);
-
-        private bool Failure(IOperation value)
-            => IsInside<IThrowOperation>(value)
-            || FirstAncestor<IArgumentOperation>(value, argument => argument.Parent is IInvocationOperation call && IsOneOf(call.TargetMethod, Failures)) is not null;
-
-        private static bool Backed(ISymbol stored, INamedTypeSymbol made) => stored is IFieldSymbol || made.GetMembers().OfType<IFieldSymbol>().Any(field => IsSame(field.AssociatedSymbol, stored));
-
-        private static ImmutableArray<ISymbol> Spelled(INamedTypeSymbol? type)
-            => [
-                .. BaseTypesAndSelf(type).SelectMany(static owner => owner.GetMembers())
-                    .Where(static member => member is IPropertySymbol { Name: nameof(Type.Name) or nameof(Type.FullName) or nameof(Type.AssemblyQualifiedName) }),
-                .. GetMethods(type, nameof(ToString)).Where(static method => method.Parameters.IsEmpty),
-            ];
-    }
-
-    private sealed class Names(TypeNames known) : CompilationAnalyzer {
-        private readonly ConcurrentQueue<(SyntaxReference Site, ImmutableArray<ISymbol> Ends)> _sources = new();
-
-        private readonly ConcurrentQueue<(ISymbol Parameter, ImmutableArray<ISymbol> Ends)> _passed = new();
-
-        private readonly ConcurrentDictionary<ISymbol, byte> _serialized = new(SymbolEqualityComparer.Default);
+        private readonly ImmutableArray<ISymbol> _names = [
+            .. BaseTypesAndSelf(type).SelectMany(static owner => owner.GetMembers())
+                .Where(static member => member is IPropertySymbol { Name: nameof(Type.Name) or nameof(Type.FullName) or nameof(Type.AssemblyQualifiedName) }),
+            .. GetMethods(type, nameof(ToString)).Where(static method => method.Parameters.IsEmpty),
+        ];
 
         internal override ImmutableArray<OperationKind> Kinds
             => [OperationKind.PropertyReference, OperationKind.Invocation, OperationKind.NameOf, OperationKind.ParameterReference, OperationKind.Attribute];
 
-        internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
-            if (known.Serialized(found) is { } listed)
-                _serialized.TryAdd(listed, 0);
-            else if (found is IParameterReferenceOperation read && known.Receives(read) && known.Ahead(read, analysis) is { IsEmpty: false } passed && known.Entered(read, analysis))
-                _passed.Enqueue((read.Parameter.OriginalDefinition, passed));
-            else if (known.Source(found, analysis.CancellationToken) && known.Ahead(found, analysis) is { IsEmpty: false } ends)
-                _sources.Enqueue((found.Syntax.GetReference(), ends));
+        protected override IEnumerable<TextFlow> Facts(IOperation operation, OperationAnalysisContext analysis)
+            => operation switch {
+                IAttributeOperation { Operation: IObjectCreationOperation { Type: var attribute, Arguments: [{ Value: var argument }, ..] } }
+                    when IsSame(attribute, _jsonSerializable) && SkipConversions(argument) is ITypeOfOperation { TypeOperand: var serialized }
+                    => [new TextFlow.SerializedType(serialized.OriginalDefinition)],
+                IParameterReferenceOperation read when IsTextRead(read) && Destinations(read, analysis) is { IsEmpty: false } destinations
+                    && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken).Definitions(read).IsEmpty
+                    => [new TextFlow.Parameter(read.Parameter.OriginalDefinition, destinations)],
+                _ when IsTypeName(operation, analysis.CancellationToken) && Destinations(operation, analysis) is { IsEmpty: false } destinations
+                    => [new TextFlow.TypeName(operation.Syntax.GetReference(), destinations)],
+                _ => [],
+            };
+
+        protected override IEnumerable<Diagnostic> Find(ImmutableArray<TextFlow> facts, CompilationAnalysisContext end) {
+            ILookup<ISymbol, ISymbol> destinations = facts.OfType<TextFlow.Parameter>()
+                .SelectMany(static parameter => parameter.Destinations.Select(destination => (parameter.Symbol, Destination: destination)))
+                .ToLookup(static row => row.Symbol, static row => row.Destination, SymbolEqualityComparer.Default);
+            ImmutableHashSet<ISymbol> serialized = [with(SymbolEqualityComparer.Default), .. facts.OfType<TextFlow.SerializedType>().Select(static fact => fact.Type)];
+            return from name in facts.OfType<TextFlow.TypeName>()
+                   from record in TraverseBreadthFirst(name.Destinations, destination => destinations[destination], SymbolEqualityComparer.Default)
+                       .OfType<INamedTypeSymbol>().Where(record => !serialized.Contains(record.OriginalDefinition)).Take(1)
+                   let site = name.Site.GetSyntax(end.CancellationToken)
+                   select Diagnostic.Create(Descriptors.TypeNameText, site.GetLocation(), site, record.Name);
         }
 
-        internal override void End(CompilationAnalysisContext end) {
-            ILookup<ISymbol, ISymbol> passed = _passed.SelectMany(static row => row.Ends.Select(end => (row.Parameter, End: end)))
-                .ToLookup(static row => row.Parameter, static row => row.End, SymbolEqualityComparer.Default);
-            foreach ((SyntaxNode site, INamedTypeSymbol made) in _sources.SelectMany(row
-                => TraverseBreadthFirst(row.Ends, held => held is IParameterSymbol ? passed[held] : [], SymbolEqualityComparer.Default)
-                    .OfType<INamedTypeSymbol>().Where(made => !_serialized.ContainsKey(made.OriginalDefinition)).Take(1).Select(made => (row.Site.GetSyntax(end.CancellationToken), made))))
-                end.ReportDiagnostic(Diagnostic.Create(Descriptors.TypeNameText, site.GetLocation(), site, made.Name));
-        }
+        private bool IsTypeName(IOperation operation, CancellationToken token)
+            => operation switch {
+                INameOfOperation { Argument.Syntax: var argument, SemanticModel: { } model } => model.GetSymbolInfo(argument, token).Symbol is ITypeParameterSymbol,
+                IPropertyReferenceOperation { Instance: { } receiver, Property: var property } => NamesType(receiver, property),
+                IInvocationOperation { Instance: { } receiver, TargetMethod: var method } => NamesType(receiver, method),
+                _ => false,
+            };
+
+        private bool NamesType(IOperation receiver, ISymbol member)
+            => InheritsFrom(SkipConversions(receiver).Type, type) && OverriddenMembersAndSelf(member).Any(declaration => IsOneOf(declaration, _names));
+
+        private bool IsTextRead(IParameterReferenceOperation read)
+            => !IsWrite(read) && !IsInside<INameOfOperation>(read)
+            && (read.Parameter.Type is ITypeParameterSymbol || host.Compilation.ClassifyCommonConversion(_string, read.Parameter.Type) is { IsImplicit: true, IsUserDefined: false });
+
+        private ImmutableArray<ISymbol> Destinations(IOperation text, OperationAnalysisContext analysis)
+            => [
+                .. TraverseBreadthFirst<(IOperation Value, DataFlow.Step? Path, ISymbol? Destination)>(
+                        [(text, null, null)], step => step.Destination is null ? Next(step.Value, step.Path, analysis) : [])
+                    .Where(step => step.Destination is not null && !IsFailure(step.Value)).Select(static step => step.Destination).OfType<ISymbol>()
+                    .Where(destination => destination is not INamedTypeSymbol record || IsStoredData(record)),
+            ];
+
+        private IEnumerable<(IOperation Value, DataFlow.Step? Path, ISymbol? Destination)> Next(IOperation value, DataFlow.Step? path, OperationAnalysisContext analysis)
+            => ExplicitParent(value) switch {
+                IArgumentOperation { Parent: IObjectCreationOperation { Type: INamedTypeSymbol created } } => [(value, null, created)],
+                ISimpleAssignmentOperation { Target: IMemberReferenceOperation, Parent: IObjectOrCollectionInitializerOperation { Parent.Type: INamedTypeSymbol created } }
+                    => [(value, null, created)],
+                ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: { IsStatic: false, ContainingType: { IsRecord: true } record } member } }
+                    when HasBackingField(member) => [(value, null, record)],
+                (IVariableInitializerOperation { Parent: IVariableDeclaratorOperation } or ISimpleAssignmentOperation { Target: ILocalReferenceOperation }) and var write
+                    => host.Flow(write, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                        .Carries(write is IVariableInitializerOperation { Parent: { } declarator } ? declarator : write, path)
+                        .Select(static row => (row.Read, row.Along, (ISymbol?)null)),
+                IArgumentOperation { Parameter: { } parameter, Parent: IInvocationOperation call } when ReturnsStoredData(call.TargetMethod)
+                    => [(value, null, parameter.OriginalDefinition)],
+                IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call
+                    when SkipConversions(receiver) == value && IsOneOf(method, _transforms) => [(call, path, null)],
+                IInvocationOperation { Instance: { } receiver, TargetMethod.ContainingType.ExtensionParameter: { } parameter } when SkipConversions(receiver) == value
+                    => [(value, null, parameter.OriginalDefinition)],
+                IConditionalAccessOperation access when access.WhenNotNull == value
+                    || (access.WhenNotNull is IInvocationOperation { TargetMethod: var method } && IsOneOf(method, _transforms))
+                    => [(access, path, null)],
+                (ICoalesceOperation or IConditionalOperation or IInterpolationOperation or IInterpolatedStringOperation
+                    or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, Type.SpecialType: SpecialType.System_String }) and var text => [(text, path, null)],
+                _ => [],
+            };
+
+        private bool ReturnsStoredData(IMethodSymbol method)
+            => TraverseBreadthFirst<ITypeSymbol>([method.ReturnType], static part => part switch {
+                INamedTypeSymbol named => named.TypeArguments,
+                IArrayTypeSymbol array => [array.ElementType],
+                _ => [],
+            }, SymbolEqualityComparer.Default).Any(IsStoredData);
+
+        private bool IsStoredData(ITypeSymbol candidate)
+            => IsInSource(candidate) && !_package.IsFailure(candidate) && FindAttribute(candidate, _dataContract) is null
+            && !candidate.GetMembers(WellKnownMemberNames.ImplicitConversionName).OfType<IMethodSymbol>().Any(static conversion
+                => conversion.Parameters is [{ Type.SpecialType: SpecialType.System_String }]);
+
+        private bool IsFailure(IOperation value)
+            => IsInside<IThrowOperation>(value)
+            || FirstAncestor<IArgumentOperation>(value, argument => argument.Parent is IInvocationOperation call && IsOneOf(call.TargetMethod, _failures)) is not null;
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class MissingAccessorTargetRule() : CompilationStartAnalyzer(Descriptors.MissingAccessorTarget) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RuntimeSymbols runtime = host.Table(static held => new RuntimeSymbols(held));
-        INamedTypeSymbol? accessor = runtime.Accessor;
-        INamedTypeSymbol? stated = runtime.AccessorType;
-        ISymbol? named = host.Members("P:System.Runtime.CompilerServices.UnsafeAccessorAttribute.Name").FirstOrDefault();
-        IFieldSymbol? Item(string name) => host.Members($"F:System.Runtime.CompilerServices.UnsafeAccessorKind.{name}").OfType<IFieldSymbol>().FirstOrDefault();
-        (IFieldSymbol? made, IFieldSymbol? method, IFieldSymbol? shared, IFieldSymbol? field, IFieldSymbol? global)
-            = (Item("Constructor"), Item("Method"), Item("StaticMethod"), Item("Field"), Item("StaticField"));
-        ImmutableArray<(IFieldSymbol? Kind, string Shown)> kinds = [
-            (made, "constructor"), (method, "instance method"), (shared, "static method"), (field, "instance field"), (global, "static field"),
+        RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
+        ISymbol? nameOption = host.Members("P:System.Runtime.CompilerServices.UnsafeAccessorAttribute.Name").FirstOrDefault();
+        ImmutableArray<(object? Value, string Description, bool IsStatic, bool IsField, string? MemberName)> kinds = [
+            .. from row in new (string Field, string Description, bool IsStatic, bool IsField, string? MemberName)[] {
+                   ("Constructor", "constructor", false, false, WellKnownMemberNames.InstanceConstructorName),
+                   ("Method", "instance method", false, false, null), ("StaticMethod", "static method", true, false, null),
+                   ("Field", "instance field", false, true, null), ("StaticField", "static field", true, true, null),
+               }
+               from field in host.Members($"F:System.Runtime.CompilerServices.UnsafeAccessorKind.{row.Field}").OfType<IFieldSymbol>()
+               select (field.ConstantValue, row.Description, row.IsStatic, row.IsField, row.MemberName),
         ];
-        bool Omits(INamedTypeSymbol type) => !IsInSource(type) && FindAttribute(type.ContainingAssembly, host.Whole.GetTypeByMetadataName(typeof(ReferenceAssemblyAttribute).FullName)) is not null;
-        INamedTypeSymbol? Spelled(string name)
+
+        string? TypeName(ImmutableArray<AttributeData> attributes)
+            => attributes.FirstOrDefault(attribute => IsSame(attribute.AttributeClass, runtime.AccessorType))?.ConstructorArguments is [{ Value: string name }] ? name : null;
+
+        INamedTypeSymbol? FindType(string name)
             => name.Split([','], count: 2) is [var type, var assembly] && !type.Contains('[')
                 && AssemblyIdentity.TryParseDisplayName(assembly.Trim(), out AssemblyIdentity? identity)
-                && host.Whole.SourceModule.ReferencedAssemblySymbols.FirstOrDefault(held
-                    => string.Equals(held.Identity.Name, identity.Name, StringComparison.OrdinalIgnoreCase)) is { } owner
-                    ? owner.GetTypeByMetadataName(type.Trim())
+                    ? host.AllMetadata.SourceModule.ReferencedAssemblySymbols
+                        .FirstOrDefault(reference => string.Equals(reference.Identity.Name, identity.Name, StringComparison.OrdinalIgnoreCase))?.GetTypeByMetadataName(type.Trim())
                     : null;
-        string? Stated(ImmutableArray<AttributeData> marks) => marks.FirstOrDefault(mark => IsSame(mark.AttributeClass, stated))?.ConstructorArguments is [{ Value: string name }] ? name : null;
-        INamedTypeSymbol? TargetSymbol(ITypeSymbol type, ImmutableArray<AttributeData> marks)
-            => Stated(marks) is { } name ? Spelled(name)
-                : type is INamedTypeSymbol { TypeKind: not TypeKind.Error } local && IsInSource(local) ? local
-                : type is INamedTypeSymbol { TypeKind: not TypeKind.Error } held && held.OriginalDefinition.GetDocumentationCommentId() is { } id
-                    ? DocumentationCommentId.GetFirstSymbolForDeclarationId(id, host.Whole) as INamedTypeSymbol
-                    : null;
-        bool MatchesSignature(ITypeSymbol declared, ITypeSymbol written, ImmutableArray<AttributeData> marks)
-            => Open(declared) || Open(written) || (Stated(marks) is { } name ? Spelled(name) : written) is not { } given
-            || string.Equals(DocumentationCommentId.CreateReferenceId(declared), DocumentationCommentId.CreateReferenceId(given), StringComparison.Ordinal);
-        bool Matched(ImmutableArray<IParameterSymbol> declared, ImmutableArray<IParameterSymbol> written)
-            => declared.Length == written.Length
-            && declared.Zip(written, (held, given) => (held.RefKind is RefKind.None) == (given.RefKind is RefKind.None)
-                && MatchesSignature(held.Type, given.Type, given.GetAttributes())).All(static same => same);
-        bool Declares(INamedTypeSymbol type, IFieldSymbol kind, string name, IMethodSymbol accessing)
-            => IsSame(kind, made) ? type.InstanceConstructors.Any(found => Matched(found.Parameters, accessing.Parameters))
-                : IsSame(kind, method) || IsSame(kind, shared) ? GetMethods(type, name).Any(found => found.IsStatic == IsSame(kind, shared)
-                    && (found.Arity == accessing.Arity || found.Arity == accessing.TypeParameters.Where(held => !ContainsTypeParameter(accessing.Parameters[0].Type, held)).ToImmutableArray().Length)
-                    && (found.RefKind is RefKind.None) == (accessing.RefKind is RefKind.None)
-                    && Matched(found.Parameters, accessing.Parameters.RemoveAt(0)) && MatchesSignature(found.ReturnType, accessing.ReturnType, accessing.GetReturnTypeAttributes()))
-                : type.GetMembers(name).Any(found => found.IsStatic == IsSame(kind, global) && found switch {
-                    IFieldSymbol held => MatchesSignature(held.Type, accessing.ReturnType, accessing.GetReturnTypeAttributes()),
-                    IEventSymbol raised => MatchesSignature(raised.Type, accessing.ReturnType, accessing.GetReturnTypeAttributes()),
-                    _ => false,
-                });
-        return accessor is null ? [] : [
-            new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, analysis) => {
-                if (symbol is IMethodSymbol { IsExtern: true } accessing && FindAttribute(accessing, accessor) is { ConstructorArguments: [{ Value: var value }] } mark
-                    && kinds.FirstOrDefault(row => row.Kind is { } held && Equals(held.ConstantValue, value)) is { Kind: { } kind } row
-                    && (IsSame(kind, made) ? TargetSymbol(accessing.ReturnType, accessing.GetReturnTypeAttributes())
-                        : accessing.Parameters is [var first, ..] ? TargetSymbol(first.Type, first.GetAttributes()) : null) is { } type
-                    && !Omits(type) && (mark.Option(named).Value as string ?? accessing.Name) is var name && !Declares(type, kind, name, accessing))
-                    analysis.ReportDiagnostic(Diagnostic.Create(
-                        Descriptors.MissingAccessorTarget, accessing.Locations[0], accessing.Name, row.Shown, IsSame(kind, made) ? type.Name : name,
-                        type.ToDisplayString(s_displayFormat), $"{type.ContainingAssembly.Identity.Name} {type.ContainingAssembly.Identity.Version}"));
-            }),
+
+        INamedTypeSymbol? TargetType(ITypeSymbol type, ImmutableArray<AttributeData> attributes)
+            => TypeName(attributes) is { } name ? FindType(name)
+                : type is not INamedTypeSymbol { TypeKind: not TypeKind.Error } target ? null
+                : IsInSource(target) ? target
+                : target.OriginalDefinition.GetDocumentationCommentId() is { } id ? DocumentationCommentId.GetFirstSymbolForDeclarationId(id, host.AllMetadata) as INamedTypeSymbol
+                : null;
+
+        bool OmitsPrivateMembers(INamedTypeSymbol type)
+            => !IsInSource(type) && FindAttribute(type.ContainingAssembly, host.AllMetadata.GetTypeByMetadataName(typeof(ReferenceAssemblyAttribute).FullName)) is not null;
+
+        bool IsSameType(ITypeSymbol declared, ITypeSymbol type, ImmutableArray<AttributeData> attributes)
+            => IsOpen(declared) || IsOpen(type) || (TypeName(attributes) is { } name ? FindType(name) : type) is not { } target
+            || string.Equals(DocumentationCommentId.CreateReferenceId(declared), DocumentationCommentId.CreateReferenceId(target), StringComparison.Ordinal);
+
+        bool HasParameters(IMethodSymbol method, ImmutableArray<IParameterSymbol> parameters)
+            => method.Parameters.Length == parameters.Length
+            && method.Parameters.Zip(parameters, (declared, parameter) => (declared.RefKind is RefKind.None) == (parameter.RefKind is RefKind.None)
+                && IsSameType(declared.Type, parameter.Type, parameter.GetAttributes())).All(static same => same);
+
+        bool IsTarget(ISymbol member, IMethodSymbol accessor)
+            => member switch {
+                IMethodSymbol { MethodKind: MethodKind.Constructor } constructor => HasParameters(constructor, accessor.Parameters),
+                IMethodSymbol method => (method.Arity == accessor.Arity
+                        || method.Arity == accessor.TypeParameters.RemoveAll(parameter => ContainsTypeParameter(accessor.Parameters[0].Type, parameter)).Length)
+                    && (method.RefKind is RefKind.None) == (accessor.RefKind is RefKind.None)
+                    && HasParameters(method, accessor.Parameters.RemoveAt(0)) && IsSameType(method.ReturnType, accessor.ReturnType, accessor.GetReturnTypeAttributes()),
+                IFieldSymbol field => IsSameType(field.Type, accessor.ReturnType, accessor.GetReturnTypeAttributes()),
+                IEventSymbol notification => IsSameType(notification.Type, accessor.ReturnType, accessor.GetReturnTypeAttributes()),
+                _ => false,
+            };
+
+        return runtime.Accessor is null ? [] : [
+            new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, _)
+                => symbol is IMethodSymbol { IsExtern: true } accessor && FindAttribute(accessor, runtime.Accessor) is { ConstructorArguments: [{ Value: var value }] } attribute
+                    && kinds.FirstOrDefault(row => Equals(row.Value, value)) is { Description: { } description } kind
+                    && (kind.MemberName is not null ? TargetType(accessor.ReturnType, accessor.GetReturnTypeAttributes())
+                        : accessor.Parameters is [var target, ..] ? TargetType(target.Type, target.GetAttributes())
+                        : null) is { } type
+                    && !OmitsPrivateMembers(type) && (attribute.Option(nameOption).Value as string ?? accessor.Name) is var name
+                    && !type.GetMembers(kind.MemberName ?? name)
+                        .Any(member => member.IsStatic == kind.IsStatic && (member is IMethodSymbol) != kind.IsField && IsTarget(member, accessor))
+                        ? [
+                            Diagnostic.Create(
+                                Descriptors.MissingAccessorTarget, accessor.Locations[0], accessor.Name, description, kind.MemberName is null ? name : type.Name,
+                                type.ToDisplayString(s_displayFormat), $"{type.ContainingAssembly.Identity.Name} {type.ContainingAssembly.Identity.Version}"),
+                        ]
+                        : []),
         ];
     }
 
-    private static bool Open(ITypeSymbol type)
+    private static bool IsOpen(ITypeSymbol type)
         => type switch {
             ITypeParameterSymbol => true,
-            IArrayTypeSymbol { ElementType: var element } => Open(element),
-            IPointerTypeSymbol { PointedAtType: var pointed } => Open(pointed),
-            INamedTypeSymbol { TypeArguments: var arguments } => arguments.Any(Open),
+            IArrayTypeSymbol { ElementType: var element } => IsOpen(element),
+            IPointerTypeSymbol { PointedAtType: var pointed } => IsOpen(pointed),
+            INamedTypeSymbol { TypeArguments: var arguments } => arguments.Any(IsOpen),
             _ => false,
         };
 }
@@ -218,47 +228,48 @@ public sealed class MissingAccessorTargetRule() : CompilationStartAnalyzer(Descr
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DeclaredSignatureRule() : CompilationStartAnalyzer(Descriptors.DeclaredSignature) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ImmutableArray<ISymbol> targets = host.Members(
+        ImmutableArray<ISymbol> delegateMethods = host.Members(
             $"P:{typeof(Delegate).FullName}.{nameof(Delegate.Method)}", $"O:{typeof(RuntimeReflectionExtensions).FullName}.{nameof(RuntimeReflectionExtensions.GetMethodInfo)}");
-        ImmutableArray<ISymbol> late = host.Members($"O:{typeof(Delegate).FullName}.{nameof(Delegate.DynamicInvoke)}");
-        ImmutableArray<ISymbol> bound = host.Members($"O:{typeof(MethodBase).FullName}.{nameof(MethodBase.Invoke)}", "O:System.Reflection.MethodInvoker.Invoke");
-        ImmutableArray<ISymbol> shapes = host.Members(
+        ImmutableArray<ISymbol> dynamicInvokes = host.Members($"O:{typeof(Delegate).FullName}.{nameof(Delegate.DynamicInvoke)}");
+        ImmutableArray<ISymbol> methodInvokes = host.Members($"O:{typeof(MethodBase).FullName}.{nameof(MethodBase.Invoke)}", "O:System.Reflection.MethodInvoker.Invoke");
+        ImmutableArray<ISymbol> signatureReads = host.Members(
             $"P:{typeof(ParameterInfo).FullName}.{nameof(ParameterInfo.ParameterType)}", $"P:{typeof(Array).FullName}.{nameof(Array.Length)}",
             $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Count)}");
-        ImmutableArray<IMethodSymbol> runtime = GetMethods(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(GetType));
-        IOperation? Invoked(IOperation origin)
-            => origin switch {
-                IPropertyReferenceOperation { Instance: { } held, Property: var property } when IsOneOf(property, targets) => SkipConversions(held),
-                IInvocationOperation call when IsOneOf(call.TargetMethod, targets) && Receiver(call) is { } held => SkipConversions(held),
-                _ => null,
-            };
+        ImmutableArray<IMethodSymbol> typeReads = GetMethods(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(GetType));
         return [
-            new AnalyzerAction.MemberReference(host.Members($"O:{typeof(MethodBase).FullName}.{nameof(MethodBase.GetParameters)}"), (found, analysis) => {
-                if (found is not IInvocationOperation { Instance: { } method } read) return;
-
-                DataFlow flow = host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-                IEnumerable<IOperation> Behind(IOperation value)
-                    => SkipConversions(value) switch {
-                        IArrayElementReferenceOperation { ArrayReference: var items } => [items],
-                        IInvocationOperation call when call != read && Receiver(call) is { } source => [source],
-                        IParameterReferenceOperation { Parameter.ContainingSymbol: var owner } item
-                            when FirstAncestor<IAnonymousFunctionOperation>(item, held => IsSame(held.Symbol, owner)) is { } function
-                                && FirstAncestor<IInvocationOperation>(function, static _ => true) is { } walked && Receiver(walked) is { } source => [source],
-                        ILocalReferenceOperation { Local: var local } item when FirstAncestor<IForEachLoopOperation>(item, loop => loop.Locals.Contains(local, SymbolEqualityComparer.Default))
-                            is { Collection: var items } => [items],
-                        ILocalReferenceOperation item => flow.ReachingDefinitions(item),
-                        _ => [],
-                    };
-                if (flow.ReachingDefinitions(method).Select(Invoked).ToImmutableArray() is [{ } invoked]
+            new AnalyzerAction.MemberReference(host.Members($"O:{typeof(MethodBase).FullName}.{nameof(MethodBase.GetParameters)}"), (operation, analysis)
+                => operation is IInvocationOperation { Instance: { } method } read
+                    && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && flow.ReachingDefinitions(method).Select(definition => IsOneOf(TargetSymbol(definition), delegateMethods) ? Subject(definition) : null).ToImmutableArray() is [{ } called]
                     && Root(read).DescendantsAndSelf().ToImmutableArray() is var body
                     && body.OfType<IInvocationOperation>().ToImmutableArray() is var calls
-                    && calls.Any(call => (IsOneOf(call.TargetMethod, late) ? call.Instance : IsOneOf(call.TargetMethod, bound) ? Argument(call, ordinal: 0) : null) is { } receiver
-                        && IsSameValue(SkipConversions(receiver), invoked))
-                    && !calls.Any(call => IsOneOf(call.TargetMethod, runtime) && call.Instance is { } typed && IsSameValue(SkipConversions(typed), invoked))
-                    && body.Any(shape => IsOneOf(TargetSymbol(shape), shapes) && (shape is IInvocationOperation counted ? Receiver(counted) : (shape as IPropertyReferenceOperation)?.Instance)
-                        is { } source && TraverseBreadthFirst([source], Behind).Any(held => SkipConversions(held) == read)))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DeclaredSignature, read.Syntax.GetLocation(), read.Syntax, invoked.Syntax));
-            }),
+                    && calls.Any(call => (IsOneOf(call.TargetMethod, dynamicInvokes) ? call.Instance : IsOneOf(call.TargetMethod, methodInvokes) ? Argument(call, ordinal: 0) : null)
+                        is { } target && IsSameValue(SkipConversions(target), called))
+                    && !calls.Any(call => IsOneOf(call.TargetMethod, typeReads) && IsSameValue(Subject(call), called))
+                    && body.Any(part => IsOneOf(TargetSymbol(part), signatureReads) && Subject(part) is { } source
+                        && TraverseBreadthFirst([source], value => Sources(value, read, flow)).Any(value => SkipConversions(value) == read))
+                        ? [Diagnostic.Create(Descriptors.DeclaredSignature, read.Syntax.GetLocation(), read.Syntax, called.Syntax)]
+                        : []),
         ];
     }
+
+    private static IOperation? Subject(IOperation operation)
+        => operation switch {
+            IPropertyReferenceOperation { Instance: { } instance } => SkipConversions(instance),
+            IInvocationOperation call when Receiver(call) is { } receiver => SkipConversions(receiver),
+            _ => null,
+        };
+
+    private static ImmutableArray<IOperation> Sources(IOperation value, IInvocationOperation read, DataFlow flow)
+        => SkipConversions(value) switch {
+            IArrayElementReferenceOperation { ArrayReference: var array } => [array],
+            IInvocationOperation call when call != read && Receiver(call) is { } receiver => [receiver],
+            IParameterReferenceOperation { Parameter.ContainingSymbol: var owner } parameter
+                when FirstAncestor<IAnonymousFunctionOperation>(parameter, function => IsSame(function.Symbol, owner)) is { } function
+                    && FirstAncestor<IInvocationOperation>(function, static _ => true) is { } call && Receiver(call) is { } receiver => [receiver],
+            ILocalReferenceOperation { Local: var local } item
+                when FirstAncestor<IForEachLoopOperation>(item, loop => loop.Locals.Contains(local, SymbolEqualityComparer.Default)) is { Collection: var collection } => [collection],
+            ILocalReferenceOperation local => flow.ReachingDefinitions(local),
+            _ => [],
+        };
 }

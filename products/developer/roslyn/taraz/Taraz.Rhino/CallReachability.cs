@@ -1,54 +1,124 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
-using Microsoft.CodeAnalysis.Text;
 using Taraz.Rhino.Grasshopper;
 using Taraz.Rhino.RhinoCommon;
 
 namespace Taraz.Rhino;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+file enum ThreadContext {
+    Interface,
+    Worker,
+    Unknown,
+}
+
+file enum ComponentThreading {
+    Inherited,
+    Worker,
+    Interface,
+    Unknown,
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+file closed record Fact {
+    internal sealed record Call(CallGraph.Edge Edge) : Fact;
+
+    // --- [THREADS]
+
+    internal sealed record Callback(ISymbol Body, string Source, bool IsTimer) : Fact;
+
+    internal sealed record SynchronizedTimer : Fact;
+
+    internal sealed record Thread(ISymbol Caller, Location Site, ThreadContext Context, string? Source) : Fact;
+
+    internal sealed record WatcherHandler(ISymbol Body, string Event) : Fact;
+
+    // --- [COMPONENTS]
+
+    internal sealed record ConstructorCall(ISymbol Constructor, IMethodSymbol Target) : Fact;
+
+    internal sealed record ThreadingField(ISymbol Field, ComponentThreading Threading) : Fact;
+
+    internal sealed record ThreadingWrite(ISymbol Method, ComponentThreading Threading, ISymbol? Field) : Fact;
+
+    // --- [DOCUMENTS]
+
+    internal sealed record DocumentArgument(ISymbol Source, ISymbol Parameter) : Fact;
+
+    internal sealed record DocumentReceiver(Location Site, ISymbol Source) : Fact;
+
+    internal sealed record ArgumentIdentity(Location Site, ISymbol Parameter, ImmutableArray<object> Document) : Fact;
+
+    internal sealed record ObjectEdit(Location Site, ImmutableArray<object> Document) : Fact;
+
+    internal sealed record UndoRecord(Location Site, ImmutableArray<object> Document) : Fact;
+
+    // --- [SOLUTIONS]
+
+    internal sealed record InterfaceRead(Location Site, string Member, string Kind) : Fact;
+
+    internal sealed record ParallelCall(Location Site, Location Name, string Method) : Fact;
+
+    internal sealed record Loop(ISymbol Body, Location Site) : Fact;
+
+    internal sealed record TokenUse(ISymbol Source, ISymbol? Parameter, Location Site) : Fact;
+
+    // --- [RESOLVERS]
+
+    internal sealed record AssemblyResolver : Fact;
+
+    internal sealed record SdkReference(ISymbol Body, ISymbol Member, Location Site) : Fact;
+
+    internal sealed record UnconditionalCall(Location Site) : Fact;
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-file static class Sites {
-    internal static (SyntaxTree Tree, TextSpan Span) Position(SyntaxReference site) => (site.SyntaxTree, site.Span);
-
-    internal static (SyntaxTree Tree, TextSpan Span) Position(IOperation found) => (found.Syntax.SyntaxTree, found.Syntax.Span);
-
-    internal static ImmutableArray<IArgumentOperation> Arguments(IOperation found)
-        => found switch {
-            IInvocationOperation call => call.Arguments,
-            IObjectCreationOperation creation => creation.Arguments,
-            _ => [],
-        };
-
-    internal static IEnumerable<IOperation> Handing(IOperation found)
-        => Arguments(found).SelectMany(static argument => argument.Value.DescendantsAndSelf()).Where(static value => value.Type?.TypeKind is TypeKind.Delegate).Prepend(found);
+file static class CallSites {
+    internal static IEnumerable<IOperation> Of(IOperation operation)
+        => CallGraph.Arguments(operation).SelectMany(static argument => argument.Value.DescendantsAndSelf()).Where(static value => value.Type?.TypeKind is TypeKind.Delegate).Prepend(operation);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-file sealed class ThreadFacts(CompilationStart host, CallGraph graph, RhinoCommonSymbols sdk) {
-    private enum Standing {
-        Interface,
-        Worker,
-        Unknown,
+file abstract class ReachabilityScope(CompilationStart host) : ScopeAnalyzer<Fact, CompilationAnalysisContext> {
+    protected CompilationStart Host { get; } = host;
+
+    internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
+
+    protected abstract IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis);
+
+    protected abstract IEnumerable<Diagnostic> Find(CallGraph graph, ImmutableArray<Fact> facts, CancellationToken token);
+
+    protected sealed override IEnumerable<Fact> Facts(IOperation operation, OperationAnalysisContext analysis) {
+        ImmutableArray<CallGraph.Edge> edges = [.. CallGraph.Edges(Host, operation, analysis)];
+        return [.. edges.Select(static edge => new Fact.Call(edge)), .. Facts(operation, edges, analysis)];
     }
 
-    private readonly ImmutableArray<ISymbol> _configured = host.Members(
+    protected sealed override IEnumerable<Diagnostic> Find(ImmutableArray<Fact> facts, CompilationAnalysisContext end)
+        => Find(new CallGraph(Host, facts.OfType<Fact.Call>().Select(static call => call.Edge)), facts, end.CancellationToken);
+}
+
+// --- [THREADS]
+
+file sealed class ThreadFacts(CompilationStart host, RhinoCommonSymbols sdk) {
+    private readonly ImmutableArray<ISymbol> _configurations = host.Members(
         $"O:{typeof(Task).FullName}.{nameof(Task.ConfigureAwait)}", $"O:{typeof(Task<>).FullName}.{nameof(Task<>.ConfigureAwait)}",
         "O:System.Threading.Tasks.ValueTask.ConfigureAwait", "O:System.Threading.Tasks.ValueTask`1.ConfigureAwait");
 
-    private readonly ImmutableArray<ISymbol> _captured = host.Members(
+    private readonly ImmutableArray<ISymbol> _capturingTypes = host.Members(
         $"T:{typeof(Task).FullName}", $"T:{typeof(Task<>).FullName}", "T:System.Threading.Tasks.ValueTask", "T:System.Threading.Tasks.ValueTask`1",
         $"T:{typeof(YieldAwaitable).FullName}");
 
-    private readonly int _resumesCaptured = host.Members("F:System.Threading.Tasks.ConfigureAwaitOptions.ContinueOnCapturedContext")
+    private readonly int _capturingOption = host.Members("F:System.Threading.Tasks.ConfigureAwaitOptions.ContinueOnCapturedContext")
         .OfType<IFieldSymbol>().Select(static option => option.ConstantValue).OfType<int>().FirstOrDefault();
 
-    private readonly ImmutableArray<ISymbol> _scheduled = host.Members(
+    private readonly ImmutableArray<ISymbol> _schedulingMethods = host.Members(
         $"O:{typeof(TaskFactory).FullName}.{nameof(TaskFactory.StartNew)}", $"O:{typeof(TaskFactory<>).FullName}.{nameof(TaskFactory<>.StartNew)}",
         $"O:{typeof(Task).FullName}.{nameof(Task.ContinueWith)}", $"O:{typeof(Task<>).FullName}.{nameof(Task<>.ContinueWith)}");
 
@@ -56,622 +126,634 @@ file sealed class ThreadFacts(CompilationStart host, CallGraph graph, RhinoCommo
 
     private readonly INamedTypeSymbol? _scheduler = host.Type(typeof(TaskScheduler));
 
-    private readonly ImmutableArray<ISymbol> _elapsed = host.Members("E:System.Timers.Timer.Elapsed");
+    private readonly ImmutableArray<ISymbol> _timerElapsed = host.Members("E:System.Timers.Timer.Elapsed");
 
-    private readonly ImmutableArray<ISymbol> _synchronizing = host.Members("P:System.Timers.Timer.SynchronizingObject");
+    private readonly ImmutableArray<ISymbol> _timerSynchronization = host.Members("P:System.Timers.Timer.SynchronizingObject");
 
-    private readonly ImmutableArray<ISymbol> _uiEffects = host.Configured("taraz.ui_effects");
+    private readonly ImmutableArray<ISymbol> _interfaceEffects = host.Members(MemberRole.UiDispatch);
 
-    private readonly ImmutableArray<ISymbol> _deferred = host.Members("O:LanguageExt.IO.lift", "O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync");
+    private readonly ImmutableArray<ISymbol> _effectLifts = host.Members("O:LanguageExt.IO.lift", "O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync");
 
-    private readonly ConditionalWeakTable<IOperation, StrongBox<bool>> _turns = new();
-
-    private readonly ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), Standing> _standings = new();
-
-    private readonly ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), (ISymbol Caller, string Source)> _continued = new();
-
-    private readonly ConcurrentDictionary<ISymbol, string> _pooled = new(SymbolEqualityComparer.Default);
-
-    private volatile bool _synchronized;
+    private readonly ConditionalWeakTable<IOperation, StrongBox<bool>> _threadChanges = new();
 
     private CompilationStart Host { get; } = host;
 
-    internal void See(IOperation found, OperationAnalysisContext analysis) {
-        graph.See(found, analysis);
-        if (TargetSymbol(found) is not { } member || IsInside<INameOfOperation>(found)) return;
+    internal IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis)
+        => [
+            .. IsOneOf(TargetSymbol(operation), _timerSynchronization) ? [new Fact.SynchronizedTimer()] : Array.Empty<Fact>(),
+            .. from edge in edges
+               where IsOneOf(edge.Consumer, _interfaceEffects) && IsOneOf(edge.Taker, _effectLifts)
+               select new Fact.Thread(edge.Caller, edge.Site, ThreadContext.Interface, Source: null),
+            .. edges.SelectMany(IEnumerable<Fact> (edge) => edge.Taker is { } taker && StartsWorker(taker, operation, analysis)
+                ? [new Fact.Callback(CallGraph.Node(edge.Member), DisplayName(taker), IsOneOf(taker, _timerElapsed))]
+                : []),
+            .. Contexts(operation, analysis),
+        ];
 
-        if (IsOneOf(member, _synchronizing)) _synchronized = true;
-        bool scheduled = found is IInvocationOperation && IsOneOf(member, _scheduled);
-        bool turned = _turns.GetValue(Root(found), root => new(root.DescendantsAndSelf().Any(held => held is IAwaitOperation || Probes(held)))).Value;
-        if (!scheduled && !turned) return;
+    // --- [CALLBACKS]
 
-        DataFlow flow = Host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-        bool Pooled(IOperation scheduler) => flow.ReachingDefinitions(scheduler) is { IsEmpty: false } origins && origins.All(origin => IsOneOf(TargetSymbol(origin), _defaultScheduler));
-        IOperation? Scheduler(IOperation made) => Sites.Arguments(made).FirstOrDefault(argument => IsSame(argument.Parameter?.Type, _scheduler))?.Value;
-        if (scheduled && found is IInvocationOperation call && (Scheduler(call) is { } stated
-                ? Pooled(stated)
-                : call.Instance is { } factory && flow.ReachingDefinitions(factory) is { IsEmpty: false } factories
-                    && factories.All(created => created is IObjectCreationOperation && Scheduler(created) is { } inherited && Pooled(inherited))))
-            foreach (IMethodSymbol body in call.Arguments.Where(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate)
-                .SelectMany(argument => graph.Targets(argument.Value, analysis)))
-                _pooled.TryAdd(CallGraph.Node(body), DisplayName(member));
-        if (!turned) return;
+    private bool StartsWorker(ISymbol taker, IOperation operation, OperationAnalysisContext analysis)
+        => IsOneOf(taker, _schedulingMethods)
+            ? UsesDefaultScheduler(operation, Host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+            : IsOneOf(taker, _timerElapsed) || sdk.IsBackground(taker);
 
-        IOperation extent = ContainingBody(found);
-        bool Proves(ImmutableArray<ISymbol> passing, ImmutableArray<ISymbol> failing)
-            => flow.Guarded(found, (condition, outcome) => extent.Syntax.Span.Contains(condition.Syntax.Span) && IsOneOf(TargetSymbol(SkipConversions(condition)), outcome ? passing : failing));
-        (Standing Held, string? Source)? Resumed(IOperation held) {
-            if (held is not IAwaitOperation { Operation: var awaited } || BaseTypesAndSelf(awaited.Type).Any(type => IsOneOf(type, _captured))) return null;
-
-            ImmutableArray<IInvocationOperation> configured = [
-                .. flow.ReachingDefinitions(awaited).OfType<IInvocationOperation>().Where(origin => IsOneOf(origin.TargetMethod, _configured)),
-            ];
-            ImmutableArray<bool?> captures = [
-                .. configured.Select(origin => Argument(origin, 0)?.ConstantValue.Value switch {
-                    bool kept => kept,
-                    int options => (options & _resumesCaptured) is not 0,
-                    _ => (bool?)null,
-                }),
-            ];
-            return captures.Contains(false) ? (Standing.Worker, DisplayName(configured[0].TargetMethod))
-                : captures.IsEmpty || captures.Contains(null) ? (Standing.Unknown, null)
-                : null;
-        }
-
-        (ImmutableArray<IOperation> nearest, bool entered) = flow.Before(found, held => Probes(held) || Resumed(held) is not null);
-        bool probed = !entered && !nearest.IsEmpty && nearest.All(Probes);
-        (Standing Held, string? Source)? standing = probed && Proves(sdk.IsOnMainThread, sdk.InvokeRequired) ? (Standing.Interface, null)
-            : probed && Proves(sdk.InvokeRequired, sdk.IsOnMainThread) ? (Standing.Worker, null)
-            : flow.Before(found, held => Resumed(held) is not null).Nearest.Select(Resumed).OrderBy(static resumed => resumed?.Held).FirstOrDefault();
-        if (standing is not (var settled, var source)) return;
-
-        foreach ((SyntaxTree Tree, TextSpan Span) position in Sites.Handing(found).Select(Sites.Position)) {
-            _standings.TryAdd(position, settled);
-            if (source is not null) _continued.TryAdd(position, (CallGraph.Caller(found, analysis), source));
-        }
+    private bool UsesDefaultScheduler(IOperation operation, DataFlow flow) {
+        bool IsDefault(IOperation scheduler) => flow.ReachingDefinitions(scheduler) is { IsEmpty: false } origins && origins.All(origin => IsOneOf(TargetSymbol(origin), _defaultScheduler));
+        IOperation? Scheduler(IOperation creation) => CallGraph.Arguments(creation).FirstOrDefault(argument => IsSame(argument.Parameter?.Type, _scheduler))?.Value;
+        return Scheduler(operation) is { } scheduler
+            ? IsDefault(scheduler)
+            : operation is IInvocationOperation { Instance: { } factory } && flow.ReachingDefinitions(factory) is { IsEmpty: false } factories
+                && factories.All(origin => origin is IObjectCreationOperation && Scheduler(origin) is { } configured && IsDefault(configured));
     }
 
-    private bool Probes(IOperation held) => IsOneOf(TargetSymbol(held), sdk.InvokeRequired) || IsOneOf(TargetSymbol(held), sdk.IsOnMainThread);
+    // --- [CONTEXTS]
 
-    // --- [QUERIES]
+    private IEnumerable<Fact> Contexts(IOperation operation, OperationAnalysisContext analysis)
+        => TargetSymbol(operation) is not null && !IsInside<INameOfOperation>(operation)
+            && _threadChanges.GetValue(Root(operation), root => new(root.DescendantsAndSelf().Any(step => step is IAwaitOperation || TestsThread(step)))).Value
+            && Context(operation, Host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is (var context, var source)
+            ? CallSites.Of(operation).Select(site => new Fact.Thread(CallGraph.Caller(operation, analysis), site.Syntax.GetLocation(), context, source))
+            : [];
 
-    internal IEnumerable<(ISymbol Body, string Source)> Callbacks
-        => (from overloads in sdk.Backgrounds.Concat(sdk.Concurrency).Concat(_synchronized ? [] : _elapsed)
-                .Where(member => !IsOneOf(member, _scheduled)).GroupBy(DisplayName, StringComparer.Ordinal)
-            let members = overloads.ToImmutableArray()
-            from body in graph.Given(taker => IsOneOf(taker, members))
-            select (Body: CallGraph.Node(body), Source: overloads.Key))
-            .Concat(_pooled.Select(static row => (Body: row.Key, Source: row.Value)));
-
-    internal IEnumerable<(CallGraph.Edge Edge, string Source)> Continued(Func<ISymbol, bool> within)
-        => from caller in _continued.Values.Select(static row => row.Caller).Distinct(SymbolEqualityComparer.Default)
-           where within(caller)
-           from edge in graph.Leaving(caller, Dispatched, Departs)
-           where _continued.ContainsKey(Sites.Position(edge.Site))
-           select (edge, _continued[Sites.Position(edge.Site)].Source);
-
-    internal IEnumerable<(SyntaxReference Site, string Source)> Reached(
-        IEnumerable<(ISymbol Body, string Source)> started, IEnumerable<(CallGraph.Edge Edge, string Source)> continued, Func<ISymbol, bool> target) {
-        ImmutableArray<(CallGraph.Edge Edge, string Source)> resumed = [.. continued];
-        ILookup<ISymbol, string> roots = started.Concat(from row in resumed from body in row.Edge.Bodies select (Body: body, row.Source))
-            .ToLookup(static row => row.Body, static row => row.Source, SymbolEqualityComparer.Default);
-        return (from row in graph.Reached(roots.Select(static root => root.Key), target, Dispatched, Departs)
-                from source in roots[row.Root]
-                select (row.Site, source))
-            .Concat(from row in resumed where target(row.Edge.Member) select (row.Edge.Site, row.Source));
+    private (ThreadContext Context, string? Source)? Context(IOperation operation, DataFlow flow) {
+        (ImmutableArray<IOperation> nearest, bool fromEntry) = flow.Before(operation, step => TestsThread(step) || Resumption(step, flow) is not null);
+        bool isTested = !fromEntry && !nearest.IsEmpty && nearest.All(TestsThread);
+        return isTested && IsGuarded(operation, flow, sdk.IsOnMainThread, sdk.InvokeRequired) ? (ThreadContext.Interface, null)
+            : isTested && IsGuarded(operation, flow, sdk.InvokeRequired, sdk.IsOnMainThread) ? (ThreadContext.Worker, null)
+            : flow.Before(operation, step => Resumption(step, flow) is not null).Nearest.Select(step => Resumption(step, flow)).OrderBy(static resumption => resumption?.Context).FirstOrDefault();
     }
 
-    internal bool Dispatched(ISymbol member) => IsOneOf(member, sdk.Dispatchers);
+    private static bool IsGuarded(IOperation operation, DataFlow flow, ImmutableArray<ISymbol> whenTrue, ImmutableArray<ISymbol> whenFalse)
+        => ContainingBody(operation).Syntax.Span is var extent && flow.Guarded(operation, (condition, outcome)
+            => extent.Contains(condition.Syntax.Span) && IsOneOf(TargetSymbol(SkipConversions(condition)), outcome ? whenTrue : whenFalse));
 
-    internal bool Background(ISymbol member) => IsOneOf(member, sdk.Backgrounds) || IsOneOf(member, sdk.Concurrency);
+    private bool TestsThread(IOperation operation) => TargetSymbol(operation) is var member && (IsOneOf(member, sdk.InvokeRequired) || IsOneOf(member, sdk.IsOnMainThread));
 
-    internal bool Detached(CallGraph.Edge edge) => _standings.TryGetValue(Sites.Position(edge.Site), out Standing held) && held is not Standing.Interface;
+    private (ThreadContext Context, string? Source)? Resumption(IOperation operation, DataFlow flow) {
+        if (operation is not IAwaitOperation { Operation: var awaited } || BaseTypesAndSelf(awaited.Type).Any(type => IsOneOf(type, _capturingTypes))) return null;
 
-    private bool Departs(CallGraph.Edge edge)
-        => (IsOneOf(edge.Consumer, _uiEffects) && IsOneOf(edge.Taker, _deferred))
-        || (_standings.TryGetValue(Sites.Position(edge.Site), out Standing held) && held is not Standing.Worker);
+        ImmutableArray<(string Method, bool? Captures)> configurations = [
+            .. from call in flow.ReachingDefinitions(awaited).OfType<IInvocationOperation>()
+               where IsOneOf(call.TargetMethod, _configurations)
+               select (DisplayName(call.TargetMethod), Argument(call, 0)?.ConstantValue.Value switch {
+                   bool captures => captures,
+                   int options => (options & _capturingOption) is not 0,
+                   _ => (bool?)null,
+               }),
+        ];
+        return configurations.Where(static configuration => configuration.Captures is false).Select(static configuration => configuration.Method).FirstOrDefault() is { } method
+            ? (ThreadContext.Worker, method)
+            : configurations.All(static configuration => configuration.Captures is true) && !configurations.IsEmpty ? null : (ThreadContext.Unknown, null);
+    }
 }
 
-file sealed class HeadlessDocuments(CompilationStart host, RhinoCommonSymbols sdk, Func<ISymbol, bool> uses) {
-    private readonly ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), ImmutableArray<ISymbol>> _owners = new();
+file sealed class Threads(CallGraph graph, RhinoCommonSymbols sdk, ImmutableArray<Fact> facts) {
+    private readonly ILookup<Location, Fact.Thread> _contexts = facts.OfType<Fact.Thread>().ToLookup(static thread => thread.Site);
 
-    private readonly ConcurrentQueue<(ISymbol From, ISymbol Into)> _passed = new();
+    internal IEnumerable<(ISymbol Body, string Source)> Callbacks { get; } = [
+        .. from callback in facts.OfType<Fact.Callback>()
+           where !callback.IsTimer || !facts.OfType<Fact.SynchronizedTimer>().Any()
+           select (callback.Body, callback.Source),
+    ];
 
-    private ILookup<ISymbol, ISymbol> Passed => field ??= _passed.ToLookup(static row => row.From, static row => row.Into, SymbolEqualityComparer.Default);
+    internal bool IsDetached(CallGraph.Edge edge) => _contexts[edge.Site].Any(static thread => thread.Context is not ThreadContext.Interface);
 
-    private ImmutableHashSet<ISymbol> Opened
-        => field ??= TraverseBreadthFirst(sdk.Headless.Select(OriginalDeclaration), source => Passed[source], SymbolEqualityComparer.Default).ToImmutableHashSet(SymbolEqualityComparer.Default);
-
-    internal void See(IOperation found, OperationAnalysisContext analysis) {
-        if (sdk.Headless.IsEmpty || TargetSymbol(found) is not { } member) return;
-
-        IEnumerable<ISymbol> Sources(IOperation value)
-            => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value, static held => held switch {
-                IMemberReferenceOperation { Instance: var owner } => owner,
-                IInvocationOperation { Instance: var owner } => owner,
-                _ => null,
-            }).Select(static origin => Variable(origin) ?? TargetSymbol(origin)).OfType<ISymbol>().Select(OriginalDeclaration);
-
-        if (IsInSource(member))
-            foreach (IArgumentOperation argument in Sites.Arguments(found).Where(argument => IsSame(argument.Parameter?.Type, sdk.Document)))
-                foreach (ISymbol source in Sources(argument.Value)) _passed.Enqueue((source, OriginalDeclaration(argument.Parameter!)));
-
-        if (uses(member) && found switch {
-            IInvocationOperation { Instance: var owner } => owner,
-            IMemberReferenceOperation { Instance: var owner } => owner,
-            _ => null,
-        } is { } receiver)
-            _owners.TryAdd(Sites.Position(found), [.. Sources(receiver)]);
+    internal IEnumerable<(Location Site, string Source)> Reached(
+        IEnumerable<(ISymbol Body, string Source)> callbacks, Func<ISymbol, bool> isResumedCaller, Func<ISymbol, bool> isTarget) {
+        bool IsDispatched(ISymbol member) => IsOneOf(member, sdk.Dispatchers);
+        bool LeavesWorker(CallGraph.Edge edge) => _contexts[edge.Site].Any(static thread => thread.Context is not ThreadContext.Worker);
+        ImmutableArray<(CallGraph.Edge Edge, string Source)> resumptions = [
+            .. from caller in _contexts.SelectMany(static threads => threads).Where(static thread => thread.Source is not null).Select(static thread => thread.Caller)
+                   .Distinct(SymbolEqualityComparer.Default)
+               where isResumedCaller(caller)
+               from edge in graph.EdgesFrom(caller, IsDispatched, LeavesWorker)
+               from source in _contexts[edge.Site].Select(static thread => thread.Source).OfType<string>().Take(1)
+               select (edge, source),
+        ];
+        ILookup<ISymbol, string> roots = callbacks.Concat(from resumption in resumptions from body in resumption.Edge.Bodies select (Body: body, resumption.Source))
+            .ToLookup(static root => root.Body, static root => root.Source, SymbolEqualityComparer.Default);
+        return (from call in graph.Reached(roots.Select(static root => root.Key), isTarget, IsDispatched, LeavesWorker)
+                from source in roots[call.Root]
+                select (call.Site, source))
+            .Concat(from resumption in resumptions where isTarget(resumption.Edge.Member) select (resumption.Edge.Site, resumption.Source));
     }
-
-    internal bool Owns((SyntaxTree Tree, TextSpan Span) position) => _owners.TryGetValue(position, out ImmutableArray<ISymbol> sources) && sources.Any(Opened.Contains);
 }
 
-file sealed class ComponentThreads(CompilationStart host, CallGraph graph, GrasshopperSymbols sdk, IPropertySymbol threading, IFieldSymbol interfaceThread) {
-    internal enum Mode {
-        Inherited,
-        Worker,
-        Ui,
-        Unknown,
+// --- [DOCUMENTS]
+
+file sealed class HeadlessDocuments(CompilationStart host, RhinoCommonSymbols sdk, Func<ISymbol, bool> isDocumentUse) {
+    internal IEnumerable<Fact> Facts(IOperation operation, OperationAnalysisContext analysis)
+        => sdk.Headless.IsEmpty || TargetSymbol(operation) is not { } member ? [] : [
+            .. (IsInSource(member) ? CallGraph.Arguments(operation) : []).SelectMany(argument => argument.Parameter is { } parameter && IsSame(parameter.Type, sdk.Document)
+                ? Sources(argument.Value, analysis).Select(source => new Fact.DocumentArgument(source, OriginalDeclaration(parameter)))
+                : []),
+            .. isDocumentUse(member) && CallGraph.Instance(operation) is { } receiver
+                ? Sources(receiver, analysis).Select(source => new Fact.DocumentReceiver(operation.Syntax.GetLocation(), source))
+                : [],
+        ];
+
+    internal ImmutableHashSet<Location> Sites(ImmutableArray<Fact> facts) {
+        ILookup<ISymbol, ISymbol> parameters = facts.OfType<Fact.DocumentArgument>()
+            .ToLookup(static argument => argument.Source, static argument => argument.Parameter, SymbolEqualityComparer.Default);
+        ImmutableHashSet<ISymbol> documents = TraverseBreadthFirst(sdk.Headless.Select(OriginalDeclaration), source => parameters[source], SymbolEqualityComparer.Default)
+            .ToImmutableHashSet(SymbolEqualityComparer.Default);
+        return [.. facts.OfType<Fact.DocumentReceiver>().Where(receiver => documents.Contains(receiver.Source)).Select(static receiver => receiver.Site)];
     }
 
-    private readonly ConcurrentDictionary<ISymbol, ImmutableArray<(Mode Mode, ISymbol? Field)>> _written = new(SymbolEqualityComparer.Default);
+    private IEnumerable<ISymbol> Sources(IOperation value, OperationAnalysisContext analysis)
+        => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value, CallGraph.Instance)
+            .Select(static origin => Variable(origin) ?? TargetSymbol(origin)).OfType<ISymbol>().Select(OriginalDeclaration);
+}
 
-    private readonly ConcurrentDictionary<ISymbol, IMethodSymbol> _chained = new(SymbolEqualityComparer.Default);
+file sealed class UndoStateComparer : IEqualityComparer<(ISymbol Body, ImmutableArray<object> Document)> {
+    public bool Equals((ISymbol Body, ImmutableArray<object> Document) x, (ISymbol Body, ImmutableArray<object> Document) y)
+        => SymbolEqualityComparer.Default.Equals(x.Body, y.Body) && IsSameDocument(x.Document, y.Document);
 
-    private readonly ConcurrentQueue<(ISymbol Field, Mode Mode)> _fields = new();
+    public int GetHashCode((ISymbol Body, ImmutableArray<object> Document) obj) => SymbolEqualityComparer.Default.GetHashCode(obj.Body);
 
-    private ILookup<ISymbol, Mode> Fields => field ??= _fields.ToLookup(static row => row.Field, static row => row.Mode, SymbolEqualityComparer.Default);
+    internal static bool IsSameDocument(ImmutableArray<object> left, ImmutableArray<object> right) => left.IsEmpty ? right.IsEmpty : DataFlow.SameIdentity(left, right);
+}
 
-    internal void Collect(OperationBlockAnalysisContext analysis) {
-        ImmutableArray<IOperation> held = analysis.OwningSymbol switch {
-            IFieldSymbol { IsStatic: true, IsReadOnly: true } state when IsSame(state.Type, interfaceThread.ContainingType) => [.. analysis.OperationBlocks],
-            IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor } => Executed(analysis.OperationBlocks),
-            IMethodSymbol method when OverriddenMembersAndSelf(method).Any(hook => IsOneOf(hook, sdk.Hooks)) => Executed(analysis.OperationBlocks),
+// --- [COMPONENTS]
+
+file sealed class ComponentFacts(CompilationStart host, GrasshopperSymbols sdk, IPropertySymbol threading, IFieldSymbol interfaceThread) {
+    internal IEnumerable<Fact> Facts(OperationBlockAnalysisContext block) {
+        ImmutableArray<IOperation> operations = block.OwningSymbol switch {
+            IFieldSymbol { IsStatic: true, IsReadOnly: true } field when IsSame(field.Type, interfaceThread.ContainingType) => block.OperationBlocks,
+            IMethodSymbol method when method.MethodKind is MethodKind.Constructor or MethodKind.StaticConstructor || OverriddenMembersAndSelf(method).Any(hook => IsOneOf(hook, sdk.Hooks))
+                => [.. block.OperationBlocks.Select(Root).Distinct().SelectMany(static root => root.DescendantsAndSelf())],
             _ => [],
         };
-        foreach (IOperation operation in held) {
-            (IFieldSymbol? Field, IOperation? Value) settled = operation switch {
-                IFieldInitializerOperation { InitializedFields: [var initialized, ..], Value: var given } => (initialized, given),
-                ISimpleAssignmentOperation { Target: IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } assigned }, Value: var given } => (assigned, given),
-                _ => default,
-            };
-            if (settled is ( { } state, { } value) && IsSame(state.Type, interfaceThread.ContainingType)) _fields.Enqueue((OriginalDeclaration(state), Constant(value)));
-        }
-
-        if (analysis.OwningSymbol is not IMethodSymbol { IsStatic: false } owner) return;
-
-        if (held.OfType<IInvocationOperation>().FirstOrDefault(static call => call.TargetMethod.MethodKind is MethodKind.Constructor) is { TargetMethod: var chained })
-            _chained.TryAdd(OriginalDeclaration(owner), chained);
-        if (held.FirstOrDefault(Sets) is not { } written) return;
-
-        IOperation body = analysis.OperationBlocks.First(block => Root(block) == Root(written));
-        DataFlow flow = host.Flow(Root(body), analysis.GetControlFlowGraph(body), analysis.CancellationToken);
-        (ImmutableArray<IOperation> writes, bool inherited) = flow.Before(Root(body), Sets);
-        _written.TryAdd(OriginalDeclaration(owner), [.. writes.SelectMany(write => Chosen(flow, write)).Concat(inherited || writes.IsEmpty ? [(Mode.Inherited, null)] : []).Distinct()]);
+        return operations.SelectMany(Fields).Concat(block.OwningSymbol is IMethodSymbol { IsStatic: false } owner ? Writes(owner, operations, block) : []);
     }
 
-    private static ImmutableArray<IOperation> Executed(ImmutableArray<IOperation> blocks) => [.. blocks.Select(Root).Distinct().SelectMany(static root => root.DescendantsAndSelf())];
+    private IEnumerable<Fact> Fields(IOperation operation)
+        => (operation switch {
+            IFieldInitializerOperation { InitializedFields: [var initialized, ..], Value: var initial } => (Field: initialized, Value: initial),
+            ISimpleAssignmentOperation { Target: IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } assigned }, Value: var assignment } => (assigned, assignment),
+            _ => default((IFieldSymbol Field, IOperation Value)?),
+        }) is (var field, var value) && IsSame(field.Type, interfaceThread.ContainingType)
+            ? [new Fact.ThreadingField(OriginalDeclaration(field), ConstantThreading(value))]
+            : [];
 
-    internal IEnumerable<(IMethodSymbol Process, ImmutableArray<Mode> Modes)> Solves
-        => graph.Implementations(sdk.Processes).Select(row => (row.Method, sdk.Hooks
-            .Select(hook => BaseTypesAndSelf(row.Type).SelectMany(owner
-                => owner.GetMembers(hook.Name)).OfType<IMethodSymbol>().FirstOrDefault(method => OverriddenMembersAndSelf(method).Any(held => IsSame(held, hook))))
-            .OfType<IMethodSymbol>()
-            .Aggregate(
-                row.Type.InstanceConstructors.SelectMany(made => Made(made, [with(SymbolEqualityComparer.Default)])).Distinct().ToImmutableArray(),
-                (modes, hook) => [.. Modes(hook).SelectMany(IEnumerable<Mode> (written) => written is Mode.Inherited ? modes : [written]).Distinct()])));
+    private IEnumerable<Fact> Writes(IMethodSymbol owner, ImmutableArray<IOperation> operations, OperationBlockAnalysisContext block)
+        => [
+            .. from call in operations.OfType<IInvocationOperation>().Where(static call => call.TargetMethod.MethodKind is MethodKind.Constructor).Take(1)
+               select new Fact.ConstructorCall(OriginalDeclaration(owner), call.TargetMethod),
+            .. from write in operations.Where(WritesThreading).Take(1)
+               from body in block.OperationBlocks.Where(body => Root(body) == Root(write)).Take(1)
+               let flow = host.Flow(Root(body), block.GetControlFlowGraph(body), block.CancellationToken)
+               let final = flow.Before(Root(body), WritesThreading)
+               from row in final.Nearest.SelectMany(last => WrittenThreading(last, flow))
+                   .Concat(final.FromEntry || final.Nearest.IsEmpty ? [(ComponentThreading.Inherited, null)] : []).Distinct()
+               select new Fact.ThreadingWrite(OriginalDeclaration(owner), row.Threading, row.Field),
+        ];
 
     // --- [ASSIGNMENTS]
 
-    private bool Sets(IOperation held)
-        => held switch {
-            ISimpleAssignmentOperation { Target: var target } => Threaded(target),
-            IDeconstructionAssignmentOperation { Target: var target } => Writes(target),
+    private bool WritesThreading(IOperation operation)
+        => operation switch {
+            ISimpleAssignmentOperation { Target: var target } => IsThreading(target),
+            IDeconstructionAssignmentOperation { Target: var target }
+                => TraverseBreadthFirst([target], static part => part is ITupleOperation { Elements: var elements } ? elements : []).Any(IsThreading),
             _ => false,
-        } && FirstAncestor<IOperation>(held, static outer => outer is IAnonymousFunctionOperation or ILocalFunctionOperation) is null;
+        } && ContainingBody(operation) == Root(operation);
 
-    private bool Threaded(IOperation target)
+    private bool IsThreading(IOperation target)
         => target is IPropertyReferenceOperation { Property: var property, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } }
         && IsSame(property, threading);
 
-    private bool Writes(IOperation target) => target is ITupleOperation { Elements: var elements } ? elements.Any(Writes) : Threaded(target);
-
-    private IOperation? Assigned(IOperation target, IOperation value)
+    private IOperation? AssignedValue(IOperation target, IOperation value)
         => (target, SkipConversions(value)) switch {
             (ITupleOperation { Elements: var targets }, ITupleOperation { Elements: var values }) when targets.Length == values.Length
-                => targets.Zip(values, Assigned).OfType<IOperation>().LastOrDefault(),
-            _ => Threaded(target) ? value : null,
+                => targets.Zip(values, AssignedValue).OfType<IOperation>().LastOrDefault(),
+            _ => IsThreading(target) ? value : null,
         };
 
-    private IEnumerable<(Mode Mode, ISymbol? Field)> Chosen(DataFlow flow, IOperation write)
-        => write is IAssignmentOperation { Target: var target, Value: var given } && Assigned(target, given) is { } value
-            ? flow.ReachingDefinitions(value).Select(origin => (
-                Mode: Constant(origin),
-                Field: origin is IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } state } ? OriginalDeclaration(state) : null)).DefaultIfEmpty((Mode.Unknown, null))
-            : [(Mode.Unknown, null)];
+    private IEnumerable<(ComponentThreading Threading, ISymbol? Field)> WrittenThreading(IOperation write, DataFlow flow)
+        => write is IAssignmentOperation { Target: var target, Value: var assigned } && AssignedValue(target, assigned) is { } value
+            ? flow.ReachingDefinitions(value)
+                .Select(origin => (ConstantThreading(origin), origin is IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } field } ? OriginalDeclaration(field) : null))
+                .DefaultIfEmpty((ComponentThreading.Unknown, null))
+            : [(ComponentThreading.Unknown, null)];
 
-    private Mode Constant(IOperation value)
+    private ComponentThreading ConstantThreading(IOperation value)
         => value.ConstantValue switch {
-            { HasValue: false } => Mode.Unknown,
-            { Value: var state } => Equals(state, interfaceThread.ConstantValue) ? Mode.Ui : Mode.Worker,
+            { HasValue: false } => ComponentThreading.Unknown,
+            { Value: var constant } => Equals(constant, interfaceThread.ConstantValue) ? ComponentThreading.Interface : ComponentThreading.Worker,
         };
-
-    // --- [MODES]
-
-    private IEnumerable<Mode> Modes(IMethodSymbol method)
-        => _written.TryGetValue(OriginalDeclaration(method), out ImmutableArray<(Mode Mode, ISymbol? Field)> rows)
-            ? rows.SelectMany(IEnumerable<Mode> (row) => row.Field is { } state ? Fields[state].DefaultIfEmpty(Mode.Unknown) : [row.Mode])
-            : [IsInSource(method) || InAssemblyOf(method, sdk.Component) ? Mode.Inherited : Mode.Unknown];
-
-    private IEnumerable<Mode> Made(IMethodSymbol made, ImmutableHashSet<ISymbol> seen)
-        => seen.Contains(OriginalDeclaration(made)) ? [] : Modes(made).SelectMany(IEnumerable<Mode> (mode) => mode is not Mode.Inherited ? [mode]
-            : (_chained.TryGetValue(OriginalDeclaration(made), out IMethodSymbol? stated) ? stated
-                : made.ContainingType.BaseType?.InstanceConstructors.OrderBy(static held => held.Parameters.Length)
-                    .FirstOrDefault(static held => held.Parameters.All(static parameter => parameter.IsOptional || parameter.IsParams))) switch {
-                        null => [IsSame(made.ContainingType.BaseType, sdk.Component) ? Mode.Worker : Mode.Unknown],
-                { ContainingType: var owner } when IsSame(owner, sdk.Component) => [Mode.Worker],
-                        var next => Made(next, seen.Add(OriginalDeclaration(made))),
-                    });
 }
 
-file sealed class SolverReads(
-    CallGraph graph, ThreadFacts threads, ComponentThreads components, HeadlessDocuments headless, GrasshopperSymbols grasshopper, RhinoCommonSymbols rhino) : CompilationAnalyzer {
-    private readonly ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), (string Member, string What)> _reads = new();
+file sealed class Components(CallGraph graph, GrasshopperSymbols sdk, ImmutableArray<Fact> facts) {
+    private readonly ILookup<ISymbol, Fact.ThreadingWrite> _writes = facts.OfType<Fact.ThreadingWrite>().ToLookup(static write => write.Method, SymbolEqualityComparer.Default);
 
-    internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
+    private readonly ILookup<ISymbol, ComponentThreading> _fields = facts.OfType<Fact.ThreadingField>()
+        .ToLookup(static field => field.Field, static field => field.Threading, SymbolEqualityComparer.Default);
 
-    internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
-        threads.See(found, analysis);
-        headless.See(found, analysis);
-        foreach (IOperation site in Sites.Handing(found))
-            if (TargetSymbol(site is IDelegateCreationOperation { Target: IMethodReferenceOperation handed } ? handed : site) is { } member && Reading(member) is { } what
-                && !(ExplicitParent(site) is { } outer && TargetSymbol(outer) is { } wider && Reading(wider) is not null))
-                _reads.TryAdd(Sites.Position(site), (member.Name, what));
+    private readonly ILookup<ISymbol, IMethodSymbol> _constructorCalls = facts.OfType<Fact.ConstructorCall>()
+        .ToLookup(static call => call.Constructor, static call => call.Target, SymbolEqualityComparer.Default);
+
+    internal IEnumerable<(IMethodSymbol Process, ImmutableArray<ComponentThreading> Threading)> Solves
+        => from solve in graph.Implementations(sdk.Processes)
+           let hooks = from hook in sdk.Hooks
+                       from method in BaseTypesAndSelf(solve.Type).SelectMany(type => type.GetMembers(hook.Name)).OfType<IMethodSymbol>()
+                           .Where(method => OverriddenMembersAndSelf(method).Any(overridden => IsSame(overridden, hook))).Take(1)
+                       select method
+           select (solve.Method, hooks.Aggregate(
+               solve.Type.InstanceConstructors.SelectMany(constructor => ConstructedThreading(constructor, [with(SymbolEqualityComparer.Default)])).Distinct().ToImmutableArray(),
+               (current, hook) => [.. WrittenThreading(hook).SelectMany(IEnumerable<ComponentThreading> (written) => written is ComponentThreading.Inherited ? current : [written]).Distinct()]));
+
+    private IEnumerable<ComponentThreading> WrittenThreading(IMethodSymbol method)
+        => _writes[OriginalDeclaration(method)]
+            .SelectMany(write => write.Field is { } field ? _fields[field].DefaultIfEmpty(ComponentThreading.Unknown) : [write.Threading])
+            .DefaultIfEmpty(IsInSource(method) || InAssemblyOf(method, sdk.Component) ? ComponentThreading.Inherited : ComponentThreading.Unknown);
+
+    private IEnumerable<ComponentThreading> ConstructedThreading(IMethodSymbol constructor, ImmutableHashSet<ISymbol> seen)
+        => seen.Contains(OriginalDeclaration(constructor)) ? [] : WrittenThreading(constructor).SelectMany(written
+            => written is ComponentThreading.Inherited ? BaseThreading(constructor, seen.Add(OriginalDeclaration(constructor))) : [written]);
+
+    private IEnumerable<ComponentThreading> BaseThreading(IMethodSymbol constructor, ImmutableHashSet<ISymbol> seen)
+        => (_constructorCalls[OriginalDeclaration(constructor)].FirstOrDefault()
+            ?? constructor.ContainingType.BaseType?.InstanceConstructors.OrderBy(static candidate => candidate.Parameters.Length)
+                .FirstOrDefault(static candidate => candidate.Parameters.All(static parameter => parameter.IsOptional || parameter.IsParams))) switch {
+                    var target when IsSame(target?.ContainingType ?? constructor.ContainingType.BaseType, sdk.Component) => [ComponentThreading.Worker],
+                    null => [ComponentThreading.Unknown],
+                    var target => ConstructedThreading(target, seen),
+                };
+}
+
+// --- [SCRIPTS]
+
+file sealed class ScriptedCommands(CompilationStart host, RhinoCommonSymbols sdk) : ReachabilityScope(host) {
+    protected override IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis) => [];
+
+    protected override IEnumerable<Diagnostic> Find(CallGraph graph, ImmutableArray<Fact> facts, CancellationToken token)
+        => (from site in graph.Reached(graph.HandlersOf(raised => IsOneOf(raised, sdk.Deletions)), sdk.IsScript, IsPosted).Select(static call => call.Site).Distinct()
+            from watcher in sdk.Deletions
+            select Diagnostic.Create(Descriptors.ScriptInEventWatcher, site, DisplayName(watcher)))
+            .Concat(
+                from command in graph.Implementations(sdk.RunCommand)
+                let style = BaseTypesAndSelf(command.Type).Select(type => FindAttribute(type, sdk.CommandStyle)).FirstOrDefault(static attribute => attribute is not null)
+                where style?.ConstructorArguments is not [{ Value: int flags }] || sdk.ScriptRunner?.ConstantValue is not int runner || (flags & runner) is 0
+                where graph.Reached([command.Method], sdk.IsScript, member => IsPosted(member) || sdk.IsBackground(member)).Any()
+                from location in command.Type.Locations.Where(static location => location.IsInSource).Take(1)
+                select Diagnostic.Create(Descriptors.ScriptRunner, location, command.Type.Name));
+
+    private bool IsPosted(ISymbol member) => IsOneOf(member, sdk.AsynchronousDispatchers);
+}
+
+// --- [EDITS]
+
+file sealed class UnrecordedEdits(CompilationStart host, HeadlessDocuments headless, RhinoCommonSymbols sdk) : ReachabilityScope(host) {
+    private readonly ImmutableArray<ISymbol> _recordEnds = host.Members("M:Rhino.RhinoDoc.EndUndoRecord(System.UInt32)");
+
+    private readonly ImmutableArray<ISymbol> _recordConstructors = host.Members("O:Rhino.RhinoDocUndoRecord.#ctor");
+
+    private readonly ImmutableArray<ISymbol> _recordDisposals = host.Members("M:Rhino.RhinoDocUndoRecord.Dispose", "M:System.IDisposable.Dispose");
+
+    private readonly ImmutableArray<ISymbol> _recordingTests = host.Members("P:Rhino.RhinoDoc.UndoRecordingIsActive");
+
+    private readonly ImmutableArray<ISymbol> _recordSerials = host.Members("P:Rhino.RhinoDoc.CurrentUndoRecordSerialNumber");
+
+    private readonly ConditionalWeakTable<IOperation, StrongBox<ImmutableArray<IOperation>>> _undoOperations = new();
+
+    protected override IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis)
+        => headless.Facts(operation, analysis).Concat(
+            (operation is IInvocationOperation { TargetMethod: var method } && sdk.IsObjectEdit(method)) || edges.Any(static edge => !edge.Bodies.IsEmpty)
+                ? UndoFacts(operation, Host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                : []);
+
+    protected override IEnumerable<Diagnostic> Find(CallGraph graph, ImmutableArray<Fact> facts, CancellationToken token) {
+        ImmutableHashSet<Location> headlessSites = headless.Sites(facts);
+        ILookup<Location, Fact.ObjectEdit> edits = facts.OfType<Fact.ObjectEdit>().ToLookup(static edit => edit.Site);
+        ILookup<Location, Fact.UndoRecord> records = facts.OfType<Fact.UndoRecord>().ToLookup(static record => record.Site);
+        ILookup<Location, Fact.ArgumentIdentity> arguments = facts.OfType<Fact.ArgumentIdentity>().ToLookup(static argument => argument.Site);
+        ILookup<ISymbol, string> roots = graph.Implementations(sdk.Inputs).Select(static input => (Body: CallGraph.Node(input.Method), Name: DisplayName(input.Method)))
+            .Concat(from raised in sdk.InputEvents from handler in graph.HandlersOf(taker => IsSame(taker, raised)) select (Body: CallGraph.Node(handler), Name: DisplayName(raised)))
+            .ToLookup(static root => root.Body, static root => root.Name, SymbolEqualityComparer.Default);
+
+        bool IsRecordedInput(ISymbol body) => OverriddenMembersAndSelf(body).Any(member => IsOneOf(member, sdk.RecordedInputs));
+        ImmutableArray<(ISymbol Caller, CallGraph.Edge Edge)> calls = [
+            .. from body in TraverseBreadthFirst(
+                   roots.Select(static root => root.Key), body => graph.EdgesFrom(body, IsRecordedInput).SelectMany(static edge => edge.Bodies), SymbolEqualityComparer.Default)
+               from edge in graph.EdgesFrom(body, IsRecordedInput)
+               select (body, edge),
+        ];
+        ILookup<ISymbol, (ISymbol Caller, CallGraph.Edge Edge)> callers = (from call in calls from body in call.Edge.Bodies select (Body: body, Call: call))
+            .ToLookup(static row => row.Body, static row => row.Call, SymbolEqualityComparer.Default);
+
+        bool IsCovered(Location site, ImmutableArray<object> document) => records[site].Any(record => document.IsEmpty || record.Document.IsEmpty || DataFlow.SameIdentity(record.Document, document));
+
+        ImmutableArray<object> CallerDocument(CallGraph.Edge edge, ImmutableArray<object> document)
+            => document is not [IParameterSymbol parameter, ..] || !edge.Bodies.Any(body => IsSame(body, parameter.ContainingSymbol)) ? document
+                : arguments[edge.Site].FirstOrDefault(argument => IsSame(argument.Parameter, parameter)) is { Document: { IsEmpty: false } source } && (source.Length is 1 || document.Length is 1)
+                    ? source.AddRange(document.Skip(1))
+                    : [];
+
+        return from finding in (
+                   from call in calls
+                   where sdk.IsObjectEdit(call.Edge.Member) && !headlessSites.Contains(call.Edge.Site)
+                   from edit in edits[call.Edge.Site]
+                   where !IsCovered(edit.Site, edit.Document)
+                   from state in TraverseBreadthFirst([(Body: call.Caller, edit.Document)],
+                       state => from outer in callers[state.Body]
+                                let document = CallerDocument(outer.Edge, state.Document)
+                                where !IsCovered(outer.Edge.Site, document)
+                                select (Body: outer.Caller, Document: document),
+                       new UndoStateComparer())
+                   from root in roots[state.Body]
+                   select (edit.Site, Root: root)).Distinct()
+               select Diagnostic.Create(Descriptors.UnrecordedEdit, finding.Site, finding.Site.SourceTree?.GetText(token).ToString(finding.Site.SourceSpan), finding.Root);
     }
 
-    internal override void End(CompilationAnalysisContext end) {
-        ImmutableArray<(IMethodSymbol Process, ImmutableArray<ComponentThreads.Mode> Modes)> solves = [.. components.Solves];
-        ImmutableArray<ISymbol> progress = [.. graph.Given(taker => IsOneOf(taker, grasshopper.AnimationProgress))];
-        ImmutableArray<ISymbol> entries = [.. solves.Select(static row => row.Process).Concat(progress).Select(CallGraph.Node)];
+    // --- [UNDO]
+
+    private IEnumerable<Fact> UndoFacts(IOperation operation, DataFlow flow)
+        => [
+            .. operation is IInvocationOperation { TargetMethod: var method, Instance: var table } && sdk.IsObjectEdit(method)
+                ? [new Fact.ObjectEdit(operation.Syntax.GetLocation(),
+                    table is not null && flow.ReachingDefinitions(table) is [IPropertyReferenceOperation { Property: var property, Instance: var owner }] && IsOneOf(property, sdk.Objects)
+                        ? DocumentIdentity(owner, flow)
+                        : [])]
+                : Array.Empty<Fact>(),
+            .. from argument in CallGraph.Arguments(operation)
+               where IsSame(argument.Parameter?.Type, sdk.Document)
+               from parameter in new[] { argument.Parameter }.OfType<ISymbol>().Where(IsInSource)
+               select new Fact.ArgumentIdentity(operation.Syntax.GetLocation(), OriginalDeclaration(parameter), DocumentIdentity(argument.Value, flow)),
+            .. from undo in _undoOperations.GetValue(Root(operation), root => new([.. root.DescendantsAndSelf().Where(IsUndoOperation)])).Value
+               let document = DocumentIdentity(RecordedDocument(undo), flow)
+               where IsRecorded(operation, document, flow)
+               from site in CallSites.Of(operation)
+               select new Fact.UndoRecord(site.Syntax.GetLocation(), document),
+        ];
+
+    private bool IsUndoOperation(IOperation operation)
+        => TargetSymbol(operation) is { } member
+        && (IsOneOf(member, sdk.UndoRecords) || IsOneOf(member, _recordConstructors) || IsOneOf(member, _recordingTests) || IsOneOf(member, _recordSerials));
+
+    private static IOperation? RecordedDocument(IOperation undo)
+        => undo is IObjectCreationOperation creation ? creation.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value : CallGraph.Instance(undo);
+
+    private ImmutableArray<object> DocumentIdentity(IOperation? value, DataFlow flow)
+        => value switch {
+            null => [],
+            _ when flow.ReachingDefinitions(value) is [IPropertyReferenceOperation { Property: var serial, Instance: { } owner }] && IsOneOf(serial, sdk.Serials) => DocumentIdentity(owner, flow),
+            _ when IsSame(SkipConversions(value).Type, sdk.Document) && flow.Identity(value) is var identity && identity.All(static part => part is ISymbol) => identity,
+            _ => [],
+        };
+
+    private bool IsRecorded(IOperation operation, ImmutableArray<object> document, DataFlow flow) {
+        bool IsDocument(IOperation? value) => UndoStateComparer.IsSameDocument(DocumentIdentity(value, flow), document);
+
+        bool Opens(IOperation step)
+            => step switch {
+                IInvocationOperation call => IsOneOf(call.TargetMethod, sdk.UndoRecords) && IsDocument(call.Instance),
+                IObjectCreationOperation creation => IsOneOf(creation.Constructor, _recordConstructors) && IsInScope(creation, operation) && IsDocument(RecordedDocument(creation)),
+                _ => false,
+            };
+
+        bool Closes(IOperation step)
+            => step is IInvocationOperation { TargetMethod: var method, Instance: var instance } call
+            && ((IsOneOf(method, _recordEnds) && IsDocument(instance) && Argument(call, 0)?.ConstantValue is not { HasValue: true, Value: 0u })
+                || (IsOneOf(method, _recordDisposals) && instance is not null && flow.ReachingDefinitions(instance).Any(Opens)));
+
+        bool IsUnopened(IOperation condition, bool outcome)
+            => DataFlow.UndoState(condition, outcome) is (var serial, false) && flow.ReachingDefinitions(serial) is { IsEmpty: false } origins && origins.All(Opens);
+
+        bool IsActive(IOperation condition, bool outcome)
+            => (outcome && condition is IPropertyReferenceOperation test && IsOneOf(test.Property, _recordingTests) && IsDocument(test.Instance))
+            || (DataFlow.UndoState(condition, outcome) is (var value, true)
+                && flow.ReachingDefinitions(value) is [IPropertyReferenceOperation { Property: var serial, Instance: var owner }] && IsOneOf(serial, _recordSerials) && IsDocument(owner));
+
+        (ImmutableArray<IOperation> nearest, bool fromEntry) = flow.Before(operation, step => Opens(step) || Closes(step));
+        return (!fromEntry && !nearest.IsEmpty && nearest.All(Opens) && !flow.Guarded(operation, IsUnopened)) || (!nearest.Any(Closes) && flow.Guarded(operation, IsActive));
+    }
+
+    private static bool IsInScope(IObjectCreationOperation record, IOperation operation)
+        => (FirstAncestor<IUsingOperation>(record, region => region.Resources.Syntax.Span.Contains(record.Syntax.Span)) is not { } scope
+                || scope.Body.Syntax.Span.Contains(operation.Syntax.Span))
+            && (FirstAncestor<IUsingDeclarationOperation>(record, static _ => true)?.Parent is not { } block || block.Syntax.Span.Contains(operation.Syntax.Span));
+}
+
+file sealed class WorkerAccess(CompilationStart host, ThreadFacts threadFacts, HeadlessDocuments headless, RhinoCommonSymbols sdk) : ReachabilityScope(host) {
+    private readonly ImmutableArray<ISymbol> _watcherConstructor = host.Members("M:Rhino.EventWatcher.#ctor(System.Boolean)");
+
+    protected override IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis)
+        => [
+            .. threadFacts.Facts(operation, edges, analysis),
+            .. headless.Facts(operation, analysis),
+            .. operation is IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var raised, Instance: { } watcher } } && IsOneOf(raised, sdk.Watchers)
+                && Host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(watcher).Any(WatchesHeadlessDocuments)
+                ? edges.Select(edge => new Fact.WatcherHandler(CallGraph.Node(edge.Member), DisplayName(raised)))
+                : [],
+        ];
+
+    protected override IEnumerable<Diagnostic> Find(CallGraph graph, ImmutableArray<Fact> facts, CancellationToken token) {
+        Threads threads = new(graph, sdk, facts);
+        ImmutableHashSet<Location> headlessSites = headless.Sites(facts);
+        bool IsInterfaceAccess(ISymbol member) => sdk.IsThreadBound(member) || IsOneOf(member, sdk.RuntimeData);
+        return from access in threads.Reached(threads.Callbacks, static _ => true, IsInterfaceAccess).Concat(threads.Reached(
+                   facts.OfType<Fact.WatcherHandler>().Select(static handler => (handler.Body, handler.Event)), static _ => false,
+                   member => IsInterfaceAccess(member) || IsOneOf(member, sdk.ObjectEdits)))
+               where !headlessSites.Contains(access.Site)
+               group access.Source by access.Site into sources
+               select Diagnostic.Create(Descriptors.BackgroundControl, sources.Key, sources.Key.SourceTree?.GetText(token).ToString(sources.Key.SourceSpan),
+                   sources.OrderBy(static source => source, StringComparer.Ordinal).First());
+    }
+
+    private bool WatchesHeadlessDocuments(IOperation watcher)
+        => watcher is IObjectCreationOperation { Constructor: { } constructor, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: true } }] }
+        && IsOneOf(constructor, _watcherConstructor);
+}
+
+// --- [SOLUTIONS]
+
+file sealed class InterfaceReads(
+    CompilationStart host, ThreadFacts threadFacts, ComponentFacts componentFacts, HeadlessDocuments headless, GrasshopperSymbols grasshopper, RhinoCommonSymbols rhino)
+    : ReachabilityScope(host) {
+    internal override bool ReadsBlocks => true;
+
+    protected override IEnumerable<Fact> Facts(OperationBlockAnalysisContext block) => componentFacts.Facts(block);
+
+    protected override IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis)
+        => [
+            .. threadFacts.Facts(operation, edges, analysis),
+            .. headless.Facts(operation, analysis),
+            .. from site in CallSites.Of(operation)
+               from member in new[] { TargetSymbol(site is IDelegateCreationOperation { Target: IMethodReferenceOperation method } ? method : site) }.OfType<ISymbol>()
+               from kind in new[] { InterfaceKind(member) }.OfType<string>()
+               where !(ExplicitParent(site) is { } parent && TargetSymbol(parent) is { } containing && InterfaceKind(containing) is not null)
+               select new Fact.InterfaceRead(site.Syntax.GetLocation(), member.Name, kind),
+        ];
+
+    protected override IEnumerable<Diagnostic> Find(CallGraph graph, ImmutableArray<Fact> facts, CancellationToken token) {
+        Threads threads = new(graph, rhino, facts);
+        ImmutableHashSet<Location> headlessSites = headless.Sites(facts);
+        ILookup<Location, Fact.InterfaceRead> reads = facts.OfType<Fact.InterfaceRead>().ToLookup(static read => read.Site);
+        ImmutableArray<(IMethodSymbol Process, ImmutableArray<ComponentThreading> Threading)> solves = [.. new Components(graph, grasshopper, facts).Solves];
+        ImmutableArray<ISymbol> progress = [.. graph.HandlersOf(raised => IsOneOf(raised, grasshopper.AnimationProgress))];
+        ImmutableArray<ISymbol> entries = [.. solves.Select(static solve => solve.Process).Concat(progress).Select(CallGraph.Node)];
         ImmutableHashSet<ISymbol> reachable = graph.Reached(entries, static _ => true, static _ => false)
-            .SelectMany(static row => row.Bodies).Concat(entries).ToImmutableHashSet(SymbolEqualityComparer.Default);
-        IEnumerable<ISymbol> roots = solves.Where(static row => row.Modes.Contains(ComponentThreads.Mode.Worker)).Select(static row => row.Process).Concat(progress);
-        foreach ((SyntaxTree Tree, TextSpan Span) position in threads.Reached(
-                roots.Select(static root => (Body: CallGraph.Node(root), Source: DisplayName(root))).Concat(threads.Callbacks.Where(row => reachable.Contains(row.Body))),
-                threads.Continued(reachable.Contains),
-                member => Reading(member) is not null)
-            .Select(static row => Sites.Position(row.Site)).Distinct())
-            if (_reads.TryGetValue(position, out (string Member, string What) read) && !headless.Owns(position))
-                end.ReportDiagnostic(Diagnostic.Create(Descriptors.UiThreadRead, Location.Create(position.Tree, position.Span), read.Member, read.What));
+            .SelectMany(static call => call.Bodies).Concat(entries).ToImmutableHashSet(SymbolEqualityComparer.Default);
+        return from site in threads.Reached(
+                   solves.Where(static solve => solve.Threading.Contains(ComponentThreading.Worker)).Select(static solve => solve.Process).Concat(progress)
+                       .Select(static root => (Body: CallGraph.Node(root), Source: DisplayName(root))).Concat(threads.Callbacks.Where(callback => reachable.Contains(callback.Body))),
+                   reachable.Contains,
+                   member => InterfaceKind(member) is not null).Select(static access => access.Site).Distinct()
+               where !headlessSites.Contains(site)
+               from read in reads[site].Take(1)
+               select Diagnostic.Create(Descriptors.UiThreadRead, site, read.Member, read.Kind);
     }
 
-    private string? Reading(ISymbol member)
+    private string? InterfaceKind(ISymbol member)
         => member switch {
             IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction } => null,
-            _ when threads.Dispatched(member) || IsOneOf(member, rhino.Headless) => null,
+            _ when IsOneOf(member, rhino.Dispatchers) || IsOneOf(member, rhino.Headless) => null,
             { ContainingType: var owner } when rhino.Document is { } document && InheritsFrom(owner, document) => "the Rhino document",
-            _ when rhino.EtoMember(member) => "an Eto control",
-            { ContainingType: var owner } when rhino.InterfaceType(owner) => "a Rhino UI member",
-            { ContainingType: var owner } when IsSame(owner, rhino.App) && MemberType(member) is var shown
-                && (rhino.InterfaceType(shown) || (rhino.Control is { } control && InheritsFrom(shown, control))) => "a `RhinoApp` UI member",
+            _ when rhino.IsControlMember(member) => "an Eto control",
+            { ContainingType: var owner } when rhino.IsInterfaceType(owner) => "a Rhino UI member",
+            { ContainingType: var owner } when IsSame(owner, rhino.App) && MemberType(member) is var type
+                && (rhino.IsInterfaceType(type) || (rhino.Control is { } control && InheritsFrom(type, control))) => "a `RhinoApp` UI member",
             _ => null,
         };
 }
 
-file sealed class CallsIn(
-    CallGraph graph,
-    Action<IOperation, OperationAnalysisContext> see,
-    Func<IEnumerable<ISymbol>> roots,
-    Func<ISymbol, bool> targets,
-    Func<ISymbol, bool> stops,
-    Func<CallGraph.Edge, bool>? skip,
-    Func<SyntaxReference, ISymbol, Diagnostic?> find) : CompilationAnalyzer {
-    internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
+file sealed class InterfaceWaits(CompilationStart host, ThreadFacts threadFacts, ComponentFacts componentFacts, GrasshopperSymbols grasshopper, RhinoCommonSymbols rhino)
+    : ReachabilityScope(host) {
+    internal override bool ReadsBlocks => true;
 
-    internal override void Analyze(IOperation found, OperationAnalysisContext analysis) => see(found, analysis);
+    protected override IEnumerable<Fact> Facts(OperationBlockAnalysisContext block) => componentFacts.Facts(block);
 
-    internal override void End(CompilationAnalysisContext end) {
-        foreach (Diagnostic diagnostic in (
-            from reached in graph.Reached(roots(), targets, stops, skip)
-            group reached by Sites.Position(reached.Site) into site
-            let evidence = site.OrderBy(static row => DisplayName(EnclosingMember(row.Root)), StringComparer.Ordinal).First()
-            select find(evidence.Site, evidence.Root)).OfType<Diagnostic>())
-            end.ReportDiagnostic(diagnostic);
-    }
+    protected override IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis) => threadFacts.Facts(operation, edges, analysis);
+
+    protected override IEnumerable<Diagnostic> Find(CallGraph graph, ImmutableArray<Fact> facts, CancellationToken token)
+        => from call in graph.Reached(
+               graph.Implementations(rhino.RunCommand).Select(static command => command.Method)
+                   .Concat(new Components(graph, grasshopper, facts).Solves
+                       .Where(static solve => !solve.Threading.IsEmpty && solve.Threading.All(static threading => threading is ComponentThreading.Interface)).Select(static solve => solve.Process))
+                   .Concat(graph.HandlersOf(taker => (taker is IEventSymbol && rhino.IsControlMember(taker)) || IsOneOf(taker, rhino.Dispatchers))),
+               member => IsOneOf(member, grasshopper.Waits),
+               rhino.IsBackground,
+               new Threads(graph, rhino, facts).IsDetached)
+           group DisplayName(EnclosingMember(call.Root)) by call.Site into roots
+           select Diagnostic.Create(Descriptors.UiThreadSolve, roots.Key, DisplayName(grasshopper.Waits[0]), roots.OrderBy(static root => root, StringComparer.Ordinal).First());
 }
 
-file sealed class ScriptedCommands(CallGraph graph, ThreadFacts threads, RhinoCommonSymbols sdk) : CompilationAnalyzer {
-    internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
+file sealed class ParallelCalls(CompilationStart host, GrasshopperSymbols sdk) : ReachabilityScope(host) {
+    private readonly ImmutableArray<ISymbol> _operatorTypes = host.Members($"T:{typeof(ParallelEnumerable).FullName}", $"T:{typeof(Enumerable).FullName}");
 
-    internal override void Analyze(IOperation found, OperationAnalysisContext analysis) => graph.See(found, analysis);
+    private readonly ImmutableArray<ISymbol> _deferredTypes = host.Members(
+        $"T:{typeof(ParallelQuery).FullName}", $"T:{typeof(ParallelQuery<>).FullName}", $"T:{typeof(OrderedParallelQuery<>).FullName}",
+        $"T:{typeof(IEnumerable<>).FullName}", $"T:{typeof(IOrderedEnumerable<>).FullName}");
 
-    internal override void End(CompilationAnalysisContext end) {
-        bool Scripts(ISymbol member) => IsOneOf(member, sdk.Scripts) || IsOneOf(member, sdk.MenuScripts);
-        bool Posted(ISymbol member) => IsOneOf(member, sdk.Posts);
-        IEnumerable<Diagnostic> watchers
-            = from position in graph.Reached(graph.Given(taker => IsOneOf(taker, sdk.Deletions)), Scripts, Posted).Select(static row => Sites.Position(row.Site)).Distinct()
-              from watcher in sdk.Deletions
-              select Diagnostic.Create(Descriptors.ScriptInEventWatcher, Location.Create(position.Tree, position.Span), DisplayName(watcher));
-        ILookup<ISymbol, INamedTypeSymbol> commands = (
-            from command in graph.Implementations(sdk.RunCommand)
-            let style = BaseTypesAndSelf(command.Type).Select(held => FindAttribute(held, sdk.CommandStyle)).FirstOrDefault(static held => held is not null)
-            where style?.ConstructorArguments is not [{ Value: int flags }] || sdk.ScriptRunner?.ConstantValue is not int runner || (flags & runner) is 0
-            select command).ToLookup(static ISymbol (command) => command.Method, static command => command.Type, SymbolEqualityComparer.Default);
-        IEnumerable<Diagnostic> unstyled
-            = from body in graph.Reached(commands.Select(static command => command.Key), Scripts, member => Posted(member) || threads.Background(member))
-                  .Select(static row => row.Root).Distinct(SymbolEqualityComparer.Default)
-              from command in commands[body]
-              from location in command.Locations.Where(static site => site.IsInSource).Take(1)
-              select Diagnostic.Create(Descriptors.ScriptRunner, location, command.Name);
+    protected override IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis)
+        => operation is IInvocationOperation { TargetMethod: var method } call && IsOneOf(method, sdk.Parallels)
+            && (!IsOneOf(method.ContainingType, _operatorTypes) || IsExecuted(call, Host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)))
+            ? [new Fact.ParallelCall(call.Syntax.GetLocation(), NameLocation(call), DisplayName(method))]
+            : [];
 
-        foreach (Diagnostic finding in watchers.Concat(unstyled)) end.ReportDiagnostic(finding);
-    }
+    protected override IEnumerable<Diagnostic> Find(CallGraph graph, ImmutableArray<Fact> facts, CancellationToken token)
+        => from site in graph.Reached(graph.Implementations(sdk.Processes).Select(static solve => solve.Method), member => IsOneOf(member, sdk.Parallels), static _ => false)
+               .Select(static call => call.Site).Distinct()
+           join call in facts.OfType<Fact.ParallelCall>() on site equals call.Site
+           select Diagnostic.Create(Descriptors.UnbudgetedParallel, call.Name, call.Method);
+
+    private bool IsExecuted(IOperation query, DataFlow flow)
+        => flow.Copies(query).Any(read => ExplicitParent(read) switch {
+            IForEachLoopOperation or ISpreadOperation => true,
+            IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var next } call } when IsOneOf(next.ContainingType, _operatorTypes)
+                => !IsOneOf(call.Type, _deferredTypes) || IsExecuted(call, flow),
+            _ => false,
+        });
 }
 
-file sealed class DocumentStateComparer : IEqualityComparer<(ISymbol Body, ImmutableArray<object> Document)> {
-    public bool Equals((ISymbol Body, ImmutableArray<object> Document) x, (ISymbol Body, ImmutableArray<object> Document) y)
-        => SymbolEqualityComparer.Default.Equals(x.Body, y.Body)
-        && ((x.Document.IsEmpty && y.Document.IsEmpty) || DataFlow.SameIdentity(x.Document, y.Document));
-
-    public int GetHashCode((ISymbol Body, ImmutableArray<object> Document) obj) => SymbolEqualityComparer.Default.GetHashCode(obj.Body);
-}
-
-file sealed class UnrecordedEdits(CompilationStart host, CallGraph graph, HeadlessDocuments headless, RhinoCommonSymbols sdk) : CompilationAnalyzer {
-    private readonly ImmutableArray<ISymbol> _ends = host.Members("M:Rhino.RhinoDoc.EndUndoRecord(System.UInt32)");
-    private readonly ImmutableArray<ISymbol> _records = host.Members("O:Rhino.RhinoDocUndoRecord.#ctor");
-    private readonly ImmutableArray<ISymbol> _active = host.Members("P:Rhino.RhinoDoc.UndoRecordingIsActive");
-    private readonly ImmutableArray<ISymbol> _serials = host.Members("P:Rhino.RhinoDoc.CurrentUndoRecordSerialNumber");
-    private readonly ImmutableArray<ISymbol> _dispose = host.Members("M:Rhino.RhinoDocUndoRecord.Dispose", "M:System.IDisposable.Dispose");
-    private readonly ConditionalWeakTable<IOperation, StrongBox<ImmutableArray<IOperation>>> _boundaries = new();
-    private readonly ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), ImmutableArray<object>> _writes = new();
-    private readonly ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), ImmutableArray<ImmutableArray<object>>> _recorded = new();
-    private readonly ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), ImmutableArray<(ISymbol Into, ImmutableArray<object> From)>> _passed = new();
-
-    private CompilationStart Host { get; } = host;
-
-    internal static bool Changes(ISymbol member, RhinoCommonSymbols sdk) => IsOneOf(member, sdk.ObjectEdits) || IsOneOf(member, sdk.Commits);
-
-    internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
-
-    internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
-        graph.See(found, analysis);
-        headless.See(found, analysis);
-        if (TargetSymbol(found) is not { } member || IsInside<INameOfOperation>(found)) return;
-
-        bool writes = found is IInvocationOperation && Changes(member, sdk);
-        ImmutableArray<IOperation> sites = [.. Sites.Handing(found)];
-        if (!writes && sites.Length is 1 && !IsInSource(member) && member is not IMethodSymbol { MethodKind: MethodKind.DelegateInvoke }) return;
-
-        DataFlow flow = Host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-        ImmutableArray<object> Document(IOperation? value)
-            => value is null ? []
-                : flow.ReachingDefinitions(value) is [IPropertyReferenceOperation { Property: var serial, Instance: { } owner }] && IsOneOf(serial, sdk.Serials) ? Document(owner)
-                : IsSame(SkipConversions(value).Type, sdk.Document) && flow.Identity(value) is var identity && identity.All(static part => part is ISymbol) ? identity
-                : [];
-
-        if (writes)
-            _writes.TryAdd(Sites.Position(found), found is IInvocationOperation { Instance: { } table }
-                && flow.ReachingDefinitions(table) is [IPropertyReferenceOperation { Property: var property, Instance: { } receiver }] && IsOneOf(property, sdk.Objects)
-                ? Document(receiver) : []);
-        if (IsInSource(member))
-            _passed.TryAdd(Sites.Position(found), [
-                .. Sites.Arguments(found).Where(argument => IsSame(argument.Parameter?.Type, sdk.Document))
-                    .Select(argument => (OriginalDeclaration(argument.Parameter!), Document(argument.Value))),
-            ]);
-
-        ImmutableArray<IOperation> boundaries = _boundaries.GetValue(Root(found), root => new([
-            .. root.DescendantsAndSelf().Where(held => TargetSymbol(held) is { } boundary
-                && (IsOneOf(boundary, sdk.UndoRecords) || IsOneOf(boundary, _records) || IsOneOf(boundary, _active) || IsOneOf(boundary, _serials))),
-        ])).Value;
-        IOperation? Recorder(IOperation boundary)
-            => boundary switch {
-                IInvocationOperation call => call.Instance,
-                IObjectCreationOperation creation => creation.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value,
-                IPropertyReferenceOperation read => read.Instance,
-                _ => null,
-            };
-
-        bool Recorded(ImmutableArray<object> document) {
-            bool Matches(IOperation? value) => Document(value) is var held && (document.IsEmpty ? held.IsEmpty : DataFlow.SameIdentity(held, document));
-
-            bool Opens(IOperation held)
-                => (held switch {
-                    IInvocationOperation call => IsOneOf(call.TargetMethod, sdk.UndoRecords),
-                    IObjectCreationOperation creation => IsOneOf(creation.Constructor, _records)
-                        && (FirstAncestor<IUsingOperation>(creation, region => region.Resources.Syntax.Span.Contains(creation.Syntax.Span)) is not { } scope
-                            || scope.Body.Syntax.Span.Contains(found.Syntax.Span))
-                        && (FirstAncestor<IUsingDeclarationOperation>(creation, static _ => true)?.Parent is not { } block || block.Syntax.Span.Contains(found.Syntax.Span)),
-                    _ => false,
-                }) && Matches(Recorder(held));
-
-            bool Closes(IOperation held)
-                => held is IInvocationOperation call && ((IsOneOf(call.TargetMethod, _ends) && Matches(call.Instance)
-                        && Argument(call, 0)?.ConstantValue is not { HasValue: true, Value: 0u })
-                    || (IsOneOf(call.TargetMethod, _dispose) && call.Instance is { } record && flow.ReachingDefinitions(record).Any(Opens)));
-
-            (ImmutableArray<IOperation> prior, bool entered) = flow.Before(found, held => Opens(held) || Closes(held));
-            return (!entered && !prior.IsEmpty && prior.All(Opens) && !flow.Guarded(found, (condition, outcome) => DataFlow.UndoState(condition, outcome) is (var value, false)
-                    && flow.ReachingDefinitions(value) is { IsEmpty: false } origins && origins.All(Opens)))
-                || (!prior.Any(Closes) && flow.Guarded(found, (condition, outcome) =>
-                    (outcome && condition is IPropertyReferenceOperation active && IsOneOf(active.Property, _active) && Matches(active.Instance))
-                    || (DataFlow.UndoState(condition, outcome) is (var value, true)
-                        && flow.ReachingDefinitions(value) is [IPropertyReferenceOperation { Property: var serial, Instance: var owner }] && IsOneOf(serial, _serials) && Matches(owner))));
-        }
-
-        ImmutableArray<ImmutableArray<object>> recorded = [
-            .. boundaries.Select(boundary => Document(Recorder(boundary)))
-                .Aggregate(ImmutableArray<ImmutableArray<object>>.Empty, static (known, document)
-                    => known.Any(held => (held.IsEmpty && document.IsEmpty) || DataFlow.SameIdentity(held, document)) ? known : known.Add(document))
-                .Where(Recorded),
-        ];
-        if (!recorded.IsEmpty)
-            foreach (IOperation site in sites) _recorded.TryAdd(Sites.Position(site), recorded);
-    }
-
-    internal override void End(CompilationAnalysisContext end) {
-        ILookup<ISymbol, string> roots = graph.Implementations(sdk.Inputs).Select(static input => (Body: CallGraph.Node(input.Method), Shown: DisplayName(input.Method)))
-            .Concat(from raised in sdk.InputEvents from body in graph.Given(taker => IsSame(taker, raised)) select (Body: CallGraph.Node(body), Shown: DisplayName(raised)))
-            .ToLookup(static root => root.Body, static root => root.Shown, SymbolEqualityComparer.Default);
-
-        bool Records(ISymbol body) => OverriddenMembersAndSelf(body).Any(held => IsOneOf(held, sdk.RecordedInputs));
-        ImmutableArray<(ISymbol Caller, CallGraph.Edge Edge)> edges = [
-            .. from body in TraverseBreadthFirst(roots.Select(static root => root.Key), body => graph.Leaving(body, Records, skip: null).SelectMany(static edge => edge.Bodies),
-                   SymbolEqualityComparer.Default)
-               from edge in graph.Leaving(body, Records, skip: null)
-               select (body, edge),
-        ];
-        ILookup<ISymbol, (ISymbol Caller, CallGraph.Edge Edge)> callers = (from row in edges from body in row.Edge.Bodies select (Body: body, Row: row))
-            .ToLookup(static row => row.Body, static row => row.Row, SymbolEqualityComparer.Default);
-
-        bool Covered(CallGraph.Edge edge, ImmutableArray<object> document)
-            => _recorded.TryGetValue(Sites.Position(edge.Site), out ImmutableArray<ImmutableArray<object>> recorded)
-            && (document.IsEmpty || recorded.Any(held => held.IsEmpty || DataFlow.SameIdentity(held, document)));
-
-        ImmutableArray<object> Passed(CallGraph.Edge edge, ImmutableArray<object> document)
-            => document is not [IParameterSymbol parameter, ..] || !edge.Bodies.Any(body => IsSame(body, parameter.ContainingSymbol)) ? document
-                : _passed.TryGetValue(Sites.Position(edge.Site), out ImmutableArray<(ISymbol Into, ImmutableArray<object> From)> given)
-                    && given.FirstOrDefault(row => IsSame(row.Into, parameter)).From is { IsDefaultOrEmpty: false } source && (source.Length is 1 || document.Length is 1)
-                    ? source.AddRange(document.Skip(1))
-                : [];
-
-        foreach (((SyntaxTree Tree, TextSpan Span) Position, string Root) finding in (
-            from row in edges
-            let position = Sites.Position(row.Edge.Site)
-            where Changes(row.Edge.Member, sdk) && _writes.ContainsKey(position) && !headless.Owns(position) && !Covered(row.Edge, _writes[position])
-            from held in TraverseBreadthFirst([(Body: row.Caller, Document: _writes[position])],
-                held => from call in callers[held.Body]
-                        let document = Passed(call.Edge, held.Document)
-                        where !Covered(call.Edge, document)
-                        select (Body: call.Caller, Document: document),
-                new DocumentStateComparer())
-            from shown in roots[held.Body]
-            select (position, shown)).Distinct())
-            end.ReportDiagnostic(Diagnostic.Create(Descriptors.UnrecordedEdit, Location.Create(finding.Position.Tree, finding.Position.Span),
-                finding.Position.Tree.GetText(end.CancellationToken).ToString(finding.Position.Span), finding.Root));
-    }
-}
-
-file sealed class WorkerAccess(CompilationStart host, CallGraph graph, ThreadFacts threads, HeadlessDocuments headless, RhinoCommonSymbols sdk) : CompilationAnalyzer {
-    private readonly ImmutableArray<ISymbol> _watcherConstructor = host.Members("M:Rhino.EventWatcher.#ctor(System.Boolean)");
-
-    private readonly ConcurrentDictionary<ISymbol, string> _watching = new(SymbolEqualityComparer.Default);
-
-    private CompilationStart Host { get; } = host;
-
-    internal override ImmutableArray<OperationKind> Kinds => CallGraph.s_kinds;
-
-    internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
-        threads.See(found, analysis);
-        headless.See(found, analysis);
-        if (found is IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var raised, Instance: { } watcher }, HandlerValue: var handler }
-            && IsOneOf(raised, sdk.Watchers)
-            && Host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(watcher).Any(origin
-                => origin is IObjectCreationOperation { Constructor: { } constructor, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: true } }] }
-                && IsOneOf(constructor, _watcherConstructor)))
-            foreach (IMethodSymbol body in graph.Targets(handler, analysis)) _watching.TryAdd(CallGraph.Node(body), DisplayName(raised));
-    }
-
-    internal override void End(CompilationAnalysisContext end) {
-        bool Bound(ISymbol member) => sdk.Bound(member) || IsOneOf(member, sdk.RuntimeData);
-        foreach (((SyntaxTree Tree, TextSpan Span) Position, string Source) finding in threads.Reached(threads.Callbacks, threads.Continued(static _ => true), Bound)
-            .Concat(threads.Reached(_watching.Select(static row => (Body: row.Key, Source: row.Value)), [], member => Bound(member) || IsOneOf(member, sdk.ObjectEdits)))
-            .GroupBy(static row => Sites.Position(row.Site), static row => row.Source)
-            .Where(rows => !headless.Owns(rows.Key))
-            .Select(static rows => (rows.Key, rows.OrderBy(static source => source, StringComparer.Ordinal).First())))
-            end.ReportDiagnostic(Diagnostic.Create(Descriptors.BackgroundControl, Location.Create(finding.Position.Tree, finding.Position.Span),
-                finding.Position.Tree.GetText(end.CancellationToken).ToString(finding.Position.Span), finding.Source));
-    }
-}
-
-file sealed class SolveBodies(CompilationStart host, CallGraph graph, HeadlessDocuments headless, GrasshopperSymbols grasshopper, RhinoCommonSymbols rhino) : CompilationAnalyzer {
-    private readonly ImmutableArray<ISymbol> _polls = host.Members(
+file sealed class SolutionBodies(CompilationStart host, HeadlessDocuments headless, GrasshopperSymbols grasshopper, RhinoCommonSymbols rhino) : ReachabilityScope(host) {
+    private readonly ImmutableArray<ISymbol> _cancellationChecks = host.Members(
         $"M:{typeof(CancellationToken).FullName}.{nameof(CancellationToken.ThrowIfCancellationRequested)}",
         $"P:{typeof(CancellationToken).FullName}.{nameof(CancellationToken.IsCancellationRequested)}",
         $"P:{typeof(CancellationTokenSource).FullName}.{nameof(CancellationTokenSource.IsCancellationRequested)}");
-    private readonly ImmutableArray<ISymbol> _linked = host.Members($"O:{typeof(CancellationTokenSource).FullName}.{nameof(CancellationTokenSource.CreateLinkedTokenSource)}");
-    private readonly ImmutableArray<ISymbol> _sourced = host.Members($"P:{typeof(CancellationTokenSource).FullName}.{nameof(CancellationTokenSource.Token)}");
+
+    private readonly ImmutableArray<ISymbol> _linkedSources = host.Members($"O:{typeof(CancellationTokenSource).FullName}.{nameof(CancellationTokenSource.CreateLinkedTokenSource)}");
+
+    private readonly ImmutableArray<ISymbol> _sourceTokens = host.Members($"P:{typeof(CancellationTokenSource).FullName}.{nameof(CancellationTokenSource.Token)}");
+
     private readonly INamedTypeSymbol? _token = host.Type(typeof(CancellationToken));
-    private readonly ConcurrentQueue<(ISymbol From, ISymbol? Into, SyntaxReference Site)> _uses = new();
-    private readonly ConcurrentQueue<(ISymbol Body, SyntaxReference Loop)> _loops = new();
-
-    private CompilationStart Host { get; } = host;
-
-    internal static bool Writes(ISymbol member, RhinoCommonSymbols sdk)
-        => IsOneOf(member, sdk.ObjectEdits) || IsOneOf(member, sdk.Commits) || IsOneOf(member, sdk.TableEdits) || IsOneOf(member, sdk.Scripts) || IsOneOf(member, sdk.MenuScripts);
 
     internal override ImmutableArray<OperationKind> Kinds { get; } = [.. CallGraph.s_kinds, OperationKind.Loop];
 
-    internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
-        graph.See(found, analysis);
-        headless.See(found, analysis);
-        if (grasshopper.Tokens.IsEmpty) return;
+    protected override IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis)
+        => headless.Facts(operation, analysis).Concat(operation switch {
+            _ when grasshopper.Tokens.IsEmpty => [],
+            ILoopOperation loop => IsBounded(loop) ? [] : [new Fact.Loop(CallGraph.Caller(loop, analysis), loop.Syntax.GetLocation())],
+            _ => from use in TokenUses(operation)
+                 from origin in TokenOrigins(use.Value, Host.Flow(use.Value, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                 from source in new[] { Variable(origin) ?? TargetSymbol(origin) }.OfType<ISymbol>()
+                 where source is IParameterSymbol || IsOneOf(source, grasshopper.Tokens)
+                 select new Fact.TokenUse(OriginalDeclaration(source), use.Parameter, operation.Syntax.GetLocation()),
+        });
 
-        if (found is ILoopOperation loop && !Bounded(loop)) _loops.Enqueue((CallGraph.Caller(loop, analysis), loop.Syntax.GetReference()));
-        IEnumerable<(IOperation Value, ISymbol? Into)> reads = found switch {
-            IInvocationOperation { Instance: { } receiver } poll when IsOneOf(poll.TargetMethod, _polls) => [(receiver, null)],
-            IPropertyReferenceOperation { Instance: { } receiver } poll when IsOneOf(poll.Property, _polls)
-                && ExplicitParent(poll) is not ISimpleAssignmentOperation { Target: IDiscardOperation } => [(receiver, null)],
-            IPropertyReferenceOperation { Property: var option } stored when IsSame(option.Type, _token) && !IsInSource(option)
-                && stored.Parent is ISimpleAssignmentOperation { Target: var target, Value: var given } && target == stored => [(given, null)],
-            IInvocationOperation call when !IsSame(call.TargetMethod.ContainingType, _token) && !IsOneOf(call.TargetMethod, _linked)
-                => from argument in call.Arguments
-                   where !argument.IsImplicit && IsSame(argument.Parameter?.Type, _token)
-                   select (argument.Value, IsInSource(call.TargetMethod) ? OriginalDeclaration(argument.Parameter!) : null),
-            _ => [],
-        };
-        foreach ((IOperation value, ISymbol? into) in reads) {
-            DataFlow flow = Host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-            foreach (IOperation origin in flow.ReachingDefinitions(value, held => held is IPropertyReferenceOperation { Instance: var owner } read && IsOneOf(read.Property, _sourced) ? owner : null)
-                .SelectMany(origin => origin is IInvocationOperation link && IsOneOf(link.TargetMethod, _linked)
-                    ? link.Arguments.SelectMany(static argument => argument.Value.DescendantsAndSelf()).SelectMany(token => flow.ReachingDefinitions(token))
-                    : [origin]))
-                if ((Variable(origin) ?? TargetSymbol(origin)) is { } source && (source is IParameterSymbol || IsOneOf(source, grasshopper.Tokens)))
-                    _uses.Enqueue((OriginalDeclaration(source), into, found.Syntax.GetReference()));
-        }
-    }
-
-    internal override void End(CompilationAnalysisContext end) {
-        ImmutableArray<ISymbol> solves = [.. graph.Implementations(grasshopper.Processes).Select(static row => (ISymbol)row.Method).Distinct(SymbolEqualityComparer.Default)];
-        ILookup<ISymbol, SyntaxReference> loops = _loops.ToLookup(static row => row.Body, static row => row.Loop, SymbolEqualityComparer.Default);
-        Func<ISymbol, bool> everywhere = static _ => false;
-        ImmutableArray<(ISymbol From, ISymbol Into)> passed = [.. from use in _uses where use.Into is not null select (use.From, use.Into)];
-        ILookup<ISymbol, ISymbol> suppliers = passed.ToLookup(static row => row.Into, static row => row.From, SymbolEqualityComparer.Default);
-        ILookup<ISymbol, ISymbol> receivers = passed.ToLookup(static row => row.From, static row => row.Into, SymbolEqualityComparer.Default);
-        ImmutableHashSet<ISymbol> checkedTokens = TraverseBreadthFirst(_uses.Where(static use => use.Into is null).Select(static use => use.From),
-            token => suppliers[token], SymbolEqualityComparer.Default).ToImmutableHashSet(SymbolEqualityComparer.Default);
-        ImmutableHashSet<ISymbol> solutionTokens = TraverseBreadthFirst(grasshopper.Tokens.Select(OriginalDeclaration),
-            token => receivers[token], SymbolEqualityComparer.Default).ToImmutableHashSet(SymbolEqualityComparer.Default);
-        ImmutableHashSet<(SyntaxTree, TextSpan)> observations = [
-            .. from use in _uses
-               where solutionTokens.Contains(use.From) && (use.Into is null || checkedTokens.Contains(use.Into))
-               select Sites.Position(use.Site),
-        ];
-        ILookup<ISymbol, SyntaxReference> uncancelled = (
-            from body in loops
-            let edges = graph.Reached([body.Key], static _ => true, everywhere).ToLookup(static row => row.Site.SyntaxTree)
-            from loop in body
-            let inside = edges[loop.SyntaxTree].Where(row => loop.Span.Contains(row.Site.Span))
-            where !inside.Any(row => observations.Contains(Sites.Position(row.Site)))
-                && !graph.Reached(inside.SelectMany(static row => row.Bodies), static _ => true, everywhere).Any(row => observations.Contains(Sites.Position(row.Site)))
-            select (Body: body.Key, Loop: loop)).ToLookup(static row => row.Body, static row => row.Loop, SymbolEqualityComparer.Default);
-
-        foreach (Diagnostic finding in
-            (from row in graph.Reached(solves, member => Writes(member, rhino), everywhere)
-             where !headless.Owns(Sites.Position(row.Site))
-             select Diagnostic.Create(Descriptors.SolveWrite,
-                 Location.Create(row.Site.SyntaxTree, row.Site.Span), row.Site.GetSyntax(end.CancellationToken), DisplayName(row.Root)))
+    protected override IEnumerable<Diagnostic> Find(CallGraph graph, ImmutableArray<Fact> facts, CancellationToken token) {
+        ImmutableHashSet<Location> headlessSites = headless.Sites(facts);
+        ImmutableArray<ISymbol> solves = [.. graph.Implementations(grasshopper.Processes).Select(static ISymbol (solve) => solve.Method).Distinct(SymbolEqualityComparer.Default)];
+        ILookup<ISymbol, Location> loops = UncancelledLoops(graph, facts);
+        return (from write in graph.Reached(solves, rhino.IsDocumentEdit, static _ => false)
+                where !headlessSites.Contains(write.Site)
+                select Diagnostic.Create(Descriptors.SolveWrite, write.Site, write.Site.SourceTree?.GetText(token).ToString(write.Site.SourceSpan), DisplayName(write.Root)))
             .Concat(
                 from solve in solves
-                where uncancelled.Count > 0
-                from body in graph.Reached([solve], static _ => true, everywhere).SelectMany(static row => row.Bodies)
-                    .Prepend(CallGraph.Node(solve)).Distinct(SymbolEqualityComparer.Default)
-                from loop in uncancelled[body]
-                select Diagnostic.Create(Descriptors.UncancelledSolve, Location.Create(loop.SyntaxTree, loop.Span), DisplayName(solve))))
-            end.ReportDiagnostic(finding);
+                where loops.Count > 0
+                from body in graph.Reached([solve], static _ => true, static _ => false).SelectMany(static call => call.Bodies).Prepend(CallGraph.Node(solve))
+                    .Distinct(SymbolEqualityComparer.Default)
+                from loop in loops[body]
+                select Diagnostic.Create(Descriptors.UncancelledSolve, loop, DisplayName(solve)));
     }
 
-    private static bool Bounded(ILoopOperation loop)
+    // --- [TOKENS]
+
+    private IEnumerable<(IOperation Value, ISymbol? Parameter)> TokenUses(IOperation operation)
+        => operation switch {
+            IInvocationOperation { Instance: { } checkedToken, TargetMethod: var method } when IsOneOf(method, _cancellationChecks) => [(checkedToken, null)],
+            IPropertyReferenceOperation { Instance: { } checkedToken } check when IsOneOf(check.Property, _cancellationChecks)
+                && ExplicitParent(check) is not ISimpleAssignmentOperation { Target: IDiscardOperation } => [(checkedToken, null)],
+            IPropertyReferenceOperation { Property: var option, Parent: ISimpleAssignmentOperation { Target: var target, Value: var assigned } }
+                when target == operation && IsSame(option.Type, _token) && !IsInSource(option) => [(assigned, null)],
+            IInvocationOperation { TargetMethod: var method } call when !IsSame(method.ContainingType, _token) && !IsOneOf(method, _linkedSources)
+                => from argument in call.Arguments
+                   where !argument.IsImplicit && IsSame(argument.Parameter?.Type, _token)
+                   select (argument.Value, IsInSource(method) && argument.Parameter is { } parameter ? OriginalDeclaration(parameter) : null),
+            _ => [],
+        };
+
+    private IEnumerable<IOperation> TokenOrigins(IOperation value, DataFlow flow)
+        => flow.ReachingDefinitions(value, step => step is IPropertyReferenceOperation { Instance: var source } read && IsOneOf(read.Property, _sourceTokens) ? source : null)
+            .SelectMany(origin => origin is IInvocationOperation link && IsOneOf(link.TargetMethod, _linkedSources)
+                ? link.Arguments.SelectMany(static argument => argument.Value.DescendantsAndSelf()).SelectMany(token => flow.ReachingDefinitions(token))
+                : [origin]);
+
+    // --- [LOOPS]
+
+    private ILookup<ISymbol, Location> UncancelledLoops(CallGraph graph, ImmutableArray<Fact> facts) {
+        ImmutableArray<Fact.TokenUse> uses = [.. facts.OfType<Fact.TokenUse>()];
+        ILookup<ISymbol?, ISymbol> sources = uses.ToLookup(static use => use.Parameter, static use => use.Source, SymbolEqualityComparer.Default);
+        ILookup<ISymbol, ISymbol?> parameters = uses.ToLookup(static use => use.Source, static use => use.Parameter, SymbolEqualityComparer.Default);
+        ImmutableHashSet<ISymbol> checkedTokens = TraverseBreadthFirst(sources[null], source => sources[source], SymbolEqualityComparer.Default).ToImmutableHashSet(SymbolEqualityComparer.Default);
+        ImmutableHashSet<ISymbol> solutionTokens = TraverseBreadthFirst(
+            grasshopper.Tokens.Select(OriginalDeclaration), source => parameters[source].OfType<ISymbol>(), SymbolEqualityComparer.Default).ToImmutableHashSet(SymbolEqualityComparer.Default);
+        ImmutableHashSet<Location> checks = [
+            .. from use in uses
+               where solutionTokens.Contains(use.Source) && (use.Parameter is null || checkedTokens.Contains(use.Parameter))
+               select use.Site,
+        ];
+        return (from loops in facts.OfType<Fact.Loop>().ToLookup(static loop => loop.Body, static loop => loop.Site, SymbolEqualityComparer.Default)
+                let calls = graph.Reached([loops.Key], static _ => true, static _ => false).ToLookup(static call => call.Site.SourceTree)
+                from loop in loops
+                let inside = calls[loop.SourceTree].Where(call => loop.SourceSpan.Contains(call.Site.SourceSpan))
+                where !inside.Any(call => checks.Contains(call.Site))
+                    && !graph.Reached(inside.SelectMany(static call => call.Bodies), static _ => true, static _ => false).Any(call => checks.Contains(call.Site))
+                select (Body: loops.Key, Loop: loop)).ToLookup(static row => row.Body, static row => row.Loop, SymbolEqualityComparer.Default);
+    }
+
+    private static bool IsBounded(ILoopOperation loop)
         => loop switch {
             IForEachLoopOperation { Collection: var items } => SkipConversions(items) switch {
                 IArrayCreationOperation { DimensionSizes: var sizes } => sizes.All(static size => size.ConstantValue.HasValue),
@@ -686,14 +768,9 @@ file sealed class SolveBodies(CompilationStart host, CallGraph graph, HeadlessDo
                 } test,
                 AtLoopBottom: [IExpressionStatementOperation { Operation: var update }],
             } iteration when counter.Symbol.Type.SpecialType is SpecialType.System_Int32 && counter.Initializer?.Value.ConstantValue.HasValue is true
-                && IsSame(left.Local, counter.Symbol) && AssignedVariables(update).All(stepped => IsSame(stepped, counter.Symbol))
-                && !iteration.Body.DescendantsAndSelf().SelectMany(AssignedVariables).Any(assigned => IsSame(assigned, counter.Symbol))
-                => (test.OperatorKind, update switch {
-                    IIncrementOrDecrementOperation { OperatorMethod: null, Kind: var kind } => kind is OperationKind.Increment ? 1L : -1L,
-                    ICompoundAssignmentOperation { OperatorMethod: null, OperatorKind: BinaryOperatorKind.Add, Value.ConstantValue: { HasValue: true, Value: int step } } => step,
-                    ICompoundAssignmentOperation { OperatorMethod: null, OperatorKind: BinaryOperatorKind.Subtract, Value.ConstantValue: { HasValue: true, Value: int step } } => -(long)step,
-                    _ => 0L,
-                }) switch {
+                && IsSame(left.Local, counter.Symbol) && AssignedVariables(update).All(variable => IsSame(variable, counter.Symbol))
+                && !iteration.Body.DescendantsAndSelf().SelectMany(AssignedVariables).Any(variable => IsSame(variable, counter.Symbol))
+                => (test.OperatorKind, Step(update)) switch {
                     (BinaryOperatorKind.LessThan, > 0 and var step) => limit - 1L + step <= int.MaxValue,
                     (BinaryOperatorKind.LessThanOrEqual, > 0 and var step) => limit + step <= int.MaxValue,
                     (BinaryOperatorKind.GreaterThan, < 0 and var step) => limit + 1L + step >= int.MinValue,
@@ -702,42 +779,45 @@ file sealed class SolveBodies(CompilationStart host, CallGraph graph, HeadlessDo
                 },
             _ => false,
         };
+
+    private static long Step(IOperation update)
+        => update switch {
+            IIncrementOrDecrementOperation { OperatorMethod: null, Kind: var kind } => kind is OperationKind.Increment ? 1L : -1L,
+            ICompoundAssignmentOperation { OperatorMethod: null, OperatorKind: BinaryOperatorKind.Add, Value.ConstantValue: { HasValue: true, Value: int step } } => step,
+            ICompoundAssignmentOperation { OperatorMethod: null, OperatorKind: BinaryOperatorKind.Subtract, Value.ConstantValue: { HasValue: true, Value: int step } } => -(long)step,
+            _ => 0L,
+        };
 }
 
-file sealed class ResolverOrder(CompilationStart host, CallGraph graph, RhinoCommonSymbols sdk, ImmutableArray<ISymbol> resolvers) : CompilationAnalyzer {
-    private readonly ImmutableArray<ISymbol> _resolving = host.Members(
-        "E:System.Runtime.Loader.AssemblyLoadContext.Resolving", $"E:{typeof(AppDomain).FullName}.{nameof(AppDomain.AssemblyResolve)}");
-    private readonly ConcurrentQueue<(ISymbol Body, ISymbol Member, SyntaxReference Site)> _bound = new();
-    private readonly ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), bool> _executed = new();
-    private volatile bool _resolved;
+// --- [RESOLVERS]
 
-    private CompilationStart Host { get; } = host;
+file sealed class ResolverOrder(CompilationStart host, RhinoCommonSymbols sdk, ImmutableArray<ISymbol> resolvers) : ReachabilityScope(host) {
+    private readonly ImmutableArray<ISymbol> _resolverEvents = host.Members(
+        "E:System.Runtime.Loader.AssemblyLoadContext.Resolving", $"E:{typeof(AppDomain).FullName}.{nameof(AppDomain.AssemblyResolve)}");
 
     internal override ImmutableArray<OperationKind> Kinds { get; } = [.. CallGraph.s_kinds, OperationKind.FieldReference, OperationKind.MethodReference, OperationKind.TypeOf];
 
-    internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
-        graph.See(found, analysis);
-        if (found is IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var raised } } && IsOneOf(raised, _resolving)) _resolved = true;
-        if ((found is ITypeOfOperation { TypeOperand: var named } ? named : TargetSymbol(found)) is not { } member
-            || found.ConstantValue.HasValue || IsInside<INameOfOperation>(found) || IsInside<IAttributeOperation>(found)) return;
+    protected override IEnumerable<Fact> Facts(IOperation operation, ImmutableArray<CallGraph.Edge> edges, OperationAnalysisContext analysis)
+        => operation switch {
+            IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var raised } } when IsOneOf(raised, _resolverEvents) => [new Fact.AssemblyResolver()],
+            _ when operation.ConstantValue.HasValue || IsInside<INameOfOperation>(operation) || IsInside<IAttributeOperation>(operation) => [],
+            _ when (operation is ITypeOfOperation { TypeOperand: var type } ? type : TargetSymbol(operation)) is { } member && InAssemblyOf(member, sdk.Document)
+                => [new Fact.SdkReference(CallGraph.Caller(operation, analysis), member, operation.Syntax.GetLocation())],
+            IInvocationOperation or IObjectCreationOperation when TargetSymbol(operation) is { } member && (IsInSource(member) || IsOneOf(member, resolvers))
+                && ContainingBody(operation) == Root(operation)
+                && !Host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).Before(Root(operation), step => step.Syntax == operation.Syntax).FromEntry
+                => [new Fact.UnconditionalCall(operation.Syntax.GetLocation())],
+            _ => [],
+        };
 
-        if (InAssemblyOf(member, sdk.Document)) _bound.Enqueue((CallGraph.Caller(found, analysis), member, found.Syntax.GetReference()));
-        if (found is IInvocationOperation or IObjectCreationOperation && (IsInSource(member) || IsOneOf(member, resolvers)) && ContainingBody(found) == Root(found)
-            && !Host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken).Before(Root(found), held => held.Syntax == found.Syntax).FromEntry)
-            _executed.TryAdd(Sites.Position(found), value: true);
-    }
-
-    internal override void End(CompilationAnalysisContext end) {
-        if (_resolved) return;
-
-        bool Resolves(ISymbol member) => IsOneOf(member, resolvers);
-        Func<ISymbol, bool> everywhere = static _ => false;
-        foreach ((ISymbol _, ISymbol member, SyntaxReference site) in
-            from body in _bound.GroupBy(static row => row.Body, SymbolEqualityComparer.Default)
-            where graph.Leaving(body.Key, everywhere, static edge => edge.Taker is not null).Any(edge => Resolves(edge.Member)
-                || graph.Reached(edge.Bodies, Resolves, everywhere, inner => inner.Taker is not null || !_executed.ContainsKey(Sites.Position(inner.Site))).Any())
-            select body.OrderBy(static row => row.Site.Span.Start).First())
-            end.ReportDiagnostic(Diagnostic.Create(Descriptors.TypeBeforeResolver, Location.Create(site.SyntaxTree, site.Span), DisplayName(member), DisplayName(resolvers[0])));
+    protected override IEnumerable<Diagnostic> Find(CallGraph graph, ImmutableArray<Fact> facts, CancellationToken token) {
+        ImmutableHashSet<Location> unconditional = [.. facts.OfType<Fact.UnconditionalCall>().Select(static call => call.Site)];
+        bool Initializes(ISymbol member) => IsOneOf(member, resolvers);
+        return from references in facts.OfType<Fact.AssemblyResolver>().Any() ? [] : facts.OfType<Fact.SdkReference>().GroupBy(static reference => reference.Body, SymbolEqualityComparer.Default)
+               where graph.EdgesFrom(references.Key, static _ => false, static edge => edge.Taker is not null).Any(edge => Initializes(edge.Member)
+                   || graph.Reached(edge.Bodies, Initializes, static _ => false, inner => inner.Taker is not null || !unconditional.Contains(inner.Site)).Any())
+               let first = references.OrderBy(static reference => reference.Site.SourceSpan.Start).First()
+               select Diagnostic.Create(Descriptors.TypeBeforeResolver, first.Site, DisplayName(first.Member), DisplayName(resolvers[0]));
     }
 }
 
@@ -746,129 +826,72 @@ file sealed class ResolverOrder(CompilationStart host, CallGraph graph, RhinoCom
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ScriptRunnerRule() : CompilationStartAnalyzer(Descriptors.ScriptRunner, Descriptors.ScriptInEventWatcher) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => host.Table(static held => new RhinoCommonSymbols(held)) is var sdk && (!sdk.Scripts.IsEmpty || !sdk.MenuScripts.IsEmpty)
-            ? [new AnalyzerAction.CompilationEnd(() => {
-                CallGraph graph = host.Table(static held => new CallGraph(held));
-                return new ScriptedCommands(graph, new ThreadFacts(host, graph, sdk), sdk);
-            })]
+        => host.Table(static start => new RhinoCommonSymbols(start)) is var sdk && (!sdk.Scripts.IsEmpty || !sdk.MenuScripts.IsEmpty)
+            ? [new AnalyzerAction.CompilationEnd(() => new ScriptedCommands(host, sdk))]
             : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnrecordedEditRule() : CompilationStartAnalyzer(Descriptors.UnrecordedEdit) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => host.Table(static held => new RhinoCommonSymbols(held)) is { ObjectEdits.IsEmpty: false } sdk && (!sdk.Inputs.IsEmpty || !sdk.InputEvents.IsEmpty)
-            ? [new AnalyzerAction.CompilationEnd(() => new UnrecordedEdits(
-                host, host.Table(static held => new CallGraph(held)), new HeadlessDocuments(host, sdk, member => UnrecordedEdits.Changes(member, sdk)), sdk))]
+        => host.Table(static start => new RhinoCommonSymbols(start)) is { ObjectEdits.IsEmpty: false } sdk && (!sdk.Inputs.IsEmpty || !sdk.InputEvents.IsEmpty)
+            ? [new AnalyzerAction.CompilationEnd(() => new UnrecordedEdits(host, new HeadlessDocuments(host, sdk, sdk.IsObjectEdit), sdk))]
             : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class BackgroundControlRule() : CompilationStartAnalyzer(Descriptors.BackgroundControl) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => host.Table(static held => new RhinoCommonSymbols(held)) is var sdk
+        => host.Table(static start => new RhinoCommonSymbols(start)) is var sdk
             && (sdk.Control is not null || !sdk.ThreadBound.IsEmpty || !sdk.ObjectEdits.IsEmpty || !sdk.RuntimeData.IsEmpty)
-            ? [new AnalyzerAction.CompilationEnd(() => {
-                CallGraph graph = host.Table(static held => new CallGraph(held));
-                return new WorkerAccess(host, graph, new ThreadFacts(host, graph, sdk),
-                    new HeadlessDocuments(host, sdk, member => IsOneOf(member, sdk.RuntimeData) || IsOneOf(member, sdk.ObjectEdits)), sdk);
-            })]
+            ? [new AnalyzerAction.CompilationEnd(() => new WorkerAccess(
+                host, new ThreadFacts(host, sdk), new HeadlessDocuments(host, sdk, member => IsOneOf(member, sdk.RuntimeData) || IsOneOf(member, sdk.ObjectEdits)), sdk))]
             : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UiThreadReadRule() : CompilationStartAnalyzer(Descriptors.UiThreadRead) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        if (host.Table(static held => new GrasshopperSymbols(held)) is not { Processes.IsEmpty: false, Threading: [IPropertySymbol threading, ..], InterfaceThread: { } single } sdk)
-            return [];
-
-        RhinoCommonSymbols rhino = host.Table(static held => new RhinoCommonSymbols(held));
-        CallGraph graph = host.Table(static held => new CallGraph(held));
-        ComponentThreads components = new(host, graph, sdk, threading, single);
-        return [
-            new AnalyzerAction.CompilationEnd(() => new SolverReads(graph, new ThreadFacts(host, graph, rhino), components,
-                new HeadlessDocuments(host, rhino, member => rhino.Document is { } document && InheritsFrom(member.ContainingType, document)), sdk, rhino)),
-            new AnalyzerAction.OperationBlock(components.Collect),
-        ];
-    }
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => host.Table(static start => new RhinoCommonSymbols(start)) is var rhino && host.Table(static start => new GrasshopperSymbols(start)) is {
+            Processes.IsEmpty: false, Threading: [IPropertySymbol threading, ..], InterfaceThread: { } interfaceThread,
+        } grasshopper
+            ? [new AnalyzerAction.CompilationEnd(() => new InterfaceReads(
+                host, new ThreadFacts(host, rhino), new ComponentFacts(host, grasshopper, threading, interfaceThread),
+                new HeadlessDocuments(host, rhino, member => rhino.Document is { } document && InheritsFrom(member.ContainingType, document)), grasshopper, rhino))]
+            : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UiThreadSolveRule() : CompilationStartAnalyzer(Descriptors.UiThreadSolve) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        GrasshopperSymbols grasshopper = host.Table(static held => new GrasshopperSymbols(held));
-        if (grasshopper is not { Waits: [var wait, ..], Threading: [IPropertySymbol threading, ..], InterfaceThread: { } single }) return [];
-
-        RhinoCommonSymbols rhino = host.Table(static held => new RhinoCommonSymbols(held));
-        CallGraph graph = host.Table(static held => new CallGraph(held));
-        ThreadFacts threads = new(host, graph, rhino);
-        ComponentThreads components = new(host, graph, grasshopper, threading, single);
-        return [
-            new AnalyzerAction.CompilationEnd(() => new CallsIn(
-                graph,
-                threads.See,
-                () => graph.Implementations(rhino.RunCommand).Select(static row => row.Method)
-                    .Concat(components.Solves.Where(static row => row.Modes is { IsEmpty: false } modes && modes.All(static mode => mode is ComponentThreads.Mode.Ui))
-                        .Select(static row => row.Process))
-                    .Concat(graph.Given(member => (member is IEventSymbol && rhino.EtoMember(member)) || IsOneOf(member, rhino.Dispatchers))),
-                member => IsOneOf(member, grasshopper.Waits),
-                threads.Background,
-                threads.Detached,
-                (site, root) => Diagnostic.Create(Descriptors.UiThreadSolve, Location.Create(site.SyntaxTree, site.Span), DisplayName(wait), DisplayName(EnclosingMember(root))))),
-            new AnalyzerAction.OperationBlock(components.Collect),
-        ];
-    }
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => host.Table(static start => new RhinoCommonSymbols(start)) is var rhino && host.Table(static start => new GrasshopperSymbols(start)) is {
+            Waits.IsEmpty: false, Threading: [IPropertySymbol threading, ..], InterfaceThread: { } interfaceThread,
+        } grasshopper
+            ? [new AnalyzerAction.CompilationEnd(() => new InterfaceWaits(
+                host, new ThreadFacts(host, rhino), new ComponentFacts(host, grasshopper, threading, interfaceThread), grasshopper, rhino))]
+            : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnbudgetedParallelRule() : CompilationStartAnalyzer(Descriptors.UnbudgetedParallel) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        if (host.Table(static held => new GrasshopperSymbols(held)) is not { Processes.IsEmpty: false, Parallels.IsEmpty: false } grasshopper) return [];
-
-        CallGraph graph = host.Table(static held => new CallGraph(held));
-        ImmutableArray<ISymbol> operators = host.Members($"T:{typeof(ParallelEnumerable).FullName}", $"T:{typeof(Enumerable).FullName}");
-        ImmutableArray<ISymbol> deferred = host.Members(
-            $"T:{typeof(ParallelQuery).FullName}", $"T:{typeof(ParallelQuery<>).FullName}", $"T:{typeof(OrderedParallelQuery<>).FullName}",
-            $"T:{typeof(IEnumerable<>).FullName}", $"T:{typeof(IOrderedEnumerable<>).FullName}");
-        ConcurrentDictionary<(SyntaxTree Tree, TextSpan Span), Diagnostic> calls = new();
-
-        bool Executes(IOperation query, DataFlow flow)
-            => flow.Copies(query).Any(read => ExplicitParent(read) switch {
-                IForEachLoopOperation or ISpreadOperation => true,
-                IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var next } call } when IsOneOf(next.ContainingType, operators)
-                    => !IsOneOf(call.Type, deferred) || Executes(call, flow),
-                _ => false,
-            });
-
-        return [new AnalyzerAction.CompilationEnd(() => new CallsIn(
-            graph,
-            (found, analysis) => {
-                graph.See(found, analysis);
-                if (found is IInvocationOperation { TargetMethod: var method } call && IsOneOf(method, grasshopper.Parallels)
-                    && (!IsOneOf(method.ContainingType, operators) || Executes(call, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken))))
-                    calls.TryAdd(Sites.Position(call), Diagnostic.Create(Descriptors.UnbudgetedParallel, NameLocation(call), DisplayName(method)));
-            },
-            () => graph.Implementations(grasshopper.Processes).Select(static row => row.Method),
-            member => IsOneOf(member, grasshopper.Parallels),
-            static _ => false,
-            skip: null,
-            (site, _) => calls.TryGetValue(Sites.Position(site), out Diagnostic? found) ? found : null))];
-    }
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => host.Table(static start => new GrasshopperSymbols(start)) is { Processes.IsEmpty: false, Parallels.IsEmpty: false } sdk
+            ? [new AnalyzerAction.CompilationEnd(() => new ParallelCalls(host, sdk))]
+            : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SolveRule() : CompilationStartAnalyzer(Descriptors.SolveWrite, Descriptors.UncancelledSolve) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => host.Table(static held => new GrasshopperSymbols(held)) is { Processes.IsEmpty: false } grasshopper && host.Table(static held => new RhinoCommonSymbols(held)) is var rhino
-            ? [new AnalyzerAction.CompilationEnd(() => new SolveBodies(
-                host, host.Table(static held => new CallGraph(held)), new HeadlessDocuments(host, rhino, member => SolveBodies.Writes(member, rhino)), grasshopper, rhino))]
+        => host.Table(static start => new RhinoCommonSymbols(start)) is var rhino && host.Table(static start => new GrasshopperSymbols(start)) is { Processes.IsEmpty: false } grasshopper
+            ? [new AnalyzerAction.CompilationEnd(() => new SolutionBodies(host, new HeadlessDocuments(host, rhino, rhino.IsDocumentEdit), grasshopper, rhino))]
             : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TypeBeforeResolverRule() : CompilationStartAnalyzer(Descriptors.TypeBeforeResolver) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => host.Members("O:RhinoInside.Resolver.Initialize") is { IsEmpty: false } resolvers && host.Table(static held => new RhinoCommonSymbols(held)) is { Document: not null } sdk
-            ? [new AnalyzerAction.CompilationEnd(() => new ResolverOrder(host, host.Table(static held => new CallGraph(held)), sdk, resolvers))]
+        => host.Members("O:RhinoInside.Resolver.Initialize") is { IsEmpty: false } resolvers && host.Table(static start => new RhinoCommonSymbols(start)) is { Document: not null } sdk
+            ? [new AnalyzerAction.CompilationEnd(() => new ResolverOrder(host, sdk, resolvers))]
             : [];
 }

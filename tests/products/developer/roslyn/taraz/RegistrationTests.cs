@@ -28,12 +28,12 @@ public sealed class RegistrationTests {
 
     [Fact]
     public async Task TemplatesCompileUnderTheirOwnImports() {
-        Compilation templates = TemplateRows.Compiled(new(await ReferencedAsync(), new([]), []), TestContext.Current.CancellationToken);
+        Compilation templates = TemplateRows.Compile(new(await ReferencedAsync(), new([]), []), TestContext.Current.CancellationToken);
 
         Assert.Equal(
             typeof(CSharpCodeFix).Assembly.GetManifestResourceNames().Count(static name => name.EndsWith(".cs", StringComparison.Ordinal)) + 1,
             templates.SyntaxTrees.Count());
-        Assert.DoesNotContain(templates.GetDiagnostics(TestContext.Current.CancellationToken), static found => found.Severity is DiagnosticSeverity.Error);
+        Assert.DoesNotContain(templates.GetDiagnostics(TestContext.Current.CancellationToken), static diagnostic => diagnostic.Severity is DiagnosticSeverity.Error);
     }
 
     [Fact]

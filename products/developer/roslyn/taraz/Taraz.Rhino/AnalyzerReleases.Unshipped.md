@@ -34,6 +34,7 @@ TRZ2051 | RhinoCommon | Error | SingleUseInstance
 TRZ2052 | RhinoCommon | Error | ActiveCountBound
 TRZ2053 | RhinoCommon | Error | UnpassedOptions
 TRZ2054 | RhinoCommon | Error | TypeBeforeResolver
+TRZ2055 | RhinoCommon | Error | AbsentHostRead
 TRZ2201 | Eto | Error | CachedInstance
 TRZ2202 | Eto | Error | BackgroundControl
 TRZ2203 | Eto | Error | PlatformTwin

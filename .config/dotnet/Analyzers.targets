@@ -9,6 +9,7 @@
     <ItemGroup Label="Workspace Analyzers" Condition="'$(RunAnalyzers)' != 'false' and '$(IsRoslynComponent)' != 'true' and '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Taraz.CSharp'))' != 'true'"> <!-- Taraz.CSharp loads from source until README Delivery replaces it with a GlobalPackageReference at its first release, and its suite references it as a library -->
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.CSharp/Taraz.CSharp.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" />
         <ProjectReference Include="$(RepositoryRoot)products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" Condition="'$(RhinoHost)' == 'true' or @(PackageReference->AnyHaveMetadataValue('Identity', 'RhinoCommon')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2')) or @(PackageReference->AnyHaveMetadataValue('Identity', 'Eto.Forms'))" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)MemberRoles.Workspace.txt" Visible="false" />
     </ItemGroup>
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->

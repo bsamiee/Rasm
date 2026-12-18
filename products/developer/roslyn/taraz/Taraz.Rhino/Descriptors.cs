@@ -251,6 +251,13 @@ internal static partial class Descriptors {
         "before it runs, so a body that initializes the resolver, itself or through a call, cannot use RhinoCommon members.",
         [WellKnownDiagnosticTags.CompilationEnd]);
 
+    public static readonly DiagnosticDescriptor AbsentHostRead = Create(
+        "TRZ2055", nameof(Rhino.RhinoCommon),
+        "Rhino state read where the host may be absent",
+        "`{0}` calls Rhino's native library on a path where `HostUtils.RunningInRhino` can be false, read it after that test succeeds",
+        "`HostUtils.RunningInRhino` is false when a call into the native library fails, and the `RhinoApp` properties that read native state throw there. A body " +
+        "that tests it also runs outside Rhino, so each of these reads needs the test to have succeeded first.");
+
     // --- [ETO]
 
     public static readonly DiagnosticDescriptor CachedInstance = Create(

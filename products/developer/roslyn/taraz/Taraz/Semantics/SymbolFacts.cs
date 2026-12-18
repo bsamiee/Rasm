@@ -24,30 +24,30 @@ internal static class SymbolFacts {
         => symbol is not null && members.CastArray<ISymbol>().Contains(symbol, DeclarationComparer.s_shared);
 
     internal static IEnumerable<T> Iterate<T>(T? seed, Func<T, T?> next) where T : class {
-        for (T? held = seed; held is not null; held = next(held)) yield return held;
+        for (T? item = seed; item is not null; item = next(item)) yield return item;
     }
 
     internal static IEnumerable<TNode> TraverseBreadthFirst<TNode>(IEnumerable<TNode> seeds, Func<TNode, IEnumerable<TNode>> next, IEqualityComparer<TNode>? comparer = null) {
         HashSet<TNode> seen = [with(comparer)];
         Queue<TNode> pending = new(seeds.Where(seen.Add));
         while (pending.Count > 0) {
-            TNode held = pending.Dequeue();
-            yield return held;
-            foreach (TNode found in next(held).Where(seen.Add)) pending.Enqueue(found);
+            TNode node = pending.Dequeue();
+            yield return node;
+            foreach (TNode successor in next(node).Where(seen.Add)) pending.Enqueue(successor);
         }
     }
 
-    internal static IEnumerable<ISymbol> ContainingSymbols(ISymbol? symbol) => Iterate(symbol, static held => held.ContainingSymbol);
+    internal static IEnumerable<ISymbol> ContainingSymbols(ISymbol? symbol) => Iterate(symbol, static inner => inner.ContainingSymbol);
 
-    internal static IEnumerable<ITypeSymbol> BaseTypesAndSelf(ITypeSymbol? type) => Iterate(type, static held => held.BaseType);
+    internal static IEnumerable<ITypeSymbol> BaseTypesAndSelf(ITypeSymbol? type) => Iterate(type, static derived => derived.BaseType);
 
     internal static ISymbol EnclosingMember(ISymbol symbol)
-        => ContainingSymbols(symbol).First(static held => held is not IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction });
+        => ContainingSymbols(symbol).First(static container => container is not IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction });
 
-    internal static bool InheritsFrom(ITypeSymbol? type, INamedTypeSymbol root) => BaseTypesAndSelf(type).Any(held => IsSame(held, root));
+    internal static bool InheritsFrom(ITypeSymbol? type, INamedTypeSymbol root) => BaseTypesAndSelf(type).Any(ancestor => IsSame(ancestor, root));
 
     internal static AttributeData? FindAttribute(ISymbol symbol, INamedTypeSymbol? attribute)
-        => symbol.GetAttributes().FirstOrDefault(data => attribute is not null && IsSame(data.AttributeClass, attribute));
+        => attribute is null ? null : symbol.GetAttributes().FirstOrDefault(data => IsSame(data.AttributeClass, attribute));
 
     internal static bool InAssemblyOf(ISymbol? symbol, INamedTypeSymbol? package)
         => symbol is not null && package is not null && !IsInSource(symbol) && SymbolEqualityComparer.Default.Equals(symbol.ContainingAssembly, package.ContainingAssembly);
@@ -56,26 +56,26 @@ internal static class SymbolFacts {
 
     internal static bool HasFriendAssembly(CompilationStart host)
         => host.Type(typeof(InternalsVisibleToAttribute)) is var friend
-        && (host.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.TestAssemblyName", out string? named) ? named : null) is var tests
-        && host.Compilation.Assembly.GetAttributes().Any(mark => IsSame(mark.AttributeClass, friend) && mark.ConstructorArguments is [{ Value: string name }]
-            && !(AssemblyIdentity.TryParseDisplayName(name, out AssemblyIdentity? identity) && string.Equals(identity.Name, tests, StringComparison.OrdinalIgnoreCase)));
+        && (host.Options.AnalyzerConfigOptionsProvider.GlobalOptions.TryGetValue("build_property.TestAssemblyName", out string? name) ? name : null) is var tests
+        && host.Compilation.Assembly.GetAttributes().Any(attribute => IsSame(attribute.AttributeClass, friend) && attribute.ConstructorArguments is [{ Value: string assembly }]
+            && !(AssemblyIdentity.TryParseDisplayName(assembly, out AssemblyIdentity? identity) && string.Equals(identity.Name, tests, StringComparison.OrdinalIgnoreCase)));
 
     internal static bool IsNonVirtual(IMethodSymbol method) => method.IsSealed || method.ContainingType.IsSealed || method is { IsVirtual: false, IsOverride: false, IsAbstract: false };
 
     internal static bool IsExternallyVisible(ISymbol symbol)
         => symbol is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } or IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
             or IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
-        || ContainingSymbols(symbol).TakeWhile(static held => held is not INamespaceSymbol)
-            .All(static held => held.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal || held is IParameterSymbol);
+        || ContainingSymbols(symbol).TakeWhile(static container => container is not INamespaceSymbol)
+            .All(static declaration => declaration.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal || declaration is IParameterSymbol);
 
-    internal static bool ContainsTypeParameter(ITypeSymbol type, ITypeParameterSymbol held)
-        => SymbolEqualityComparer.Default.Equals(type, held) || type switch {
-            INamedTypeSymbol named => named.TypeArguments.Any(argument => ContainsTypeParameter(argument, held))
-                || (named.ContainingType is { } owner && ContainsTypeParameter(owner, held)),
-            IArrayTypeSymbol array => ContainsTypeParameter(array.ElementType, held),
-            IPointerTypeSymbol pointer => ContainsTypeParameter(pointer.PointedAtType, held),
+    internal static bool ContainsTypeParameter(ITypeSymbol type, ITypeParameterSymbol parameter)
+        => SymbolEqualityComparer.Default.Equals(type, parameter) || type switch {
+            INamedTypeSymbol named => named.TypeArguments.Any(argument => ContainsTypeParameter(argument, parameter))
+                || (named.ContainingType is { } owner && ContainsTypeParameter(owner, parameter)),
+            IArrayTypeSymbol array => ContainsTypeParameter(array.ElementType, parameter),
+            IPointerTypeSymbol pointer => ContainsTypeParameter(pointer.PointedAtType, parameter),
             IFunctionPointerTypeSymbol { Signature: var signature }
-                => ContainsTypeParameter(signature.ReturnType, held) || signature.Parameters.Any(parameter => ContainsTypeParameter(parameter.Type, held)),
+                => ContainsTypeParameter(signature.ReturnType, parameter) || signature.Parameters.Any(input => ContainsTypeParameter(input.Type, parameter)),
             _ => false,
         };
 
@@ -92,7 +92,8 @@ internal static class SymbolFacts {
 
     internal static bool ImplementsInterfaceMember(ISymbol member) => ImplementedInterfaceMembers(member).Any();
 
-    internal static IEnumerable<ISymbol> OverriddenOrImplementedMembers(ISymbol member) => OverriddenMembersAndSelf(member).SelectMany(static held => ImplementedInterfaceMembers(held).Prepend(held));
+    internal static IEnumerable<ISymbol> OverriddenOrImplementedMembers(ISymbol member)
+        => OverriddenMembersAndSelf(member).SelectMany(static overridden => ImplementedInterfaceMembers(overridden).Prepend(overridden));
 
     internal static bool OverridesOrImplements(IMethodSymbol method, Func<ISymbol, bool> contract) => OverriddenOrImplementedMembers(method).Any(contract);
 
@@ -111,7 +112,7 @@ internal static class SymbolFacts {
     internal static ISymbol AssociatedMember(ISymbol symbol) => symbol is IMethodSymbol { AssociatedSymbol: { } associated } ? associated : symbol;
 
     internal static IEnumerable<ISymbol> OverriddenMembersAndSelf(ISymbol? member)
-        => Iterate(member, static held => held switch {
+        => Iterate(member, static overriding => overriding switch {
             IMethodSymbol method => method.OverriddenMethod,
             IPropertySymbol property => property.OverriddenProperty,
             IEventSymbol notification => notification.OverriddenEvent,

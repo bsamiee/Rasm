@@ -54,7 +54,7 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
             """);
 
     [Fact]
-    public Task ReportsEmptyTextOnlyForARecordMemberAnotherFileTestsForEmptiness()
+    public Task ReportsEmptyTextThatReplacesAMissingValueInAMemberAnotherFileTests()
         => new CSharpCodeFixTest<SentinelRule, CSharpCodeFix> {
             TestState = { Sources = {
                 ("/Models.cs", """
@@ -75,7 +75,8 @@ public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix,
             }
 
             internal static class Flow {
-                internal static Entry Blank(Guid key) => {|TRZ3103:new(key, "")|};
+                internal static Entry Blank(Guid key) => new(key, "");
+                internal static Entry Replaced(Guid key, string? text) => {|TRZ3103:new(key, {|TRZ3102:text ?? ""|})|};
                 internal static Label Literal() => new("");
                 internal static Shown Unstored(Shown other) => new(other, "");
             }

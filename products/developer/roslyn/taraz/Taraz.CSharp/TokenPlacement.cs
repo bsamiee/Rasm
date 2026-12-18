@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -8,110 +7,119 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz.CSharp;
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class EditorConfigOptions {
+    extension(AnalyzerConfigOptions options) {
+        internal int? PositiveInteger(string key)
+            => options.TryGetValue(key, out string? value) && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number > 0 ? number : null;
+
+        internal bool IsTab(string key) => options.TryGetValue(key, out string? value) && string.Equals(value, "tab", StringComparison.OrdinalIgnoreCase);
+    }
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ArrowPlacementRule() : CompilationStartAnalyzer(Descriptors.ArrowPlacement) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
         => [
-            new AnalyzerAction.SyntaxNode([SyntaxKind.ArrowExpressionClause], (node, analysis) => {
-                if (node is ArrowExpressionClauseSyntax { ContainsDiagnostics: false, Parent: { } declaration } clause)
-                    Placed(clause, declaration, host.Options.AnalyzerConfigOptionsProvider.GetOptions(node.SyntaxTree), analysis);
-            }),
+            new AnalyzerAction.Syntax([SyntaxKind.ArrowExpressionClause], (node, analysis)
+                => node is ArrowExpressionClauseSyntax { ContainsDiagnostics: false, Parent: { } declaration } clause
+                    && clause.GetLastToken().GetNextToken().IsKind(SyntaxKind.SemicolonToken)
+                    && analysis.SemanticModel.GetDeclaredSymbol(declaration, analysis.CancellationToken) is { } member
+                        ? Find(clause, declaration, AssociatedMember(member), host.Options.AnalyzerConfigOptionsProvider.GetOptions(node.SyntaxTree), analysis)
+                        : []),
         ];
 
-    private static void Placed(ArrowExpressionClauseSyntax clause, SyntaxNode declaration, AnalyzerConfigOptions options, SyntaxNodeAnalysisContext analysis) {
+    private static IEnumerable<Diagnostic> Find(
+        ArrowExpressionClauseSyntax clause, SyntaxNode declaration, ISymbol member, AnalyzerConfigOptions options, SyntaxNodeAnalysisContext analysis) {
         SourceText text = clause.SyntaxTree.GetText(analysis.CancellationToken);
-        (SyntaxToken arrow, SyntaxToken first, SyntaxToken end) = (clause.ArrowToken, clause.Expression.GetFirstToken(), clause.GetLastToken().GetNextToken());
-        (TextLine head, TextLine held) = (text.Lines.GetLineFromPosition(arrow.GetPreviousToken().Span.End), text.Lines.GetLineFromPosition(arrow.SpanStart));
-        int body = text.Lines.IndexOf(first.SpanStart);
-        string indent = string.Concat(text.Lines.GetLineFromPosition(declaration.SpanStart).ToString().TakeWhile(char.IsWhiteSpace));
-        string lead = text.ToString(TextSpan.FromBounds(held.Start, arrow.SpanStart));
-        TextLine line = head.EndIncludingLineBreak > head.End || head.LineNumber is 0 ? head : text.Lines[head.LineNumber - 1];
-        string breaking = text.ToString(TextSpan.FromBounds(line.End, line.EndIncludingLineBreak));
-        string? unit = options.TryGetValue("indent_style", out string? style) && string.Equals(style, "tab", StringComparison.OrdinalIgnoreCase) ? "\t"
-            : (Stated(options, "indent_size") ?? (options.TryGetValue("indent_size", out string? size) && string.Equals(size, "tab", StringComparison.OrdinalIgnoreCase)
-                ? Stated(options, "tab_width") : null)) is { } spaces && spaces <= text.Length ? new string(' ', spaces) : null;
-        int? width = Stated(options, "max_line_length");
-        bool? joined = body != text.Lines.IndexOf(end.Span.End) ? false
-            : width is { } limit ? arrow.GetPreviousToken().Span.End - head.Start + " => ".Length + (end.Span.End - first.SpanStart) <= limit
+        TextLineCollection lines = text.Lines;
+        (SyntaxToken arrow, SyntaxToken body) = (clause.ArrowToken, clause.Expression.GetFirstToken());
+        (int signatureEnd, int bodyEnd) = (arrow.GetPreviousToken().Span.End, clause.GetLastToken().GetNextToken().Span.End);
+        (int signatureLine, int arrowLine, int bodyLine) = (lines.IndexOf(signatureEnd), lines.IndexOf(arrow.SpanStart), lines.IndexOf(body.SpanStart));
+        string indent = string.Concat(lines.GetLineFromPosition(declaration.SpanStart).ToString().TakeWhile(char.IsWhiteSpace));
+        string arrowIndent = text.ToString(TextSpan.FromBounds(lines[arrowLine].Start, arrow.SpanStart));
+        TextLine brokenLine = lines[Math.Min(signatureLine, Math.Max(lines.Count - 2, 0))];
+        string lineBreak = text.ToString(TextSpan.FromBounds(brokenLine.End, brokenLine.EndIncludingLineBreak));
+        string? indentUnit = options.IsTab("indent_style") ? "\t"
+            : (options.IsTab("indent_size") ? options.PositiveInteger("tab_width") : options.PositiveInteger("indent_size")) is { } spaces && spaces <= text.Length ? new string(' ', spaces)
             : null;
-        bool placed = joined switch {
-            true => held.LineNumber == head.LineNumber && body == head.LineNumber,
-            false => held.LineNumber == head.LineNumber + 1 && body == held.LineNumber
-                && (unit is null ? lead.Length > indent.Length && string.IsNullOrWhiteSpace(lead) : string.Equals(lead, indent + unit, StringComparison.Ordinal)),
+        int? width = options.PositiveInteger("max_line_length");
+        bool isSingleLine = bodyLine == lines.IndexOf(bodyEnd);
+        bool? joins = !isSingleLine ? false
+            : width is { } limit ? signatureEnd - lines[signatureLine].Start + " => ".Length + (bodyEnd - body.SpanStart) <= limit
+            : null;
+        bool isPlaced = joins switch {
+            true => arrowLine == signatureLine && bodyLine == signatureLine,
+            false => arrowLine == signatureLine + 1 && bodyLine == arrowLine
+                && (indentUnit is null
+                    ? arrowIndent.Length > indent.Length && string.IsNullOrWhiteSpace(arrowIndent)
+                    : string.Equals(arrowIndent, indent + indentUnit, StringComparison.Ordinal)),
             null => true,
         };
-        ImmutableArray<(SyntaxToken Token, string Whitespace)> gaps = (joined, unit, breaking) switch {
-            (true, _, _) => [(arrow, " "), (first, " ")],
-            (false, { } step, { Length: > 0 }) => [(arrow, breaking + indent + step), (first, " ")],
+        IEnumerable<(SyntaxToken Token, string Whitespace)> placements = (joins, indentUnit, lineBreak) switch {
+            (true, _, _) => [(arrow, " "), (body, " ")],
+            (false, { } step, { Length: > 0 }) => [
+                (arrow, lineBreak + indent + step), (body, " "),
+                .. from token in clause.Expression.DescendantTokens().Skip(1)
+                   where bodyLine == signatureLine
+                   let previous = token.GetPreviousToken().Span.End
+                   let line = lines.GetLineFromPosition(token.SpanStart)
+                   where line.LineNumber > lines.IndexOf(previous)
+                   let whitespace = text.ToString(TextSpan.FromBounds(previous, token.SpanStart))
+                   where string.IsNullOrWhiteSpace(whitespace)
+                   select (token, whitespace.Insert(line.Start - previous, step)),
+            ],
             _ => [],
         };
-        IEnumerable<(SyntaxToken Token, string Whitespace)> Continuations(string step)
-            => from token in clause.Expression.DescendantTokens().Skip(1)
-               let start = token.GetPreviousToken().Span.End
-               let previous = text.Lines.GetLineFromPosition(start)
-               let current = text.Lines.GetLineFromPosition(token.SpanStart)
-               where current.LineNumber > previous.LineNumber
-               let whitespace = text.ToString(TextSpan.FromBounds(start, token.SpanStart))
-               where string.IsNullOrWhiteSpace(whitespace)
-               select (token, whitespace.Insert(current.Start - start, step));
-        if (!placed && end.IsKind(SyntaxKind.SemicolonToken) && analysis.SemanticModel.GetDeclaredSymbol(declaration, analysis.CancellationToken) is { } declared)
-            analysis.ReportDiagnostic(Descriptors.ArrowPlacement.With(
+        return isPlaced ? [] : [
+            Descriptors.ArrowPlacement.With(
                 arrow.GetLocation(), analysis.SemanticModel,
                 [
-                    .. gaps.Concat(!gaps.IsEmpty && joined is false && body == head.LineNumber && unit is not null ? Continuations(unit) : [])
-                        .Where(gap => !string.Equals(
-                            text.ToString(TextSpan.FromBounds(gap.Token.GetPreviousToken().Span.End, gap.Token.SpanStart)), gap.Whitespace, StringComparison.Ordinal))
-                        .Select(static gap => Edits.Space(gap.Token, gap.Whitespace)),
+                    .. placements.Where(placement => !string.Equals(
+                            text.ToString(TextSpan.FromBounds(placement.Token.GetPreviousToken().Span.End, placement.Token.SpanStart)), placement.Whitespace, StringComparison.Ordinal))
+                        .Select(static placement => Edits.Space(placement.Token, placement.Whitespace)),
                 ],
-                analysis.CancellationToken, DisplayName(AssociatedMember(declared)), (joined, width) switch {
+                analysis.CancellationToken, DisplayName(member), (joins, width) switch {
                     (true, var columns) => string.Format(CultureInfo.InvariantCulture, "joins its signature line, as both fit in {0} columns", columns),
-                    (_, { } columns) when body == text.Lines.IndexOf(end.Span.End)
+                    (_, { } columns) when isSingleLine
                         => string.Format(CultureInfo.InvariantCulture, "opens the line after its signature one indent deeper, as the joined line passes {0} columns", columns),
                     _ => "opens the line after its signature one indent deeper, as its body spans lines",
-                }));
+                }),
+        ];
     }
-
-    private static int? Stated(AnalyzerConfigOptions options, string key)
-        => options.TryGetValue(key, out string? value) && int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int stated) && stated > 0 ? stated : null;
-
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TrailingCommaRule() : CompilationStartAnalyzer(Descriptors.TrailingComma) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
         => [
-            new AnalyzerAction.SyntaxNode(
+            new AnalyzerAction.Syntax(
                 [
                     SyntaxKind.ObjectInitializerExpression, SyntaxKind.CollectionInitializerExpression, SyntaxKind.ArrayInitializerExpression, SyntaxKind.WithInitializerExpression,
                     SyntaxKind.CollectionExpression, SyntaxKind.AnonymousObjectCreationExpression, SyntaxKind.SwitchExpression,
                     SyntaxKind.PropertyPatternClause, SyntaxKind.EnumDeclaration,
                 ],
-                Listed),
+                static (list, analysis) => {
+                    SyntaxToken opening = list.ChildTokens().FirstOrDefault(static child => child.Kind() is SyntaxKind.OpenBraceToken or SyntaxKind.OpenBracketToken);
+                    SyntaxToken closing = list.ChildTokens().LastOrDefault(static child => child.Kind() is SyntaxKind.CloseBraceToken or SyntaxKind.CloseBracketToken);
+                    SyntaxToken tail = closing.GetPreviousToken();
+                    bool hasComma = tail.IsKind(SyntaxKind.CommaToken) && tail.Parent == list;
+                    SyntaxToken last = hasComma ? tail.GetPreviousToken() : tail;
+                    TextLineCollection lines = list.SyntaxTree.GetText(analysis.CancellationToken).Lines;
+                    return !list.ContainsDiagnostics && last != opening
+                        && (hasComma
+                            ? lines.IndexOf(opening.SpanStart) == lines.IndexOf(closing.SpanStart)
+                            : lines.IndexOf(last.Span.End) < lines.IndexOf(closing.SpanStart) && !closing.LeadingTrivia.Any(static trivia => trivia.Kind()
+                                is SyntaxKind.IfDirectiveTrivia or SyntaxKind.ElifDirectiveTrivia or SyntaxKind.ElseDirectiveTrivia or SyntaxKind.EndIfDirectiveTrivia))
+                        && Edits.Comma(tail) is var edit
+                            ? [
+                                Descriptors.TrailingComma.With(
+                                    edit.Target, analysis.SemanticModel, [edit], analysis.CancellationToken, closing, hasComma ? "single-line" : "multi-line", hasComma ? "drop" : "add"),
+                            ]
+                            : [];
+                }),
         ];
-
-    private static void Listed(SyntaxNode node, SyntaxNodeAnalysisContext analysis) {
-        (SyntaxToken opening, SyntaxToken closing) = node switch {
-            InitializerExpressionSyntax list => (list.OpenBraceToken, list.CloseBraceToken),
-            CollectionExpressionSyntax list => (list.OpenBracketToken, list.CloseBracketToken),
-            AnonymousObjectCreationExpressionSyntax list => (list.OpenBraceToken, list.CloseBraceToken),
-            SwitchExpressionSyntax list => (list.OpenBraceToken, list.CloseBraceToken),
-            PropertyPatternClauseSyntax list => (list.OpenBraceToken, list.CloseBraceToken),
-            EnumDeclarationSyntax list => (list.OpenBraceToken, list.CloseBraceToken),
-            _ => default,
-        };
-        SyntaxToken tail = closing.GetPreviousToken();
-        bool present = tail.IsKind(SyntaxKind.CommaToken) && tail.Parent == node;
-        SyntaxToken last = present ? tail.GetPreviousToken() : tail;
-        TextLineCollection lines = node.SyntaxTree.GetText(analysis.CancellationToken).Lines;
-        if (!node.ContainsDiagnostics && last != opening
-            && (present
-                ? lines.IndexOf(opening.SpanStart) == lines.IndexOf(closing.SpanStart)
-                : lines.IndexOf(last.Span.End) < lines.IndexOf(closing.SpanStart) && !closing.LeadingTrivia.Any(static trivia =>
-                    trivia.Kind() is SyntaxKind.IfDirectiveTrivia or SyntaxKind.ElifDirectiveTrivia or SyntaxKind.ElseDirectiveTrivia or SyntaxKind.EndIfDirectiveTrivia))
-            && Edits.Comma(tail) is var edit)
-            analysis.ReportDiagnostic(Descriptors.TrailingComma.With(
-                edit.Target, analysis.SemanticModel, [edit], analysis.CancellationToken, closing, present ? "single-line" : "multi-line", present ? "drop" : "add"));
-    }
 }

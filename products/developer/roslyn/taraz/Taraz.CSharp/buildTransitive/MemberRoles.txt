@@ -1,0 +1,12 @@
+O:SkiaSharp.SKImage.Encode;ImageEncoder
+O:SkiaSharp.SKBitmap.Encode;ImageEncoder
+O:SkiaSharp.SKPixmap.Encode;ImageEncoder
+O:System.Drawing.Image.Save;ImageEncoder
+O:SkiaSharp.SKImage.FromEncodedData;ImageDecoder
+O:SkiaSharp.SKBitmap.Decode;ImageDecoder
+O:SkiaSharp.SKCodec.Create;ImageDecoder
+O:System.Drawing.Image.FromStream;ImageDecoder
+O:System.Drawing.Bitmap.#ctor;ImageDecoder
+F:SkiaSharp.SKEncodedImageFormat.Png;PngFormat
+T:SkiaSharp.SKPngEncoderOptions;PngFormat
+P:System.Drawing.Imaging.ImageFormat.Png;PngFormat

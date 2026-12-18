@@ -23,36 +23,36 @@ internal static class TemplateRows {
             .Select(static name => CSharpSyntaxTree.ParseText(Read(name), s_options, name, cancellationToken: CancellationToken.None)),
     ];
 
-    internal static Compilation Compiled(CompilationStart host, CancellationToken token) {
+    internal static Compilation Compile(CompilationStart host, CancellationToken token) {
         Compilation rows = host.Compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(s_trees);
         return rows.RemoveSyntaxTrees(rows.SyntaxTrees.Skip(1).Where(tree => {
             SemanticModel model = rows.GetSemanticModel(tree);
-            return tree.GetCompilationUnitRoot(token).Usings.Any(import =>
-                import.Name is not { } name || model.GetSymbolInfo(name, token).Symbol is null or IErrorTypeSymbol);
+            return tree.GetCompilationUnitRoot(token).Usings.Any(directive =>
+                directive.Name is not { } name || model.GetSymbolInfo(name, token).Symbol is null or IErrorTypeSymbol);
         }));
     }
 
-    internal static IEnumerable<BoundTemplate> Bound(CompilationStart host, CancellationToken token) {
-        Compilation compiled = Compiled(host, token);
-        return from tree in compiled.SyntaxTrees
-               let model = compiled.GetSemanticModel(tree)
+    internal static IEnumerable<BoundTemplate> Bind(CompilationStart host, CancellationToken token) {
+        Compilation compilation = Compile(host, token);
+        return from tree in compilation.SyntaxTrees
+               let model = compilation.GetSemanticModel(tree)
                from method in tree.GetRoot(token).DescendantNodes().OfType<MethodDeclarationSyntax>()
                let owner = model.GetDeclaredSymbol(method, token)
                where owner is not null
                from attribute in owner.GetAttributes()
-               where attribute.AttributeClass is { } marker && IsInSource(marker)
+               where attribute.AttributeClass is { } type && IsInSource(type)
                from argument in attribute.ConstructorArguments
                let rule = argument.Value is string id ? host.Descriptor(id) : null
                where rule is not null
                from element in (method.ExpressionBody?.Expression as CollectionExpressionSyntax)?.Elements.OfType<ExpressionElementSyntax>() ?? []
-               let forms = (element.Expression as BaseObjectCreationExpressionSyntax)?.ArgumentList?.Arguments
+               let lambdas = (element.Expression as BaseObjectCreationExpressionSyntax)?.ArgumentList?.Arguments
                    .Select(item => model.GetOperation(item.Expression, token) as IAnonymousFunctionOperation).ToImmutableArray() ?? []
-               let wanted = forms.FirstOrDefault()
-               where wanted is not null && BoundTemplate.Resolved(wanted)
-               from written in forms.Skip(1).OfType<IAnonymousFunctionOperation>()
-               where BoundTemplate.Resolved(written)
-               let template = new BoundTemplate(rule, owner, written, wanted)
-               where template.Complete
+               let replacement = lambdas.FirstOrDefault()
+               where replacement is not null && BoundTemplate.IsResolved(replacement)
+               from pattern in lambdas.Skip(1).OfType<IAnonymousFunctionOperation>()
+               where BoundTemplate.IsResolved(pattern)
+               let template = new BoundTemplate(rule, owner, pattern, replacement)
+               where template.IsComplete
                select template;
     }
 

@@ -22,56 +22,58 @@ internal static class OperationFacts {
 
     // --- [OPERATIONS]
 
-    internal static T? FirstAncestor<T>(IOperation operation, Func<T, bool> wanted) where T : class, IOperation
-        => Iterate(operation.Parent, static held => held.Parent).OfType<T>().FirstOrDefault(wanted);
+    internal static T? FirstAncestor<T>(IOperation operation, Func<T, bool> predicate) where T : class, IOperation
+        => Iterate(operation.Parent, static child => child.Parent).OfType<T>().FirstOrDefault(predicate);
 
     internal static bool IsInside<T>(IOperation operation) where T : class, IOperation => FirstAncestor<T>(operation, static _ => true) is not null;
 
     internal static IOperation? ExplicitParent(IOperation operation)
-        => Iterate(operation.Parent, static held => held.Parent).FirstOrDefault(static held => held is not IConversionOperation { IsImplicit: true, OperatorMethod: null });
+        => Iterate(operation.Parent, static child => child.Parent).FirstOrDefault(static ancestor => ancestor is not IConversionOperation { IsImplicit: true, OperatorMethod: null });
 
     internal static ImmutableArray<IOperation> Usages(IOperation value)
         => ExplicitParent(value) switch {
             IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } }
-                => [.. References(value, local).Where(static read => !IsInside<INameOfOperation>(read))],
-            ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var range } stored, Parent: IAnonymousObjectCreationOperation { IsImplicit: true } row }
+                => [.. References(value, local).Where(static reference => !IsInside<INameOfOperation>(reference))],
+            ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var range } target, Parent: IAnonymousObjectCreationOperation { IsImplicit: true } row }
                 when FirstAncestor<ITranslatedQueryOperation>(row, static _ => true) is { } query
                 => [
                     .. query.Descendants().OfType<IPropertyReferenceOperation>()
-                        .Where(read => read != stored && SymbolEqualityComparer.Default.Equals(read.Property, range) && !IsInside<INameOfOperation>(read)),
+                        .Where(reference => reference != target && SymbolEqualityComparer.Default.Equals(reference.Property, range) && !IsInside<INameOfOperation>(reference)),
                 ],
             _ => [value],
         };
 
     internal static IPropertyReferenceOperation? AccessedProperty(IOperation value)
-        => Iterate(value, static held => held.Parent is IConversionOperation { OperatorMethod: null, Conversion: { IsIdentity: true } or { IsReference: true } } ? held.Parent : null).Last() switch {
-            { Parent: IPropertyReferenceOperation { Instance: var instance } part } held when instance == held => part,
-            { Parent: IConditionalAccessOperation { Operation: var receiver, WhenNotNull: var rest } } held when receiver == held
+        => Iterate(value, static operand => operand.Parent is IConversionOperation { OperatorMethod: null, Conversion: { IsIdentity: true } or { IsReference: true } } conversion ? conversion : null)
+            .Last() switch {
+            { Parent: IPropertyReferenceOperation { Instance: var instance } property } converted when instance == converted => property,
+            { Parent: IConditionalAccessOperation { Operation: var receiver, WhenNotNull: var rest } } converted when receiver == converted
                 => rest.DescendantsAndSelf().OfType<IConditionalAccessInstanceOperation>().FirstOrDefault()?.Parent as IPropertyReferenceOperation,
-            _ => null,
-        };
+                _ => null,
+            };
 
     internal static bool IsResultDiscarded(IInvocationOperation call)
-        => ExplicitParent(Iterate<IOperation>(call, static held => ExplicitParent(held) is IConditionalAccessOperation access && SkipConversions(access.WhenNotNull) == held ? access : null).Last())
+        => ExplicitParent(
+                Iterate<IOperation>(call, static result => ExplicitParent(result) is IConditionalAccessOperation access && SkipConversions(access.WhenNotNull) == result ? access : null).Last())
             is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation or IParameterReferenceOperation { Parameter.IsDiscard: true } };
 
-    internal static bool IsPassedOn(IOperation held, Func<IOperation, bool> subject)
-        => held is IAnonymousFunctionOperation function ? function.Body.Descendants().Any(subject) : !InPlace(held) && subject(held);
+    internal static bool IsPassedOn(IOperation operation, Func<IOperation, bool> subject)
+        => operation is IAnonymousFunctionOperation function ? function.Body.Descendants().Any(subject) : !IsUsedLocally(operation) && subject(operation);
 
-    internal static bool IsConditionallyEvaluated(IOperation held)
-        => held.Parent switch {
-            IConditionalOperation { Condition: var tested } => tested != held,
-            IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr, RightOperand: var right } => right == held,
-            ICoalesceOperation { WhenNull: var otherwise } => otherwise == held,
-            ICoalesceAssignmentOperation { Value: var otherwise } => otherwise == held,
-            IConditionalAccessOperation { WhenNotNull: var member } => member == held,
+    internal static bool IsConditionallyEvaluated(IOperation operation)
+        => operation.Parent switch {
+            IConditionalOperation { Condition: var condition } => condition != operation,
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr, RightOperand: var right } => right == operation,
+            ICoalesceOperation { WhenNull: var fallback } => fallback == operation,
+            ICoalesceAssignmentOperation { Value: var fallback } => fallback == operation,
+            IConditionalAccessOperation { WhenNotNull: var access } => access == operation,
             ILoopOperation or ICatchClauseOperation or ISwitchCaseOperation or ISwitchExpressionArmOperation => true,
             _ => false,
         };
 
-    private static bool InPlace(IOperation value)
+    private static bool IsUsedLocally(IOperation value)
         => ExplicitParent(value) switch {
-            IConditionalAccessOperation access when SkipConversions(access.WhenNotNull) == value => InPlace(access),
+            IConditionalAccessOperation access when SkipConversions(access.WhenNotNull) == value => IsUsedLocally(access),
             ISimpleAssignmentOperation assignment => assignment.Target is ILocalReferenceOperation or IDiscardOperation,
             IMethodReferenceOperation => false,
             IMemberReferenceOperation or IInvocationOperation or IConditionalAccessOperation or IArrayElementReferenceOperation or IVariableInitializerOperation
@@ -80,22 +82,22 @@ internal static class OperationFacts {
         };
 
     internal static bool IsCallerArgumentExpression(IOperation expression, INamedTypeSymbol? caller)
-        => caller is not null && Iterate(expression, static held => held.Parent).Any(held => held.Parent switch {
-            IArgumentOperation { Parameter: { } parameter, Parent: var call } => Captured(call, parameter.Name, caller),
-            IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call when receiver == held
-                => Captured(call, method.ReducedFrom?.Parameters[0].Name ?? method.ContainingType.ExtensionParameter?.Name, caller),
+        => caller is not null && Iterate(expression, static child => child.Parent).Any(operand => operand.Parent switch {
+            IArgumentOperation { Parameter: { } parameter, Parent: var call } => IsArgumentTextCaptured(call, parameter.Name, caller),
+            IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call when receiver == operand
+                => IsArgumentTextCaptured(call, method.ReducedFrom?.Parameters[0].Name ?? method.ContainingType.ExtensionParameter?.Name, caller),
             _ => false,
         });
 
-    private static bool Captured(IOperation? call, string? name, INamedTypeSymbol caller)
-        => name is not null && (call switch {
+    private static bool IsArgumentTextCaptured(IOperation? call, string? parameterName, INamedTypeSymbol caller)
+        => parameterName is not null && (call switch {
             IInvocationOperation invocation => invocation.Arguments,
             IObjectCreationOperation creation => creation.Arguments,
             IPropertyReferenceOperation indexer => indexer.Arguments,
             _ => [],
         }).Any(argument => argument is { ArgumentKind: ArgumentKind.DefaultValue, Parameter: { } parameter }
-            && FindAttribute(parameter, caller)?.ConstructorArguments is [{ Value: string captured }]
-            && string.Equals(name, captured, StringComparison.Ordinal));
+            && FindAttribute(parameter, caller)?.ConstructorArguments is [{ Value: string name }]
+            && string.Equals(name, parameterName, StringComparison.Ordinal));
 
     internal static bool IsCapturedAsSyntax(IOperation operation, CompilationStart host)
         => (host.Type(typeof(Expression<>)) is { } tree && FirstAncestor<IConversionOperation>(operation, cast => IsSame(cast.Type, tree)) is not null)
@@ -105,12 +107,12 @@ internal static class OperationFacts {
         => operation switch {
             IConversionOperation { IsImplicit: true, OperatorMethod: null, Operand: var operand } => SkipConversions(operand),
             IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput }
-                when FirstAncestor<IRecursivePatternOperation>(operation, static _ => true) is { } pattern && MatchedValue(pattern) is { } tested => SkipConversions(tested),
+                when FirstAncestor<IRecursivePatternOperation>(operation, static _ => true) is { } pattern && MatchedValue(pattern) is { } matched => SkipConversions(matched),
             _ => operation,
         };
 
     internal static IOperation? MatchedValue(IPatternOperation pattern)
-        => Iterate<IOperation>(pattern, static held => held.Parent is IBinaryPatternOperation or INegatedPatternOperation ? held.Parent : null).Last().Parent switch {
+        => Iterate<IOperation>(pattern, static nested => nested.Parent is IBinaryPatternOperation or INegatedPatternOperation ? nested.Parent : null).Last().Parent switch {
             IIsPatternOperation test => test.Value,
             ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation choice } => choice.Value,
             IPatternCaseClauseOperation { Parent: ISwitchCaseOperation { Parent: ISwitchOperation choice } } => choice.Value,
@@ -141,10 +143,10 @@ internal static class OperationFacts {
         => SkipConversions(value) switch {
             IFieldReferenceOperation reference => reference.Field,
             IPropertyReferenceOperation reference => reference.Property,
-            var held => Variable(held),
+            var operand => Variable(operand),
         };
 
-    internal static IEnumerable<IOperation> References(IOperation operation, ISymbol variable) => Root(operation).DescendantsAndSelf().Where(held => IsSame(Variable(held), variable));
+    internal static IEnumerable<IOperation> References(IOperation operation, ISymbol variable) => Root(operation).DescendantsAndSelf().Where(reference => IsSame(Variable(reference), variable));
 
     internal static IOperation? Argument(IInvocationOperation call, int ordinal) => call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == ordinal)?.Value;
 
@@ -163,13 +165,13 @@ internal static class OperationFacts {
 
     internal static bool HasNoArguments(IInvocationOperation call) => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
 
-    internal static IOperation Root(IOperation operation) => Iterate(operation, static held => held.Parent).Last();
+    internal static IOperation Root(IOperation operation) => Iterate(operation, static child => child.Parent).Last();
 
     internal static IOperation ContainingBody(IOperation operation)
-        => Iterate(operation, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).LastOrDefault() ?? operation;
+        => Iterate(operation, static child => child.Parent).TakeWhile(static ancestor => ancestor is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).LastOrDefault() ?? operation;
 
     internal static ITypeSymbol? EnclosingReturnType(IOperation site, CancellationToken token)
-        => FirstAncestor<IOperation>(site, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
+        => FirstAncestor<IOperation>(site, static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
             IAnonymousFunctionOperation function => function.Symbol.ReturnType,
             ILocalFunctionOperation function => function.Symbol.ReturnType,
             _ => MemberType(site.SemanticModel?.GetEnclosingSymbol(site.Syntax.SpanStart, token)),
@@ -196,10 +198,11 @@ internal static class OperationFacts {
             _ => Variable(target) is { } variable ? [variable] : [],
         };
 
-    private static IOperation Assignee(IOperation reference) => Iterate(reference, static held => held.Parent is ITupleOperation or IDeclarationExpressionOperation ? held.Parent : null).Last();
+    private static IOperation AssignmentTarget(IOperation reference)
+        => Iterate(reference, static element => element.Parent is ITupleOperation or IDeclarationExpressionOperation ? element.Parent : null).Last();
 
     internal static bool IsWrite(IOperation reference)
-        => Assignee(reference) is var target && target.Parent switch {
+        => AssignmentTarget(reference) is var target && target.Parent switch {
             IAssignmentOperation assignment => assignment.Target == target,
             IForEachLoopOperation loop => loop.LoopControlVariable == target,
             IIncrementOrDecrementOperation or IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => true,
@@ -207,7 +210,7 @@ internal static class OperationFacts {
         };
 
     internal static bool IsWriteOnly(IOperation reference)
-        => IsWrite(reference) && Assignee(reference).Parent is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation or IForEachLoopOperation
+        => IsWrite(reference) && AssignmentTarget(reference).Parent is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation or IForEachLoopOperation
             or IArgumentOperation { Parameter.RefKind: RefKind.Out };
 
     internal static bool IsSideEffectFree(IOperation operation)
@@ -240,6 +243,15 @@ internal static class OperationFacts {
             _ => null,
         };
 
+    internal static BinaryOperatorKind ReversedComparison(BinaryOperatorKind comparison)
+        => comparison switch {
+            BinaryOperatorKind.LessThan => BinaryOperatorKind.GreaterThan,
+            BinaryOperatorKind.LessThanOrEqual => BinaryOperatorKind.GreaterThanOrEqual,
+            BinaryOperatorKind.GreaterThan => BinaryOperatorKind.LessThan,
+            BinaryOperatorKind.GreaterThanOrEqual => BinaryOperatorKind.LessThanOrEqual,
+            _ => comparison,
+        };
+
     internal static (IOperation Subject, ImmutableArray<(IOperation Arm, IOperation? Test, IOperation? Guard)> Arms)? SwitchArms(IOperation operation)
         => operation switch {
             ISwitchExpressionOperation expression => (expression.Value, [.. expression.Arms.Select(static arm => ((IOperation)arm, (IOperation?)arm.Pattern, arm.Guard))]),
@@ -257,25 +269,25 @@ internal static class OperationFacts {
     internal static bool MatchesEverything(IOperation? test, IOperation? guard)
         => guard is null && test switch {
             null => true,
-            IPatternOperation pattern => Open(pattern),
+            IPatternOperation pattern => MatchesNonNull(pattern),
             _ => false,
         };
 
-    private static bool Open(IPatternOperation pattern)
+    private static bool MatchesNonNull(IPatternOperation pattern)
         => pattern switch {
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Open(either.LeftPattern) || Open(either.RightPattern),
-            IBinaryPatternOperation both => Open(both.LeftPattern) && Open(both.RightPattern),
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => MatchesNonNull(either.LeftPattern) || MatchesNonNull(either.RightPattern),
+            IBinaryPatternOperation both => MatchesNonNull(both.LeftPattern) && MatchesNonNull(both.RightPattern),
             IRecursivePatternOperation recursive
-                => Whole(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty && recursive.DeconstructionSubpatterns.All(Open),
+                => IsInputType(recursive.MatchedType, recursive) && recursive.PropertySubpatterns.IsEmpty && recursive.DeconstructionSubpatterns.All(MatchesNonNull),
             IDiscardPatternOperation => true,
-            IDeclarationPatternOperation declaration => Whole(declaration.MatchedType, declaration),
-            ITypePatternOperation type => Whole(type.MatchedType, type),
+            IDeclarationPatternOperation declaration => IsInputType(declaration.MatchedType, declaration),
+            ITypePatternOperation type => IsInputType(type.MatchedType, type),
             INegatedPatternOperation { Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } } } => true,
             _ => false,
         };
 
-    private static bool Whole(ITypeSymbol? matched, IPatternOperation tested)
-        => matched is null or { SpecialType: SpecialType.System_Object } || SymbolEqualityComparer.Default.Equals(matched, tested.InputType);
+    private static bool IsInputType(ITypeSymbol? matched, IPatternOperation pattern)
+        => matched is null or { SpecialType: SpecialType.System_Object } || SymbolEqualityComparer.Default.Equals(matched, pattern.InputType);
 
     internal static bool IsDerivedFrom(IOperation result, IOperation subject, ISymbol? bound = null)
         => SkipConversions(result) switch {
@@ -283,7 +295,7 @@ internal static class OperationFacts {
             IReturnOperation { ReturnedValue: { } value } => IsDerivedFrom(value, subject, bound),
             IInvocationOperation call when !call.TargetMethod.ReturnsVoid
                 => (call.Instance is { } instance && IsDerivedFrom(instance, subject, bound)) || call.Arguments.Any(argument => IsDerivedFrom(argument.Value, subject, bound)),
-            IObjectCreationOperation made => made.Arguments.Any(argument => IsDerivedFrom(argument.Value, subject, bound)),
+            IObjectCreationOperation creation => creation.Arguments.Any(argument => IsDerivedFrom(argument.Value, subject, bound)),
             IConversionOperation conversion => IsDerivedFrom(conversion.Operand, subject, bound),
             var value => IsSameValue(value, subject) || IsSame(Variable(value), bound),
         };

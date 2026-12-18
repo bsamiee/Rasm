@@ -21,5 +21,6 @@
 
     <ItemGroup Label="Analyzer Options">
         <EditorConfigFiles Include="$(MSBuildThisFileDirectory)Rasm.RhinoCommon.globalconfig" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)MemberRoles.Rasm.RhinoCommon.txt" Visible="false" />
     </ItemGroup>
 </Project>

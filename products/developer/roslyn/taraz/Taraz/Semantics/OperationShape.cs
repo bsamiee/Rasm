@@ -14,57 +14,57 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
     public override int GetHashCode()
         => (Kind, Children, SymbolEqualityComparer.IncludeNullability.GetHashCode(Type), SymbolEqualityComparer.IncludeNullability.GetHashCode(Member), Detail).GetHashCode();
 
-    internal static OperationShape Of(IOperation operation, Func<ISymbol, int?> bound, IMethodSymbol? excluded) {
-        OperationShape With(ISymbol? member = null, object? detail = null)
+    internal static OperationShape Of(IOperation operation, Func<ISymbol, int?>? ordinals = null, IMethodSymbol? excluded = null) {
+        OperationShape Shape(ISymbol? member = null, object? detail = null)
             => new(operation.Kind, operation.ChildOperations.Count, operation is IPatternOperation pattern ? pattern.NarrowedType : operation.Type, member, detail);
-        OperationShape Bound(ISymbol symbol, ITypeSymbol type, RefKind reference) => bound(symbol) is { } ordinal ? With(type, (ordinal, reference)) : default;
+        OperationShape VariableShape(ISymbol variable, ITypeSymbol type, RefKind reference) => ordinals?.Invoke(variable) is { } ordinal ? Shape(type, (ordinal, reference)) : default;
         return operation switch {
             { Type: IErrorTypeSymbol } => default,
-            IParameterReferenceOperation { Parameter: var held } => Bound(held, held.Type, held.RefKind),
-            ILocalReferenceOperation { Local: var held } => Bound(held, held.Type, held.RefKind),
-            IVariableDeclaratorOperation { Symbol: var held } => Bound(held, held.Type, held.RefKind),
-            IInvocationOperation call when call.ConstrainedToType is null && !IsSame(call.TargetMethod, excluded) => With(call.TargetMethod, call.IsVirtual),
+            IParameterReferenceOperation { Parameter: var parameter } => VariableShape(parameter, parameter.Type, parameter.RefKind),
+            ILocalReferenceOperation { Local: var local } => VariableShape(local, local.Type, local.RefKind),
+            IVariableDeclaratorOperation { Symbol: var local } => VariableShape(local, local.Type, local.RefKind),
+            IInvocationOperation call when call.ConstrainedToType is null && !IsSame(call.TargetMethod, excluded) => Shape(call.TargetMethod, call.IsVirtual),
             IArgumentOperation { Parameter: { } parameter, InConversion.IsIdentity: true, OutConversion.IsIdentity: true } argument
-                => With(
+                => Shape(
                     parameter.Type,
-                    (parameter.Ordinal, parameter.RefKind, argument.ArgumentKind, argument.Syntax is ArgumentSyntax supplied ? supplied.RefKindKeyword.RawKind : 0)),
-            IMethodReferenceOperation { ConstrainedToType: null } reference => With(reference.Method, reference.IsVirtual),
-            IMemberReferenceOperation { ConstrainedToType: null } reference => With(reference.Member),
-            IObjectCreationOperation { Constructor: { } constructor } => With(constructor),
-            IWithOperation copy => With(copy.CloneMethod),
-            IInstanceReferenceOperation instance => With(detail: (instance.ReferenceKind, instance.Syntax is BaseExpressionSyntax)),
-            IBinaryOperation { ConstrainedToType: null } binary => With(binary.OperatorMethod, (binary.OperatorKind, binary.IsChecked, binary.IsLifted, binary.IsCompareText)),
-            IUnaryOperation unary when unary.ConstrainedToType is null => With(unary.OperatorMethod, (unary.OperatorKind, unary.IsChecked, unary.IsLifted)),
+                    (parameter.Ordinal, parameter.RefKind, argument.ArgumentKind, argument.Syntax is ArgumentSyntax syntax ? syntax.RefKindKeyword.RawKind : 0)),
+            IMethodReferenceOperation { ConstrainedToType: null } reference => Shape(reference.Method, reference.IsVirtual),
+            IMemberReferenceOperation { ConstrainedToType: null } reference => Shape(reference.Member),
+            IObjectCreationOperation { Constructor: { } constructor } => Shape(constructor),
+            IWithOperation copy => Shape(copy.CloneMethod),
+            IInstanceReferenceOperation instance => Shape(detail: (instance.ReferenceKind, instance.Syntax is BaseExpressionSyntax)),
+            IBinaryOperation { ConstrainedToType: null } binary => Shape(binary.OperatorMethod, (binary.OperatorKind, binary.IsChecked, binary.IsLifted, binary.IsCompareText)),
+            IUnaryOperation unary when unary.ConstrainedToType is null => Shape(unary.OperatorMethod, (unary.OperatorKind, unary.IsChecked, unary.IsLifted)),
             IConversionOperation { ConstrainedToType: null, Operand: not IAnonymousFunctionOperation } conversion
-                => With(conversion.OperatorMethod, (conversion.IsChecked, conversion.IsTryCast, Conversion(conversion.Conversion))),
-            ICoalesceOperation coalesce when coalesce.ValueConversion.IsIdentity => With(),
-            IConditionalOperation conditional => With(detail: conditional.IsRef),
-            ISimpleAssignmentOperation assignment => With(detail: assignment.IsRef),
-            IAnonymousFunctionOperation { Symbol.IsAsync: false } => With(),
+                => Shape(conversion.OperatorMethod, (conversion.IsChecked, conversion.IsTryCast, Conversion(conversion.Conversion))),
+            ICoalesceOperation coalesce when coalesce.ValueConversion.IsIdentity => Shape(),
+            IConditionalOperation conditional => Shape(detail: conditional.IsRef),
+            ISimpleAssignmentOperation assignment => Shape(detail: assignment.IsRef),
+            IAnonymousFunctionOperation { Symbol.IsAsync: false } => Shape(),
             ICompoundAssignmentOperation { ConstrainedToType: null } assignment when !assignment.InConversion.IsUserDefined && !assignment.OutConversion.IsUserDefined
-                => With(
+                => Shape(
                     assignment.OperatorMethod,
                     (assignment.OperatorKind, assignment.IsChecked, assignment.IsLifted, Conversion(assignment.InConversion), Conversion(assignment.OutConversion))),
             IIncrementOrDecrementOperation { ConstrainedToType: null } step
-                => With(step.OperatorMethod, (step.IsChecked, step.IsLifted, step.IsPostfix && step.Parent is not IExpressionStatementOperation)),
-            IWhileLoopOperation loop => With(detail: (loop.LoopKind, loop.ConditionIsTop, loop.ConditionIsUntil)),
-            IForLoopOperation loop => With(detail: (loop.LoopKind, loop.Before.Length, loop.Condition is not null, loop.AtLoopBottom.Length)),
-            IForEachLoopOperation loop => With(detail: (loop.LoopKind, loop.IsAsynchronous)),
-            ILoopOperation loop => With(detail: loop.LoopKind),
-            ITypeOfOperation type => With(type.TypeOperand),
-            IIsTypeOperation type => With(type.TypeOperand, type.IsNegated),
-            IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol local } pattern => With(pattern.MatchedType, (bound(local), pattern.MatchesNull)),
+                => Shape(step.OperatorMethod, (step.IsChecked, step.IsLifted, step.IsPostfix && step.Parent is not IExpressionStatementOperation)),
+            IWhileLoopOperation loop => Shape(detail: (loop.LoopKind, loop.ConditionIsTop, loop.ConditionIsUntil)),
+            IForLoopOperation loop => Shape(detail: (loop.LoopKind, loop.Before.Length, loop.Condition is not null, loop.AtLoopBottom.Length)),
+            IForEachLoopOperation loop => Shape(detail: (loop.LoopKind, loop.IsAsynchronous)),
+            ILoopOperation loop => Shape(detail: loop.LoopKind),
+            ITypeOfOperation type => Shape(type.TypeOperand),
+            IIsTypeOperation type => Shape(type.TypeOperand, type.IsNegated),
+            IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol local } pattern => Shape(pattern.MatchedType, (ordinals?.Invoke(local), pattern.MatchesNull)),
             IRecursivePatternOperation pattern
-                => With(pattern.DeconstructSymbol, (pattern.MatchedType, pattern.DeclaredSymbol is { } symbol ? bound(symbol) : -1, pattern.PropertySubpatterns.Length)),
+                => Shape(pattern.DeconstructSymbol, (pattern.MatchedType, pattern.DeclaredSymbol is { } symbol ? ordinals?.Invoke(symbol) : -1, pattern.PropertySubpatterns.Length)),
             IListPatternOperation pattern
-                => With(pattern.LengthSymbol, (pattern.IndexerSymbol, pattern.DeclaredSymbol is { } symbol ? bound(symbol) : -1)),
-            ISlicePatternOperation pattern => With(pattern.SliceSymbol),
-            IRelationalPatternOperation pattern => With(detail: pattern.OperatorKind),
-            IBinaryPatternOperation pattern => With(detail: pattern.OperatorKind),
-            ITypePatternOperation pattern => With(pattern.MatchedType),
-            ICollectionExpressionOperation collection => With(collection.ConstructMethod),
-            IInterpolationOperation interpolation => With(detail: (interpolation.Alignment is not null, interpolation.FormatString is not null)),
-            ILiteralOperation or INameOfOperation when operation.ConstantValue is { HasValue: true, Value: var constant } => With(detail: Literal(constant)),
+                => Shape(pattern.LengthSymbol, (pattern.IndexerSymbol, pattern.DeclaredSymbol is { } symbol ? ordinals?.Invoke(symbol) : -1)),
+            ISlicePatternOperation pattern => Shape(pattern.SliceSymbol),
+            IRelationalPatternOperation pattern => Shape(detail: pattern.OperatorKind),
+            IBinaryPatternOperation pattern => Shape(detail: pattern.OperatorKind),
+            ITypePatternOperation pattern => Shape(pattern.MatchedType),
+            ICollectionExpressionOperation collection => Shape(collection.ConstructMethod),
+            IInterpolationOperation interpolation => Shape(detail: (interpolation.Alignment is not null, interpolation.FormatString is not null)),
+            ILiteralOperation or INameOfOperation when operation.ConstantValue is { HasValue: true, Value: var constant } => Shape(detail: Literal(constant)),
             IBlockOperation or IReturnOperation or IExpressionStatementOperation
                 or IVariableDeclarationGroupOperation or IVariableDeclarationOperation or IVariableInitializerOperation
                 or IObjectOrCollectionInitializerOperation or IDefaultValueOperation or IArrayElementReferenceOperation
@@ -72,18 +72,16 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
                 or IDelegateCreationOperation or ITranslatedQueryOperation or ITupleOperation or IIsPatternOperation or ISwitchExpressionOperation or ISwitchExpressionArmOperation
                 or IDiscardPatternOperation or INegatedPatternOperation or IConstantPatternOperation or IPropertySubpatternOperation or IDeclarationExpressionOperation
                 or IThrowOperation or IInterpolatedStringOperation or IInterpolatedStringTextOperation
-                => With(),
+                => Shape(),
             _ => default,
         };
     }
 
-    internal static bool Equivalent(IOperation left, IOperation right) {
-        if (Variable(left) is not null || Variable(right) is not null) return IsSameValue(left, right);
-
-        OperationShape shape = Of(left, static _ => null, excluded: null);
-        return shape.Kind is not OperationKind.None && shape.Equals(Of(right, static _ => null, excluded: null))
-            && left.ChildOperations.Zip(right.ChildOperations, Equivalent).All(static equal => equal);
-    }
+    internal static bool Equivalent(IOperation left, IOperation right)
+        => (Variable(left) ?? Variable(right)) is not null
+            ? IsSameValue(left, right)
+            : Of(left) is { Kind: not OperationKind.None } shape && shape.Equals(Of(right))
+                && left.ChildOperations.Zip(right.ChildOperations, Equivalent).All(static equal => equal);
 
     private static (bool Identity, bool Implicit, bool Numeric, bool Nullable, bool Reference, bool Union) Conversion(CommonConversion conversion)
         => (conversion.IsIdentity, conversion.IsImplicit, conversion.IsNumeric, conversion.IsNullable, conversion.IsReference, conversion.IsUnion);

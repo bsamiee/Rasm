@@ -94,6 +94,35 @@ public sealed class SuppressorTests : CodeFixVerifier<NestedUnionCaseSuppressor,
             },
         }.RunAsync(TestContext.Current.CancellationToken);
 
+    [Fact]
+    public Task OnlyAMemberThatAnswersNullExcusesANullTestOfItsResult() {
+        ImmutableArray<DiagnosticAnalyzer> conditions = [.. MetadataReferences.Analyzers.Where(static analyzer => analyzer.SupportedDiagnostics.Any(static rule => rule.Id is "CA1508"))];
+        return new CSharpCodeFixTest<NullResultSuppressor, CSharpCodeFix> {
+            TestCode = """
+            using SkiaSharp;
+
+            internal sealed class Palette {
+                internal static Palette Create() => new();
+            }
+
+            internal static class Surfaces {
+                internal static SKSurface Open(SKImageInfo info, SKSurface fallback) => {|#0:SKSurface.Create(info)|} ?? fallback;
+
+                internal static Palette Default(Palette fallback) => {|#1:Palette.Create()|} ?? fallback;
+            }
+            """,
+            Analyzers = conditions,
+            GlobalConfig = """
+                is_global = true
+                dotnet_diagnostic.CA1508.severity = warning
+                """,
+            ExpectedDiagnostics = {
+                new DiagnosticResult("CA1508", DiagnosticSeverity.Warning).WithLocation(0).WithIsSuppressed(true),
+                new DiagnosticResult("CA1508", DiagnosticSeverity.Warning).WithLocation(1),
+            },
+        }.RunAsync(TestContext.Current.CancellationToken);
+    }
+
     private static DiagnosticResult Design(string id)
         => new(s_design.SelectMany(static analyzer => analyzer.SupportedDiagnostics).Single(rule => string.Equals(rule.Id, id, StringComparison.Ordinal)));
 }

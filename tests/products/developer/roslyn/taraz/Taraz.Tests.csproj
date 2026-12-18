@@ -49,6 +49,7 @@
         <Reference Include="$(PkgRiok_Mapperly)/analyzers/roslyn5.0/dotnet/cs/Riok.Mapperly.dll" />
         <Reference Include="$(PkgThinktecture_Runtime_Extensions_SourceGenerator)/analyzers/dotnet/cs/Thinktecture.Runtime.Extensions.SourceGenerator.dll" />
         <AdditionalAnalyzer Include="Microsoft.CodeAnalysis.NetAnalyzers" />
+        <AdditionalAnalyzer Include="Microsoft.CodeAnalysis.CSharp.NetAnalyzers" />
     </ItemGroup>
 
     <ItemGroup Label="Registration">

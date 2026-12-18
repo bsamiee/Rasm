@@ -11,60 +11,58 @@ namespace Taraz.Rhino.RhinoCommon;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class HeadlessEventRule() : CompilationStartAnalyzer(Descriptors.HeadlessEvent) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RhinoCommonSymbols sdk = host.Table(static held => new RhinoCommonSymbols(held));
-        ImmutableArray<ISymbol> watched = [
-            .. from direct in sdk.Document?.GetMembers().OfType<IEventSymbol>() ?? []
-               where direct.IsStatic
-                   && sdk.Watchers.OfType<IEventSymbol>().Any(watcher => string.Equals(watcher.Name, direct.Name, StringComparison.Ordinal) && IsSame(watcher.Type, direct.Type))
-               select direct,
+        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
+        ImmutableArray<ISymbol> watchedEvents = [
+            .. from raised in sdk.Document?.GetMembers().OfType<IEventSymbol>() ?? []
+               where raised.IsStatic
+                   && sdk.Watchers.OfType<IEventSymbol>().Any(watcher => string.Equals(watcher.Name, raised.Name, StringComparison.Ordinal) && IsSame(watcher.Type, raised.Type))
+               select raised,
         ];
         ImmutableArray<ISymbol> eventDocuments = host.Members(
             "P:Rhino.DocumentEventArgs.Document", "P:Rhino.DocumentEventArgs.DocumentSerialNumber",
             "P:Rhino.DocObjects.RhinoReplaceObjectEventArgs.Document", "P:Rhino.DocObjects.RhinoReplaceObjectEventArgs.DocumentSerialNumber");
         ImmutableArray<ISymbol> eventObjects = host.Members(
             "P:Rhino.DocObjects.RhinoObjectEventArgs.TheObject", "P:Rhino.DocObjects.RhinoReplaceObjectEventArgs.OldRhinoObject");
-        ISymbol? documentOf = host.Members("P:Rhino.DocObjects.RhinoObject.Document").FirstOrDefault();
+        ISymbol? objectDocument = host.Members("P:Rhino.DocObjects.RhinoObject.Document").FirstOrDefault();
 
-        return watched.IsEmpty || sdk.Headless.IsEmpty || (eventDocuments.IsEmpty && documentOf is null) ? [] : [
-            new AnalyzerAction.Operation([OperationKind.EventAssignment], (found, analysis) => {
-                if (found is not IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var subscribed }, HandlerValue: var handler }
-                    || !IsOneOf(subscribed, watched)) return;
+        ImmutableArray<IOperation> Documents(IOperation operand, DataFlow flow)
+            => flow.ReachingDefinitions(operand, value => value is IPropertyReferenceOperation { Property: var serial, Instance: var document } && IsOneOf(serial, sdk.Serials) ? document : null);
 
-                DataFlow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-                ImmutableArray<IOperation> Sources(IOperation operand)
-                    => flow.ReachingDefinitions(operand, held => held is IPropertyReferenceOperation { Property: var property, Instance: var across }
-                        && IsOneOf(property, sdk.Serials) ? across : null);
-                bool EventDocument(IOperation operand, IMethodSymbol callback)
-                    => Sources(operand) is [IPropertyReferenceOperation { Property: var member, Instance: { } receiver }]
-                    && (IsOneOf(member, eventDocuments) ? receiver
-                        : IsSame(member, documentOf)
-                            && flow.ReachingDefinitions(receiver) is [IPropertyReferenceOperation { Property: var moved, Instance: { } argument }] && IsOneOf(moved, eventObjects)
-                            ? argument : null) is { } carried
-                    && flow.ReachingDefinitions(carried) is [IParameterReferenceOperation { Parameter: var parameter }] && IsSame(parameter.ContainingSymbol, callback);
-                IEnumerable<(IMethodSymbol Callback, IBlockOperation Body)> callbacks = flow.ReachingDefinitions(handler).SelectMany(origin => origin switch {
-                    IAnonymousFunctionOperation lambda => new[] { (lambda.Symbol, lambda.Body) },
-                    IMethodReferenceOperation { Method.MethodKind: MethodKind.LocalFunction, Method: var method }
-                        => from local in Root(found).Descendants().OfType<ILocalFunctionOperation>()
-                           let body = local.Body
-                           where body is not null && IsSame(method, local.Symbol)
-                           select (local.Symbol, body),
-                    _ => [],
-                });
-                static bool Descend(IOperation operation) => operation is not (IAnonymousFunctionOperation or ILocalFunctionOperation);
-                ImmutableArray<IOperation> makers = [
-                    .. Root(found).Descendants().Where(held => held is IInvocationOperation { TargetMethod: var maker } && IsOneOf(maker, sdk.Headless)),
-                ];
-                ISymbol? missed = (
-                    from callback in callbacks
-                    from work in callback.Body.Descendants(Descend)
-                    where work is IInvocationOperation or IAssignmentOperation or IIncrementOrDecrementOperation
-                    from made in makers
-                    where flow.Guarded(work, (condition, outcome) => DataFlow.Compared(condition, sdk.Equalities) is (var left, var right, var equal) && equal == outcome
-                        && ((EventDocument(left, callback.Callback) && Sources(right) is [var compared] && compared.Syntax == made.Syntax)
-                            || (EventDocument(right, callback.Callback) && Sources(left) is [var swapped] && swapped.Syntax == made.Syntax)))
-                    select TargetSymbol(made)).FirstOrDefault();
-                if (missed is not null) analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.HeadlessEvent, found.Syntax.GetLocation(), DisplayName(subscribed), DisplayName(missed)));
-            }),
+        bool IsEventDocument(IOperation operand, IMethodSymbol callback, DataFlow flow)
+            => Documents(operand, flow) is [IPropertyReferenceOperation { Property: var member, Instance: { } owner }]
+            && (IsOneOf(member, eventDocuments) ? owner
+                : IsSame(member, objectDocument)
+                    && flow.ReachingDefinitions(owner) is [IPropertyReferenceOperation { Property: var property, Instance: { } source }] && IsOneOf(property, eventObjects)
+                    ? source : null) is { } arguments
+            && flow.ReachingDefinitions(arguments) is [IParameterReferenceOperation { Parameter: var parameter }] && IsSame(parameter.ContainingSymbol, callback);
+
+        static IEnumerable<(IMethodSymbol Method, IBlockOperation Body)> Callbacks(IOperation handler, DataFlow flow)
+            => flow.ReachingDefinitions(handler).SelectMany(IEnumerable<(IMethodSymbol, IBlockOperation)> (origin) => origin switch {
+                IAnonymousFunctionOperation lambda => [(lambda.Symbol, lambda.Body)],
+                IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction } method }
+                    => from function in Root(handler).Descendants().OfType<ILocalFunctionOperation>()
+                       where IsSame(method, function.Symbol)
+                       from body in new[] { function.Body }.OfType<IBlockOperation>()
+                       select (function.Symbol, body),
+                _ => [],
+            });
+
+        bool Matches(IOperation eventSide, IOperation documentSide, IMethodSymbol callback, IOperation creation, DataFlow flow)
+            => IsEventDocument(eventSide, callback, flow) && Documents(documentSide, flow) is [var origin] && origin.Syntax == creation.Syntax;
+
+        return watchedEvents.IsEmpty || sdk.Headless.IsEmpty || (eventDocuments.IsEmpty && objectDocument is null) ? [] : [
+            new AnalyzerAction.Operation([OperationKind.EventAssignment], (operation, analysis)
+                => operation is IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var raised }, HandlerValue: var handler }
+                    && IsOneOf(raised, watchedEvents) && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    ? (from callback in Callbacks(handler, flow)
+                       from work in callback.Body.Descendants(static child => child is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+                       where work is IInvocationOperation or IAssignmentOperation or IIncrementOrDecrementOperation
+                       from creation in Root(operation).Descendants().OfType<IInvocationOperation>()
+                       where IsOneOf(creation.TargetMethod, sdk.Headless)
+                           && flow.Guarded(work, (condition, outcome) => DataFlow.Compared(condition, sdk.Equalities) is (var left, var right, var equal) && equal == outcome
+                               && (Matches(left, right, callback.Method, creation, flow) || Matches(right, left, callback.Method, creation, flow)))
+                       select Diagnostic.Create(Descriptors.HeadlessEvent, operation.Syntax.GetLocation(), DisplayName(raised), DisplayName(creation.TargetMethod))).Take(1)
+                    : []),
         ];
     }
 }
@@ -72,105 +70,112 @@ public sealed class HeadlessEventRule() : CompilationStartAnalyzer(Descriptors.H
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGuard) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RhinoCommonSymbols sdk = host.Table(static host => new RhinoCommonSymbols(host));
+        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
         const string Guard = "guard it with `!OperatingSystem.IsMacOS()`";
-        ImmutableArray<ISymbol> sizes = host.Members("P:Rhino.Display.RhinoView.Size");
-        ImmutableArray<ISymbol> plugIns = host.Members("T:Rhino.PlugIns.PlugIn", "T:Grasshopper2.Framework.Plugin");
-        ImmutableArray<ISymbol> headless = host.Members("P:Rhino.RhinoApp.IsRunningHeadless");
-        bool loaded = host.Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary;
-        bool hosted = !plugIns.IsEmpty && CallGraph.Types(host.Compilation.Assembly.GlobalNamespace).Any(type => BaseTypesAndSelf(type).Any(held => IsOneOf(held, plugIns)));
-        ImmutableDictionary<ISymbol, (string Fact, string Remedy)> broken = new[] {
+        ImmutableArray<ISymbol> plugInTypes = host.Members("T:Rhino.PlugIns.PlugIn", "T:Grasshopper2.Framework.Plugin");
+        ImmutableArray<ISymbol> headlessTests = host.Members("P:Rhino.RhinoApp.IsRunningHeadless");
+        bool isLibrary = host.Compilation.Options.OutputKind is OutputKind.DynamicallyLinkedLibrary;
+        bool isPlugIn = !plugInTypes.IsEmpty
+            && CallGraph.Types(host.Compilation.Assembly.GlobalNamespace).Any(type => BaseTypesAndSelf(type).Any(ancestor => IsOneOf(ancestor, plugInTypes)));
+        ImmutableDictionary<ISymbol, (string Fact, string Remedy)> limits = new[] {
             (Members: sdk.AspectRestores, Fact: "asserts and aborts Rhino when a docked target's aspect differs from its named view's", Remedy: Guard),
             (Members: sdk.FloatingViews, Fact: "destroys a floated view in place of docking it", Remedy: Guard),
-            (Members: sizes, Fact: "resizes nothing", Remedy: Guard),
-            (Members: loaded ? sdk.ActiveDocument : [], Fact: "sets a target only a headless Rhino reads",
+            (Members: host.Members("P:Rhino.Display.RhinoView.Size"), Fact: "resizes nothing", Remedy: Guard),
+            (Members: isLibrary ? sdk.ActiveDocument : [], Fact: "sets a target only a headless Rhino reads",
                 Remedy: "pass the document itself or guard it with `RhinoApp.IsRunningHeadless`"),
-            (Members: hosted ? sdk.CommandLines : [], Fact: "returns only Rhino's .NET startup assembly",
+            (Members: isPlugIn ? sdk.CommandLines : [], Fact: "returns only Rhino's .NET startup assembly",
                 Remedy: host.Type("T:Foundation.NSProcessInfo") is null ? "read an environment variable or a plug-in setting" : "read `NSProcessInfo.ProcessInfo.Arguments`"),
             (Members: sdk.DocumentOpens, Fact: "can return null before the document window opens", Remedy: "wait for document readiness before treating null as a failure"),
         }.SelectMany(static row => row.Members.Select(member => (Member: OriginalDeclaration(member), row.Fact, row.Remedy)))
             .ToImmutableDictionary(static row => row.Member, static row => (row.Fact, row.Remedy), SymbolEqualityComparer.Default);
 
-        ImmutableArray<ISymbol> platforms = host.Members("M:System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform)");
-        ImmutableArray<ISymbol> mac = host.Members("P:System.Runtime.InteropServices.OSPlatform.OSX");
-        ImmutableArray<ISymbol> others = host.Members(
+        ImmutableArray<ISymbol> platformTests = host.Members("M:System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform)");
+        ImmutableArray<ISymbol> macPlatforms = host.Members("P:System.Runtime.InteropServices.OSPlatform.OSX");
+        ImmutableArray<ISymbol> otherPlatforms = host.Members(
             "P:System.Runtime.InteropServices.OSPlatform.Windows", "P:System.Runtime.InteropServices.OSPlatform.Linux", "P:System.Runtime.InteropServices.OSPlatform.FreeBSD");
-        ImmutableArray<ISymbol> named = host.Members("M:System.OperatingSystem.IsOSPlatform(System.String)");
-        ImmutableArray<ISymbol> versioned = host.Members("O:System.OperatingSystem.IsOSPlatformVersionAtLeast");
+        ImmutableArray<ISymbol> nameTests = host.Members("M:System.OperatingSystem.IsOSPlatform(System.String)");
+        ImmutableArray<ISymbol> versionTests = host.Members("O:System.OperatingSystem.IsOSPlatformVersionAtLeast");
         INamedTypeSymbol? supportedGuard = host.Type("T:System.Runtime.Versioning.SupportedOSPlatformGuardAttribute");
         INamedTypeSymbol? unsupportedGuard = host.Type("T:System.Runtime.Versioning.UnsupportedOSPlatformGuardAttribute");
 
-        static (bool Mac, bool Every) Platform(string platform)
+        static (bool IsMac, bool IsEveryMac) Platform(string platform)
             => platform.TrimEnd([.. "0123456789."]) switch {
                 var name when string.Equals(name, "macos", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "osx", StringComparison.OrdinalIgnoreCase)
                     => (true, name.Length == platform.Length),
                 _ => default,
             };
 
-        static ImmutableArray<(bool Mac, bool Every)> Stated(ISymbol marked, INamedTypeSymbol? attribute)
+        static ImmutableArray<(bool IsMac, bool IsEveryMac)> Platforms(ISymbol member, INamedTypeSymbol? attribute)
             => [
-                .. from mark in marked.GetAttributes()
-                   where IsSame(mark.AttributeClass, attribute)
-                   let platform = mark.ConstructorArguments is [{ Value: string stated }] ? stated : ""
-                   select Platform(platform),
+                .. from data in member.GetAttributes()
+                   where IsSame(data.AttributeClass, attribute)
+                   select Platform(data.ConstructorArguments is [{ Value: string platform }] ? platform : ""),
             ];
 
-        static bool Excluding(ISymbol marked, INamedTypeSymbol? supported, INamedTypeSymbol? unsupported)
-            => Stated(marked, unsupported).Any(static platform => platform.Every)
-            || (Stated(marked, supported) is { IsEmpty: false } allowed && allowed.All(static platform => !platform.Mac));
+        static bool IsMacExcluded(ISymbol member, INamedTypeSymbol? supported, INamedTypeSymbol? unsupported)
+            => Platforms(member, unsupported).Any(static platform => platform.IsEveryMac)
+            || (Platforms(member, supported) is { IsEmpty: false } platforms && platforms.All(static platform => !platform.IsMac));
 
         bool ExcludesMac(IOperation condition, bool outcome)
             => SkipConversions(condition) switch {
-                IInvocationOperation { Arguments: [var argument] } call when IsOneOf(call.TargetMethod, platforms)
-                    => IsOneOf(TargetSymbol(SkipConversions(argument.Value)), outcome ? others : mac),
-                IInvocationOperation call when (IsOneOf(call.TargetMethod, named) || IsOneOf(call.TargetMethod, versioned))
+                IInvocationOperation { Arguments: [var argument] } call when IsOneOf(call.TargetMethod, platformTests)
+                    => IsOneOf(TargetSymbol(SkipConversions(argument.Value)), outcome ? otherPlatforms : macPlatforms),
+                IInvocationOperation call when (IsOneOf(call.TargetMethod, nameTests) || IsOneOf(call.TargetMethod, versionTests))
                     && Argument(call, 0)?.ConstantValue is { HasValue: true, Value: string name }
-                    => outcome ? !Platform(name).Mac : Platform(name).Every && IsOneOf(call.TargetMethod, named),
+                    => outcome ? !Platform(name).IsMac : Platform(name).IsEveryMac && IsOneOf(call.TargetMethod, nameTests),
                 var test when TargetSymbol(test) is { } member => IsOneOf(member, outcome ? sdk.OtherTests : sdk.MacTests)
-                    || (outcome ? Excluding(member, supportedGuard, unsupportedGuard) : Stated(member, supportedGuard).Any(static platform => platform.Every)),
+                    || (outcome ? IsMacExcluded(member, supportedGuard, unsupportedGuard) : Platforms(member, supportedGuard).Any(static platform => platform.IsEveryMac)),
                 _ => false,
             };
 
-        bool Proves(ISymbol member, IOperation condition, bool outcome)
-            => ExcludesMac(condition, outcome) || (outcome && IsOneOf(member, sdk.ActiveDocument) && IsOneOf(TargetSymbol(SkipConversions(condition)), headless));
+        bool ProvesSafe(ISymbol member, IOperation condition, bool outcome)
+            => ExcludesMac(condition, outcome) || (outcome && IsOneOf(member, sdk.ActiveDocument) && IsOneOf(TargetSymbol(SkipConversions(condition)), headlessTests));
 
-        bool Selected(ISymbol member, IOperation site)
-            => Iterate(site.Parent, static held => held.Parent).OfType<IArgumentOperation>().Any(passed => passed.Parent is IInvocationOperation { Arguments: var arguments }
-                && arguments.Any(choice => choice != passed && SkipConversions(choice.Value) is { Type.SpecialType: SpecialType.System_Boolean } flag
-                    && flag.DescendantsAndSelf().Any(test => Proves(member, test, outcome: true) || Proves(member, test, outcome: false))));
+        bool IsSelectedByTest(ISymbol member, IOperation site)
+            => Iterate(site.Parent, static child => child.Parent).OfType<IArgumentOperation>().Any(passed => passed.Parent is IInvocationOperation { Arguments: var arguments }
+                && arguments.Any(argument => argument != passed && SkipConversions(argument.Value) is { Type.SpecialType: SpecialType.System_Boolean } flag
+                    && flag.DescendantsAndSelf().Any(test => ProvesSafe(member, test, outcome: true) || ProvesSafe(member, test, outcome: false))));
 
-        bool Failed(IOperation read) {
-            static bool Throws(IOperation? arm) => arm is IBlockOperation { Operations: [var only] } ? Throws(only) : arm is not null && SkipConversions(arm) is IThrowOperation;
-            IOperation? test = ExplicitParent(read) is IArgumentOperation argument ? argument.Parent : ExplicitParent(read);
-            return test switch {
-                ICoalesceOperation { Value: var opened, WhenNull: var fallback } => SkipConversions(opened) == read && Throws(fallback),
-                IIsPatternOperation { Parent: IConditionalOperation choice, Pattern: var pattern } when choice.Condition == test
+        static bool Throws(IOperation? branch)
+            => branch switch {
+                null => false,
+                IBlockOperation { Operations: [var only] } => Throws(only),
+                _ => SkipConversions(branch) is IThrowOperation,
+            };
+
+        bool FailsOnNull(IOperation read)
+            => (ExplicitParent(read) is IArgumentOperation argument ? argument.Parent : ExplicitParent(read)) switch {
+                ICoalesceOperation { Value: var document, WhenNull: var fallback } => SkipConversions(document) == read && Throws(fallback),
+                IIsPatternOperation { Parent: IConditionalOperation choice, Pattern: var pattern } test when choice.Condition == test
                     => (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern) is IConstantPatternOperation { Value: var constant }
                         && IsNullConstant(constant) && Throws(pattern is INegatedPatternOperation ? choice.WhenFalse : choice.WhenTrue),
-                { Parent: IConditionalOperation choice } when choice.Condition == test
+                { Parent: IConditionalOperation choice } test when choice.Condition == test
                     && DataFlow.Compared(test, sdk.Equalities) is (var left, var right, var equal) && (IsNullConstant(left) || IsNullConstant(right))
                     => Throws(equal ? choice.WhenTrue : choice.WhenFalse),
                 _ => false,
             };
-        }
+
+        bool IsUnreadyDocument(IOperation open, DataFlow flow)
+            => open is IInvocationOperation && flow.Copies(open).Any(read => ContainingBody(read) == ContainingBody(open) && FailsOnNull(read)
+                && flow.ReachingDefinitions(read) is [var origin] && origin.Syntax == open.Syntax && !flow.Guarded(read, ExcludesMac));
+
+        bool IsBroken(ISymbol member, IOperation site, DataFlow flow)
+            => (!IsOneOf(member, sdk.DocumentOpens) || IsUnreadyDocument(site, flow))
+            && (!IsOneOf(member, sdk.FloatingViews) || site is not ISimpleAssignmentOperation { Value: var assigned }
+                || (flow.ReachingDefinitions(assigned) is { IsEmpty: false } values && values.All(static origin => origin.ConstantValue is { HasValue: true, Value: false })))
+            && !IsSelectedByTest(member, site) && !flow.Guarded(site, (condition, outcome) => ProvesSafe(member, condition, outcome));
 
         return [
-            new AnalyzerAction.MemberReference([.. broken.Keys], (found, analysis) => {
-                if (TargetSymbol(found) is { } member && broken.TryGetValue(OriginalDeclaration(member), out (string Fact, string Remedy) row)
-                    && !ContainingSymbols(analysis.ContainingSymbol).Any(container => Excluding(container, sdk.Supported, sdk.Unsupported))
-                    && (found switch {
-                        IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } when write.Target == found => write,
+            new AnalyzerAction.MemberReference([.. limits.Keys], (operation, analysis)
+                => TargetSymbol(operation) is { } member && limits.TryGetValue(OriginalDeclaration(member), out (string Fact, string Remedy) limit)
+                    && !ContainingSymbols(analysis.ContainingSymbol).Any(container => IsMacExcluded(container, sdk.SupportedPlatform, sdk.UnsupportedPlatform))
+                    && (operation switch {
+                        IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } => write.Target == operation ? write : null,
                         IPropertyReferenceOperation => null,
-                        _ => found,
-                    }) is { } site && host.Flow(site, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && (!IsOneOf(member, sdk.DocumentOpens) || (site is IInvocationOperation && flow.Copies(site).Any(read =>
-                        ContainingBody(read) == ContainingBody(site) && Failed(read) && flow.ReachingDefinitions(read) is [var opened] && opened.Syntax == site.Syntax
-                            && !flow.Guarded(read, ExcludesMac))))
-                    && (site is not ISimpleAssignmentOperation assignment || !IsOneOf(member, sdk.FloatingViews) || (flow.ReachingDefinitions(assignment.Value) is { IsEmpty: false } values
-                        && values.All(static origin => origin.ConstantValue is { HasValue: true, Value: false })))
-                    && !Selected(member, site) && !flow.Guarded(site, (condition, outcome) => Proves(member, condition, outcome)))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.MacGuard, site.Syntax.GetLocation(), site.Syntax, row.Fact, row.Remedy));
-            }),
+                        _ => operation,
+                    }) is { } site && IsBroken(member, site, host.Flow(site, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                    ? [Diagnostic.Create(Descriptors.MacGuard, site.Syntax.GetLocation(), site.Syntax, limit.Fact, limit.Remedy)]
+                    : []),
         ];
     }
 }
@@ -178,60 +183,78 @@ public sealed class MacGuardRule() : CompilationStartAnalyzer(Descriptors.MacGua
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class HostModeRule() : CompilationStartAnalyzer(Descriptors.MainThreadDispatch, Descriptors.UnattendedDialog) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RhinoCommonSymbols sdk = host.Table(static host => new RhinoCommonSymbols(host));
+        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
 
-        bool Worker(DataFlow flow, IOperation call) {
-            IOperation body = ContainingBody(call);
-            bool Probe(IOperation held) => IsOneOf(TargetSymbol(held), sdk.InvokeRequired) || IsOneOf(TargetSymbol(held), sdk.IsOnMainThread);
-            return flow.Guarded(call, (condition, outcome) => body.Syntax.Span.Contains(condition.Syntax.Span)
+        bool RunsOnWorker(IOperation call, DataFlow flow) {
+            bool TestsThread(IOperation operation) => IsOneOf(TargetSymbol(operation), sdk.InvokeRequired) || IsOneOf(TargetSymbol(operation), sdk.IsOnMainThread);
+            return flow.Guarded(call, (condition, outcome) => ContainingBody(call).Syntax.Span.Contains(condition.Syntax.Span)
                     && IsOneOf(TargetSymbol(SkipConversions(condition)), outcome ? sdk.InvokeRequired : sdk.IsOnMainThread))
-                && flow.Before(call, held => held is IAwaitOperation || Probe(held)) is ( { IsEmpty: false } nearest, false)
-                && nearest.All(Probe);
+                && flow.Before(call, step => step is IAwaitOperation || TestsThread(step)) is ( { IsEmpty: false } nearest, false)
+                && nearest.All(TestsThread);
         }
 
-        ISymbol? Partial(DataFlow flow, IInvocationOperation call) {
-            bool Covered(ISymbol mode)
-                => flow.Guarded(call, (condition, outcome) => !outcome && TargetSymbol(SkipConversions(condition)) is { } test
-                    && (IsSame(test, mode) || IsOneOf(test, sdk.Unattended)));
-            return sdk.PartlyUnattended is [_, _] && sdk.PartlyUnattended.Where(Covered).ToImmutableArray() is [var only] ? only : null;
-        }
+        ISymbol? OnlyExcludedMode(IOperation call, DataFlow flow)
+            => sdk.PartlyUnattended is [_, _] && sdk.PartlyUnattended.RemoveAll(mode => !flow.Guarded(call, (condition, outcome)
+                => !outcome && TargetSymbol(SkipConversions(condition)) is { } test && (IsSame(test, mode) || IsOneOf(test, sdk.Unattended)))) is [var only] ? only : null;
 
-        static IOperation? Step(IOperation operation)
+        static IOperation? OnlyStep(IOperation operation)
             => operation switch {
-                IBlockOperation { Operations: [var only] } => Step(only),
+                IBlockOperation { Operations: [var only] } => OnlyStep(only),
                 IExpressionStatementOperation statement => SkipConversions(statement.Operation),
                 _ => operation,
             };
 
-        ImmutableArray<Edit> Unattended(IInvocationOperation call, ISymbol mode)
+        ImmutableArray<Edit> UnattendedTest(IOperation call, ISymbol mode)
             => sdk.Unattended is [IPropertySymbol unattended]
-                && ContainingBody(call).Descendants().Where(held => IsOneOf(TargetSymbol(held), sdk.PartlyUnattended)).Take(2).ToImmutableArray() is [var probe]
-                && IsSame(TargetSymbol(probe), mode) && !IsCapturedAsSyntax(probe, host)
-                && FirstAncestor<IConditionalOperation>(probe, static _ => true) is { WhenFalse: null } guard
-                && guard.Condition.Syntax.Span.Contains(probe.Syntax.Span)
-                && guard.Condition.DescendantsAndSelf().All(held => held == probe || held is ILiteralOperation
+                && ContainingBody(call).Descendants().Where(operation => IsOneOf(TargetSymbol(operation), sdk.PartlyUnattended)).Take(2).ToImmutableArray() is [var test]
+                && IsSame(TargetSymbol(test), mode) && !IsCapturedAsSyntax(test, host)
+                && FirstAncestor<IConditionalOperation>(test, static _ => true) is { WhenFalse: null } guard
+                && guard.Condition.Syntax.Span.Contains(test.Syntax.Span)
+                && guard.Condition.DescendantsAndSelf().All(part => part == test || part is ILiteralOperation
                     or IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null }
                     or IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, OperatorMethod: null }
                     or IIsPatternOperation or IConstantPatternOperation)
-                && (Step(guard.WhenTrue) == call || (Step(guard.WhenTrue) is IReturnOperation { ReturnedValue: null }
-                    && guard.Parent is IBlockOperation { Operations: [.., var penultimate, var last] } && penultimate == guard && Step(last) == call))
-                ? [probe.Syntax is MemberAccessExpressionSyntax { Expression: var owner }
-                    ? Edits.Replace(probe.Syntax, $"{owner}.{unattended}")
-                    : Edits.Replace(probe.Syntax, $"{unattended}")]
+                && (OnlyStep(guard.WhenTrue) == call || (OnlyStep(guard.WhenTrue) is IReturnOperation { ReturnedValue: null }
+                    && guard.Parent is IBlockOperation { Operations: [.., var penultimate, var last] } && penultimate == guard && OnlyStep(last) == call))
+                ? [test.Syntax is MemberAccessExpressionSyntax { Expression: var owner }
+                    ? Edits.Replace(test.Syntax, $"{owner}.{unattended}")
+                    : Edits.Replace(test.Syntax, $"{unattended}")]
                 : [];
 
         return [
-            new AnalyzerAction.MemberReference(sdk.ThreadBound, (found, analysis) => {
-                if (found is not IMethodReferenceOperation && TargetSymbol(found) is { } member
-                    && Worker(host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken), found))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.MainThreadDispatch, found.Syntax.GetLocation(), DisplayName(member)));
-            }),
-            new AnalyzerAction.MemberReference(sdk.Modals, (found, analysis) => {
-                if (found is IInvocationOperation { SemanticModel: { } model } call
-                    && Partial(host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken), call) is { } mode)
-                    analysis.ReportDiagnostic(Descriptors.UnattendedDialog.With(
-                        call.Syntax.GetLocation(), model, Unattended(call, mode), analysis.CancellationToken, DisplayName(call.TargetMethod), DisplayName(mode)));
-            }),
+            new AnalyzerAction.MemberReference(sdk.ThreadBound, (operation, analysis)
+                => operation is not IMethodReferenceOperation && TargetSymbol(operation) is { } member
+                    && RunsOnWorker(operation, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                    ? [Diagnostic.Create(Descriptors.MainThreadDispatch, operation.Syntax.GetLocation(), DisplayName(member))]
+                    : []),
+            new AnalyzerAction.MemberReference(sdk.Modals, (operation, analysis)
+                => operation is IInvocationOperation { SemanticModel: { } model } call
+                    && OnlyExcludedMode(call, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } mode
+                    ? [Descriptors.UnattendedDialog.With(
+                        call.Syntax.GetLocation(), model, UnattendedTest(call, mode), analysis.CancellationToken, DisplayName(call.TargetMethod), DisplayName(mode))]
+                    : []),
+        ];
+    }
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class AbsentHostReadRule() : CompilationStartAnalyzer(Descriptors.AbsentHostRead) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
+
+        bool IsHostTest(IOperation operation) => IsOneOf(TargetSymbol(operation), sdk.RunningInRhino);
+
+        bool RunsWithoutHost(IOperation read)
+            => Root(read).Descendants().Where(operation => IsHostTest(operation) && ContainingBody(operation) == ContainingBody(read)).ToImmutableArray() is { IsEmpty: false } tests
+            && !tests.Any(static test => ExplicitParent(test) is IArgumentOperation)
+            && FirstAncestor<ITryOperation>(read, attempt => !attempt.Catches.IsEmpty && attempt.Body.Descendants().Contains(read)) is null;
+
+        return sdk.RunningInRhino.IsEmpty ? [] : [
+            new AnalyzerAction.MemberReference(sdk.NativeStates, (read, analysis)
+                => TargetSymbol(read) is { } state && RunsWithoutHost(read) && !host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                    .Guarded(read, (condition, outcome) => outcome && IsHostTest(SkipConversions(condition)))
+                    ? [Diagnostic.Create(Descriptors.AbsentHostRead, read.Syntax.GetLocation(), DisplayName(state))]
+                    : []),
         ];
     }
 }

@@ -10,77 +10,75 @@ namespace Taraz;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
-    private static readonly Frame s_unwound = new(Next: null, Unwinding: null, Outer: null, Stated: false);
+    private static readonly Frame s_uncaught = new(Next: null, Unwinding: null, Outer: null, IsExplicit: false);
 
     private readonly Graph _graph = graph;
 
     // --- [QUERIES]
 
     internal ImmutableArray<IOperation> Definitions(IOperation read)
-        => read is IFlowCaptureReferenceOperation { Id: var id } ? Holding(read)._graph.Definitions(token).Arriving(read, id).Writes
-            : Variable(read) is { } variable ? Incoming(read, variable).Writes
+        => read is IFlowCaptureReferenceOperation { Id: var id } ? Containing(read)._graph.Definitions(token).At(read, id).Writes
+            : Variable(read) is { } variable ? FindDefinitions(read, variable).Writes
             : [];
 
     internal ImmutableArray<IOperation> Reads(IOperation write)
-        => [.. AssignedVariables(write).SelectMany(variable => _graph.Source.Reads[variable].Where(read => Incoming(read, variable).Writes.Contains(write))).Distinct()];
+        => [.. AssignedVariables(write).SelectMany(variable => _graph.Source.Reads[variable].Where(read => FindDefinitions(read, variable).Writes.Contains(write))).Distinct()];
 
     internal ImmutableArray<(IOperation Read, Step? Along)> Carries(IOperation write, Step? along) {
-        DataFlow flow = Holding(write);
+        DataFlow flow = Containing(write);
         ImmutableArray<ISymbol> variables = [.. AssignedVariables(write)];
         return [
             .. from variable in variables
                 let reads = flow._graph.Source.Reads[variable].ToImmutableHashSet()
-                from stretch in flow.Forward(write, along, step => AssignedVariables(step).Contains(variable, SymbolEqualityComparer.Default))
-                from read in stretch.Events
+                from run in flow.Forward(write, along, operation => AssignedVariables(operation).Contains(variable, SymbolEqualityComparer.Default))
+                from read in run.Events
                 where reads.Contains(read)
-                select (read, (Step?)stretch.Step),
+                select (read, (Step?)run.Step),
             .. from variable in variables
                 from read in flow._graph.Source.Reads[variable]
-                where Holding(read)._graph != flow._graph && Incoming(read, variable).Writes.Contains(write)
+                where Containing(read)._graph != flow._graph && FindDefinitions(read, variable).Writes.Contains(write)
                 select (read, (Step?)null),
         ];
     }
 
     internal ImmutableArray<IOperation> ReachingDefinitions(IOperation value, Func<IOperation, IOperation?>? step = null)
-        => [.. TraverseBreadthFirst([(Value: value, Ends: false)], row => row.Ends ? [] : Behind(row.Value, step)).Where(static row => row.Ends).Select(static row => row.Value)];
+        => [.. TraverseBreadthFirst([(Value: value, Ends: false)], row => row.Ends ? [] : Origins(row.Value, step)).Where(static row => row.Ends).Select(static row => row.Value)];
 
     internal (ImmutableArray<IOperation> Nearest, bool FromEntry) Before(IOperation use, Func<IOperation, bool> matches)
-        => new Reaching(Holding(use)._graph, held => matches(held) ? [matches] : [], token).Arriving(use, matches);
+        => new ReachingWrites(Containing(use)._graph, operation => matches(operation) ? [matches] : [], token).At(use, matches);
 
     internal bool Reaches(IOperation start, IOperation use, Func<IOperation, bool> stops, Func<IOperation, bool, bool>? rejected = null) {
-        DataFlow scope = Holding(start);
-        ImmutableArray<Place> sites = [.. scope._graph.Located(use)];
+        DataFlow scope = Containing(start);
+        ImmutableArray<ProgramPoint> points = [.. scope._graph.PointsOf(use)];
         return scope.Forward(start, along: null, stops, (_, edge) => edge.Condition is not { } condition
-                || !(scope.Contradicted(start, condition, edge.Outcome) || (rejected is not null && scope.Proved(condition, edge.Outcome, rejected))))
-            .Any(run => sites.Any(site => site.Block == run.Step.Block && site.Index >= run.Index && site.Index <= run.Index + run.Length));
+                || !(scope.Contradicts(start, condition, edge.Outcome) || (rejected is not null && scope.Proves(condition, edge.Outcome, rejected))))
+            .Any(run => points.Any(point => point.Block == run.Step.Block && point.Index >= run.Index && point.Index <= run.Index + run.Length));
     }
 
     internal bool Guarded(IOperation use, Func<IOperation, bool, bool> proves, Func<IOperation, bool>? ensures = null) {
-        bool OpenAt(IOperation site) => Holding(site).Open(site, proves) && (ensures is null || Before(site, ensures) is not ( { IsEmpty: false }, false));
+        bool IsUnproven(IOperation site) => Containing(site).ReachesUnproven(site, proves) && (ensures is null || Before(site, ensures) is not ( { IsEmpty: false }, false));
 
-        return !TraverseBreadthFirst(
-                [(Site: use, Open: OpenAt(use))],
-                row => row.Open ? Holding(row.Site)._graph.Runs.Select(site => (Site: site, Open: OpenAt(site))) : [])
-            .Any(row => row.Open && Holding(row.Site)._graph.Runs.IsEmpty);
+        return !TraverseBreadthFirst([use], site => Containing(site)._graph.CallSites is { Count: > 0 } sites && IsUnproven(site) ? sites : [])
+            .Any(site => Containing(site)._graph.CallSites.Count is 0 && IsUnproven(site));
     }
 
-    internal bool Escapes(IOperation open, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
-        => Left(open, closes, nests, rejected).Any();
+    internal bool Escapes(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
+        => ExitSteps(site, closes, nests, rejected).Any();
 
-    internal bool Sets(ISimpleAssignmentOperation assignment, IOperation made)
+    internal bool Sets(ISimpleAssignmentOperation assignment, IOperation creation)
         => assignment.Target is IPropertyReferenceOperation { Instance: var instance }
         && (instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ImplicitReceiver }
-            ? FirstAncestor<IObjectCreationOperation>(assignment, static _ => true)?.Syntax == made.Syntax
-            : instance is not null && ReachingDefinitions(instance).Any(origin => origin.Syntax == made.Syntax));
+            ? FirstAncestor<IObjectCreationOperation>(assignment, static _ => true)?.Syntax == creation.Syntax
+            : instance is not null && ReachingDefinitions(instance).Any(origin => origin.Syntax == creation.Syntax));
 
-    internal bool Exits(IOperation open, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
-        => Left(open, closes, nests, rejected).Any(static step => step.Within != s_unwound);
+    internal bool Exits(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
+        => ExitSteps(site, closes, nests, rejected).Any(static step => step.Within != s_uncaught);
 
-    internal DataFlow Holding(IOperation operation)
-        => _graph.Laid.Places.Contains(operation) ? this
+    internal DataFlow Containing(IOperation operation)
+        => _graph.Layout.Points.Contains(operation) ? this
             : new(
-                Iterate(operation.Parent, static held => held.Parent).Where(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation).Reverse()
-                    .Aggregate(_graph.Root, (flow, function) => flow.Nested(function, token)),
+                Iterate(operation.Parent, static child => child.Parent).Where(static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation).Reverse()
+                    .Aggregate(_graph.Root, (flow, function) => flow.NestedGraph(function, token)),
                 token);
 
     internal static bool Raises(IOperation operation)
@@ -99,170 +97,166 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
     // --- [VALUES]
 
-    private (ImmutableArray<IOperation> Writes, bool FromEntry) Incoming(IOperation read, ISymbol variable) {
-        bool Captured(Graph scope) => scope.Outer is not null && !SymbolEqualityComparer.Default.Equals(scope.Function, variable.ContainingSymbol);
-        (Graph Scope, ImmutableArray<IOperation> Writes, bool FromEntry) At(IOperation site) {
-            Graph scope = Holding(site)._graph;
-            (ImmutableArray<IOperation> writes, bool open) = scope.Definitions(token).Arriving(site, variable);
-            return (scope, writes, open);
+    private (ImmutableArray<IOperation> Writes, bool FromEntry) FindDefinitions(IOperation read, ISymbol variable) {
+        bool IsCapturedIn(Graph scope) => scope.Outer is not null && !SymbolEqualityComparer.Default.Equals(scope.Function, variable.ContainingSymbol);
+        (IOperation Site, Graph Scope, ImmutableArray<IOperation> Writes, bool FromEntry) At(IOperation site) {
+            Graph scope = Containing(site)._graph;
+            (ImmutableArray<IOperation> writes, bool fromEntry) = scope.Definitions(token).At(site, variable);
+            return (site, scope, writes, fromEntry);
         }
 
-        (Graph home, ImmutableArray<IOperation> writes, bool fromEntry) = At(read);
-        if (home.Outer is null && !_graph.Source.Nested) return (writes, fromEntry && variable is IParameterSymbol);
+        (_, Graph home, ImmutableArray<IOperation> writes, bool fromEntry) = At(read);
+        if (home.Outer is null && !_graph.Source.HasNestedFunctions) return (writes, fromEntry && variable is IParameterSymbol);
 
         ImmutableArray<(IOperation Site, Graph Scope, ImmutableArray<IOperation> Writes, bool FromEntry)> sites = [
-            .. TraverseBreadthFirst([read], site => At(site) is (var scope, _, true) && Captured(scope) ? scope.Runs : [])
-                .Select(site => {
-                    (Graph scope, ImmutableArray<IOperation> writes, bool open) = At(site);
-                    return (site, scope, writes, open);
-                }),
+            .. TraverseBreadthFirst([read], site => At(site) is (_, var scope, _, true) && IsCapturedIn(scope) ? scope.CallSites : []).Select(At),
         ];
-        ImmutableHashSet<Graph> settled = [.. sites.SelectMany(static row => Iterate(row.Scope, static scope => scope.Outer))];
+        ImmutableHashSet<Graph> visited = [.. sites.SelectMany(static row => Iterate(row.Scope, static scope => scope.Outer))];
         return ([
             .. sites.SelectMany(static row => row.Writes)
                 .Concat(sites.Skip(1).Where(static row => row.Site is not IInvocationOperation)
-                    .SelectMany(row => Holding(row.Site).Forward(row.Site, along: null, static _ => false)).SelectMany(static held => held.Events)
-                    .Where(held => AssignedVariables(held).Contains(variable, SymbolEqualityComparer.Default)))
-                .Concat(_graph.Source.Writes[variable].Where(write => !settled.Contains(Holding(write)._graph)))
+                    .SelectMany(row => Containing(row.Site).Forward(row.Site, along: null, static _ => false)).SelectMany(static run => run.Events)
+                    .Where(operation => AssignedVariables(operation).Contains(variable, SymbolEqualityComparer.Default)))
+                .Concat(_graph.Source.Writes[variable].Where(write => !visited.Contains(Containing(write)._graph)))
                 .Distinct(),
-        ], variable is IParameterSymbol && sites.Any(row => row.FromEntry && (!Captured(row.Scope) || row.Scope.Runs.IsEmpty)));
+        ], variable is IParameterSymbol && sites.Any(row => row.FromEntry && (!IsCapturedIn(row.Scope) || row.Scope.CallSites.Count is 0)));
     }
 
-    private IEnumerable<(IOperation Value, bool Ends)> Behind(IOperation held, Func<IOperation, IOperation?>? step) {
-        IEnumerable<(IOperation Value, bool Ends)> Through(params ImmutableArray<IOperation> values)
-            => values.Where(static value => SkipConversions(value) is not IThrowOperation).Select(static value => (value, false));
-        IEnumerable<(IOperation Value, bool Ends)> Ended() => [step?.Invoke(held) is { } moved ? (moved, false) : (held, true)];
-        return held switch {
-            IConversionOperation { OperatorMethod: null, Operand: var operand } => Through(operand),
-            IDelegateCreationOperation { Target: var target } => Through(target),
-            IFlowCaptureOperation capture => Through(_graph.Source.Original(capture.Value)),
-            IParenthesizedOperation parentheses => Through(parentheses.Operand),
-            ITranslatedQueryOperation { Operation: var query } => Through(query),
-            ISimpleAssignmentOperation { Value: var value } => Through(value),
-            IVariableDeclaratorOperation { Initializer.Value: var value } => Through(value),
-            ICoalesceAssignmentOperation { Target: var target, Value: var value } => Through(target, value),
-            ICoalesceOperation { Value: var value, WhenNull: var otherwise } => Through(value, otherwise),
-            IConditionalAccessOperation { WhenNotNull: var member } => Through(member),
+    private IEnumerable<(IOperation Value, bool Ends)> Origins(IOperation value, Func<IOperation, IOperation?>? step) {
+        IEnumerable<(IOperation Value, bool Ends)> Continue(params ImmutableArray<IOperation> sources)
+            => sources.Where(static source => SkipConversions(source) is not IThrowOperation).Select(static source => (source, false));
+        IEnumerable<(IOperation Value, bool Ends)> Stop() => [step?.Invoke(value) is { } source ? (source, false) : (value, true)];
+        return value switch {
+            IConversionOperation { OperatorMethod: null, Operand: var operand } => Continue(operand),
+            IDelegateCreationOperation { Target: var target } => Continue(target),
+            IFlowCaptureOperation capture => Continue(_graph.Source.Original(capture.Value)),
+            IParenthesizedOperation parentheses => Continue(parentheses.Operand),
+            ITranslatedQueryOperation { Operation: var query } => Continue(query),
+            ISimpleAssignmentOperation { Value: var assigned } => Continue(assigned),
+            IVariableDeclaratorOperation { Initializer.Value: var initial } => Continue(initial),
+            ICoalesceAssignmentOperation { Target: var target, Value: var fallback } => Continue(target, fallback),
+            ICoalesceOperation { Value: var preferred, WhenNull: var fallback } => Continue(preferred, fallback),
+            IConditionalAccessOperation { WhenNotNull: var access } => Continue(access),
             IPropertyReferenceOperation {
-                Instance: { } wrapped,
+                Instance: { } nullable,
                 Property: { ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, Name: nameof(Nullable<>.Value) },
             }
-                => Through(wrapped),
+                => Continue(nullable),
             IInvocationOperation {
-                Instance: { } wrapped, TargetMethod: { ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, Name: nameof(Nullable<>.GetValueOrDefault) },
-                Arguments: var given,
-            } => Through([wrapped, .. given.Select(static argument => argument.Value)]),
-            IConditionalOperation { Condition.ConstantValue: { HasValue: true, Value: bool said }, WhenTrue: var chosen, WhenFalse: { } otherwise }
-                => Through(said ? chosen : otherwise),
-            IConditionalOperation { WhenTrue: var chosen, WhenFalse: { } otherwise } => Through(chosen, otherwise),
+                Instance: { } nullable, TargetMethod: { ContainingType.OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, Name: nameof(Nullable<>.GetValueOrDefault) },
+                Arguments: var arguments,
+            } => Continue([nullable, .. arguments.Select(static argument => argument.Value)]),
+            IConditionalOperation { Condition.ConstantValue: { HasValue: true, Value: bool condition }, WhenTrue: var whenTrue, WhenFalse: { } whenFalse }
+                => Continue(condition ? whenTrue : whenFalse),
+            IConditionalOperation { WhenTrue: var whenTrue, WhenFalse: { } whenFalse } => Continue(whenTrue, whenFalse),
             ISwitchExpressionOperation { Arms: var arms }
-                => Through([.. arms.Where(static arm => arm.Guard?.ConstantValue is not { HasValue: true, Value: false }).Select(static arm => arm.Value)]),
-            IPatternOperation pattern when MatchedValue(pattern) is { } tested => Through(tested),
-            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput } when SkipConversions(held) is var tested && tested != held => Through(tested),
+                => Continue([.. arms.Where(static arm => arm.Guard?.ConstantValue is not { HasValue: true, Value: false }).Select(static arm => arm.Value)]),
+            IPatternOperation pattern when MatchedValue(pattern) is { } matched => Continue(matched),
+            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput } when SkipConversions(value) is var matched && matched != value => Continue(matched),
             IConditionalAccessInstanceOperation
-                when FirstAncestor<IConditionalAccessOperation>(held, access => access.WhenNotNull.DescendantsAndSelf().Contains(held)) is { Operation: var receiver }
-                => Through(receiver),
-            IFlowCaptureReferenceOperation => Through([.. Definitions(held).OfType<IFlowCaptureOperation>().Select(capture => _graph.Source.Original(capture.Value))]),
-            IArgumentOperation { Parameter.RefKind: RefKind.Ref, Value: var passed } => Through(passed).Concat(Ended()),
-            _ when Variable(held) is { } variable && Incoming(held, variable) is ( { IsEmpty: false } writes, var open)
-                => Through([.. writes.Select(write => Given(write, variable))]).Concat(open ? Ended() : []),
-            _ => Ended(),
+                when FirstAncestor<IConditionalAccessOperation>(value, access => access.WhenNotNull.DescendantsAndSelf().Contains(value)) is { Operation: var receiver }
+                => Continue(receiver),
+            IFlowCaptureReferenceOperation => Continue([.. Definitions(value).OfType<IFlowCaptureOperation>().Select(capture => _graph.Source.Original(capture.Value))]),
+            IArgumentOperation { Parameter.RefKind: RefKind.Ref, Value: var argument } => Continue(argument).Concat(Stop()),
+            _ when Variable(value) is { } variable && FindDefinitions(value, variable) is ( { IsEmpty: false } writes, var fromEntry)
+                => Continue([.. writes.Select(write => AssignedValue(write, variable))]).Concat(fromEntry ? Stop() : []),
+            _ => Stop(),
         };
     }
 
-    private static IOperation Given(IOperation write, ISymbol variable)
-        => write is IDeconstructionAssignmentOperation { Target: var target, Value: var value } ? Paired(target, value, variable) ?? write : write;
+    private static IOperation AssignedValue(IOperation write, ISymbol variable)
+        => write is IDeconstructionAssignmentOperation { Target: var target, Value: var value } ? AssignedElement(target, value, variable) ?? write : write;
 
-    private static IOperation? Paired(IOperation target, IOperation value, ISymbol variable)
+    private static IOperation? AssignedElement(IOperation target, IOperation value, ISymbol variable)
         => (target, SkipConversions(value)) switch {
-            (IDeclarationExpressionOperation { Expression: var declared }, _) => Paired(declared, value, variable),
+            (IDeclarationExpressionOperation { Expression: var declaration }, _) => AssignedElement(declaration, value, variable),
             (ITupleOperation { Elements: var targets }, ITupleOperation { Elements: var values }) when targets.Length == values.Length
-                => targets.Zip(values, (left, right) => Paired(left, right, variable)).FirstOrDefault(static found => found is not null),
+                => targets.Zip(values, (left, right) => AssignedElement(left, right, variable)).FirstOrDefault(static element => element is not null),
             _ => IsSame(Variable(target), variable) ? value : null,
         };
 
     // --- [PATHS]
 
-    private IEnumerable<Step> Left(IOperation open, Func<IOperation, bool> closes, Func<IOperation, bool>? nests, Func<IOperation, bool, bool>? rejected = null) {
-        bool Failed(IOperation condition, bool outcome)
-            => rejected is not null ? Proved(condition, outcome, rejected)
-                : open.Type?.SpecialType is SpecialType.System_Boolean && Proved(condition, outcome, (tested, success) => !success && tested == open);
+    private IEnumerable<Step> ExitSteps(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests, Func<IOperation, bool, bool>? rejected) {
+        bool IsRejected(IOperation condition, bool outcome)
+            => rejected is not null ? Proves(condition, outcome, rejected)
+                : site.Type?.SpecialType is SpecialType.System_Boolean && Proves(condition, outcome, (tested, result) => !result && tested == site);
 
-        return Holding(open).Forward(open, along: null, closes, (_, edge) => edge.Condition is not { } condition
-                || !(Contradicted(open, condition, edge.Outcome) || Failed(condition, edge.Outcome)), nests)
-            .Select(static held => held.Step).Where(static step => step.Leaves);
+        return Containing(site).Forward(site, along: null, closes, (_, edge) => edge.Condition is not { } condition
+                || !(Contradicts(site, condition, edge.Outcome) || IsRejected(condition, edge.Outcome)), nests)
+            .Select(static run => run.Step).Where(static step => step.IsExit);
     }
 
-    private IEnumerable<Stretch> Forward(IOperation site, Step? along, Func<IOperation, bool> stops, Func<Step, Edge, bool>? passes = null, Func<IOperation, bool>? nests = null) {
-        int limit = nests is null ? 0 : _graph.Laid.Events.Sum(static block => block.Length);
+    private IEnumerable<EventRun> Forward(IOperation site, Step? along, Func<IOperation, bool> stops, Func<Step, Edge, bool>? passes = null, Func<IOperation, bool>? nests = null) {
+        int limit = nests is null ? 0 : _graph.Layout.Events.Sum(static block => block.Length);
 
-        Stretch Stretched(Step step, int index, int depth = 0) {
+        EventRun RunFrom(Step step, int index, int depth = 0) {
             token.ThrowIfCancellationRequested();
-            ImmutableArray<IOperation> run = [.. step.Events.Skip(index).TakeWhile(held => !stops(held) && nests?.Invoke(held) is not true)];
-            IOperation? stop = step.Events.ElementAtOrDefault(index + run.Length);
+            ImmutableArray<IOperation> events = [.. step.Events.Skip(index).TakeWhile(operation => !stops(operation) && nests?.Invoke(operation) is not true)];
+            IOperation? stop = step.Events.ElementAtOrDefault(index + events.Length);
             bool nested = stop is not null && nests?.Invoke(stop) is true;
-            return new(step, index, run.Length, depth, nested,
-                (nested && Raises(stop!)) || run.Any(held => Raises(held) && stop?.Syntax.Span.Contains(held.Syntax.Span) is not true));
+            return new(step, index, events.Length, depth, nested,
+                (nested && Raises(stop!)) || events.Any(operation => Raises(operation) && stop?.Syntax.Span.Contains(operation.Syntax.Span) is not true));
         }
 
         return TraverseBreadthFirst(
-            from place in _graph.Located(site)
-            from step in place.Steps
+            from point in _graph.PointsOf(site)
+            from step in point.Steps
             where along is null || (step.Graph == along.Graph && step.Within == along.Within)
-            select Stretched(step, place.Next),
-            held => held.Step.Leading.Where(edge => edge.Raised ? held.Raising : held.Finished && passes?.Invoke(held.Step, edge) is not false)
-                .Select(edge => Stretched(edge.To, 0, held.Depth))
-                .Concat(!held.Finished && (held.Nested || held.Depth > 0)
-                    ? [Stretched(held.Step, held.Index + held.Length + 1, held.Nested ? Math.Min(limit, held.Depth + 1) : held.Depth - 1)]
+            select RunFrom(step, point.Next),
+            run => run.Step.Successors.Where(edge => edge.IsException ? run.CanRaise : run.EndsBlock && passes?.Invoke(run.Step, edge) is not false)
+                .Select(edge => RunFrom(edge.To, 0, run.Depth))
+                .Concat(!run.EndsBlock && (run.StopsAtNested || run.Depth > 0)
+                    ? [RunFrom(run.Step, run.Index + run.Length + 1, run.StopsAtNested ? Math.Min(limit, run.Depth + 1) : run.Depth - 1)]
                     : []));
     }
 
-    private bool Open(IOperation use, Func<IOperation, bool, bool> proves) {
-        ImmutableHashSet<int> blocks = [.. _graph.Located(use).Select(static place => place.Block)];
+    private bool ReachesUnproven(IOperation use, Func<IOperation, bool, bool> proves) {
+        ImmutableHashSet<int> blocks = [.. _graph.PointsOf(use).Select(static point => point.Block)];
         return blocks.IsEmpty || TraverseBreadthFirst(
                 [_graph.Entry],
-                step => step.Leading.Where(edge => edge.Condition is not { } condition || !Proved(condition, edge.Outcome, proves)).Select(static edge => edge.To))
+                step => step.Successors.Where(edge => edge.Condition is not { } condition || !Proves(condition, edge.Outcome, proves)).Select(static edge => edge.To))
             .Any(step => blocks.Contains(step.Block));
     }
 
-    private bool Proved(IOperation condition, bool outcome, Func<IOperation, bool, bool> proves)
+    private bool Proves(IOperation condition, bool outcome, Func<IOperation, bool, bool> proves)
         => proves(condition, outcome) || SkipConversions(condition) switch {
-            IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => Proved(operand, !outcome, proves),
+            IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => Proves(operand, !outcome, proves),
             IBinaryOperation {
-                OperatorKind: (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) and var joined,
+                OperatorKind: (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) and var conjunction,
                 OperatorMethod: null, LeftOperand: var left, RightOperand: var right,
-            } => outcome == (joined is BinaryOperatorKind.ConditionalAnd)
-                ? Proved(left, outcome, proves) || Proved(right, outcome, proves)
-                : Proved(left, outcome, proves) && Proved(right, outcome, proves),
+            } => outcome == (conjunction is BinaryOperatorKind.ConditionalAnd)
+                ? Proves(left, outcome, proves) || Proves(right, outcome, proves)
+                : Proves(left, outcome, proves) && Proves(right, outcome, proves),
             IBinaryOperation {
-                OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) and var compared, OperatorMethod: null,
+                OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) and var equality, OperatorMethod: null,
                 LeftOperand: { Type.SpecialType: SpecialType.System_Boolean } left, RightOperand: { Type.SpecialType: SpecialType.System_Boolean } right,
-            } when (left.ConstantValue.HasValue ? (left, right) : (right, left)) is ( { ConstantValue: { HasValue: true, Value: bool said } }, var tested)
-                => Proved(tested, outcome == said == (compared is BinaryOperatorKind.Equals), proves),
-            IIsPatternOperation { Pattern: var pattern } => Held(pattern, outcome, proves),
-            { } held when Variable(held) is not null
-                => ReachingDefinitions(held).RemoveAll(origin => origin.ConstantValue is { HasValue: true, Value: bool known } && known != outcome) is { IsEmpty: false } origins
-                    && origins.All(origin => origin.Syntax.Span.End <= held.Syntax.SpanStart && Proved(origin, outcome, proves)),
+            } when (left.ConstantValue.HasValue ? (left, right) : (right, left)) is ( { ConstantValue: { HasValue: true, Value: bool constant } }, var tested)
+                => Proves(tested, outcome == constant == (equality is BinaryOperatorKind.Equals), proves),
+            IIsPatternOperation { Pattern: var pattern } => PatternProves(pattern, outcome, proves),
+            { } read when Variable(read) is not null
+                => ReachingDefinitions(read).RemoveAll(origin => origin.ConstantValue is { HasValue: true, Value: bool constant } && constant != outcome) is { IsEmpty: false } origins
+                    && origins.All(origin => origin.Syntax.Span.End <= read.Syntax.SpanStart && Proves(origin, outcome, proves)),
             _ => false,
         };
 
-    private bool Held(IPatternOperation pattern, bool outcome, Func<IOperation, bool, bool> proves)
+    private bool PatternProves(IPatternOperation pattern, bool outcome, Func<IOperation, bool, bool> proves)
         => proves(pattern, outcome) || pattern switch {
-            INegatedPatternOperation { Pattern: var negated } => Held(negated, !outcome, proves),
-            IBinaryPatternOperation { OperatorKind: var joined, LeftPattern: var left, RightPattern: var right } => outcome == (joined is BinaryOperatorKind.And)
-                ? Held(left, outcome, proves) || Held(right, outcome, proves)
-                : Held(left, outcome, proves) && Held(right, outcome, proves),
-            IRecursivePatternOperation { DeconstructionSubpatterns: var positions, PropertySubpatterns: var parts }
-                => outcome && positions.Concat(parts.Select(static part => part.Pattern)).Any(part => Held(part, outcome, proves)),
-            IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: bool said } }
-                => MatchedValue(pattern) is { Type.SpecialType: SpecialType.System_Boolean } tested && Proved(tested, outcome == said, proves),
+            INegatedPatternOperation { Pattern: var negated } => PatternProves(negated, !outcome, proves),
+            IBinaryPatternOperation { OperatorKind: var conjunction, LeftPattern: var left, RightPattern: var right } => outcome == (conjunction is BinaryOperatorKind.And)
+                ? PatternProves(left, outcome, proves) || PatternProves(right, outcome, proves)
+                : PatternProves(left, outcome, proves) && PatternProves(right, outcome, proves),
+            IRecursivePatternOperation { DeconstructionSubpatterns: var positions, PropertySubpatterns: var properties }
+                => outcome && positions.Concat(properties.Select(static property => property.Pattern)).Any(nested => PatternProves(nested, outcome, proves)),
+            IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: bool constant } }
+                => MatchedValue(pattern) is { Type.SpecialType: SpecialType.System_Boolean } tested && Proves(tested, outcome == constant, proves),
             _ => false,
         };
 
-    private bool Contradicted(IOperation open, IOperation condition, bool outcome)
+    private bool Contradicts(IOperation site, IOperation condition, bool outcome)
         => IsSideEffectFree(condition)
         && condition.DescendantsAndSelf().Select(Variable).OfType<ISymbol>().All(variable => !_graph.Source.Writes[variable].Skip(variable is ILocalSymbol ? 1 : 0).Any())
-        && Guarded(open, (held, said) => said != outcome && OperationShape.Equivalent(held, condition));
+        && Guarded(site, (tested, result) => result != outcome && OperationShape.Equivalent(tested, condition));
 
     // --- [IDENTITY]
 
@@ -272,7 +266,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation } assignment
                 when assignment.Value == value || SkipConversions(assignment.Value) == value
                 => Reads(assignment),
-            IConversionOperation { OperatorMethod: null, Conversion: { IsIdentity: true } or { IsReference: true } } converted => [converted],
+            IConversionOperation { OperatorMethod: null, Conversion: { IsIdentity: true } or { IsReference: true } } conversion => [conversion],
             _ when value is IArgumentOperation { Parameter.RefKind: RefKind.Out } => Reads(value),
             _ => [],
         });
@@ -294,14 +288,14 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
         => ReachingDefinitions(value) is [var origin]
             ? origin switch {
                 IMemberReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: not InstanceReferenceKind.PatternInput }, Member: var member } => [member],
-                IMemberReferenceOperation { Instance: { } owner, Member: var member } => Identity(owner) is { IsEmpty: false } held ? held.Add(member) : [],
+                IMemberReferenceOperation { Instance: { } owner, Member: var member } => Identity(owner) is { IsEmpty: false } identity ? identity.Add(member) : [],
                 _ => Variable(origin) is { } variable ? [variable] : [origin.Syntax],
             }
             : [];
 
     internal static bool SameIdentity(ImmutableArray<object> left, ImmutableArray<object> right)
         => !left.IsEmpty && left.Length == right.Length && left.Zip(right, static (one, other) => (one, other) switch {
-            (ISymbol symbol, ISymbol held) => SymbolEqualityComparer.Default.Equals(symbol, held),
+            (ISymbol symbol, ISymbol counterpart) => SymbolEqualityComparer.Default.Equals(symbol, counterpart),
             _ => Equals(one, other),
         }).All(static same => same);
 
@@ -311,7 +305,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
         => SkipConversions(operation) switch {
             IBinaryOperation { OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) and var kind, LeftOperand: var left, RightOperand: var right }
                 => (left, right, kind is BinaryOperatorKind.Equals),
-            IInvocationOperation call when OverridesOrImplements(call.TargetMethod, held => IsOneOf(held, equalities))
+            IInvocationOperation call when OverridesOrImplements(call.TargetMethod, member => IsOneOf(member, equalities))
                 && (call.Instance ?? Argument(call, 0)) is { } left && Argument(call, call.Instance is null ? 1 : 0) is { } right
                 => (left, right, true),
             _ => null,
@@ -320,15 +314,10 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     internal static (IOperation Value, bool Active)? UndoState(IOperation condition, bool outcome)
         => SkipConversions(condition) switch {
             IBinaryOperation { OperatorMethod: null, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
-                => (left.ConstantValue.Value, kind, right.ConstantValue.Value) switch {
-                    (_, BinaryOperatorKind.Equals or BinaryOperatorKind.LessThanOrEqual, 0u or 0)
-                        or (_, BinaryOperatorKind.LessThan, 1u or 1) => (left, !outcome),
-                    (_, BinaryOperatorKind.NotEquals or BinaryOperatorKind.GreaterThan, 0u or 0)
-                        or (_, BinaryOperatorKind.GreaterThanOrEqual, 1u or 1) => (left, outcome),
-                    (0u or 0, BinaryOperatorKind.Equals or BinaryOperatorKind.GreaterThanOrEqual, _)
-                        or (1u or 1, BinaryOperatorKind.GreaterThan, _) => (right, !outcome),
-                    (0u or 0, BinaryOperatorKind.NotEquals or BinaryOperatorKind.LessThan, _)
-                        or (1u or 1, BinaryOperatorKind.LessThanOrEqual, _) => (right, outcome),
+                => (left.ConstantValue.HasValue ? (right, ReversedComparison(kind), left.ConstantValue.Value) : (left, kind, right.ConstantValue.Value)) switch {
+                    ((_, BinaryOperatorKind.Equals or BinaryOperatorKind.LessThanOrEqual, 0u or 0) or (_, BinaryOperatorKind.LessThan, 1u or 1)) and var (value, _, _) => (value, !outcome),
+                    ((_, BinaryOperatorKind.NotEquals or BinaryOperatorKind.GreaterThan, 0u or 0) or (_, BinaryOperatorKind.GreaterThanOrEqual, 1u or 1)) and var (value, _, _)
+                        => (value, outcome),
                     _ => null,
                 },
             IIsPatternOperation { Value: var tested, Pattern: var pattern }
@@ -343,11 +332,11 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     internal sealed class Graph(ControlFlowGraph graph) {
         private readonly ConcurrentDictionary<IMethodSymbol, Graph> _nested = new(SymbolEqualityComparer.Default);
 
-        private readonly ConcurrentDictionary<Step, ImmutableArray<Edge>> _leading = new();
+        private readonly ConcurrentDictionary<Step, ImmutableArray<Edge>> _successors = new();
 
         private readonly IOperation? _function;
 
-        private Reaching? _definitions;
+        private ReachingWrites? _definitions;
 
         private INamedTypeSymbol? ExceptionType => Outer?.ExceptionType ?? (field ??= graph.OriginalOperation.SemanticModel?.Compilation.GetTypeByMetadataName(typeof(Exception).FullName));
 
@@ -357,15 +346,15 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
         internal Graph Root => Outer?.Root ?? this;
 
-        internal Code Source => Outer?.Source ?? (field ??= new(graph.OriginalOperation));
+        internal SourceOperations Source => Outer?.Source ?? (field ??= new(graph.OriginalOperation));
 
-        internal Layout Laid => field ??= Arranged();
+        internal Layout Layout => field ??= CreateLayout();
 
         internal Step Entry => new(this, 0, Within: null);
 
-        internal ILookup<int, Step> Walked => field ??= TraverseBreadthFirst([Entry], static step => step.Leading.Select(static edge => edge.To)).ToLookup(static step => step.Block);
+        internal ILookup<int, Step> StepsByBlock => field ??= TraverseBreadthFirst([Entry], static step => step.Successors.Select(static edge => edge.To)).ToLookup(static step => step.Block);
 
-        internal Reaching Definitions(CancellationToken token) => _definitions ??= new Reaching(this, Stored, token);
+        internal ReachingWrites Definitions(CancellationToken token) => _definitions ??= new(this, WrittenKeys, token);
 
         internal IMethodSymbol? Function
             => _function switch {
@@ -374,261 +363,252 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                 _ => null,
             };
 
-        private ImmutableArray<IOperation> Sites
-            => _function switch {
+        internal IReadOnlyCollection<IOperation> CallSites
+            => field ??= _function switch {
                 ILocalFunctionOperation { Symbol: var symbol } => [.. Source.Calls[symbol]],
-                { } lambda => [lambda],
-                _ => [],
+                IAnonymousFunctionOperation lambda when ExplicitParent(lambda) is IDelegateCreationOperation creation && ExplicitParent(creation) is { } use
+                    && AssignedVariables((use as IVariableInitializerOperation)?.Parent ?? use).ToImmutableArray() is [ILocalSymbol local] && Source.Writes[local].Take(2).Count() is 1
+                    => [
+                        .. Source.Reads[local].Select(static read
+                            => ExplicitParent(read) is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } invocation ? invocation : read),
+                    ],
+                { } function => [function],
+                null => [],
             };
 
-        internal ImmutableArray<IOperation> Runs
-            => !field.IsDefault ? field : field = _function is IAnonymousFunctionOperation lambda && ExplicitParent(lambda) is IDelegateCreationOperation made
-                && ExplicitParent(made) switch {
-                    IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var kept } } => kept,
-                    ISimpleAssignmentOperation { Target: ILocalReferenceOperation { Local: var kept } } => kept,
-                    _ => null,
-                } is { } local && Source.Writes[local].Take(2).ToImmutableArray() is [_]
-                ? [.. Source.Reads[local].Select(static read
-                    => ExplicitParent(read) is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } invoke ? invoke : read)]
-                : Sites;
+        internal ImmutableArray<Edge> Successors(Step step) => _successors.GetOrAdd(step, FindSuccessors);
 
-        internal ImmutableArray<Edge> Leading(Step step) => _leading.GetOrAdd(step, Led);
-
-        internal Graph Nested(IOperation function, CancellationToken token)
-            => function switch {
-                IAnonymousFunctionOperation { Symbol: var symbol } when Laid.Lambdas[symbol].FirstOrDefault() is { } lambda
-                    => _nested.GetOrAdd(symbol, _ => new(graph.GetAnonymousFunctionControlFlowGraph(lambda, token), this, function)),
+        internal Graph NestedGraph(IOperation operation, CancellationToken token)
+            => operation switch {
+                IAnonymousFunctionOperation { Symbol: var symbol } when Layout.Lambdas[symbol].FirstOrDefault() is { } lambda
+                    => _nested.GetOrAdd(symbol, _ => new(graph.GetAnonymousFunctionControlFlowGraph(lambda, token), this, operation)),
                 ILocalFunctionOperation { Symbol: var symbol } when graph.LocalFunctions.Contains(symbol, SymbolEqualityComparer.Default)
-                    => _nested.GetOrAdd(symbol, held => new(graph.GetLocalFunctionControlFlowGraph(held, token), this, function)),
+                    => _nested.GetOrAdd(symbol, function => new(graph.GetLocalFunctionControlFlowGraph(function, token), this, operation)),
                 _ => this,
             };
 
-        internal IEnumerable<Place> Located(IOperation operation)
-            => Laid.Places.Contains(operation) ? Laid.Places[operation]
-                : Laid.Results.Contains(operation.Syntax) ? Laid.Results[operation.Syntax]
-                : operation.Parent is null ? [new(this, Laid.Events.Length - 1, Index: 0, Next: 0)]
-                : operation.ChildOperations.Reverse().Select(Located).FirstOrDefault(static found => found.Any())?.Select(static place => place with { Index = place.Next }) ?? [];
+        internal IEnumerable<ProgramPoint> PointsOf(IOperation operation)
+            => Layout.Points.Contains(operation) ? Layout.Points[operation]
+                : Layout.CaptureReads.Contains(operation.Syntax) ? Layout.CaptureReads[operation.Syntax]
+                : operation.Parent is null ? [new(this, Layout.Events.Length - 1, Index: 0, Next: 0)]
+                : operation.ChildOperations.Reverse().Select(PointsOf).FirstOrDefault(static points => points.Any())?.Select(static point => point with { Index = point.Next }) ?? [];
 
-        private static IEnumerable<object> Stored(IOperation held) => held is IFlowCaptureOperation { Id: var id } ? [id] : AssignedVariables(held);
+        private static IEnumerable<object> WrittenKeys(IOperation operation) => operation is IFlowCaptureOperation { Id: var id } ? [id] : AssignedVariables(operation);
 
-        private ImmutableArray<Edge> Led(Step step) {
+        private ImmutableArray<Edge> FindSuccessors(Step step) {
             BasicBlock block = graph.Blocks[step.Block];
             IOperation? condition = block is { ConditionKind: not ControlFlowConditionKind.None, BranchValue: { } value } ? Source.Original(value) : null;
-            bool taken = block.ConditionKind is ControlFlowConditionKind.WhenTrue;
+            bool outcome = block.ConditionKind is ControlFlowConditionKind.WhenTrue;
             return [
-                .. Taken(block.ConditionalSuccessor, step).Select(next => new Edge(next, Raised: false, condition, taken))
-                    .Concat(Taken(block.FallThroughSuccessor, step).Select(next => new Edge(next, Raised: false, condition, !taken)))
-                    .Where(static edge => edge.Condition?.ConstantValue is not { HasValue: true, Value: bool known } || known == edge.Outcome),
-                .. (step.Events.Any(Raises) ? Unwound(block.EnclosingRegion, step.Within, stated: false) : [])
-                    .Select(static next => new Edge(next, Raised: true, Condition: null, Outcome: false)),
+                .. BranchSteps(block.ConditionalSuccessor, step).Select(next => new Edge(next, IsException: false, condition, outcome))
+                    .Concat(BranchSteps(block.FallThroughSuccessor, step).Select(next => new Edge(next, IsException: false, condition, !outcome)))
+                    .Where(static edge => edge.Condition?.ConstantValue is not { HasValue: true, Value: bool constant } || constant == edge.Outcome),
+                .. (step.Events.Any(Raises) ? ExceptionSteps(block.EnclosingRegion, step.Within, isExplicit: false) : [])
+                    .Select(static next => new Edge(next, IsException: true, Condition: null, Outcome: false)),
             ];
         }
 
-        private IEnumerable<Step> Taken(ControlFlowBranch? branch, Step step)
+        private IEnumerable<Step> BranchSteps(ControlFlowBranch? branch, Step step)
             => branch switch {
                 null or { Semantics: ControlFlowBranchSemantics.ProgramTermination or ControlFlowBranchSemantics.Error } => [],
                 { Destination: { } target } => [
                     branch.FinallyRegions.Reverse().Aggregate(step with { Block = target.Ordinal }, (next, region)
-                        => step with { Block = region.FirstBlockOrdinal, Within = new(next, Unwinding: null, step.Within, Stated: false) }),
+                        => step with { Block = region.FirstBlockOrdinal, Within = new(next, Unwinding: null, step.Within, IsExplicit: false) }),
                 ],
-                { Semantics: ControlFlowBranchSemantics.Throw or ControlFlowBranchSemantics.Rethrow } => Unwound(branch.Source.EnclosingRegion, step.Within, stated: true),
-                _ => Completed(branch.Source.EnclosingRegion, step.Within),
+                { Semantics: ControlFlowBranchSemantics.Throw or ControlFlowBranchSemantics.Rethrow } => ExceptionSteps(branch.Source.EnclosingRegion, step.Within, isExplicit: true),
+                _ => FinallySteps(branch.Source.EnclosingRegion, step.Within),
             };
 
-        private IEnumerable<Step> Completed(ControlFlowRegion region, Frame? within)
-            => Iterate(region, static held => held.Kind is ControlFlowRegionKind.Root ? null : held.EnclosingRegion)
-                .FirstOrDefault(static held => held.Kind is ControlFlowRegionKind.Finally or ControlFlowRegionKind.Filter) switch {
-                { Kind: ControlFlowRegionKind.Filter, EnclosingRegion.EnclosingRegion: var attempt } => Unwound(attempt?.EnclosingRegion, within, stated: false),
-                    _ => within switch {
-                        { Next: { } next } => [next],
-                        { Unwinding: { } attempt } => Unwound(attempt.EnclosingRegion, within.Outer, within.Stated),
-                        _ => [],
-                    },
+        private IEnumerable<Step> FinallySteps(ControlFlowRegion region, Frame? within)
+            => Iterate(region, static inner => inner.Kind is ControlFlowRegionKind.Root ? null : inner.EnclosingRegion)
+                .FirstOrDefault(static enclosing => enclosing.Kind is ControlFlowRegionKind.Finally or ControlFlowRegionKind.Filter) switch {
+                { Kind: ControlFlowRegionKind.Filter, EnclosingRegion.EnclosingRegion: var attempt } => ExceptionSteps(attempt?.EnclosingRegion, within, isExplicit: false),
+                    _ when within is { Next: { } next } => [next],
+                    _ when within is { Unwinding: { } attempt } => ExceptionSteps(attempt.EnclosingRegion, within.Outer, within.IsExplicit),
+                    _ => [],
                 };
 
-        private IEnumerable<Step> Unwound(ControlFlowRegion? region, Frame? within, bool stated)
+        private IEnumerable<Step> ExceptionSteps(ControlFlowRegion? region, Frame? within, bool isExplicit)
             => region switch {
-                null or { Kind: ControlFlowRegionKind.Root } => [Entry with { Block = graph.Blocks.Length - 1, Within = stated ? null : s_unwound }],
-                { Kind: ControlFlowRegionKind.Finally, EnclosingRegion: var attempt } => Unwound(attempt, within?.Outer, stated),
+                null or { Kind: ControlFlowRegionKind.Root } => [Entry with { Block = graph.Blocks.Length - 1, Within = isExplicit ? null : s_uncaught }],
+                { Kind: ControlFlowRegionKind.Finally, EnclosingRegion: var attempt } => ExceptionSteps(attempt, within?.Outer, isExplicit),
                 { Kind: ControlFlowRegionKind.Try, EnclosingRegion: { Kind: ControlFlowRegionKind.TryAndFinally, NestedRegions: [.., var cleanup] } attempt }
-                    => [new(this, cleanup.FirstBlockOrdinal, new(Next: null, attempt, within, stated))],
+                    => [new(this, cleanup.FirstBlockOrdinal, new(Next: null, attempt, within, isExplicit))],
                 { Kind: ControlFlowRegionKind.Try, EnclosingRegion: { Kind: ControlFlowRegionKind.TryAndCatch, NestedRegions: var regions } attempt } => [
                     .. regions.Skip(1).Select(handler => new Step(this, handler.FirstBlockOrdinal, within)),
-                    .. regions.Any(Absorbs) ? [] : Unwound(attempt.EnclosingRegion, within, stated),
+                    .. regions.Any(CatchesEverything) ? [] : ExceptionSteps(attempt.EnclosingRegion, within, isExplicit),
                 ],
-                { EnclosingRegion: var enclosing } => Unwound(enclosing, within, stated),
+                { EnclosingRegion: var enclosing } => ExceptionSteps(enclosing, within, isExplicit),
             };
 
-        private bool Absorbs(ControlFlowRegion region)
+        private bool CatchesEverything(ControlFlowRegion region)
             => region.Kind is ControlFlowRegionKind.Catch
                 && (region.ExceptionType is null or { SpecialType: SpecialType.System_Object } || IsSame(region.ExceptionType, ExceptionType));
 
-        private Layout Arranged() {
+        private Layout CreateLayout() {
             ImmutableArray<ImmutableArray<IOperation>> lowered = [
-                .. graph.Blocks.Select(static block => block.Operations.Concat(block.BranchValue is { } value ? [value] : []).SelectMany(Evaluated).ToImmutableArray()),
+                .. graph.Blocks.Select(static block => block.Operations.Concat(block.BranchValue is { } value ? [value] : []).SelectMany(InEvaluationOrder).ToImmutableArray()),
             ];
-            ImmutableArray<ImmutableArray<IOperation>> events = [.. lowered.Select(block => block.Select(held => Source.Original(held)).ToImmutableArray())];
-            ImmutableArray<(IOperation Event, Place Place)> placed = [
-                .. events.SelectMany((block, ordinal) => block.Select((held, index) => (held, new Place(this, ordinal, index, index + 1)))),
+            ImmutableArray<ImmutableArray<IOperation>> events = [.. lowered.Select(block => block.Select(Source.Original).ToImmutableArray())];
+            ImmutableArray<(IOperation Event, ProgramPoint Point)> points = [
+                .. events.SelectMany((block, ordinal) => block.Select((operation, index) => (operation, new ProgramPoint(this, ordinal, index, index + 1)))),
             ];
             return new(
                 events,
-                placed.ToLookup(static row => row.Event, static row => row.Place),
-                placed.Where(static row => row.Event is IFlowCaptureReferenceOperation).ToLookup(static row => row.Event.Syntax, static row => row.Place),
-                lowered.SelectMany(static block => block).OfType<IFlowAnonymousFunctionOperation>().ToLookup(static ISymbol (held) => held.Symbol, SymbolEqualityComparer.Default));
+                points.ToLookup(static row => row.Event, static row => row.Point),
+                points.Where(static row => row.Event is IFlowCaptureReferenceOperation).ToLookup(static row => row.Event.Syntax, static row => row.Point),
+                lowered.SelectMany(static block => block).OfType<IFlowAnonymousFunctionOperation>().ToLookup(static ISymbol (lambda) => lambda.Symbol, SymbolEqualityComparer.Default));
         }
 
-        private static IEnumerable<IOperation> Evaluated(IOperation root) {
+        private static IEnumerable<IOperation> InEvaluationOrder(IOperation root) {
             Stack<IOperation> pending = new([root]);
             Stack<IOperation> evaluated = new();
             while (pending.Count > 0) {
-                IOperation held = pending.Pop();
-                evaluated.Push(held);
-                foreach (IOperation child in held.ChildOperations) pending.Push(child);
+                IOperation operation = pending.Pop();
+                evaluated.Push(operation);
+                foreach (IOperation child in operation.ChildOperations) pending.Push(child);
             }
 
             return evaluated;
         }
     }
 
-    internal sealed class Code(IOperation root) {
-        private readonly ImmutableArray<IOperation> _held = [.. root.DescendantsAndSelf()];
+    internal sealed class SourceOperations(IOperation root) {
+        private readonly ImmutableArray<IOperation> _operations = [.. root.DescendantsAndSelf()];
 
-        private bool? _nested;
+        private bool? _hasNestedFunctions;
 
-        internal bool Nested => _nested ??= _held.Any(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation);
+        internal bool HasNestedFunctions => _hasNestedFunctions ??= _operations.Any(static operation => operation is IAnonymousFunctionOperation or ILocalFunctionOperation);
 
         internal ILookup<ISymbol, IOperation> Writes
-            => field ??= _held.SelectMany(static held => AssignedVariables(held).Select(variable => (Variable: variable, Write: held)))
+            => field ??= _operations.SelectMany(static operation => AssignedVariables(operation).Select(variable => (Variable: variable, Write: operation)))
                 .ToLookup(static row => row.Variable, static row => row.Write, SymbolEqualityComparer.Default);
 
         internal ILookup<ISymbol, IOperation> Reads
-            => field ??= _held.Where(static held => Variable(held) is not null && !IsWriteOnly(held) && !IsInside<INameOfOperation>(held))
-                .ToLookup(static held => Variable(held)!, SymbolEqualityComparer.Default);
+            => field ??= _operations.Where(static operation => Variable(operation) is not null && !IsWriteOnly(operation) && !IsInside<INameOfOperation>(operation))
+                .ToLookup(static operation => Variable(operation)!, SymbolEqualityComparer.Default);
 
         internal ILookup<ISymbol, IOperation> Calls
-            => field ??= _held.Where(static held => TargetSymbol(held) is IMethodSymbol { MethodKind: MethodKind.LocalFunction } && !IsInside<INameOfOperation>(held))
-                .ToLookup(static held => OriginalDeclaration(TargetSymbol(held)!), SymbolEqualityComparer.Default);
+            => field ??= _operations
+                .Where(static operation => TargetSymbol(operation) is IMethodSymbol { MethodKind: MethodKind.LocalFunction } && !IsInside<INameOfOperation>(operation))
+                .ToLookup(static operation => OriginalDeclaration(TargetSymbol(operation)!), SymbolEqualityComparer.Default);
 
-        private ILookup<(SyntaxNode Syntax, OperationKind Kind), IOperation> Written => field ??= _held.ToLookup(static held => (held.Syntax, Lowered(held.Kind)));
+        private ILookup<(SyntaxNode Syntax, OperationKind Kind), IOperation> BySyntax => field ??= _operations.ToLookup(static operation => (operation.Syntax, LoweredKind(operation.Kind)));
 
         internal IOperation Original(IOperation lowered)
-            => Written[(lowered.Syntax, Lowered(lowered.Kind))].FirstOrDefault(held => held.Kind != lowered.Kind
-                || (SymbolEqualityComparer.Default.Equals(Denoted(held), Denoted(lowered)) && SymbolEqualityComparer.Default.Equals(held.Type, lowered.Type))) ?? lowered;
+            => BySyntax[(lowered.Syntax, LoweredKind(lowered.Kind))].FirstOrDefault(operation => operation.Kind != lowered.Kind
+                || (SymbolEqualityComparer.Default.Equals(SymbolOf(operation), SymbolOf(lowered)) && SymbolEqualityComparer.Default.Equals(operation.Type, lowered.Type))) ?? lowered;
 
-        private static OperationKind Lowered(OperationKind kind)
+        private static OperationKind LoweredKind(OperationKind kind)
             => kind switch {
                 OperationKind.AnonymousFunction => OperationKind.FlowAnonymousFunction,
                 OperationKind.VariableDeclarator or OperationKind.CoalesceAssignment => OperationKind.SimpleAssignment,
                 _ => kind,
             };
 
-        private static ISymbol? Denoted(IOperation operation) => TargetSymbol(operation) ?? Variable(operation) ?? (operation as IArgumentOperation)?.Parameter;
+        private static ISymbol? SymbolOf(IOperation operation) => TargetSymbol(operation) ?? Variable(operation) ?? (operation as IArgumentOperation)?.Parameter;
     }
 
     internal sealed record Layout(
-        ImmutableArray<ImmutableArray<IOperation>> Events, ILookup<IOperation, Place> Places, ILookup<SyntaxNode, Place> Results,
+        ImmutableArray<ImmutableArray<IOperation>> Events, ILookup<IOperation, ProgramPoint> Points, ILookup<SyntaxNode, ProgramPoint> CaptureReads,
         ILookup<ISymbol, IFlowAnonymousFunctionOperation> Lambdas);
 
-    internal sealed class Reaching {
+    internal sealed class ReachingWrites {
         private readonly Graph _graph;
 
-        private readonly ILookup<object, (IOperation? Write, BigInteger Bit)> _rows;
+        private readonly ILookup<object, (IOperation? Write, BigInteger Bit)> _writes;
 
-        private readonly ImmutableArray<ImmutableArray<Move>> _prefixes;
+        private readonly ImmutableArray<ImmutableArray<Transfer>> _transfers;
 
-        private readonly ConcurrentDictionary<(IOperation Site, object Key), (ImmutableArray<IOperation> Writes, bool FromEntry)> _arrivals = new();
+        private readonly ConcurrentDictionary<(IOperation Site, object Key), (ImmutableArray<IOperation> Writes, bool FromEntry)> _results = new();
 
-        private readonly Dictionary<Step, BigInteger> _settled = [];
+        private readonly Dictionary<Step, BigInteger> _entryBits = [];
 
-        internal Reaching(Graph graph, Func<IOperation, IEnumerable<object>> keys, CancellationToken token) {
+        internal ReachingWrites(Graph graph, Func<IOperation, IEnumerable<object>> keys, CancellationToken token) {
             token.ThrowIfCancellationRequested();
             ImmutableArray<(object Key, IOperation? Write, int Block, int Index)> writes = [
-                .. graph.Laid.Events.SelectMany((block, ordinal) => block.SelectMany((held, index) => keys(held).Select(key => (key, held, ordinal, index)))),
+                .. graph.Layout.Events.SelectMany((block, ordinal) => block.SelectMany((operation, index) => keys(operation).Select(key => (key, operation, ordinal, index)))),
             ];
             ImmutableArray<(object Key, IOperation? Write, int Block, int Index, BigInteger Bit)> rows = [
                 .. writes.Select(static row => row.Key).Distinct().Select(static key => (Key: key, Write: (IOperation?)null, Block: -1, Index: -1)).Concat(writes)
                     .Select(static (row, ordinal) => (row.Key, row.Write, row.Block, row.Index, BigInteger.One << (ordinal + 1))),
             ];
             _graph = graph;
-            _rows = rows.ToLookup(static row => row.Key, static row => (row.Write, row.Bit));
-            ImmutableDictionary<object, BigInteger> masks = _rows.ToImmutableDictionary(static group => group.Key,
-                static group => group.Aggregate(BigInteger.Zero, static (mask, held) => mask | held.Bit));
-            ILookup<(int Block, int Index), Move> moves = rows.Where(static row => row.Write is not null)
-                .ToLookup(static row => (row.Block, row.Index), row => new Move(masks[row.Key], row.Bit));
-            ImmutableArray<Move> Prefix(ImmutableArray<IOperation> block, int ordinal) {
-                ImmutableArray<Move>.Builder prefix = ImmutableArray.CreateBuilder<Move>(block.Length + 1);
-                prefix.Add(default);
+            _writes = rows.ToLookup(static row => row.Key, static row => (row.Write, row.Bit));
+            ImmutableDictionary<object, BigInteger> masks = _writes.ToImmutableDictionary(static group => group.Key,
+                static group => group.Aggregate(BigInteger.Zero, static (mask, row) => mask | row.Bit));
+            ILookup<(int Block, int Index), Transfer> transfers = rows.Where(static row => row.Write is not null)
+                .ToLookup(static row => (row.Block, row.Index), row => new Transfer(masks[row.Key], row.Bit));
+            ImmutableArray<Transfer> TransfersOf(ImmutableArray<IOperation> block, int ordinal) {
+                ImmutableArray<Transfer>.Builder prefixes = ImmutableArray.CreateBuilder<Transfer>(block.Length + 1);
+                prefixes.Add(default);
                 for (int index = 0; index < block.Length; index++)
-                    prefix.Add(moves[(ordinal, index)].Aggregate(prefix[index], static (before, next) => before.Then(next)));
-                return prefix.MoveToImmutable();
+                    prefixes.Add(transfers[(ordinal, index)].Aggregate(prefixes[index], static (first, second) => first.Then(second)));
+                return prefixes.MoveToImmutable();
             }
 
-            _prefixes = [.. graph.Laid.Events.Select(Prefix)];
-            ImmutableArray<Move> exceptions = [
-                .. graph.Laid.Events.Select((block, ordinal) => block.Select(static (held, index) => (Held: held, Index: index))
-                    .Where(static row => Raises(row.Held) || row.Held is IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out })
-                    .Aggregate(new Move(BigInteger.MinusOne, BigInteger.Zero), (raised, row) => raised.Or(_prefixes[ordinal][row.Index]))),
+            _transfers = [.. graph.Layout.Events.Select(TransfersOf)];
+            ImmutableArray<Transfer> exceptions = [
+                .. graph.Layout.Events.Select((block, ordinal) => block.Select(static (operation, index) => (Operation: operation, Index: index))
+                    .Where(static row => Raises(row.Operation) || row.Operation is IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out })
+                    .Aggregate(new Transfer(BigInteger.MinusOne, BigInteger.Zero), (joined, row) => joined.Join(_transfers[ordinal][row.Index]))),
             ];
-            _settled[graph.Entry] = rows.Where(static row => row.Write is null).Aggregate(BigInteger.One, static (open, row) => open | row.Bit);
+            _entryBits[graph.Entry] = rows.Where(static row => row.Write is null).Aggregate(BigInteger.One, static (bits, row) => bits | row.Bit);
             Queue<Step> pending = new([graph.Entry]);
             while (pending.Count > 0) {
                 Step step = pending.Dequeue();
                 token.ThrowIfCancellationRequested();
-                Move whole = _prefixes[step.Block][^1];
-                Move raised = exceptions[step.Block];
-                foreach (Edge edge in step.Leading) {
-                    BigInteger before = _settled.TryGetValue(edge.To, out BigInteger held) ? held : BigInteger.Zero;
-                    BigInteger after = before | (edge.Raised ? raised : whole).Applied(_settled[step]);
+                foreach (Edge edge in step.Successors) {
+                    BigInteger before = _entryBits.TryGetValue(edge.To, out BigInteger bits) ? bits : BigInteger.Zero;
+                    BigInteger after = before | (edge.IsException ? exceptions[step.Block] : _transfers[step.Block][^1]).Apply(_entryBits[step]);
                     if (after == before) continue;
-                    _settled[edge.To] = after;
+                    _entryBits[edge.To] = after;
                     pending.Enqueue(edge.To);
                 }
             }
         }
 
-        internal (ImmutableArray<IOperation> Writes, bool FromEntry) Arriving(IOperation read, object key)
-            => _arrivals.TryGetValue((read, key), out (ImmutableArray<IOperation> Writes, bool FromEntry) answer) ? answer : _arrivals.GetOrAdd((read, key), Incoming);
+        internal (ImmutableArray<IOperation> Writes, bool FromEntry) At(IOperation site, object key) => _results.GetOrAdd((site, key), Find);
 
-        private (ImmutableArray<IOperation> Writes, bool FromEntry) Incoming((IOperation Site, object Key) query) {
-            BigInteger held = (
-                from place in _graph.Located(query.Site)
-                from step in place.Steps
-                where _settled.ContainsKey(step)
-                select _prefixes[place.Block][place.Index].Applied(_settled[step]))
+        private (ImmutableArray<IOperation> Writes, bool FromEntry) Find((IOperation Site, object Key) query) {
+            BigInteger reaching = (
+                from point in _graph.PointsOf(query.Site)
+                from step in point.Steps
+                where _entryBits.ContainsKey(step)
+                select _transfers[point.Block][point.Index].Apply(_entryBits[step]))
                 .Aggregate(BigInteger.Zero, static (union, bits) => union | bits);
-            ImmutableArray<(IOperation? Write, BigInteger Bit)> arriving = [.. _rows[query.Key].DefaultIfEmpty((null, BigInteger.One)).Where(row => !(row.Bit & held).IsZero)];
-            return ([.. arriving.Select(static row => row.Write).OfType<IOperation>().Distinct()], arriving.Any(static row => row.Write is null));
+            ImmutableArray<(IOperation? Write, BigInteger Bit)> writes = [.. _writes[query.Key].DefaultIfEmpty((null, BigInteger.One)).Where(row => !(row.Bit & reaching).IsZero)];
+            return ([.. writes.Select(static row => row.Write).OfType<IOperation>().Distinct()], writes.Any(static row => row.Write is null));
         }
     }
 
-    private readonly record struct Move(BigInteger Kill, BigInteger Gen) {
-        internal Move Then(Move next) => new(Kill | next.Kill, (Gen & ~next.Kill) | next.Gen);
+    private readonly record struct Transfer(BigInteger Kill, BigInteger Gen) {
+        internal Transfer Then(Transfer next) => new(Kill | next.Kill, (Gen & ~next.Kill) | next.Gen);
 
-        internal Move Or(Move other) => new(Kill & other.Kill, Gen | other.Gen);
+        internal Transfer Join(Transfer other) => new(Kill & other.Kill, Gen | other.Gen);
 
-        internal BigInteger Applied(BigInteger held) => (held & ~Kill) | Gen;
+        internal BigInteger Apply(BigInteger bits) => (bits & ~Kill) | Gen;
     }
 
     internal sealed record Step(Graph Graph, int Block, Frame? Within) {
-        internal ImmutableArray<IOperation> Events => Graph.Laid.Events[Block];
+        internal ImmutableArray<IOperation> Events => Graph.Layout.Events[Block];
 
-        internal bool Leaves => Block == Graph.Laid.Events.Length - 1;
+        internal bool IsExit => Block == Graph.Layout.Events.Length - 1;
 
-        internal ImmutableArray<Edge> Leading => Graph.Leading(this);
+        internal ImmutableArray<Edge> Successors => Graph.Successors(this);
     }
 
-    internal sealed record Frame(Step? Next, ControlFlowRegion? Unwinding, Frame? Outer, bool Stated);
+    internal sealed record Frame(Step? Next, ControlFlowRegion? Unwinding, Frame? Outer, bool IsExplicit);
 
-    internal sealed record Edge(Step To, bool Raised, IOperation? Condition, bool Outcome);
+    internal sealed record Edge(Step To, bool IsException, IOperation? Condition, bool Outcome);
 
-    internal readonly record struct Place(Graph Graph, int Block, int Index, int Next) {
-        internal IEnumerable<Step> Steps => Graph.Walked[Block].Where(static step => step.Within != s_unwound);
+    internal readonly record struct ProgramPoint(Graph Graph, int Block, int Index, int Next) {
+        internal IEnumerable<Step> Steps => Graph.StepsByBlock[Block].Where(static step => step.Within != s_uncaught);
     }
 
-    private sealed record Stretch(Step Step, int Index, int Length, int Depth, bool Nested, bool Raising) {
+    private sealed record EventRun(Step Step, int Index, int Length, int Depth, bool StopsAtNested, bool CanRaise) {
         internal IEnumerable<IOperation> Events => Step.Events.Skip(Index).Take(Length);
 
-        internal bool Finished => Index + Length == Step.Events.Length;
+        internal bool EndsBlock => Index + Length == Step.Events.Length;
     }
 }

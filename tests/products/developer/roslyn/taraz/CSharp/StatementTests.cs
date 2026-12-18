@@ -403,6 +403,69 @@ public sealed class StatementTests : CodeFixVerifier<StatementRule, CSharpCodeFi
         """);
 
     [Fact]
+    public Task ALoopStaysWhenItsWholeBodyHandsEachItemToACallThatReturnsNothingWhateverItsOwnerReturns()
+        => VerifyAnalyzerAsync(
+            """
+        using System.Collections.Generic;
+        using System.IO;
+        using System.Threading;
+        using System.Threading.Tasks;
+
+        internal sealed class Copied(string[] lines, TextWriter writer) : MemoryStream {
+            public override Task FlushAsync(CancellationToken token) {
+                foreach (string line in lines)
+                    writer.WriteLine(line);
+                return Task.CompletedTask;
+            }
+        }
+
+        internal static class Reports {
+            internal static int Printed(string[][] pages, TextWriter writer) {
+                foreach (string[] page in pages)
+                    foreach (string line in page)
+                        writer.WriteLine(line);
+                return pages.Length;
+            }
+
+            internal static List<string> Collected(string[] lines) {
+                List<string> rows = new();
+                {|TRZ3119:foreach|} (string line in lines)
+                    rows.Add(line);
+                return rows;
+            }
+
+            internal static void Repeated(string[] lines, TextWriter writer) {
+                {|TRZ3119:foreach|} (string line in lines) {
+                    writer.WriteLine(line);
+                    writer.WriteLine();
+                }
+            }
+        }
+        """);
+
+    [Fact]
+    public Task ALocalWrittenInsideAnIterationCallbackIsLeftToTheCapturedWriteRule()
+        => VerifyAnalyzerAsync(
+            """
+        using System.Collections.Generic;
+
+        internal static class Totals {
+            internal static int Summed(List<int> values) {
+                int total = 0;
+                values.ForEach(value => total += value);
+                return total;
+            }
+
+            internal static void Own(List<int> values)
+                => values.ForEach(value => {
+                    int doubled = value;
+                    {|TRZ3119:doubled|} += value;
+                    System.Console.WriteLine(doubled);
+                });
+        }
+        """);
+
+    [Fact]
     public Task ADelegatedBufferWriteMustReachTheDestinationOfThisLoop()
         => new CSharpCodeFixTest<StatementRule, CSharpCodeFix> {
             TestState = { Sources = {

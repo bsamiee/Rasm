@@ -8,34 +8,30 @@ namespace Taraz;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class Calls(ImmutableArray<AnalyzerAction.MemberReference> rules) {
-    private readonly ILookup<ISymbol, Action<IOperation, OperationAnalysisContext>> _rows = rules
-        .SelectMany(static rule => rule.Members.Select(member => (Member: OriginalDeclaration(member), rule.Find)))
+internal sealed class MemberReferences(ImmutableArray<AnalyzerAction.MemberReference> actions) {
+    private readonly ILookup<ISymbol, Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>>> _findsByMember = actions
+        .SelectMany(static action => action.Members.Select(member => (Member: OriginalDeclaration(member), action.Find)))
         .ToLookup(static row => row.Member, static row => row.Find, SymbolEqualityComparer.Default);
 
-    private readonly bool _interfaces = rules.Any(static rule => rule.Members.Any(static member => member.ContainingType?.TypeKind is TypeKind.Interface));
+    private readonly bool _hasInterfaceMember = actions.Any(static action => action.Members.Any(static member => member.ContainingType?.TypeKind is TypeKind.Interface));
 
-    private readonly ConcurrentDictionary<ISymbol, ImmutableArray<Action<IOperation, OperationAnalysisContext>>> _finds = new(SymbolEqualityComparer.Default);
+    private readonly ConcurrentDictionary<ISymbol, ImmutableArray<Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>>>> _findsByTarget
+        = new(SymbolEqualityComparer.Default);
 
-    internal ImmutableArray<OperationKind> Kinds { get; } = [.. rules.SelectMany(static rule => rule.Members).SelectMany(Appearing).Distinct()];
+    internal ImmutableArray<OperationKind> Kinds { get; } = [.. actions.SelectMany(static action => action.Members).SelectMany(ReferenceKinds).Distinct()];
 
-    internal void Find(IOperation operation, OperationAnalysisContext analysis) {
-        if (TargetSymbol(operation) is not { } target) return;
+    internal IEnumerable<Diagnostic> Find(IOperation operation, OperationAnalysisContext analysis)
+        => TargetSymbol(operation) is { } target && _findsByTarget.GetOrAdd(OriginalDeclaration(target), FindsOf) is { IsEmpty: false } finds && !IsInside<INameOfOperation>(operation)
+            ? finds.SelectMany(find => find(operation, analysis))
+            : [];
 
-        ISymbol member = OriginalDeclaration(target);
-        if (!_finds.TryGetValue(member, out ImmutableArray<Action<IOperation, OperationAnalysisContext>> finds))
-            finds = _finds.GetOrAdd(member, Answering);
-        if (!finds.IsEmpty && !IsInside<INameOfOperation>(operation))
-            foreach (Action<IOperation, OperationAnalysisContext> find in finds) find(operation, analysis);
-    }
+    private ImmutableArray<Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>>> FindsOf(ISymbol target)
+        => [
+            .. (_hasInterfaceMember ? OverriddenOrImplementedMembers(target) : OverriddenMembersAndSelf(target))
+                .SelectMany(member => _findsByMember[OriginalDeclaration(member)]).Distinct(),
+        ];
 
-    private ImmutableArray<Action<IOperation, OperationAnalysisContext>> Answering(ISymbol target)
-        => [.. OverriddenMembersAndSelf(target).SelectMany(held => _rows[OriginalDeclaration(held)].Concat(
-            _interfaces && held.ContainingType is { AllInterfaces.IsEmpty: false }
-                ? ImplementedInterfaceMembers(held).SelectMany(contract => _rows[OriginalDeclaration(contract)])
-                : [])).Distinct()];
-
-    private static IEnumerable<OperationKind> Appearing(ISymbol member)
+    private static IEnumerable<OperationKind> ReferenceKinds(ISymbol member)
         => member switch {
             IMethodSymbol { MethodKind: MethodKind.Constructor } => [OperationKind.ObjectCreation, OperationKind.Invocation],
             IMethodSymbol { MethodKind: MethodKind.Conversion } => [OperationKind.Conversion],
@@ -66,34 +62,61 @@ public abstract class CompilationStartAnalyzer(params DiagnosticDescriptor[] rul
     internal abstract IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token);
 
     private static void Register(CompilationStartAnalysisContext start, ImmutableArray<AnalyzerAction> actions) {
-        Calls calls = new([.. actions.OfType<AnalyzerAction.MemberReference>()]);
-        ImmutableArray<CompilationAnalyzer> analyzers = [.. actions.OfType<AnalyzerAction.CompilationEnd>().Select(static action => action.Open())];
-        ImmutableArray<AnalyzerAction.Operation> operations = [
-            .. actions.OfType<AnalyzerAction.Operation>(), new(calls.Kinds, calls.Find),
-            .. analyzers.Select(static analyzer => new AnalyzerAction.Operation(analyzer.Kinds, analyzer.Analyze)),
+        MemberReferences references = new([.. actions.OfType<AnalyzerAction.MemberReference>()]);
+
+        RegisterByKind(actions.OfType<AnalyzerAction.Operation>().Append(new(references.Kinds, references.Find)).Select(static action => (action.Kinds, action.Find)), (kind, finds)
+            => start.RegisterOperationAction(analysis => Report(finds.SelectMany(find => find(analysis.Operation, analysis)), analysis.ReportDiagnostic), kind));
+        RegisterByKind(actions.OfType<AnalyzerAction.Syntax>().Select(static action => (action.Kinds, action.Find)), (kind, finds)
+            => start.RegisterSyntaxNodeAction(analysis => Report(finds.SelectMany(find => find(analysis.Node, analysis)), analysis.ReportDiagnostic), kind));
+        RegisterByKind(actions.OfType<AnalyzerAction.Symbol>().Select(static action => (action.Kinds, action.Find)), (kind, finds)
+            => start.RegisterSymbolAction(analysis => Report(finds.SelectMany(find => find(analysis.Symbol, analysis)), analysis.ReportDiagnostic), kind));
+
+        foreach (AnalyzerAction.OperationBlock action in actions.OfType<AnalyzerAction.OperationBlock>())
+            start.RegisterOperationBlockAction(block => Report(action.Find(block), block.ReportDiagnostic));
+        foreach (AnalyzerAction.SyntaxTree action in actions.OfType<AnalyzerAction.SyntaxTree>())
+            start.RegisterSyntaxTreeAction(tree => Report(action.Find(tree), tree.ReportDiagnostic));
+        foreach (AnalyzerAction.NamedType action in actions.OfType<AnalyzerAction.NamedType>()) {
+            ConcurrentDictionary<ISymbol, ImmutableArray<ScopeAnalyzer<SymbolAnalysisContext>>> scopes = new(SymbolEqualityComparer.Default);
+            start.RegisterSymbolStartAction(type => Register(type, action, scopes), SymbolKind.NamedType);
+        }
+
+        foreach (AnalyzerAction.CompilationEnd action in actions.OfType<AnalyzerAction.CompilationEnd>()) Register(start, action.Open());
+    }
+
+    private static void Register(CompilationStartAnalysisContext start, ScopeAnalyzer<CompilationAnalysisContext> scope) {
+        if (!scope.Kinds.IsEmpty) start.RegisterOperationAction(scope.Collect, scope.Kinds);
+        if (scope.ReadsBlocks) start.RegisterOperationBlockAction(scope.Collect);
+        start.RegisterCompilationEndAction(end => Report(scope.Find(end), end.ReportDiagnostic));
+    }
+
+    private static void Register(
+        SymbolStartAnalysisContext start, AnalyzerAction.NamedType action, ConcurrentDictionary<ISymbol, ImmutableArray<ScopeAnalyzer<SymbolAnalysisContext>>> scopes) {
+        ScopeAnalyzer<SymbolAnalysisContext>? own = action.Open((INamedTypeSymbol)start.Symbol);
+        ImmutableArray<ScopeAnalyzer<SymbolAnalysisContext>> open = [
+            .. own is null ? [] : new[] { own },
+            .. start.Symbol.ContainingType is { } container && scopes.TryGetValue(container, out ImmutableArray<ScopeAnalyzer<SymbolAnalysisContext>> containing) ? containing : [],
         ];
+        if (open.IsEmpty) return;
 
-        Tabled(operations.Select(static action => (action.Kinds, action.Find)), (kind, finds)
-            => start.RegisterOperationAction(analysis => Run(finds, analysis.Operation, analysis), kind));
-        Tabled(actions.OfType<AnalyzerAction.SyntaxNode>().Select(static action => (action.Kinds, action.Find)), (kind, finds)
-            => start.RegisterSyntaxNodeAction(analysis => Run(finds, analysis.Node, analysis), kind));
-        Tabled(actions.OfType<AnalyzerAction.Symbol>().Select(static action => (action.Kinds, action.Find)), (kind, finds)
-            => start.RegisterSymbolAction(analysis => Run(finds, analysis.Symbol, analysis), kind));
-        foreach (AnalyzerAction.OperationBlock action in actions.OfType<AnalyzerAction.OperationBlock>()) start.RegisterOperationBlockAction(action.Find);
-        foreach (AnalyzerAction.CodeBlock action in actions.OfType<AnalyzerAction.CodeBlock>())
-            start.RegisterCodeBlockAction(analysis => action.Find(analysis.CodeBlock, analysis));
-        foreach (AnalyzerAction.SymbolStart action in actions.OfType<AnalyzerAction.SymbolStart>()) start.RegisterSymbolStartAction(action.Open, SymbolKind.NamedType);
-        foreach (AnalyzerAction.SyntaxTree action in actions.OfType<AnalyzerAction.SyntaxTree>()) start.RegisterSyntaxTreeAction(action.Find);
-        foreach (CompilationAnalyzer analyzer in analyzers) start.RegisterCompilationEndAction(analyzer.End);
+        scopes.TryAdd(start.Symbol, open);
+        foreach (ScopeAnalyzer<SymbolAnalysisContext> scope in open) {
+            if (!scope.Kinds.IsEmpty) start.RegisterOperationAction(scope.Collect, scope.Kinds);
+            if (scope.ReadsBlocks) start.RegisterOperationBlockAction(scope.Collect);
+        }
+
+        start.RegisterSymbolEndAction(end => {
+            scopes.TryRemove(end.Symbol, out _);
+            Report(own?.Find(end) ?? [], end.ReportDiagnostic);
+        });
     }
 
-    private static void Tabled<TKind, TFind>(IEnumerable<(ImmutableArray<TKind> Kinds, TFind Find)> rules, Action<TKind, ImmutableArray<TFind>> register) {
-        foreach (IGrouping<TKind, TFind> row in
-            from rule in rules from kind in rule.Kinds.Distinct() group rule.Find by kind)
-            register(row.Key, [.. row]);
+    private static void RegisterByKind<TKind, TFind>(IEnumerable<(ImmutableArray<TKind> Kinds, TFind Find)> actions, Action<TKind, ImmutableArray<TFind>> register) {
+        foreach (IGrouping<TKind, TFind> finds in
+            from action in actions from kind in action.Kinds.Distinct() group action.Find by kind)
+            register(finds.Key, [.. finds]);
     }
 
-    private static void Run<TFact, TContext>(ImmutableArray<Action<TFact, TContext>> finds, TFact fact, TContext analysis) {
-        foreach (Action<TFact, TContext> find in finds) find(fact, analysis);
+    private static void Report(IEnumerable<Diagnostic> diagnostics, Action<Diagnostic> report) {
+        foreach (Diagnostic diagnostic in diagnostics) report(diagnostic);
     }
 }

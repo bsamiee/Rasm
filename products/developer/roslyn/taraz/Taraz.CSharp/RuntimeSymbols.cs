@@ -16,20 +16,23 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
         typeof(ImmutableArray<>.Builder), typeof(ImmutableList<>.Builder), typeof(ImmutableHashSet<>.Builder),
         typeof(ImmutableSortedSet<>.Builder), typeof(ImmutableDictionary<,>.Builder), typeof(ImmutableSortedDictionary<,>.Builder),
     ];
-    private static readonly ImmutableArray<string> s_later = [
+    private static readonly ImmutableArray<string> s_runtimeCollections = [
         "T:System.Collections.Generic.PriorityQueue`2", "T:System.Collections.Generic.OrderedDictionary`2", "T:System.Collections.Generic.CollectionExtensions",
     ];
-    private static readonly ImmutableArray<string> s_edits = [
-        "Add", "AddAfter", "AddBefore", "AddFirst", "AddLast", "AddRange", "Clear", "Dequeue", "DequeueEnqueue", "Enqueue", "EnqueueDequeue", "EnqueueRange", "ExceptWith",
-        "Insert", "InsertRange", "IntersectWith", "Pop", "Push", "Remove", "RemoveAll", "RemoveAt", "RemoveFirst", "RemoveLast", "RemoveRange", "RemoveWhere", "Replace",
-        "SetAt", "SetValueAtIndex", "Sort", "SymmetricExceptWith", "TryAdd", "TryDequeue", "TryPop", "UnionWith",
+    private static readonly ImmutableArray<string> s_mutatorNames = [
+        nameof(List<>.Add), nameof(List<>.AddRange), nameof(List<>.Clear), nameof(List<>.Insert), nameof(List<>.InsertRange), nameof(List<>.Remove), nameof(List<>.RemoveAll),
+        nameof(List<>.RemoveAt), nameof(List<>.RemoveRange), nameof(List<>.Reverse), nameof(List<>.Sort), nameof(LinkedList<>.AddAfter), nameof(LinkedList<>.AddBefore),
+        nameof(LinkedList<>.AddFirst), nameof(LinkedList<>.AddLast), nameof(LinkedList<>.RemoveFirst), nameof(LinkedList<>.RemoveLast), nameof(HashSet<>.ExceptWith),
+        nameof(HashSet<>.IntersectWith), nameof(HashSet<>.RemoveWhere), nameof(HashSet<>.SymmetricExceptWith), nameof(HashSet<>.UnionWith), nameof(Queue<>.Dequeue),
+        nameof(Queue<>.Enqueue), nameof(Stack<>.Pop), nameof(Stack<>.Push), nameof(ImmutableList<>.Builder.Replace),
+        "DequeueEnqueue", "EnqueueDequeue", "EnqueueRange", "SetAt", "SetValueAtIndex", "TryAdd", "TryDequeue", "TryPop",
     ];
-    private static readonly ImmutableArray<string> s_answered = ["Swap", "Commute", "Dequeue", "FindOr"];
-    private readonly ConcurrentDictionary<ISymbol, bool> _mutates = new(SymbolEqualityComparer.Default);
-    private ImmutableHashSet<ISymbol> Observations
+    private static readonly ImmutableArray<string> s_cellWriteVerbs = ["Swap", "Commute", "Dequeue", "FindOr"];
+    private readonly ConcurrentDictionary<ISymbol, bool> _isMutator = new(SymbolEqualityComparer.Default);
+    private ImmutableHashSet<ISymbol> CellReads
         => field ??= [
             with(SymbolEqualityComparer.Default),
-            .. package.Atoms.SelectMany(static owner => owner.GetMembers()).Where(member => !Writes.Contains(member) && member switch {
+            .. package.Atoms.SelectMany(static owner => owner.GetMembers()).Where(member => !CellWrites.Contains(member) && member switch {
                 IPropertySymbol { IsStatic: false } => true,
                 IMethodSymbol { MethodKind: MethodKind.Ordinary, IsStatic: false, IsOverride: false } method => !IsSame(method.ReturnType, package.Unit),
                 IMethodSymbol { MethodKind: MethodKind.Conversion, Parameters: [{ Type: var source }] } => IsSame(source, member.ContainingType),
@@ -37,101 +40,132 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
             }),
             .. host.Members("O:LanguageExt.Prelude.valueIO", "O:LanguageExt.AtomSeqExtensions.HeadOrInvalid", "O:LanguageExt.AtomSeqExtensions.LastOrInvalid"),
         ];
-    private readonly ImmutableHashSet<ISymbol> _suspended = [with(SymbolEqualityComparer.Default), .. package.Lifts, .. package.Transactions];
+    private readonly ImmutableHashSet<ISymbol> _suspensions = [with(SymbolEqualityComparer.Default), .. package.Lifts, .. package.Transactions];
     private readonly ImmutableHashSet<ISymbol> _mutators = [
         with(SymbolEqualityComparer.Default),
-        .. host.Members(s_later).OfType<INamedTypeSymbol>().Concat(s_collections.Select(host.Type).OfType<INamedTypeSymbol>()).Concat(package.Atoms)
-            .SelectMany(static owner => owner.GetMembers()).Where(Changing),
+        .. host.Members(s_runtimeCollections).OfType<INamedTypeSymbol>().Concat(s_collections.Select(host.Type).OfType<INamedTypeSymbol>()).Concat(package.Atoms)
+            .SelectMany(static owner => owner.GetMembers()).Where(static member => member switch {
+                IMethodSymbol method => s_mutatorNames.Contains(method.Name, StringComparer.Ordinal),
+                IPropertySymbol { SetMethod: not null } property => property.IsIndexer || property.Type is ITypeParameterSymbol,
+                _ => false,
+            }),
     ];
-    private readonly ImmutableHashSet<ISymbol> _factories = [
+    private readonly ImmutableHashSet<ISymbol> _insertions = [
         with(SymbolEqualityComparer.Default),
         .. from map in package.AtomMaps
            from method in map.GetMembers().OfType<IMethodSymbol>()
-           where method.Name is "FindOrAdd" or "FindOrMaybeAdd" or "TryAdd" or "TrySetItem" || (method.Name is "AddOrUpdate" && Computed(method))
+           where method.Name is "FindOrAdd" or "FindOrMaybeAdd" or "TryAdd"
            select method,
         .. host.Members(
             $"O:{typeof(ConcurrentDictionary<,>).FullName}.{nameof(ConcurrentDictionary<,>.GetOrAdd)}",
-            $"O:{typeof(ConcurrentDictionary<,>).FullName}.{nameof(ConcurrentDictionary<,>.AddOrUpdate)}",
             $"O:{typeof(ConcurrentDictionary<,>).FullName}.{nameof(ConcurrentDictionary<,>.TryAdd)}",
             $"O:{typeof(ImmutableInterlocked).FullName}.{nameof(ImmutableInterlocked.GetOrAdd)}",
+            $"O:{typeof(ImmutableInterlocked).FullName}.{nameof(ImmutableInterlocked.TryAdd)}",
+            $"O:{typeof(ImmutableInterlocked).FullName}.{nameof(ImmutableInterlocked.InterlockedInitialize)}",
+            $"O:{typeof(LazyInitializer).FullName}.{nameof(LazyInitializer.EnsureInitialized)}"),
+    ];
+    private readonly ImmutableHashSet<ISymbol> _updates = [
+        with(SymbolEqualityComparer.Default),
+        .. from map in package.AtomMaps
+           from method in map.GetMembers().OfType<IMethodSymbol>()
+           where method.Name is "TrySetItem" || (method.Name is "AddOrUpdate" && TakesDelegate(method))
+           select method,
+        .. host.Members(
+            $"O:{typeof(ConcurrentDictionary<,>).FullName}.{nameof(ConcurrentDictionary<,>.AddOrUpdate)}",
             $"O:{typeof(ImmutableInterlocked).FullName}.{nameof(ImmutableInterlocked.AddOrUpdate)}",
             $"O:{typeof(ImmutableInterlocked).FullName}.{nameof(ImmutableInterlocked.Update)}"),
-        .. host.Members($"O:{typeof(LazyInitializer).FullName}.{nameof(LazyInitializer.EnsureInitialized)}").OfType<IMethodSymbol>()
-            .Where(static method => method.Parameters.Count(static parameter => parameter.RefKind is RefKind.Ref) is 1),
     ];
     private readonly INamedTypeSymbol? _lazy = host.Type(typeof(Lazy<>));
     private readonly INamedTypeSymbol? _mode = host.Type(typeof(LazyThreadSafetyMode));
     private readonly IFieldSymbol? _publication
         = host.Members($"F:{typeof(LazyThreadSafetyMode).FullName}.{nameof(LazyThreadSafetyMode.PublicationOnly)}").OfType<IFieldSymbol>().FirstOrDefault();
 
-    internal Mutations(CompilationStart host) : this(host, host.Table(static held => new LanguageExtSymbols(held))) { }
+    internal Mutations(CompilationStart host) : this(host, host.Table(static start => new LanguageExtSymbols(start))) { }
 
-    internal ImmutableHashSet<ISymbol> Writes { get; } = [
+    internal ImmutableHashSet<ISymbol> CellWrites { get; } = [
         with(SymbolEqualityComparer.Default),
-        .. Writing(package),
+        .. from owner in package.Atoms
+           from method in owner.GetMembers().OfType<IMethodSymbol>()
+           where method is { MethodKind: MethodKind.Ordinary, IsStatic: false } && (s_cellWriteVerbs.Any(verb => method.Name.StartsWith(verb, StringComparison.Ordinal))
+               || (IsSame(method.ReturnType, package.Unit) && method.Name is not "Strict"
+                   && !method.Parameters.Any(static parameter => parameter.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnsVoid: true })))
+           select method,
         .. host.Members(
             "O:LanguageExt.Prelude.swap", "O:LanguageExt.Prelude.swapIO", "O:LanguageExt.Prelude.commute", "O:LanguageExt.Prelude.commuteIO", "O:LanguageExt.Prelude.writeIO"),
     ];
 
-    internal bool Mutates(ISymbol member)
-        => _mutates.GetOrAdd(OriginalDeclaration(member), held => Changes(held) || OverriddenOrImplementedMembers(held).Skip(1).Any(member => Changes(OriginalDeclaration(member))));
+    internal bool IsMutator(ISymbol member)
+        => _isMutator.GetOrAdd(OriginalDeclaration(member), declaration => OverriddenOrImplementedMembers(declaration).Select(OriginalDeclaration)
+            .Any(contract => CellWrites.Contains(contract) || _mutators.Contains(contract)));
 
-    internal IOperation? Mutated(IInvocationOperation call) => Writes.Contains(OriginalDeclaration(call.TargetMethod)) ? Receiver(call) : null;
+    internal bool IsInsertion(IMethodSymbol method) => _insertions.Contains(OriginalDeclaration(method));
 
-    internal IOperation? Transition(IInvocationOperation call) => Computed(call.TargetMethod) ? Mutated(call) : null;
+    internal bool IsSuspension(IInvocationOperation call) => _suspensions.Contains(OriginalDeclaration(call.TargetMethod));
 
-    internal bool Defers(ISymbol taker) => taker is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var made } && IsSame(made, _lazy);
+    internal bool IsLazyConstructor(ISymbol member) => member is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var type } && IsSame(type, _lazy);
 
-    internal IOperation? Observed(IOperation operation)
+    internal IOperation? CellRead(IOperation operation)
         => operation switch {
-            IInvocationOperation call when Observations.Contains(OriginalDeclaration(call.TargetMethod)) => Receiver(call),
-            IPropertyReferenceOperation { Instance: { } cell, Property: var property } when Observations.Contains(property.OriginalDefinition) => cell,
-            IConversionOperation { OperatorMethod: { } method, Operand: var cell } when Observations.Contains(method.OriginalDefinition) => cell,
+            IInvocationOperation call when CellReads.Contains(OriginalDeclaration(call.TargetMethod)) => Receiver(call),
+            IPropertyReferenceOperation { Instance: { } cell, Property: var property } when CellReads.Contains(property.OriginalDefinition) => cell,
+            IConversionOperation { OperatorMethod: { } method, Operand: var cell } when CellReads.Contains(method.OriginalDefinition) => cell,
             _ => null,
         };
 
-    internal bool Suspended(IInvocationOperation call) => _suspended.Contains(OriginalDeclaration(call.TargetMethod));
+    internal IOperation? CellWritten(IInvocationOperation call) => CellWrites.Contains(OriginalDeclaration(call.TargetMethod)) ? Receiver(call) : null;
 
-    internal ImmutableArray<IArgumentOperation> Factories(IOperation operation)
+    internal IOperation? CellTransitioned(IInvocationOperation call) => TakesDelegate(call.TargetMethod) ? CellWritten(call) : null;
+
+    internal IEnumerable<IArgumentOperation> RetriedArguments(IOperation operation)
         => operation switch {
-            IInvocationOperation { TargetMethod.OriginalDefinition: var method } call when _factories.Contains(method) && method switch {
-                { IsStatic: false, ContainingType.TypeArguments: [.., var value] } => value,
-                { Parameters: [{ RefKind: RefKind.Ref, Type: INamedTypeSymbol { IsGenericType: true, TypeArguments: [.., var value] } }, ..] } => value,
-                { Parameters: [{ RefKind: RefKind.Ref, Type: var value }, ..] } => value,
-                _ => null,
-            } is var held =>
-                [.. call.Arguments.Where(argument => argument.Parameter?.OriginalDefinition is { RefKind: RefKind.None, Type: var type }
-                    && (type.TypeKind is TypeKind.Delegate || SymbolEqualityComparer.Default.Equals(type, held)))],
-            IObjectCreationOperation { Constructor.ContainingType: var made } creation when IsSame(made, _lazy)
+            IInvocationOperation call when StoredType(call.TargetMethod.OriginalDefinition) is var stored && (stored is not null || CellTransitioned(call) is not null)
+                => call.Arguments.Where(argument => argument.Parameter?.OriginalDefinition is { RefKind: RefKind.None, Type: var type }
+                    && (type.TypeKind is TypeKind.Delegate || SymbolEqualityComparer.Default.Equals(type, stored))),
+            IObjectCreationOperation { Constructor: { } constructor } creation when IsLazyConstructor(constructor)
                 && creation.Arguments.Any(argument => IsSame(argument.Parameter?.Type, _mode)
-                    && argument.Value.ConstantValue is { HasValue: true, Value: { } mode } && mode.Equals(_publication?.ConstantValue)) =>
-                [.. creation.Arguments.Where(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate)],
+                    && argument.Value.ConstantValue is { HasValue: true, Value: { } mode } && mode.Equals(_publication?.ConstantValue))
+                => creation.Arguments.Where(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate),
             _ => [],
         };
 
-    private static bool Computed(IMethodSymbol method) => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate);
-
-    private static IEnumerable<IMethodSymbol> Writing(LanguageExtSymbols package)
-        => from owner in package.Atoms
-           from method in owner.GetMembers().OfType<IMethodSymbol>()
-           where method is { MethodKind: MethodKind.Ordinary, IsStatic: false } && (s_answered.Any(verb => method.Name.StartsWith(verb, StringComparison.Ordinal))
-               || (IsSame(method.ReturnType, package.Unit) && method.Name is not "Strict"
-                   && !method.Parameters.Any(static parameter => parameter.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnsVoid: true })))
-           select method;
-
-    private static bool Changing(ISymbol member)
-        => member switch {
-            IMethodSymbol { Name: nameof(List<>.Reverse), ReturnsVoid: true } => true,
-            IMethodSymbol method => s_edits.Contains(method.Name, StringComparer.Ordinal),
-            IPropertySymbol { SetMethod: not null } property => property.IsIndexer || property.Type is ITypeParameterSymbol,
-            _ => false,
+    private ITypeSymbol? StoredType(IMethodSymbol method)
+        => !_insertions.Contains(method) && !_updates.Contains(method) ? null : method switch {
+            { Parameters: [{ RefKind: RefKind.Ref }, { RefKind: RefKind.Ref }, ..] } => null,
+            { IsStatic: false, ContainingType.TypeArguments: [.., var value] } => value,
+            { Parameters: [{ RefKind: RefKind.Ref, Type: INamedTypeSymbol { TypeArguments: [.., var value] } }, ..] } => value,
+            { Parameters: [{ RefKind: RefKind.Ref, Type: var value }, ..] } => value,
+            _ => null,
         };
 
-    private bool Changes(ISymbol member) => Writes.Contains(member) || _mutators.Contains(member);
+    internal static bool TakesDelegate(IMethodSymbol method) => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate);
 }
 
 internal sealed class RuntimeSymbols(CompilationStart host) {
-    internal static bool Total(IOperation expression)
+    private readonly INamedTypeSymbol? _import = host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
+    private readonly INamedTypeSymbol _disposable = host.Compilation.GetSpecialType(SpecialType.System_IDisposable);
+    private readonly INamedTypeSymbol? _asyncDisposable = host.Type("T:System.IAsyncDisposable");
+    private readonly INamedTypeSymbol? _task = host.Type(typeof(Task));
+    private readonly INamedTypeSymbol? _taskOfResult = host.Type(typeof(Task<>));
+    private readonly INamedTypeSymbol? _valueTaskOfResult = host.Type("T:System.Threading.Tasks.ValueTask`1");
+    private readonly INamedTypeSymbol? _asyncStateMachine = host.Type("T:System.Runtime.CompilerServices.AsyncStateMachineAttribute");
+    private readonly ConcurrentDictionary<ITypeSymbol, bool> _isDisposable = new(SymbolEqualityComparer.Default);
+
+    internal ImmutableArray<ISymbol> WideIntegers { get; } = host.Members("T:System.Int128", "T:System.UInt128");
+
+    internal INamedTypeSymbol? Accessor { get; } = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorAttribute");
+
+    internal INamedTypeSymbol? AccessorType { get; } = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorTypeAttribute");
+
+    internal ImmutableArray<ISymbol> Spans { get; } = host.Members($"O:{typeof(MemoryExtensions).FullName}.{nameof(MemoryExtensions.AsSpan)}");
+
+    internal ImmutableArray<IMethodSymbol> DisposeMethods { get; } = [
+        .. GetMethods(host.Compilation.GetSpecialType(SpecialType.System_IDisposable), nameof(IDisposable.Dispose)),
+        .. GetMethods(host.Type("T:System.IAsyncDisposable"), "DisposeAsync"),
+    ];
+
+    // --- [VALUES]
+
+    internal static bool IsTotal(IOperation expression)
         => expression.DescendantsAndSelf().All(static operation => operation.ConstantValue.HasValue || operation switch {
             ILocalReferenceOperation { Local.RefKind: RefKind.None } or IParameterReferenceOperation { Parameter.RefKind: RefKind.None }
                 or IDefaultValueOperation or IParenthesizedOperation or ITupleOperation or IConditionalOperation or ICoalesceOperation => true,
@@ -151,66 +185,43 @@ internal sealed class RuntimeSymbols(CompilationStart host) {
             _ => false,
         });
 
-    private readonly INamedTypeSymbol? _import = host.Type("T:System.Runtime.InteropServices.LibraryImportAttribute");
-
-    internal ImmutableArray<ISymbol> Wide { get; } = host.Members("T:System.Int128", "T:System.UInt128");
-
-    internal INamedTypeSymbol? Accessor { get; } = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorAttribute");
-
-    internal INamedTypeSymbol? AccessorType { get; } = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorTypeAttribute");
-
-    internal ImmutableArray<ISymbol> Spans { get; } = host.Members($"O:{typeof(MemoryExtensions).FullName}.{nameof(MemoryExtensions.AsSpan)}");
-
-    internal ImmutableArray<IMethodSymbol> Releases { get; } = [
-        .. GetMethods(host.Compilation.GetSpecialType(SpecialType.System_IDisposable), nameof(IDisposable.Dispose)),
-        .. GetMethods(host.Type("T:System.IAsyncDisposable"), "DisposeAsync"),
-    ];
-
-    private readonly INamedTypeSymbol _disposable = host.Compilation.GetSpecialType(SpecialType.System_IDisposable);
-    private readonly INamedTypeSymbol? _asynchronous = host.Type("T:System.IAsyncDisposable");
-    private readonly INamedTypeSymbol? _task = host.Type(typeof(Task));
-    private readonly INamedTypeSymbol? _promise = host.Type(typeof(Task<>));
-    private readonly INamedTypeSymbol? _answer = host.Type("T:System.Threading.Tasks.ValueTask`1");
-    private readonly INamedTypeSymbol? _machine = host.Type("T:System.Runtime.CompilerServices.AsyncStateMachineAttribute");
-    private readonly ConcurrentDictionary<ITypeSymbol, bool> _resources = new(SymbolEqualityComparer.Default);
-
-    internal bool Releasing(ITypeSymbol? type)
-        => type is not null && _resources.GetOrAdd(type, held => !BaseTypesAndSelf(held).Any(parent => IsSame(parent, _task))
-            && (Disposes(held) || held.AllInterfaces.Any(Disposes)));
-
-    internal bool Frees(IMethodSymbol method) => OverridesOrImplements(method, contract => IsOneOf(contract, Releases));
-
-    internal IOperation? Released(IOperation release)
-        => SkipConversions(release) switch {
-            IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: var method, Instance: { } instance } } when Frees(method) => instance,
-            IDelegateCreationOperation { Target: IAnonymousFunctionOperation function }
-                when (SingleOperation(function.Body) switch { IAwaitOperation awaited => awaited.Operation, var direct => direct })
-                    is IInvocationOperation { Instance: { } released } called && Frees(called.TargetMethod) => released,
-            _ => null,
-        };
-
-    internal bool Suspends(ITypeSymbol? type)
-        => type is not null && Releases.FirstOrDefault(static contract => !contract.ReturnsVoid) is { } asynchronous
-        && type.FindImplementationForInterfaceMember(asynchronous) is IMethodSymbol held && (held.IsAsync || FindAttribute(held, _machine) is not null);
-
-    internal bool Detached(ITypeSymbol? type)
+    internal bool IsPlainData(ITypeSymbol? type)
         => type switch {
-            IArrayTypeSymbol { ElementType: var element } => Detached(element),
+            IArrayTypeSymbol { ElementType: var element } => IsPlainData(element),
             ITypeSymbol { TypeKind: TypeKind.Enum } or { SpecialType: >= SpecialType.System_Boolean and <= SpecialType.System_String } => true,
-            INamedTypeSymbol { TypeArguments: [var value] } held => Detached(value)
-                && (held.OriginalDefinition.SpecialType is SpecialType.System_Nullable_T || IsSame(held, _promise) || IsSame(held, _answer)),
+            INamedTypeSymbol { TypeArguments: [var value] } generic => IsPlainData(value)
+                && (generic.OriginalDefinition.SpecialType is SpecialType.System_Nullable_T || IsSame(generic, _taskOfResult) || IsSame(generic, _valueTaskOfResult)),
             _ => false,
         };
 
-    private bool Disposes(ITypeSymbol face) => IsSame(face, _disposable) || IsSame(face, _asynchronous);
+    // --- [RESOURCES]
 
-    internal bool Imported(IMethodSymbol method) => method.GetDllImportData() is not null || FindAttribute(method, _import) is not null;
+    internal bool IsDisposable(ITypeSymbol? type)
+        => type is not null && _isDisposable.GetOrAdd(type, candidate => !BaseTypesAndSelf(candidate).Any(ancestor => IsSame(ancestor, _task))
+            && candidate.AllInterfaces.Prepend(candidate).Any(contract => IsSame(contract, _disposable) || IsSame(contract, _asyncDisposable)));
+
+    internal bool IsDispose(IMethodSymbol method) => OverridesOrImplements(method, contract => IsOneOf(contract, DisposeMethods));
+
+    internal IOperation? DisposedValue(IOperation callback)
+        => SkipConversions(callback) switch {
+            IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: var method, Instance: { } instance } } when IsDispose(method) => instance,
+            IDelegateCreationOperation { Target: IAnonymousFunctionOperation function }
+                when (SingleOperation(function.Body) switch { IAwaitOperation { Operation: var task } => task, var direct => direct })
+                    is IInvocationOperation { Instance: { } instance, TargetMethod: var method } && IsDispose(method) => instance,
+            _ => null,
+        };
+
+    internal bool HasAsyncDispose(ITypeSymbol? type)
+        => type is not null && DisposeMethods.FirstOrDefault(static contract => !contract.ReturnsVoid) is { } contract
+        && type.FindImplementationForInterfaceMember(contract) is IMethodSymbol method && (method.IsAsync || FindAttribute(method, _asyncStateMachine) is not null);
+
+    internal bool IsImported(IMethodSymbol method) => method.GetDllImportData() is not null || FindAttribute(method, _import) is not null;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class AttributeOptions {
-    extension(AttributeData? mark) {
-        internal TypedConstant Option(ISymbol? option) => mark?.NamedArguments.FirstOrDefault(argument => string.Equals(argument.Key, option?.Name, StringComparison.Ordinal)).Value ?? default;
+    extension(AttributeData? attribute) {
+        internal TypedConstant Option(ISymbol? option) => attribute?.NamedArguments.FirstOrDefault(argument => string.Equals(argument.Key, option?.Name, StringComparison.Ordinal)).Value ?? default;
     }
 }

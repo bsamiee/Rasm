@@ -49,9 +49,17 @@ public sealed class IntegralParityTests : CodeFixVerifier<IntegralParityRule, CS
             internal static bool Narrow(byte row) => row % 2 == 1;
             internal static bool Counted(System.Collections.Generic.IReadOnlyCollection<int> rows) => rows.Count % 2 == 1;
             internal static bool Measured(int[] rows) => rows.Length % 2 == 1;
+            internal static bool Clamped(int row) => Math.Max(row, 0) % 2 == 1;
+            internal static bool Listed(Rows rows) => rows.Count % 2 == 1;
             internal static bool Unpaired(int? value) => value % 2 == 1;
             internal static bool Tiled(int value) => value % 4 == 1;
             internal static Expression<Func<int, bool>> Filter() => value => value % 2 == 1;
+        }
+
+        internal sealed class Rows(int[] values) {
+            internal int Count => values.Length;
+
+            internal int this[int index] => values[index];
         }
         """);
 }

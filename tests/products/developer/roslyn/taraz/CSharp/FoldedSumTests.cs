@@ -1,4 +1,5 @@
 using Microsoft.CodeAnalysis.Testing;
+using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;

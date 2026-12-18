@@ -9,9 +9,10 @@
         <CompilerVisibleItemMetadata Include="Compile" MetadataName="Link" />
     </ItemGroup>
 
-    <ItemGroup Label="Banned Symbols">
+    <ItemGroup Label="Symbol Lists">
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" Visible="false" />
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)Arguments.txt" Visible="false" />
+        <AdditionalFiles Include="$(MSBuildThisFileDirectory)MemberRoles.txt" Visible="false" />
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.Library.txt" Visible="false" Condition="'$(OutputType)' == 'Library' and '$(TargetExt)' == '.dll'" />
     </ItemGroup>
 </Project>

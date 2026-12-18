@@ -2,7 +2,7 @@
 
 Handler left on a static event by an instance that ends, so unsubscribe the delegate that was registered.
 
-Instances that end are disposables, display conduits, panels, and Grasshopper document objects. Removing another method, a separately written lambda, or a handler the same body subscribes again leaves the instance alive.
+Instances that end are disposables and types with a `ScopedLifetime` row in an additional file named `MemberRoles.txt` or `MemberRoles.<name>.txt`. Types with a `ProcessLifetime` row stay silent. Removing another method, a separately written lambda, or a handler the same body subscribes again leaves the instance alive.
 
 ## [01]-[REPORTS]
 

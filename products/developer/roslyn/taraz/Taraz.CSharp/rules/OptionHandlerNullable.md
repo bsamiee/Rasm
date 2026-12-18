@@ -2,6 +2,8 @@
 
 Read an `Option` as a nullable value through `ToNullable` or `ValueUnsafe`.
 
+`ValueUnsafe` sits in `LanguageExt.UnsafeValueAccess`. Files without that import receive the qualified static call.
+
 Converting `default(int)` to `int?` produces zero. Only a null fallback permits the nullable read.
 
 `Case` returns `object`, so a pattern over it compiles for a type the `Option` never holds. `Match`, `Map`, and `IfNone` keep the element type.

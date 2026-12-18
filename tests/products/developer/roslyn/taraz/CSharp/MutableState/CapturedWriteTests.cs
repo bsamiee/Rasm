@@ -290,11 +290,45 @@ public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSha
                         _ => IO.lift(() => ignore(_layers.Value)));
             }
             """,
-            GlobalConfig = """
-                is_global = true
-                taraz.release_members = M:Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})
-                """,
+            TestState = {
+                AdditionalFiles = {
+                    ("/MemberRoles.Fixture.txt", """
+                        M:Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}});Cleanup
+                        T:Registry;NotARole
+                        T:Registry
+                        """),
+                },
+            },
         }.RunAsync(TestContext.Current.CancellationToken);
+
+    [Fact]
+    public Task WorkHandedToACallThatReturnsNoValueCanOnlyCarryItsResultToReadsInsideIt()
+        => VerifyAnalyzerAsync(
+            """
+            using LanguageExt;
+            using static LanguageExt.Prelude;
+
+            internal static class Queue {
+                internal static IO<Unit> Post(IO<Unit> work) => work;
+
+                internal static IO<int> Run(IO<int> work) => work;
+            }
+
+            internal static class Posts {
+                internal static IO<Seq<int>> Posted(Atom<Seq<int>> journal, IO<int> read)
+                    => from posted in Queue.Post(read.Bind(value => journal.SwapIO(held => held.Add(value))).Map(static _ => unit))
+                       select journal.Value;
+
+                internal static IO<Seq<int>> Returned(Atom<Seq<int>> journal, IO<int> read)
+                    => from ran in Queue.Run(read.Bind(value => {|TRZ3104:journal.SwapIO(held => held.Add(value))|}).Map(static rows => rows.Count))
+                       select journal.Value;
+
+                internal static IO<Unit> ReadInside(Atom<Seq<int>> journal, IO<int> read)
+                    => Queue.Post(
+                        from written in read.Bind(value => {|TRZ3104:journal.SwapIO(held => held.Add(value))|})
+                        select ignore(journal.Value));
+            }
+            """);
 
     [Fact]
     public Task KeepsACellSiblingMembersOfAReturnedRecordShare()

@@ -11,56 +11,48 @@ namespace Taraz.Rhino.Eto;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class PlatformTwinRule() : CompilationStartAnalyzer(Descriptors.PlatformTwin) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ImmutableArray<ISymbol> logical = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)");
-        INamedTypeSymbol? standardFonts = host.Type("T:Grasshopper2.Eto.Drawing.StandardFonts");
         INamedTypeSymbol? font = host.Type("T:Eto.Drawing.Font");
-        ImmutableArray<ISymbol> lineHeights = host.Members("P:Eto.Drawing.Font.LineHeight");
-        ISymbol? computeLineHeight = host.Members("M:Grasshopper2.Extensions.EtoFormsMenuExtensionMethods.ComputeLineHeight(Eto.Drawing.Font)").FirstOrDefault();
-        ImmutableArray<ISymbol> redraws = host.Members("M:Rhino.DocObjects.Tables.ViewTable.Redraw");
-        ISymbol? redrawImmediately = host.Members("M:Grasshopper2.Extensions.RhinoCommonExtensionMethods.RedrawAndReturnImmediately(Rhino.RhinoDoc)").FirstOrDefault();
-        ImmutableArray<ISymbol> process = host.Table(static held => new GrasshopperSymbols(held)).Processes;
-        ImmutableArray<ISymbol> mac = host.Members("P:Rhino.Runtime.HostUtils.RunningOnOSX", "M:System.OperatingSystem.IsMacOS");
+        INamedTypeSymbol? standardFonts = host.Type("T:Grasshopper2.Eto.Drawing.StandardFonts");
+        ImmutableArray<ISymbol> logicalText = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)");
+        ImmutableArray<ISymbol> processes = host.Table(static host => new GrasshopperSymbols(host)).Processes;
+        ImmutableArray<ISymbol> macTests = host.Members("P:Rhino.Runtime.HostUtils.RunningOnOSX", "M:System.OperatingSystem.IsMacOS");
         ImmutableArray<ISymbol> command = host.Members("F:Eto.Forms.Keys.Application");
         ImmutableArray<ISymbol> control = host.Members("F:Eto.Forms.Keys.Control");
-        ImmutableArray<ISymbol> flags = host.Members($"M:{typeof(Enum).FullName}.{nameof(Enum.HasFlag)}(System.Enum)");
-        ISymbol? includes = host.Members("M:Grasshopper2.Extensions.KeyboardExtensionMethods.HasCommand(Eto.Forms.Keys)").FirstOrDefault();
-        ISymbol? equals = host.Members("M:Grasshopper2.Extensions.KeyboardExtensionMethods.IsControl(Eto.Forms.Keys)").FirstOrDefault();
-
-        bool Modifiers(IOperation condition, IOperation positive, IOperation negative)
-            => SkipConversions(condition) switch {
-                IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var inner } => Modifiers(inner, negative, positive),
-                var test => IsOneOf(TargetSymbol(test), mac) && IsOneOf(TargetSymbol(SkipConversions(positive)), command) && IsOneOf(TargetSymbol(SkipConversions(negative)), control),
-            };
-        bool LogicalFont(IOperation origin)
-            => TargetSymbol(origin) is IMethodSymbol method && IsSame(method.ReturnType, font)
-            && (IsSame(method.ContainingType, standardFonts) || IsOneOf(method, logical));
-
-        return [
-            new AnalyzerAction.MemberReference(lineHeights, (found, analysis) => {
-                if (computeLineHeight is not null && found is IPropertyReferenceOperation { Instance: { } receiver }
+        ImmutableArray<ISymbol> flagTests = host.Members($"M:{typeof(Enum).FullName}.{nameof(Enum.HasFlag)}(System.Enum)");
+        (string Member, string Replacement, string Reason, Func<IOperation, OperationAnalysisContext, IOperation?> Site)[] rows = [
+            ("P:Eto.Drawing.Font.LineHeight", "M:Grasshopper2.Extensions.EtoFormsMenuExtensionMethods.ComputeLineHeight(Eto.Drawing.Font)",
+                "the Grasshopper font is measured in logical pixels",
+                (operation, analysis) => operation is IPropertyReferenceOperation { Instance: { } receiver }
                     && host.Flow(receiver, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(receiver) is { IsEmpty: false } origins
-                    && origins.All(LogicalFont))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, found.Syntax.GetLocation(), found.Syntax, DisplayName(computeLineHeight),
-                        "the Grasshopper font is measured in logical pixels"));
-            }),
-            new AnalyzerAction.MemberReference(redraws, (found, analysis) => {
-                if (redrawImmediately is not null && found is IInvocationOperation && OverriddenMembersAndSelf(analysis.ContainingSymbol).Any(member => IsOneOf(member, process))
-                    && !IsInside<IAnonymousFunctionOperation>(found) && !IsInside<ILocalFunctionOperation>(found))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, found.Syntax.GetLocation(), found.Syntax, DisplayName(redrawImmediately),
-                        "Grasshopper schedules viewport redraws"));
-            }),
-            new AnalyzerAction.MemberReference(command, (found, analysis) => {
-                if (ExplicitParent(found) is IConditionalOperation { Condition: var test, WhenTrue: var onMac, WhenFalse: { } elsewhere } selection && Modifiers(test, onMac, elsewhere)
-                    && ((IOperation Site, ISymbol Member, string Reason)?)(ExplicitParent(selection) switch {
-                        IArgumentOperation { Parent: IInvocationOperation { Instance: { } keys } call }
-                            when includes is not null && IsOneOf(call.TargetMethod, flags) && IsSame(SkipConversions(keys).Type, TargetSymbol(found)?.ContainingType)
-                            => (call, includes, "the SDK tests the platform modifier while allowing additional modifiers"),
-                        IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, OperatorMethod: null } comparison when equals is not null
-                            => (comparison, equals, "the SDK tests for exactly the platform modifier"),
-                        _ => null,
-                    }) is var (site, member, reason))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, site.Syntax.GetLocation(), site.Syntax, DisplayName(member), reason));
-            }),
+                    && origins.All(origin => TargetSymbol(origin) is IMethodSymbol method && IsSame(method.ReturnType, font)
+                        && (IsSame(method.ContainingType, standardFonts) || IsOneOf(method, logicalText))) ? operation : null),
+            ("M:Rhino.DocObjects.Tables.ViewTable.Redraw", "M:Grasshopper2.Extensions.RhinoCommonExtensionMethods.RedrawAndReturnImmediately(Rhino.RhinoDoc)",
+                "Grasshopper schedules viewport redraws",
+                (operation, analysis) => operation is IInvocationOperation && ContainingBody(operation) == Root(operation)
+                    && OverriddenMembersAndSelf(analysis.ContainingSymbol).Any(member => IsOneOf(member, processes)) ? operation : null),
+            ("F:Eto.Forms.Keys.Application", "M:Grasshopper2.Extensions.KeyboardExtensionMethods.HasCommand(Eto.Forms.Keys)",
+                "the SDK tests the platform modifier while allowing additional modifiers",
+                (operation, _) => ModifierTest(operation) is IArgumentOperation { Parent: IInvocationOperation { Instance: { } keys } call }
+                    && IsOneOf(call.TargetMethod, flagTests) && IsSame(SkipConversions(keys).Type, operation.Type) ? call : null),
+            ("F:Eto.Forms.Keys.Application", "M:Grasshopper2.Extensions.KeyboardExtensionMethods.IsControl(Eto.Forms.Keys)",
+                "the SDK tests for exactly the platform modifier",
+                (operation, _) => ModifierTest(operation) is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, OperatorMethod: null } comparison ? comparison : null),
         ];
+
+        return from row in rows
+               from replacement in host.Members(row.Replacement)
+               select new AnalyzerAction.MemberReference(host.Members(row.Member), (operation, analysis) => row.Site(operation, analysis) is { } site
+                   ? [Diagnostic.Create(Descriptors.PlatformTwin, site.Syntax.GetLocation(), site.Syntax, DisplayName(replacement), row.Reason)]
+                   : []);
+
+        IOperation? ModifierTest(IOperation modifier)
+            => ExplicitParent(modifier) is IConditionalOperation { Condition: var condition, WhenTrue: var onMac, WhenFalse: { } elsewhere } choice
+                && SelectsPlatformModifier(condition, onMac, elsewhere) ? ExplicitParent(choice) : null;
+
+        bool SelectsPlatformModifier(IOperation condition, IOperation onMac, IOperation elsewhere)
+            => SkipConversions(condition) switch {
+                IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var negated } => SelectsPlatformModifier(negated, elsewhere, onMac),
+                var test => IsOneOf(TargetSymbol(test), macTests) && IsOneOf(TargetSymbol(SkipConversions(onMac)), command) && IsOneOf(TargetSymbol(SkipConversions(elsewhere)), control),
+            };
     }
 }

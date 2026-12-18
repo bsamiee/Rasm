@@ -1,0 +1,3 @@
+O:Rasm.Traversals.Effects.Ensuring;Cleanup
+M:Rasm.RhinoCommon.Documents.Host.Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}});Cleanup
+O:Rasm.RhinoCommon.Documents.Host.Scopes.Released;Cleanup

@@ -23,9 +23,9 @@ public static class MetadataReferences {
         .Where(static entry => entry.Key.StartsWith("AdditionalReference.", StringComparison.Ordinal))
         .Select(static entry => MetadataReference.CreateFromFile(entry.Value))];
 
-    public static ImmutableArray<DiagnosticAnalyzer> Analyzers { get; } = [.. DiagnosticAnalyzers(s_metadata
+    public static ImmutableArray<DiagnosticAnalyzer> Analyzers { get; } = [.. DiagnosticAnalyzers([.. s_metadata
         .Where(static entry => entry.Key.StartsWith("AdditionalAnalyzer.", StringComparison.Ordinal))
-        .Select(static entry => AssemblyLoadContext.Default.LoadFromAssemblyPath(entry.Value)))];
+        .Select(static entry => AssemblyLoadContext.Default.LoadFromAssemblyPath(entry.Value))])];
 
     public static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];

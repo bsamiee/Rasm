@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -8,29 +9,53 @@ namespace Taraz;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal closed record AnalyzerAction {
-    internal sealed record MemberReference(ImmutableArray<ISymbol> Members, Action<IOperation, OperationAnalysisContext> Find) : AnalyzerAction;
+    internal sealed record MemberReference(ImmutableArray<ISymbol> Members, Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>> Find) : AnalyzerAction;
 
-    internal sealed record Operation(ImmutableArray<OperationKind> Kinds, Action<IOperation, OperationAnalysisContext> Find) : AnalyzerAction;
+    internal sealed record Operation(ImmutableArray<OperationKind> Kinds, Func<IOperation, OperationAnalysisContext, IEnumerable<Diagnostic>> Find) : AnalyzerAction;
 
-    internal sealed record SyntaxNode(ImmutableArray<SyntaxKind> Kinds, Action<Microsoft.CodeAnalysis.SyntaxNode, SyntaxNodeAnalysisContext> Find) : AnalyzerAction;
+    internal sealed record Syntax(ImmutableArray<SyntaxKind> Kinds, Func<SyntaxNode, SyntaxNodeAnalysisContext, IEnumerable<Diagnostic>> Find) : AnalyzerAction;
 
-    internal sealed record Symbol(ImmutableArray<SymbolKind> Kinds, Action<ISymbol, SymbolAnalysisContext> Find) : AnalyzerAction;
+    internal sealed record Symbol(ImmutableArray<SymbolKind> Kinds, Func<ISymbol, SymbolAnalysisContext, IEnumerable<Diagnostic>> Find) : AnalyzerAction;
 
-    internal sealed record OperationBlock(Action<OperationBlockAnalysisContext> Find) : AnalyzerAction;
+    internal sealed record OperationBlock(Func<OperationBlockAnalysisContext, IEnumerable<Diagnostic>> Find) : AnalyzerAction;
 
-    internal sealed record CodeBlock(Action<Microsoft.CodeAnalysis.SyntaxNode, CodeBlockAnalysisContext> Find) : AnalyzerAction;
+    internal sealed record SyntaxTree(Func<SyntaxTreeAnalysisContext, IEnumerable<Diagnostic>> Find) : AnalyzerAction;
 
-    internal sealed record SymbolStart(Action<SymbolStartAnalysisContext> Open) : AnalyzerAction;
+    internal sealed record NamedType(Func<INamedTypeSymbol, ScopeAnalyzer<SymbolAnalysisContext>?> Open) : AnalyzerAction;
 
-    internal sealed record SyntaxTree(Action<SyntaxTreeAnalysisContext> Find) : AnalyzerAction;
-
-    internal sealed record CompilationEnd(Func<CompilationAnalyzer> Open) : AnalyzerAction;
+    internal sealed record CompilationEnd(Func<ScopeAnalyzer<CompilationAnalysisContext>> Open) : AnalyzerAction;
 }
 
-internal abstract class CompilationAnalyzer {
-    internal abstract ImmutableArray<OperationKind> Kinds { get; }
+// --- [SERVICES] ------------------------------------------------------------------------
 
-    internal abstract void Analyze(IOperation found, OperationAnalysisContext analysis);
+internal abstract class ScopeAnalyzer<TEnd> {
+    internal virtual ImmutableArray<OperationKind> Kinds => [];
 
-    internal abstract void End(CompilationAnalysisContext end);
+    internal virtual bool ReadsBlocks => false;
+
+    internal abstract void Collect(OperationAnalysisContext analysis);
+
+    internal abstract void Collect(OperationBlockAnalysisContext block);
+
+    internal abstract IEnumerable<Diagnostic> Find(TEnd end);
+}
+
+internal abstract class ScopeAnalyzer<TFact, TEnd> : ScopeAnalyzer<TEnd> {
+    private readonly ConcurrentQueue<TFact> _facts = new();
+
+    internal sealed override void Collect(OperationAnalysisContext analysis) {
+        foreach (TFact fact in Facts(analysis.Operation, analysis)) _facts.Enqueue(fact);
+    }
+
+    internal sealed override void Collect(OperationBlockAnalysisContext block) {
+        foreach (TFact fact in Facts(block)) _facts.Enqueue(fact);
+    }
+
+    internal sealed override IEnumerable<Diagnostic> Find(TEnd end) => Find([.. _facts], end);
+
+    protected virtual IEnumerable<TFact> Facts(IOperation operation, OperationAnalysisContext analysis) => [];
+
+    protected virtual IEnumerable<TFact> Facts(OperationBlockAnalysisContext block) => [];
+
+    protected abstract IEnumerable<Diagnostic> Find(ImmutableArray<TFact> facts, TEnd end);
 }

@@ -66,7 +66,7 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
     protected override Task RunImplAsync(CancellationToken cancellationToken) {
         foreach (List<DiagnosticResult> expected in (List<DiagnosticResult>[])[TestState.ExpectedDiagnostics, FixedState.ExpectedDiagnostics, BatchFixedState.ExpectedDiagnostics])
             foreach (ref DiagnosticResult result in CollectionsMarshal.AsSpan(expected))
-                result = result.WithOptions(result.Options | DiagnosticOptions.IgnoreAdditionalLocations);
+                result = result.Spans.Length > 1 ? result : result.WithOptions(result.Options | DiagnosticOptions.IgnoreAdditionalLocations);
 
         return base.RunImplAsync(cancellationToken);
     }

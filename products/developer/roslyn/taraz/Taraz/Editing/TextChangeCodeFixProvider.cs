@@ -10,7 +10,7 @@ namespace Taraz;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public abstract class TextChangeCodeFixProvider : CodeFixProvider {
-    private static readonly FixAllProvider s_findings = new Findings();
+    private static readonly FixAllProvider s_fixAllProvider = new FindingFixAllProvider();
 
     private protected TextChangeCodeFixProvider(Type descriptors)
         => FixableDiagnosticIds = [
@@ -20,42 +20,42 @@ public abstract class TextChangeCodeFixProvider : CodeFixProvider {
 
     public sealed override ImmutableArray<string> FixableDiagnosticIds { get; }
 
-    public sealed override FixAllProvider GetFixAllProvider() => s_findings;
+    public sealed override FixAllProvider GetFixAllProvider() => s_fixAllProvider;
 
     public sealed override Task RegisterCodeFixesAsync(CodeFixContext context) {
         foreach (Diagnostic diagnostic in context.Diagnostics) {
-            if (Applied(context.Document.Project.Solution, [diagnostic]) is { } action)
+            if (CreateAction(context.Document.Project.Solution, [diagnostic]) is { } action)
                 context.RegisterCodeFix(action, diagnostic);
         }
 
         return Task.CompletedTask;
     }
 
-    private static CodeAction? Applied(Solution solution, IEnumerable<Diagnostic> findings) {
-        ImmutableArray<(Diagnostic Finding, ImmutableArray<Edit> Edits)> ready = [
+    private static CodeAction? CreateAction(Solution solution, IEnumerable<Diagnostic> findings) {
+        ImmutableArray<(Diagnostic Finding, ImmutableArray<Edit> Edits)> fixes = [
             .. from finding in findings.OrderBy(static finding => finding.Location.SourceTree?.FilePath, StringComparer.Ordinal)
                    .ThenBy(static finding => finding.Location.SourceSpan)
                let edits = TextChanges.Read(finding)
                where !edits.IsEmpty && finding.AdditionalLocations.All(location => solution.GetDocumentId(location.SourceTree) is not null)
                select (finding, edits),
         ];
-        return ready is [(var first, _), ..]
+        return fixes is [(var first, _), ..]
             ? CodeAction.Create(first.Descriptor.Title.ToString(CultureInfo.InvariantCulture),
-                token => Task.FromResult(Changed(solution, ready.Select(static row => row.Edits), token)), first.Id)
+                token => Task.FromResult(ApplyEdits(solution, fixes.Select(static row => row.Edits), token)), first.Id)
             : null;
     }
 
-    private static Solution Changed(Solution solution, IEnumerable<ImmutableArray<Edit>> groups, CancellationToken token) {
-        ImmutableArray<Edit> edits = TextChanges.Joined(groups, token);
-        return edits.Select(static edit => edit.Target.SourceTree!).Distinct().Aggregate(solution, (changed, tree) =>
-            changed.WithDocumentText(solution.GetDocumentId(tree)!, tree.GetText(token).WithChanges(TextChanges.Composed(tree, edits, token))));
+    private static Solution ApplyEdits(Solution solution, IEnumerable<ImmutableArray<Edit>> groups, CancellationToken token) {
+        ImmutableArray<Edit> edits = TextChanges.Merge(groups, token);
+        return edits.Select(static edit => edit.Target.SourceTree!).Distinct().Aggregate(solution, (edited, tree) =>
+            edited.WithDocumentText(solution.GetDocumentId(tree)!, tree.GetText(token).WithChanges(TextChanges.ToTextChanges(tree, edits, token))));
     }
 
-    private sealed class Findings : FixAllProvider {
-        private static readonly FixAllProvider s_spanned = Create(
-            static (context, document, findings) => Task.FromResult(Changed(
+    private sealed class FindingFixAllProvider : FixAllProvider {
+        private static readonly FixAllProvider s_documentProvider = Create(
+            static (context, document, findings) => Task.FromResult(ApplyEdits(
                 document.Project.Solution,
-                findings.Where(finding => Chosen(context, finding) && finding.AdditionalLocations.All(held => held.SourceTree == finding.Location.SourceTree))
+                findings.Where(finding => IsSelected(context, finding) && finding.AdditionalLocations.All(location => location.SourceTree == finding.Location.SourceTree))
                     .Select(TextChanges.Read),
                 context.CancellationToken).GetDocument(document.Id)),
             [FixAllScope.ContainingMember, FixAllScope.ContainingType]);
@@ -65,9 +65,9 @@ public abstract class TextChangeCodeFixProvider : CodeFixProvider {
 
         public override async Task<CodeAction?> GetFixAsync(FixAllContext fixAllContext) {
             if (fixAllContext.Scope is FixAllScope.ContainingMember or FixAllScope.ContainingType)
-                return await s_spanned.GetFixAsync(fixAllContext).ConfigureAwait(false);
+                return await s_documentProvider.GetFixAsync(fixAllContext).ConfigureAwait(false);
 
-            IEnumerable<Task<ImmutableArray<Diagnostic>>> reads = fixAllContext switch {
+            IEnumerable<Task<ImmutableArray<Diagnostic>>> requests = fixAllContext switch {
                 { Scope: FixAllScope.Document, Document: { } document } => [fixAllContext.GetDocumentDiagnosticsAsync(document)],
                 { Scope: FixAllScope.Project } => [fixAllContext.GetAllDiagnosticsAsync(fixAllContext.Project)],
                 { Scope: FixAllScope.Solution } => fixAllContext.Solution.Projects
@@ -75,10 +75,10 @@ public abstract class TextChangeCodeFixProvider : CodeFixProvider {
                     .Select(fixAllContext.GetAllDiagnosticsAsync),
                 _ => [],
             };
-            ImmutableArray<Diagnostic>[] found = await Task.WhenAll(reads).ConfigureAwait(false);
-            return Applied(fixAllContext.Solution, found.SelectMany(static findings => findings).Where(finding => Chosen(fixAllContext, finding)));
+            ImmutableArray<Diagnostic>[] diagnostics = await Task.WhenAll(requests).ConfigureAwait(false);
+            return CreateAction(fixAllContext.Solution, diagnostics.SelectMany(static project => project).Where(finding => IsSelected(fixAllContext, finding)));
         }
 
-        private static bool Chosen(FixAllContext context, Diagnostic finding) => string.Equals(finding.Id, context.CodeActionEquivalenceKey, StringComparison.Ordinal);
+        private static bool IsSelected(FixAllContext context, Diagnostic finding) => string.Equals(finding.Id, context.CodeActionEquivalenceKey, StringComparison.Ordinal);
     }
 }

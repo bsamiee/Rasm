@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.FlowAnalysis;
@@ -9,7 +10,7 @@ namespace Taraz;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record ResultFamily(ImmutableArray<ISymbol> Members, ImmutableArray<object?> Values, ImmutableArray<ISymbol> Refusing) {
-    internal string Shown
+    internal string ValueText
         => string.Join(" or ", Values.Select(static value => value switch {
             null => "null",
             Array => "an empty array",
@@ -20,13 +21,13 @@ internal sealed record ResultFamily(ImmutableArray<ISymbol> Members, ImmutableAr
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class TestSymbols(CompilationStart host) {
-    internal INamedTypeSymbol? AllowNull { get; } = host.Type("T:System.Diagnostics.CodeAnalysis.AllowNullAttribute");
+    internal INamedTypeSymbol? AllowNull { get; } = host.Type(typeof(AllowNullAttribute));
 
-    internal INamedTypeSymbol? NotNull { get; } = host.Type("T:System.Diagnostics.CodeAnalysis.NotNullAttribute");
+    internal INamedTypeSymbol? NotNull { get; } = host.Type(typeof(NotNullAttribute));
 
-    internal INamedTypeSymbol? NotNullWhen { get; } = host.Type("T:System.Diagnostics.CodeAnalysis.NotNullWhenAttribute");
+    internal INamedTypeSymbol? NotNullWhen { get; } = host.Type(typeof(NotNullWhenAttribute));
 
-    internal INamedTypeSymbol? DoesNotReturnIf { get; } = host.Type("T:System.Diagnostics.CodeAnalysis.DoesNotReturnIfAttribute");
+    internal INamedTypeSymbol? DoesNotReturnIf { get; } = host.Type(typeof(DoesNotReturnIfAttribute));
 
     internal ImmutableArray<ISymbol> Lengths { get; } = host.Members(
         "P:System.Array.Length", "P:System.Array.LongLength", "P:System.Collections.ICollection.Count",
@@ -60,11 +61,11 @@ internal sealed class TestSymbols(CompilationStart host) {
         "T:System.Collections.IList", "T:System.Collections.Generic.IList`1", "T:System.Collections.Generic.IReadOnlyList`1", "T:System.String", "T:System.Span`1",
         "T:System.ReadOnlySpan`1");
 
-    internal bool Positional(ISymbol? member)
-        => IsOneOf(member, Positions) || (member is IPropertySymbol { IsIndexer: true, ContainingType: { } owner } && owner.AllInterfaces.Prepend(owner).Any(held => IsOneOf(held, Lists)));
+    internal bool TakesPosition(ISymbol? member)
+        => IsOneOf(member, Positions) || (member is IPropertySymbol { IsIndexer: true, ContainingType: { } owner } && owner.AllInterfaces.Prepend(owner).Any(type => IsOneOf(type, Lists)));
 }
 
-internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? assumed, Func<IOperation, bool> holds) {
+internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? assumed, Func<IOperation, bool> isAssumed) {
 
     // --- [QUERIES]
 
@@ -81,10 +82,10 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
 
     internal bool? Truth(IOperation? condition) => Value(condition) is { HasValue: true, Value: bool truth } ? truth : null;
 
-    internal bool Stopped(IOperation held)
-        => held is IInvocationOperation { TargetMethod: var guard, Arguments: var arguments } && arguments.Any(argument => argument.Parameter is { } parameter
+    internal bool Stops(IOperation operation)
+        => operation is IInvocationOperation { TargetMethod: var guard, Arguments: var arguments } && arguments.Any(argument => argument.Parameter is { } parameter
             && ((parameter.RefKind is RefKind.None && FindAttribute(parameter, tests.NotNull) is not null && Value(argument.Value) is { HasValue: true, Value: null })
-                || (FindAttribute(parameter, tests.DoesNotReturnIf)?.ConstructorArguments is [{ Value: bool stopping }] && Truth(argument.Value) == stopping)
+                || (FindAttribute(parameter, tests.DoesNotReturnIf)?.ConstructorArguments is [{ Value: bool condition }] && Truth(argument.Value) == condition)
                 || (parameter.Ordinal is 0 && Value(argument.Value) is { HasValue: true, Value: double number }
                     && ((number < 0d && IsOneOf(guard, tests.NegativeGuards)) || (number <= 0d && IsOneOf(guard, tests.PositiveGuards))))));
 
@@ -93,17 +94,17 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
     private Optional<object?> Value(IOperation? operation)
         => operation switch {
             null => default,
-            { ConstantValue: { HasValue: true, Value: var constant } } => new(Normal(constant)),
+            { ConstantValue: { HasValue: true, Value: var constant } } => new(Normalize(constant)),
             IDefaultValueOperation { Type: var type } => new(Default(type)),
-            IFlowCaptureReferenceOperation when Resolved(operation) is var captured && captured != operation => Value(captured),
-            IConversionOperation { OperatorMethod: null, Operand: var operand, Type: var type } => Converted(Value(operand), type),
-            ICoalesceOperation { Value: var value, WhenNull: var otherwise }
-                => Value(value) is { HasValue: true, Value: var held } ? held is null ? Value(otherwise) : new(held) : default,
+            IFlowCaptureReferenceOperation when ResolveCapture(operation) is var captured && captured != operation => Value(captured),
+            IConversionOperation { OperatorMethod: null, Operand: var operand, Type: var type } => WrapUnsigned(Value(operand), type),
+            ICoalesceOperation { Value: var preferred, WhenNull: var fallback }
+                => Value(preferred) is { HasValue: true } result ? result.Value is null ? Value(fallback) : result : default,
             IConditionalAccessOperation { Operation: var receiver, WhenNotNull: var rest } => Value(receiver) is { HasValue: true, Value: null } ? new(value: null) : Value(rest),
-            IPatternOperation pattern => Known(Matched(pattern, MatchedValue(pattern))),
-            _ when holds(operation) => new(assumed),
-            ISimpleAssignmentOperation { Value: var value } => Value(value),
-            IInstanceReferenceOperation when SkipConversions(operation) is var tested && tested != operation => Value(tested),
+            IPatternOperation pattern => ToOptional(Matches(pattern, MatchedValue(pattern))),
+            _ when isAssumed(operation) => new(assumed),
+            ISimpleAssignmentOperation { Value: var written } => Value(written),
+            IInstanceReferenceOperation when SkipConversions(operation) is var matched && matched != operation => Value(matched),
             IConditionalAccessInstanceOperation
                 => Value(FirstAncestor<IConditionalAccessOperation>(operation, access => access.WhenNotNull.DescendantsAndSelf().Contains(operation))?.Operation),
             IFieldReferenceOperation { Field: var field } => IsOneOf(field, tests.Defaults) ? new(Default(field.Type)) : default,
@@ -113,40 +114,42 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
                     { HasValue: true, Value: null } when IsOneOf(property, tests.Presence) => new(value: false),
                     _ => default,
                 },
-            IIsNullOperation { Operand: var operand } => Value(operand) is { HasValue: true, Value: var held } ? new(held is null) : default,
+            IIsNullOperation { Operand: var operand } => Value(operand) is { HasValue: true, Value: var value } ? new(value is null) : default,
             IIsTypeOperation { ValueOperand: var operand, IsNegated: var negated } => Value(operand) is { HasValue: true, Value: null } ? new(negated) : default,
-            IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => Known(!Truth(operand)),
+            IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => ToOptional(!Truth(operand)),
             IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.And, LeftOperand: var left, RightOperand: var right }
-                => Known(Truth(left) & Truth(right)),
+                => ToOptional(Truth(left) & Truth(right)),
             IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalOr or BinaryOperatorKind.Or, LeftOperand: var left, RightOperand: var right }
-                => Known(Truth(left) | Truth(right)),
+                => ToOptional(Truth(left) | Truth(right)),
             IBinaryOperation {
                 OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals or BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual
                     or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual) and var comparison,
                 LeftOperand: var left, RightOperand: var right,
-            } => Known(Compared(comparison, Value(left), Value(right))),
-            IIsPatternOperation { Value: var tested, Pattern: var pattern } => Known(Matched(pattern, tested)),
-            IInvocationOperation call => Answered(call),
+            } => ToOptional(Compare(comparison, Value(left), Value(right))),
+            IIsPatternOperation { Value: var tested, Pattern: var pattern } => ToOptional(Matches(pattern, tested)),
+            IInvocationOperation call => Result(call),
             _ => default,
         };
 
-    private Optional<object?> Answered(IInvocationOperation call)
+    private Optional<object?> Result(IInvocationOperation call)
         => call switch {
             { TargetMethod: var method, Arguments: [{ Value: var left }, { Value: var right }] } when IsOneOf(method, tests.Equalities)
-                => Known(Compared(BinaryOperatorKind.Equals, Value(left), Value(right))),
+                => ToOptional(Compare(BinaryOperatorKind.Equals, Value(left), Value(right))),
             { TargetMethod: var method } when IsOneOf(method, tests.Existence) && Value(Receiver(call)) is { HasValue: true, Value: Array } => new(value: false),
             { TargetMethod: var method } when IsOneOf(method, tests.Counts) && Value(Receiver(call)) is { HasValue: true, Value: Array } => new(0d),
-            _ => Known(call.Arguments.Select(argument => argument.Parameter is { } parameter
-                && FindAttribute(parameter, tests.NotNullWhen)?.ConstructorArguments is [{ Value: bool present }] && Value(argument.Value) is { HasValue: true, Value: null }
-                    ? !present : (bool?)null).FirstOrDefault(static answer => answer is not null)),
+            _ => ToOptional(call.Arguments.Select(argument => argument.Parameter is { } parameter
+                && FindAttribute(parameter, tests.NotNullWhen)?.ConstructorArguments is [{ Value: bool returnValue }] && Value(argument.Value) is { HasValue: true, Value: null }
+                    ? !returnValue : (bool?)null).FirstOrDefault(static result => result is not null)),
         };
 
-    private IOperation Resolved(IOperation operation)
-        => SkipConversions(operation) is var held && held is IFlowCaptureReferenceOperation && flow.Definitions(held) is [IFlowCaptureOperation { Value: var captured }] ? Resolved(captured) : held;
+    private IOperation ResolveCapture(IOperation operation)
+        => SkipConversions(operation) is var value && value is IFlowCaptureReferenceOperation && flow.Definitions(value) is [IFlowCaptureOperation { Value: var captured }]
+            ? ResolveCapture(captured)
+            : value;
 
-    private static Optional<object?> Known(bool? truth) => truth is { } known ? new(known) : default;
+    private static Optional<object?> ToOptional(bool? truth) => truth is { } value ? new(value) : default;
 
-    private static object? Normal(object? constant)
+    private static object? Normalize(object? constant)
         => constant switch {
             char letter => (double)letter,
             null or bool or string => constant,
@@ -154,7 +157,7 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
             _ => constant,
         };
 
-    private static Optional<object?> Converted(Optional<object?> value, ITypeSymbol? target)
+    private static Optional<object?> WrapUnsigned(Optional<object?> value, ITypeSymbol? target)
         => value is { HasValue: true, Value: double and < 0d and var number }
             ? new(target?.SpecialType switch {
                 SpecialType.System_Byte => number + byte.MaxValue + 1d,
@@ -167,38 +170,32 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
 
     // --- [COMPARISONS]
 
-    private bool? Matched(IPatternOperation pattern, IOperation? tested)
+    private bool? Matches(IPatternOperation pattern, IOperation? tested)
         => pattern switch {
-            INegatedPatternOperation { Pattern: var negated } => !Matched(negated, tested),
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And, LeftPattern: var left, RightPattern: var right } => Matched(left, tested) & Matched(right, tested),
-            IBinaryPatternOperation { LeftPattern: var left, RightPattern: var right } => Matched(left, tested) | Matched(right, tested),
+            INegatedPatternOperation { Pattern: var negated } => !Matches(negated, tested),
+            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And, LeftPattern: var left, RightPattern: var right } => Matches(left, tested) & Matches(right, tested),
+            IBinaryPatternOperation { LeftPattern: var left, RightPattern: var right } => Matches(left, tested) | Matches(right, tested),
             IDiscardPatternOperation or IDeclarationPatternOperation { MatchesNull: true } => true,
-            IConstantPatternOperation { Value: var constant } => Compared(BinaryOperatorKind.Equals, Value(tested), Value(constant)),
-            IRelationalPatternOperation { OperatorKind: var comparison, Value: var bound } => Compared(comparison, Value(tested), Value(bound)),
+            IConstantPatternOperation { Value: var constant } => Compare(BinaryOperatorKind.Equals, Value(tested), Value(constant)),
+            IRelationalPatternOperation { OperatorKind: var comparison, Value: var bound } => Compare(comparison, Value(tested), Value(bound)),
             IRecursivePatternOperation { DeconstructionSubpatterns: { IsEmpty: false } positions }
-                when tested is not null && Resolved(tested) is ITupleOperation { Elements: var elements } && elements.Length == positions.Length
-                => positions.Zip(elements, Matched).Aggregate((bool?)true, static (all, one) => all & one),
+                when tested is not null && ResolveCapture(tested) is ITupleOperation { Elements: var elements } && elements.Length == positions.Length
+                => positions.Zip(elements, Matches).Aggregate((bool?)true, static (all, one) => all & one),
             _ when Value(tested) is { HasValue: true, Value: null } => false,
-            IRecursivePatternOperation { PropertySubpatterns: var parts, DeconstructionSubpatterns: var positions } recursive
-                => parts.Aggregate(
+            IRecursivePatternOperation { PropertySubpatterns: var properties, DeconstructionSubpatterns: var positions } recursive
+                => properties.Aggregate(
                     Value(tested).HasValue && positions.IsEmpty && SymbolEqualityComparer.Default.Equals(recursive.MatchedType, recursive.InputType) ? true : (bool?)null,
-                    (all, part) => all & Matched(part.Pattern, part.Member)),
+                    (all, property) => all & Matches(property.Pattern, property.Member)),
             IListPatternOperation { Patterns: var elements } when Value(tested) is { HasValue: true, Value: Array }
                 => elements.IsEmpty ? true : elements.Any(static element => element is not ISlicePatternOperation) ? false : null,
             _ => null,
         };
 
-    private static bool? Compared(BinaryOperatorKind comparison, Optional<object?> left, Optional<object?> right)
+    private static bool? Compare(BinaryOperatorKind comparison, Optional<object?> left, Optional<object?> right)
         => (comparison, left.HasValue, right.HasValue) switch {
             (_, false, false) => null,
-            (BinaryOperatorKind.NotEquals, _, _) => !Compared(BinaryOperatorKind.Equals, left, right),
-            (_, false, true) => Compared(comparison switch {
-                BinaryOperatorKind.GreaterThan => BinaryOperatorKind.LessThan,
-                BinaryOperatorKind.GreaterThanOrEqual => BinaryOperatorKind.LessThanOrEqual,
-                BinaryOperatorKind.LessThan => BinaryOperatorKind.GreaterThan,
-                BinaryOperatorKind.LessThanOrEqual => BinaryOperatorKind.GreaterThanOrEqual,
-                _ => comparison,
-            }, right, left),
+            (BinaryOperatorKind.NotEquals, _, _) => !Compare(BinaryOperatorKind.Equals, left, right),
+            (_, false, true) => Compare(ReversedComparison(comparison), right, left),
             (BinaryOperatorKind.Equals, true, false) => left.Value is Array ? null : false,
             (BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual, true, false) => left.Value is null or < 0d ? false : null,
             (_, true, false) => left.Value is null or > (double)int.MaxValue ? false : null,
@@ -222,14 +219,17 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
     internal abstract IEnumerable<ResultFamily> Families(CompilationStart host);
 
     internal sealed override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        TestSymbols tests = host.Table(static held => new TestSymbols(held));
+        TestSymbols tests = host.Table(static start => new TestSymbols(start));
         return from family in Families(host)
                where !family.Members.IsEmpty
-               select new AnalyzerAction.MemberReference(family.Members, (found, analysis) => {
-                   if (found is (IInvocationOperation or IPropertyReferenceOperation) and { Type: { } } && TargetSymbol(found) is { } member && !IsWrite(found) && !Annotated(found, member, family))
-                       foreach (IOperation use in Uses(found, family, tests, () => host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken)))
-                           analysis.ReportDiagnostic(Diagnostic.Create(SupportedDiagnostics[0], use.Syntax.GetLocation(), DisplayName(member), use.Syntax, family.Shown));
-               });
+               select new AnalyzerAction.MemberReference(family.Members, (operation, analysis)
+                   => operation is (IInvocationOperation or IPropertyReferenceOperation) and { Type: { } } && TargetSymbol(operation) is { } member && !IsWrite(operation)
+                       && !IsAnnotated(operation, member, family)
+                       && (Converted(operation).Parent is IVariableInitializerOperation or ISimpleAssignmentOperation
+                           || family.Values.Any(value => FindUse(operation, value, family, tests) is not null))
+                       ? from use in UntestedUses(operation, family, tests, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                         select Diagnostic.Create(SupportedDiagnostics[0], use.Syntax.GetLocation(), DisplayName(member), use.Syntax, family.ValueText)
+                       : []);
     }
 
     private protected static NullableAnnotation Annotation(ISymbol member)
@@ -239,72 +239,66 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
             _ => NullableAnnotation.None,
         };
 
-    private static bool Annotated(IOperation found, ISymbol member, ResultFamily family)
-        => family.Values.Contains(null) && Annotation(member) switch {
-            NullableAnnotation.Annotated => found.SemanticModel?.GetNullableContext(found.Syntax.SpanStart).WarningsEnabled() is true,
-            NullableAnnotation.NotAnnotated => !OverriddenOrImplementedMembers(member).Any(held => Annotation(held) is NullableAnnotation.NotAnnotated && IsOneOf(held, family.Members)),
-            _ => false,
-        };
+    private static bool IsAnnotated(IOperation operation, ISymbol member, ResultFamily family)
+        => family.Values.Contains(null) && (Annotation(member) is NullableAnnotation.Annotated
+            ? operation.SemanticModel?.GetNullableContext(operation.Syntax.SpanStart).WarningsEnabled() is true
+            : Annotation(member) is NullableAnnotation.NotAnnotated
+                && !OverriddenOrImplementedMembers(member).Any(contract => Annotation(contract) is NullableAnnotation.NotAnnotated && IsOneOf(contract, family.Members)));
 
     // --- [USES]
 
-    private static IEnumerable<IOperation> Uses(IOperation found, ResultFamily family, TestSymbols tests, Func<DataFlow> open)
-        => Unwrapped(found).Parent is IVariableInitializerOperation or ISimpleAssignmentOperation || family.Values.Any(value => Refusal(found, value, family, tests) is not null)
-            ? Uses(found, family, tests, open())
-            : [];
-
-    private static IEnumerable<IOperation> Uses(IOperation found, ResultFamily family, TestSymbols tests, DataFlow flow)
-        => from read in flow.Copies(found)
-           where read == found || Variable(read) is not null
-           from use in family.Values.Select(value => Refusal(read, value, family, tests) is { } refusal && Arrives(found, read, value, tests, flow) ? refusal : null)
+    private static IEnumerable<IOperation> UntestedUses(IOperation operation, ResultFamily family, TestSymbols tests, DataFlow flow)
+        => from read in flow.Copies(operation)
+           where read == operation || Variable(read) is not null
+           from use in family.Values.Select(value => FindUse(read, value, family, tests) is { } candidate && IsUntested(operation, read, value, tests, flow) ? candidate : null)
                .OfType<IOperation>().Take(1)
            select use;
 
-    private static IOperation Unwrapped(IOperation value)
-        => Iterate(value, static held => held.Parent is IConversionOperation {
+    private static IOperation Converted(IOperation value)
+        => Iterate(value, static operand => operand.Parent is IConversionOperation {
             OperatorMethod: null, Conversion: { IsIdentity: true } or { IsReference: true } or { IsNumeric: true },
-        } ? held.Parent : null).Last();
+        } conversion ? conversion : null).Last();
 
-    private static IOperation? Refusal(IOperation read, object? value, ResultFamily family, TestSymbols tests) {
-        IOperation held = Unwrapped(read);
-        bool Refused(IParameterSymbol parameter, ISymbol? target)
+    private static IOperation? FindUse(IOperation read, object? value, ResultFamily family, TestSymbols tests) {
+        IOperation operand = Converted(read);
+        bool Refuses(IParameterSymbol parameter, ISymbol? target)
             => IsOneOf(target, family.Refusing) || value switch {
                 null => parameter is { NullableAnnotation: NullableAnnotation.NotAnnotated, Type.IsReferenceType: true }
                     && FindAttribute(parameter, tests.AllowNull) is null && FindAttribute(parameter, tests.NotNull) is null,
                 Array => parameter.Ordinal is 0 && IsOneOf(target, tests.Elements),
-                < 0d => parameter.Type.SpecialType is SpecialType.System_Int32 && tests.Positional(target),
+                < 0d => parameter.Type.SpecialType is SpecialType.System_Int32 && tests.TakesPosition(target),
                 _ => false,
             };
-        return held.Parent switch {
-            IMemberReferenceOperation { Instance: var instance, Member.ContainingType.IsExtension: false } member when value is null && instance == held => member,
-            IInvocationOperation { Instance: var instance, TargetMethod.ContainingType.IsExtension: false } call when value is null && instance == held => call,
-            IForEachLoopOperation { Collection: var collection } when value is null && collection == held => held,
-            IArrayElementReferenceOperation element when element.ArrayReference == held && value is null or Array => element,
-            IArrayElementReferenceOperation element when element.ArrayReference != held && value is < 0d => element,
-            IArrayCreationOperation { DimensionSizes: var sizes } array when value is < 0d && sizes.Contains(held) => array,
-            IConversionOperation { OperatorMethod: { Parameters: [var operand] } lift } conversion when Refused(operand, lift) => conversion,
-            IArgumentOperation { Parameter: { RefKind: RefKind.None or RefKind.In } parameter, Parent: { } call } when Refused(parameter, TargetSymbol(call)) => call,
+        return operand.Parent switch {
+            IMemberReferenceOperation { Instance: var instance, Member.ContainingType.IsExtension: false } member when value is null && instance == operand => member,
+            IInvocationOperation { Instance: var instance, TargetMethod.ContainingType.IsExtension: false } call when value is null && instance == operand => call,
+            IForEachLoopOperation { Collection: var collection } when value is null && collection == operand => operand,
+            IArrayElementReferenceOperation element when element.ArrayReference == operand && value is null or Array => element,
+            IArrayElementReferenceOperation element when element.ArrayReference != operand && value is < 0d => element,
+            IArrayCreationOperation { DimensionSizes: var sizes } array when value is < 0d && sizes.Contains(operand) => array,
+            IConversionOperation { OperatorMethod: { Parameters: [var parameter] } method } conversion when Refuses(parameter, method) => conversion,
+            IArgumentOperation { Parameter: { RefKind: RefKind.None or RefKind.In } parameter, Parent: { } call } when Refuses(parameter, TargetSymbol(call)) => call,
             _ => null,
         };
     }
 
-    private static bool Arrives(IOperation found, IOperation read, object? value, TestSymbols tests, DataFlow flow) {
-        bool Returned(IOperation tested)
+    private static bool IsUntested(IOperation operation, IOperation read, object? value, TestSymbols tests, DataFlow flow) {
+        bool IsResult(IOperation tested)
             => (IsSameValue(SkipConversions(tested), read) && flow.Definitions(SkipConversions(tested)).SequenceEqual(flow.Definitions(read)))
-            || (flow.ReachingDefinitions(tested) is [var source] && source.Syntax == found.Syntax && flow.ReachingDefinitions(read) is [var result] && result.Syntax == found.Syntax)
-            || (found is IPropertyReferenceOperation && (flow.SameOrigin(tested, found, static _ => true) || OperationShape.Equivalent(SkipConversions(tested), found)));
-        bool Asked(IOperation condition)
-            => Operands(found) is [var searched, var sought, ..] && condition.DescendantsAndSelf().Any(test => test.Syntax != found.Syntax
-                && Operands(test) is [var held, var wanted, ..] && OperationShape.Equivalent(held, searched) && OperationShape.Equivalent(wanted, sought));
+            || (flow.ReachingDefinitions(tested) is [var source] && source.Syntax == operation.Syntax && flow.ReachingDefinitions(read) is [var result] && result.Syntax == operation.Syntax)
+            || (operation is IPropertyReferenceOperation && (flow.SameOrigin(tested, operation, static _ => true) || OperationShape.Equivalent(SkipConversions(tested), operation)));
+        bool TestsSameArguments(IOperation condition)
+            => Operands(operation) is [var collection, var key, ..] && condition.DescendantsAndSelf().Any(test => test.Syntax != operation.Syntax
+                && Operands(test) is [var first, var second, ..] && OperationShape.Equivalent(first, collection) && OperationShape.Equivalent(second, key));
 
-        AssumedValue result = new(flow, tests, value, Returned);
-        if (flow.Guarded(read, (condition, outcome) => result.Refutes(condition, outcome) || Asked(condition), result.Stopped)) return false;
+        AssumedValue result = new(flow, tests, value, IsResult);
+        if (flow.Guarded(read, (condition, outcome) => result.Refutes(condition, outcome) || TestsSameArguments(condition), result.Stops)) return false;
         if (Variable(read) is not { } variable || flow.Definitions(read) is not { Length: > 1 } writes) return true;
 
-        AssumedValue stored = new(flow, tests, value, tested => IsSame(Variable(SkipConversions(tested)), variable) || Returned(tested));
-        return writes.Any(write => flow.ReachingDefinitions(write).Any(origin => origin.Syntax == found.Syntax)
-            && flow.Reaches(write, read, held => AssignedVariables(held).Contains(variable, SymbolEqualityComparer.Default) || stored.Stopped(held),
-                (condition, outcome) => stored.Refutes(condition, outcome) || Asked(condition)));
+        AssumedValue stored = new(flow, tests, value, tested => IsSame(Variable(SkipConversions(tested)), variable) || IsResult(tested));
+        return writes.Any(write => flow.ReachingDefinitions(write).Any(origin => origin.Syntax == operation.Syntax)
+            && flow.Reaches(write, read, step => AssignedVariables(step).Contains(variable, SymbolEqualityComparer.Default) || stored.Stops(step),
+                (condition, outcome) => stored.Refutes(condition, outcome) || TestsSameArguments(condition)));
     }
 
     private static ImmutableArray<IOperation> Operands(IOperation operation)

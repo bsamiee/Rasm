@@ -123,7 +123,7 @@ public sealed class DroppedOutcomeTests : CodeFixVerifier<DroppedOutcomeRule, CS
                     }
                 }
                 """,
-            TestState = { AdditionalFiles = { ("/DefinedOutputs.Fixture.txt", "M:Graph.Scale(System.Double@)") } },
+            TestState = { AdditionalFiles = { ("/MemberRoles.Fixture.txt", "M:Graph.Scale(System.Double@);FilledOutput") } },
         }.RunAsync(TestContext.Current.CancellationToken);
 
     [Fact]

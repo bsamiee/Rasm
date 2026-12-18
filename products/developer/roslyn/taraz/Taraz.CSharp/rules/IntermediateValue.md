@@ -2,17 +2,17 @@
 
 Value built whole for readers that take one part of it, read that part directly.
 
-Every read counts, through a local and a query `let` included, and one read of the whole value keeps it. `nameof` reads nothing. Each library has its own direct member:
+Every read counts, through a local and a query `let` included, and one read of the whole value keeps it. `nameof` reads nothing. `ImageEncoder`, `ImageDecoder`, and `PngFormat` rows in an additional file named `MemberRoles.txt` or `MemberRoles.<name>.txt` add an image library. Each library has its own direct member:
 
-| [INDEX] | [LIBRARY]                      | [BUILT]                             | [DIRECT]                                |
-| :-----: | :----------------------------- | :---------------------------------- | :-------------------------------------- |
-|  [01]   | MathNet.Numerics               | `Svd` with vectors                  | `computeVectors: false`                 |
-|  [02]   | HyperJet                       | `GetGradient`, `GetHessian`         | `G`, `H` at a constant index            |
-|  [03]   | QuikGraph                      | Undirected graph partitioned once   | `ForestDisjointSet<T>`                  |
-|  [04]   | RecyclableMemoryStream         | `GetBuffer` read to its full length | `GetReadOnlySequence`                   |
-|  [05]   | SkiaSharp, Eto, System.Drawing | PNG decoded where it was encoded    | Pixel copy                              |
-|  [06]   | UnitsNet                       | `ToUnit`, `ConvertToUnit`           | `As`, `ConvertValue`                    |
-|  [07]   | SuperLinq                      | Windows projected at once           | Window overload that takes a projection |
+| [INDEX] | [LIBRARY]                 | [BUILT]                             | [DIRECT]                                |
+| :-----: | :------------------------ | :---------------------------------- | :-------------------------------------- |
+|  [01]   | MathNet.Numerics          | `Svd` with vectors                  | `computeVectors: false`                 |
+|  [02]   | HyperJet                  | `GetGradient`, `GetHessian`         | `G`, `H` at a constant index            |
+|  [03]   | QuikGraph                 | Undirected graph partitioned once   | `ForestDisjointSet<T>`                  |
+|  [04]   | RecyclableMemoryStream    | `GetBuffer` read to its full length | `GetReadOnlySequence`                   |
+|  [05]   | SkiaSharp, System.Drawing | PNG decoded where it was encoded    | Pixel copy                              |
+|  [06]   | UnitsNet                  | `ToUnit`, `ConvertToUnit`           | `As`, `ConvertValue`                    |
+|  [07]   | SuperLinq                 | Windows projected at once           | Window overload that takes a projection |
 
 Cases that stay:
 - Graphs filled in another function, or whose vertex and edge results are read

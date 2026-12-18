@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
@@ -14,409 +13,340 @@ namespace Taraz.CSharp;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentinel, Descriptors.SentinelRecord) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Sentinels known = host.Table(static held => new Sentinels(held));
+        Sentinels sentinels = new(host, host.Table(static start => new LanguageExtSymbols(start)), host.Table(static start => new ThinktectureSymbols(start)));
         return [
-            new AnalyzerAction.Operation([OperationKind.Coalesce, OperationKind.Invocation], (found, analysis) => {
-                if (known.Fallback(found) is { } absent)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.Sentinel, found.Syntax.GetLocation(), found.Syntax, absent.Syntax, known.Remedy));
-            }),
-            new AnalyzerAction.OperationBlock(block => {
-                foreach (IParameterInitializerOperation initializer in block.OperationBlocks.OfType<IParameterInitializerOperation>().Where(held
-                    => known.Decoded(held, block.OperationBlocks)))
-                    block.ReportDiagnostic(Diagnostic.Create(
-                        Descriptors.Sentinel, initializer.Parameter.Locations.FirstOrDefault(), initializer.Parameter.ContainingSymbol.Name, initializer.Value.Syntax,
-                        known.Remedy));
-            }),
-            new AnalyzerAction.CompilationEnd(() => new Records(known)),
+            new AnalyzerAction.Operation([OperationKind.Coalesce, OperationKind.Invocation], (operation, _) => sentinels.EmptyFallback(operation) is { } empty
+                ? [Diagnostic.Create(Descriptors.Sentinel, operation.Syntax.GetLocation(), operation.Syntax, empty.Syntax, sentinels.Remedy)]
+                : []),
+            new AnalyzerAction.OperationBlock(block =>
+                from initializer in block.OperationBlocks.OfType<IParameterInitializerOperation>()
+                where sentinels.IsReadAsAbsent(initializer, block.OperationBlocks)
+                select Diagnostic.Create(
+                    Descriptors.Sentinel, initializer.Parameter.Locations.FirstOrDefault(), initializer.Parameter.ContainingSymbol.Name, initializer.Value.Syntax, sentinels.Remedy)),
+            new AnalyzerAction.CompilationEnd(() => new StoredSentinels(sentinels)),
         ];
     }
 
-    private abstract record Reach {
-        internal sealed record Absent(SyntaxReference Value) : Reach;
+    private closed record Origin {
+        internal sealed record Sentinel(SyntaxReference Value) : Origin;
 
-        internal sealed record Follow(ISymbol Member) : Reach;
+        internal sealed record Member(ISymbol Symbol) : Origin;
     }
 
-    private sealed class Sentinels(CompilationStart host) {
-        private readonly ConcurrentDictionary<INamedTypeSymbol, bool> _data = new(SymbolEqualityComparer.Default);
+    private closed record Fact {
+        internal sealed record Compared(ISymbol Member) : Fact;
 
-        private readonly ThinktectureSymbols _generated = host.Table(static held => new ThinktectureSymbols(held));
+        internal sealed record Stored(ISymbol Member, ISymbol Parameter) : Fact;
 
-        private LanguageExtSymbols Package { get; } = host.Table(static held => new LanguageExtSymbols(held));
+        internal sealed record Returned(ISymbol Member, ImmutableArray<Origin> Origins) : Fact;
 
-        internal string Remedy
-            => Package.Option is null
-                ? "a nullable or a case holding only the facts its path supplies"
-                : "`Option`, a nullable, or a case holding only the facts its path supplies";
+        internal sealed record Created(SyntaxReference Site, string Name, ImmutableArray<(ISymbol? Member, ImmutableArray<Origin> Origins)> Values) : Fact;
+    }
 
-        private ImmutableArray<IParameterSymbol> Fallbacks { get; } = Fallen(host.Table(static held => new LanguageExtSymbols(held)).Option);
+    private sealed class Sentinels(CompilationStart host, LanguageExtSymbols package, ThinktectureSymbols generated) {
+        internal string Remedy { get; } = package.Option is null
+            ? "a nullable or a case holding only the facts its path supplies"
+            : "`Option`, a nullable, or a case holding only the facts its path supplies";
 
-        private ImmutableArray<INamedTypeSymbol> Moments { get; } =
+        private ImmutableArray<IParameterSymbol> Fallbacks { get; } = [
+            .. package.Fallbacks.Concat(package.Matches.Where(match => IsSame(match.ContainingType, package.Option))).OfType<IMethodSymbol>().SelectMany(static method => method.Parameters)
+                .Where(static parameter => parameter.Type is not INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: > 0 }),
+        ];
+
+        private ImmutableArray<INamedTypeSymbol> IdentityTypes { get; } =
             [.. new[] { host.Type(typeof(Guid)), host.Type(typeof(DateTime)), host.Type(typeof(DateTimeOffset)) }.OfType<INamedTypeSymbol>()];
 
-        private ImmutableArray<ISymbol> Earliest { get; } = host.Members(
+        private ImmutableArray<ISymbol> Minimums { get; } = host.Members(
             $"F:{typeof(Guid).FullName}.{nameof(Guid.Empty)}", $"F:{typeof(DateTime).FullName}.{nameof(DateTime.MinValue)}",
             $"F:{typeof(DateTimeOffset).FullName}.{nameof(DateTimeOffset.MinValue)}");
 
-        private ImmutableArray<ISymbol> Undefined { get; } = host.Members($"F:{typeof(double).FullName}.{nameof(double.NaN)}", $"F:{typeof(float).FullName}.{nameof(float.NaN)}");
+        private ImmutableArray<ISymbol> EmptyText { get; } = host.Members($"F:{typeof(string).FullName}.Empty");
 
-        private ImmutableArray<ISymbol> Blank { get; } = host.Members("F:System.String.Empty");
+        private ImmutableArray<ISymbol> TextLength { get; } = host.Members($"P:{typeof(string).FullName}.{nameof(string.Length)}");
 
-        private ImmutableArray<ISymbol> Length { get; } = host.Members($"P:{typeof(string).FullName}.{nameof(string.Length)}");
-
-        private ImmutableArray<ISymbol> Blanks { get; } = host.Members(
+        private ImmutableArray<ISymbol> EmptyTests { get; } = host.Members(
             $"O:{typeof(string).FullName}.{nameof(string.IsNullOrEmpty)}", $"O:{typeof(string).FullName}.{nameof(string.IsNullOrWhiteSpace)}");
-
-        private ImmutableArray<ISymbol> Concats { get; } = host.Members($"O:{typeof(string).FullName}.{nameof(string.Concat)}");
 
         private ImmutableArray<ISymbol> NaNTests { get; } = host.Members(
             $"O:{typeof(double).FullName}.{nameof(double.IsNaN)}", $"O:{typeof(float).FullName}.{nameof(float.IsNaN)}");
 
-        private ImmutableArray<ISymbol> Defaulting { get; } = host.Members("M:System.Nullable`1.GetValueOrDefault");
+        private ImmutableArray<ISymbol> Concatenations { get; } = host.Members($"O:{typeof(string).FullName}.{nameof(string.Concat)}");
 
-        private ImmutableArray<INamedTypeSymbol> Callers { get; } = [
+        private ImmutableArray<ISymbol> DefaultingReads { get; } = host.Members($"M:{typeof(Nullable<>).FullName}.{nameof(Nullable<>.GetValueOrDefault)}");
+
+        private ImmutableArray<INamedTypeSymbol> CallerAttributes { get; } = [
             .. new[] { host.Type(typeof(CallerArgumentExpressionAttribute)), host.Type(typeof(CallerMemberNameAttribute)), host.Type(typeof(CallerFilePathAttribute)) }
                 .OfType<INamedTypeSymbol>(),
         ];
 
         // --- [FALLBACKS]
 
-        internal IOperation? Fallback(IOperation found)
-            => found switch {
-                ICoalesceOperation { Value: var value, WhenNull: var otherwise } when Empty(otherwise) && !Spliced(found) && !Converted(found, value) => otherwise,
-                IInvocationOperation call when call.Arguments.FirstOrDefault(argument
-                    => IsOneOf(argument.Parameter, Fallbacks) && Yielded(argument.Value)) is { Value: var otherwise }
-                    && !Spliced(call) && !Converted(call, Receiver(call)) => otherwise,
+        internal IOperation? EmptyFallback(IOperation operation)
+            => operation switch {
+                ICoalesceOperation { Value: var value, WhenNull: var otherwise } when IsEmptyText(otherwise) && !IsConcatenated(operation) && !IsBoundaryConversion(operation, value)
+                    => otherwise,
+                IInvocationOperation call when call.Arguments.FirstOrDefault(argument => IsOneOf(argument.Parameter, Fallbacks)
+                        && (Lambda(argument.Value) is { Body: var body } ? SingleOperation(body) : argument.Value) is { } result && IsEmptyText(result)) is { Value: var otherwise }
+                    && !IsConcatenated(call) && !IsBoundaryConversion(call, Receiver(call))
+                    => otherwise,
                 _ => null,
             };
 
-        private bool Yielded(IOperation value) => Empty(value) || (Lambda(value) is { Body: var body } && SingleOperation(body) is { } returned && Empty(returned));
-
-        private bool Spliced(IOperation value)
-            => Conjoined(value)
+        private bool IsConcatenated(IOperation value)
+            => IsTextOperand(value)
             || (ExplicitParent(value) is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } }
-                && References(value, local).OfType<ILocalReferenceOperation>().All(Conjoined));
+                && References(value, local).OfType<ILocalReferenceOperation>().All(IsTextOperand));
 
-        private bool Conjoined(IOperation use)
-            => Iterate(use.Parent, static held => held.Parent)
-                .FirstOrDefault(static held => held is not (IConversionOperation { OperatorMethod: null } or IConditionalOperation or IParenthesizedOperation)) switch {
+        private bool IsTextOperand(IOperation value)
+            => Iterate(value.Parent, static operation => operation.Parent)
+                .FirstOrDefault(static operation => operation is not (IConversionOperation { OperatorMethod: null } or IConditionalOperation or IParenthesizedOperation)) switch {
                     IInterpolationOperation { Parent: IInterpolatedStringOperation { Type.SpecialType: SpecialType.System_String } }
                         or IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String } => true,
-                    IArgumentOperation { Parent: IInvocationOperation { TargetMethod: { Parameters.Length: > 1 } concat } } => IsOneOf(concat, Concats),
+                    IArgumentOperation { Parent: IInvocationOperation { TargetMethod: { Parameters.Length: > 1 } method } } => IsOneOf(method, Concatenations),
                     _ => false,
                 };
 
-        private static bool Converted(IOperation value, IOperation? receiver)
+        private static bool IsBoundaryConversion(IOperation value, IOperation? source)
             => value.Parent is IReturnOperation { Parent: IBlockOperation { Operations.Length: 1, Parent: IMethodBodyOperation } }
-            && receiver is not null && SkipConversions(receiver) is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { Parameters.Length: 1 } };
+            && source is not null && SkipConversions(source) is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { Parameters.Length: 1 } };
 
-        private static ImmutableArray<IParameterSymbol> Fallen(INamedTypeSymbol? option)
-            => [
-                .. GetMethods(option, "IfNone").SelectMany(static method => method.Parameters),
-                .. GetMethods(option, "Match").SelectMany(static method => method.Parameters)
-                    .Where(static parameter => parameter.Type is not INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: > 0 }),
-            ];
+        private bool IsFallback(IOperation value)
+            => ExplicitParent(value) switch {
+                ICoalesceOperation { WhenNull: var otherwise } => SkipConversions(otherwise) == value,
+                IArgumentOperation { Parameter: var parameter } => IsOneOf(parameter, Fallbacks),
+                IReturnOperation result => FirstAncestor<IAnonymousFunctionOperation>(result, static _ => true)?.Parent is IDelegateCreationOperation handler && IsFallback(handler),
+                _ => false,
+            };
 
         // --- [DEFAULTS]
 
-        internal bool Decoded(IParameterInitializerOperation initializer, ImmutableArray<IOperation> blocks)
-            => initializer.Parameter is { ContainingSymbol: IMethodSymbol { IsOverride: false, ExplicitInterfaceImplementations.IsEmpty: true } } parameter
-            && !IsNullConstant(initializer.Value)
-            && !IsSame(parameter.Type, Package.Option)
-            && !parameter.GetAttributes().Any(attribute => IsOneOf(attribute.AttributeClass, Callers))
-            && Decodes(parameter, initializer.Value, [
-                .. blocks.Where(static root => root is not (IAttributeOperation or IParameterInitializerOperation)).SelectMany(static root => root.DescendantsAndSelf()),
-            ]);
+        internal bool IsReadAsAbsent(IParameterInitializerOperation initializer, ImmutableArray<IOperation> blocks)
+            => initializer is {
+                Parameter: { ContainingSymbol: IMethodSymbol { IsOverride: false, ExplicitInterfaceImplementations.IsEmpty: true } } parameter, Value: var defaultValue,
+            }
+            && !IsNullConstant(defaultValue)
+            && !IsSame(parameter.Type, package.Option)
+            && !parameter.GetAttributes().Any(attribute => IsOneOf(attribute.AttributeClass, CallerAttributes))
+            && blocks.Where(static block => block is not (IAttributeOperation or IParameterInitializerOperation)).SelectMany(static block => block.DescendantsAndSelf())
+                .ToImmutableArray() is var body
+            && body.OfType<IConditionalOperation>().Any(conditional => conditional is { WhenTrue: var whenTrue, WhenFalse: { } whenFalse }
+                && ContainingBody(conditional) == Root(conditional)
+                && IsAbsentWhen(conditional.Condition, parameter, defaultValue) switch {
+                    true => IsMissing(whenTrue) && IsCarried(whenFalse, parameter),
+                    false => IsMissing(whenFalse) && IsCarried(whenTrue, parameter),
+                    null => false,
+                })
+            && !body.OfType<IParameterReferenceOperation>().Any(reference => IsSame(reference.Parameter, parameter)
+                && (IsWrite(reference) || reference.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } }));
 
-        private bool Decodes(IParameterSymbol parameter, IOperation fallback, ImmutableArray<IOperation> body)
-            => body.OfType<IConditionalOperation>().Any(conditional => ContainingBody(conditional) == Root(conditional)
-                    && conditional.WhenFalse is { } alternative
-                    && AbsentWhen(conditional.Condition, parameter, fallback) is { } absent
-                    && Missing(absent ? conditional.WhenTrue : alternative)
-                    && Held(absent ? alternative : conditional.WhenTrue, parameter))
-                && !body.OfType<IParameterReferenceOperation>().Any(reference => IsSame(reference.Parameter, parameter)
-                    && (IsWrite(reference) || reference.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.RefKind: not RefKind.None } }));
-
-        private bool? AbsentWhen(IOperation condition, IParameterSymbol parameter, IOperation fallback)
+        private bool? IsAbsentWhen(IOperation condition, IParameterSymbol parameter, IOperation defaultValue)
             => SkipConversions(condition) switch {
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } test
-                    when (test.OperatorMethod is null || IsOneOf(test.OperatorMethod.ContainingType, Moments))
-                    && !NaN(fallback)
-                    && ((Reads(test.LeftOperand, parameter) && Defaulted(test.RightOperand, fallback))
-                        || (Reads(test.RightOperand, parameter) && Defaulted(test.LeftOperand, fallback)))
-                    => test.OperatorKind is BinaryOperatorKind.Equals,
-                IIsPatternOperation { Value: var value, Pattern: IConstantPatternOperation constant } when Reads(value, parameter) && Defaulted(constant.Value, fallback) => true,
-                IIsPatternOperation { Value: var value, Pattern: INegatedPatternOperation { Pattern: IConstantPatternOperation constant } }
-                    when Reads(value, parameter) && Defaulted(constant.Value, fallback) => false,
-                IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var test } => !AbsentWhen(test, parameter, fallback),
-                IInvocationOperation { Arguments: [var argument] } call when IsOneOf(call.TargetMethod, Blanks) && Reads(argument.Value, parameter) && Empty(fallback) => true,
+                IBinaryOperation { OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) and var kind, LeftOperand: var left, RightOperand: var right } test
+                    when (test.OperatorMethod is null || IsOneOf(test.OperatorMethod.ContainingType, IdentityTypes))
+                    && !IsNaN(defaultValue)
+                    && ((IsRead(left, parameter) && IsSameConstant(right, defaultValue)) || (IsRead(right, parameter) && IsSameConstant(left, defaultValue)))
+                    => kind is BinaryOperatorKind.Equals,
+                IIsPatternOperation { Value: var value, Pattern: var pattern } when IsRead(value, parameter)
+                    && (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern) is IConstantPatternOperation constant && IsSameConstant(constant.Value, defaultValue)
+                    => pattern is IConstantPatternOperation,
+                IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => !IsAbsentWhen(operand, parameter, defaultValue),
+                IInvocationOperation { Arguments: [{ Value: var argument }], TargetMethod: var method }
+                    when IsOneOf(method, EmptyTests) && IsRead(argument, parameter) && IsEmptyText(defaultValue) => true,
                 _ => null,
             };
 
-        private bool Missing(IOperation value)
+        private bool IsMissing(IOperation value)
             => IsNullConstant(value)
-            || (IsSame(value.Type, Package.Option) && SkipConversions(value) switch {
+            || (IsSame(value.Type, package.Option) && SkipConversions(value) switch {
                 IDefaultValueOperation => true,
-                IConversionOperation { Operand: IMemberReferenceOperation { Member: var member } } => IsOneOf(member, Package.Nones),
-                IMemberReferenceOperation { Member: var member } => IsOneOf(member, Package.Nones),
+                IConversionOperation { Operand: IMemberReferenceOperation { Member: var member } } => IsOneOf(member, package.Nones),
+                IMemberReferenceOperation { Member: var member } => IsOneOf(member, package.Nones),
                 _ => false,
             });
 
-        private bool Held(IOperation value, IParameterSymbol parameter)
-            => Reads(value, parameter)
-            || (IsSame(value.Type, Package.Option) && SkipConversions(value) switch {
-                IConversionOperation { Operand: var source, OperatorMethod.ContainingType: var owner } when IsSame(owner, Package.Option) => Reads(source, parameter),
-                IInvocationOperation { Arguments: [var argument] } call when IsOneOf(call.TargetMethod, Package.Somes) => Reads(argument.Value, parameter),
+        private bool IsCarried(IOperation value, IParameterSymbol parameter)
+            => IsRead(value, parameter)
+            || (IsSame(value.Type, package.Option) && SkipConversions(value) switch {
+                IConversionOperation { Operand: var operand, OperatorMethod.ContainingType: var owner } when IsSame(owner, package.Option) => IsRead(operand, parameter),
+                IInvocationOperation { Arguments: [{ Value: var argument }], TargetMethod: var method } when IsOneOf(method, package.Somes) => IsRead(argument, parameter),
                 _ => false,
             });
 
-        private static bool Reads(IOperation value, IParameterSymbol parameter) => IsSame(Variable(SkipConversions(value)), parameter);
+        private static bool IsRead(IOperation value, IParameterSymbol parameter) => IsSame(Variable(SkipConversions(value)), parameter);
 
-        private static bool Defaulted(IOperation compared, IOperation fallback)
-            => SymbolEqualityComparer.Default.Equals(compared.Type, fallback.Type)
-            && (compared.ConstantValue is { HasValue: true, Value: var actual } && fallback.ConstantValue is { HasValue: true, Value: var expected }
+        private static bool IsSameConstant(IOperation value, IOperation defaultValue)
+            => SymbolEqualityComparer.Default.Equals(value.Type, defaultValue.Type)
+            && (value.ConstantValue is { HasValue: true, Value: var actual } && defaultValue.ConstantValue is { HasValue: true, Value: var expected }
                 ? Equals(actual, expected)
-                : (SkipConversions(compared), SkipConversions(fallback)) is (IDefaultValueOperation, IDefaultValueOperation));
+                : (SkipConversions(value), SkipConversions(defaultValue)) is (IDefaultValueOperation, IDefaultValueOperation));
 
         // --- [RECORDS]
 
-        internal bool Data(INamedTypeSymbol made) => _data.GetOrAdd(made, held => held.IsRecord || ContainingSymbols(held.ContainingType).OfType<INamedTypeSymbol>().Any(_generated.RegularUnion));
+        internal bool IsData(INamedTypeSymbol type) => type.IsRecord || ContainingSymbols(type.ContainingType).OfType<INamedTypeSymbol>().Any(generated.IsRegularUnion);
 
-        internal ISymbol? Tested(IOperation found)
-            => found switch {
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } when Vacant(right)
-                    => Compared(left),
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } when Vacant(left)
-                    => Compared(right),
-                IBinaryOperation {
-                    OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals,
-                    LeftOperand: IPropertyReferenceOperation { Property: var measured, Instance: { } instance }, RightOperand.ConstantValue: { HasValue: true, Value: 0 },
-                } when IsOneOf(measured, Length) => Compared(instance),
-                IBinaryOperation {
-                    OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals,
-                    RightOperand: IPropertyReferenceOperation { Property: var measured, Instance: { } instance }, LeftOperand.ConstantValue: { HasValue: true, Value: 0 },
-                } when IsOneOf(measured, Length) => Compared(instance),
-                IInvocationOperation { Arguments: [{ Value: var tested }, ..] } call when IsOneOf(call.TargetMethod, Blanks) || IsOneOf(call.TargetMethod, NaNTests) => Compared(tested),
-                IInvocationOperation { Instance: { } tested, Arguments: [{ Value: var other }, ..] } call when IsOneOf(call.TargetMethod.ContainingType, Moments) && Vacant(other)
-                    => Compared(tested),
-                IIsPatternOperation {
-                    Value: IPropertyReferenceOperation { Property: var measured, Instance: { } instance },
-                    Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: 0 } }
-                        or INegatedPatternOperation { Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: 0 } } }
-                        or IRelationalPatternOperation { Value.ConstantValue: { HasValue: true, Value: 0 } },
-                } when IsOneOf(measured, Length) => Compared(instance),
-                IIsPatternOperation { Pattern: IConstantPatternOperation { Value: var constant }, Value: var tested } when Empty(constant) || NaN(constant) => Compared(tested),
-                IPropertySubpatternOperation { Pattern: IConstantPatternOperation { Value: var constant }, Member: IMemberReferenceOperation { Member: var member } }
-                    when Empty(constant) || NaN(constant) => member,
-                _ => null,
-            };
-
-        internal ImmutableArray<Reach> Behind(IOperation value, OperationAnalysisContext analysis) => [.. TraverseBreadthFirst([value], held => Earlier(held, analysis)).SelectMany(Ending)];
-
-        private IEnumerable<IOperation> Earlier(IOperation held, OperationAnalysisContext analysis)
-            => SkipConversions(held) switch {
-                var value when Absence(value) => [],
-                ILocalReferenceOperation read => host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken).Definitions(read).Select(Given).OfType<IOperation>(),
-                ICoalesceOperation { WhenNull: var otherwise } => [otherwise],
-                IConditionalOperation { WhenTrue: var chosen, WhenFalse: { } otherwise } => [chosen, otherwise],
-                ISwitchExpressionOperation { Arms: var arms } => arms.Select(static arm => arm.Value),
-                IInvocationOperation { Arguments: var arguments } => arguments.Where(argument => IsOneOf(argument.Parameter, Fallbacks)).Select(static argument => argument.Value),
-                IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Body: var body } }
-                    when held.Parent is IArgumentOperation { Parameter: var parameter } && IsOneOf(parameter, Fallbacks)
-                    => [body],
-                IBlockOperation body when SingleOperation(body) is { } returned => [returned],
-                _ => [],
-            };
-
-        private IEnumerable<Reach> Ending(IOperation held)
-            => SkipConversions(held) switch {
-                var value when Absence(value) => [new Reach.Absent(value.Syntax.GetReference())],
-                IMemberReferenceOperation { Member: var member } => [new Reach.Follow(member.OriginalDefinition)],
-                _ => [],
-            };
-
-        internal bool Collapsed(IOperation value)
+        internal bool ReplacesMissing(IOperation value)
             => value.Type?.SpecialType is not SpecialType.System_String && SkipConversions(value) switch {
                 ICoalesceOperation => true,
-                IInvocationOperation call => IsOneOf(call.TargetMethod, Defaulting) || call.Arguments.Any(argument => IsOneOf(argument.Parameter, Fallbacks)),
+                IInvocationOperation call => IsOneOf(call.TargetMethod, DefaultingReads) || call.Arguments.Any(argument => IsOneOf(argument.Parameter, Fallbacks)),
                 _ => false,
             };
 
-        private bool Absence(IOperation value)
-            => Vacant(value) || value switch {
-                IMemberReferenceOperation { Member: var member } when IsOneOf(member, Undefined) => ExplicitParent(value) switch {
-                    ICoalesceOperation { WhenNull: var otherwise } => SkipConversions(otherwise) == value,
-                    IArgumentOperation { Parameter: var parameter } => IsOneOf(parameter, Fallbacks),
-                    _ => false,
-                },
-                IInvocationOperation { TargetMethod: var method, Type: var type } => IsOneOf(method, Defaulting) && IsOneOf(type, Moments),
+        internal ISymbol? ComparedMember(IOperation operation)
+            => operation switch {
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
+                    => ComparedMember(left, right) ?? ComparedMember(right, left),
+                IInvocationOperation { Instance: { } value, Arguments: [{ Value: var other }, ..], TargetMethod.ContainingType: var owner } when IsOneOf(owner, IdentityTypes)
+                    => ComparedMember(value, other),
+                IInvocationOperation { Arguments: [{ Value: var value }, ..], TargetMethod: var method } when IsOneOf(method, EmptyTests) || IsOneOf(method, NaNTests)
+                    => ReferencedMember(value),
+                IConstantPatternOperation { Value: var constant } pattern when MatchedValue(pattern) is { } value => ComparedMember(value, constant),
+                IRelationalPatternOperation { Value: var constant } pattern when MatchedValue(pattern) is { } value => ComparedMember(value, constant),
+                _ => null,
+            };
+
+        private ISymbol? ComparedMember(IOperation value, IOperation other)
+            => SkipConversions(value) is IPropertyReferenceOperation { Property: var property, Instance: { } text } && IsOneOf(property, TextLength)
+                ? other.ConstantValue is { HasValue: true, Value: 0 } ? ReferencedMember(text) : null
+                : IsEmptyText(other) || IsNaN(other) || IsIdentityDefault(other) ? ReferencedMember(value)
+                : null;
+
+        private static ISymbol? ReferencedMember(IOperation value) => (SkipConversions(value) as IMemberReferenceOperation)?.Member.OriginalDefinition;
+
+        internal ImmutableArray<Origin> Origins(IOperation value, OperationAnalysisContext analysis)
+            => [
+                .. TraverseBreadthFirst([value], source => Sources(source, analysis)).Select(SkipConversions).SelectMany<IOperation, Origin>(source
+                    => IsSentinel(source) ? [new Origin.Sentinel(source.Syntax.GetReference())]
+                        : ReferencedMember(source) is { } member ? [new Origin.Member(member)]
+                        : []),
+            ];
+
+        private IEnumerable<IOperation> Sources(IOperation value, OperationAnalysisContext analysis)
+            => SkipConversions(value) switch {
+                var source when IsSentinel(source) => [],
+                ILocalReferenceOperation local => host.Flow(local, analysis.GetControlFlowGraph(), analysis.CancellationToken).Definitions(local),
+                IVariableDeclaratorOperation { Initializer.Value: var initial } => [initial],
+                ISimpleAssignmentOperation { Value: var assigned } => [assigned],
+                ICoalesceOperation { WhenNull: var otherwise } => [otherwise],
+                IConditionalOperation { WhenTrue: var whenTrue, WhenFalse: { } whenFalse } => [whenTrue, whenFalse],
+                ISwitchExpressionOperation { Arms: var arms } => arms.Select(static arm => arm.Value),
+                IInvocationOperation { Arguments: var arguments } => arguments.Where(argument => IsOneOf(argument.Parameter, Fallbacks)).Select(static argument => argument.Value),
+                IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Body: var body } } handler when IsFallback(handler) && SingleOperation(body) is { } result => [result],
+                _ => [],
+            };
+
+        private bool IsSentinel(IOperation value)
+            => IsIdentityDefault(value)
+            || ((IsEmptyText(value) || IsNaN(value)) && IsFallback(value))
+            || (value is IInvocationOperation { TargetMethod: var method, Type: var type } && IsOneOf(method, DefaultingReads) && IsOneOf(type, IdentityTypes));
+
+        private bool IsIdentityDefault(IOperation value)
+            => SkipConversions(value) switch {
+                IMemberReferenceOperation { Member: var member } => IsOneOf(member, Minimums),
+                (IDefaultValueOperation or IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null }) and { Type: var type } => IsOneOf(type, IdentityTypes),
                 _ => false,
             };
 
-        private bool Vacant(IOperation value)
-            => Empty(value) || SkipConversions(value) switch {
-                IMemberReferenceOperation { Member: var member } => IsOneOf(member, Earliest),
-                (IDefaultValueOperation or IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null }) and { Type: var type } => IsOneOf(type, Moments),
-                _ => false,
-            };
+        private static bool IsNaN(IOperation value) => value.ConstantValue is { HasValue: true, Value: double.NaN or float.NaN };
 
-        private static bool NaN(IOperation value) => value.ConstantValue is { HasValue: true, Value: double.NaN or float.NaN };
-
-        private bool Empty(IOperation value)
+        private bool IsEmptyText(IOperation value)
             => SkipConversions(value) switch {
                 { ConstantValue: { HasValue: true, Value: "" } } => true,
-                IFieldReferenceOperation { Field: var field } => IsOneOf(field, Blank),
+                IFieldReferenceOperation { Field: var field } => IsOneOf(field, EmptyText),
                 _ => false,
-            };
-
-        private static ISymbol? Compared(IOperation value) => SkipConversions(value) is IMemberReferenceOperation { Member: var member } ? member : null;
-
-        private static IOperation? Given(IOperation write)
-            => write switch {
-                IVariableDeclaratorOperation { Initializer.Value: var value } => value,
-                ISimpleAssignmentOperation { Value: var value } => value,
-                _ => null,
             };
     }
 
-    private sealed class Records(Sentinels known) : CompilationAnalyzer {
-        private readonly ConcurrentDictionary<ISymbol, byte> _tested = new(SymbolEqualityComparer.Default);
-
-        private readonly ConcurrentQueue<(ISymbol Member, ISymbol Parameter)> _holders = new();
-
-        private readonly ConcurrentQueue<(ISymbol Member, ImmutableArray<Reach> Reaches)> _bodies = new();
-
-        private readonly ConcurrentQueue<(SyntaxReference Site, ISymbol Made, int Order, ISymbol? Member, ImmutableArray<Reach> Reaches)> _values = new();
-
+    private sealed class StoredSentinels(Sentinels sentinels) : ScopeAnalyzer<Fact, CompilationAnalysisContext> {
         internal override ImmutableArray<OperationKind> Kinds
             => [
-                OperationKind.Binary, OperationKind.Invocation, OperationKind.IsPattern, OperationKind.PropertySubpattern, OperationKind.ObjectCreation, OperationKind.With,
+                OperationKind.Binary, OperationKind.Invocation, OperationKind.ConstantPattern, OperationKind.RelationalPattern, OperationKind.ObjectCreation, OperationKind.With,
                 OperationKind.FieldInitializer, OperationKind.PropertyInitializer, OperationKind.Return, OperationKind.SimpleAssignment,
             ];
 
-        internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
-            if (known.Tested(found) is { } member) _tested.TryAdd(member.OriginalDefinition, 0);
-            foreach ((ISymbol Member, ISymbol Parameter) held in Held(found, analysis.ContainingSymbol)) _holders.Enqueue(held);
-            foreach ((ISymbol Member, ImmutableArray<Reach> Reaches) body in Bodies(found, analysis.ContainingSymbol)
-                .Select(row => (row.Member, Reaches: known.Behind(row.Value, analysis))).Where(static row => !row.Reaches.IsEmpty))
-                _bodies.Enqueue(body);
-            foreach ((SyntaxReference Site, ISymbol Made, int Order, ISymbol? Member, ImmutableArray<Reach> Reaches) value in Sites(found)
-                .Select(row => (row.Site, row.Made, row.Order, row.Member, Reaches: known.Behind(row.Value, analysis))).Where(static row => !row.Reaches.IsEmpty))
-                _values.Enqueue(value);
-        }
-
-        internal override void End(CompilationAnalysisContext end) {
-            ILookup<ISymbol, Reach> bodies = _bodies.SelectMany(static row => row.Reaches.Select(reach => (row.Member, Reach: reach)))
-                .ToLookup(static row => row.Member, static row => row.Reach, SymbolEqualityComparer.Default);
-            ILookup<ISymbol, ISymbol> holders = _holders.ToLookup(static row => row.Parameter, static row => row.Member, SymbolEqualityComparer.Default);
-            foreach ((SyntaxReference site, ISymbol made, Reach.Absent absent) in _values.Where(row => Tested(row.Member, holders)).GroupBy(static row => row.Site)
-                .SelectMany(rows => rows.OrderBy(static row => row.Order)
-                .SelectMany(row => TraverseBreadthFirst(row.Reaches, reach => reach is Reach.Follow { Member: var member } ? bodies[member] : [])
-                    .OfType<Reach.Absent>().Select(held => (row.Site, row.Made, held)))
-                .Take(1)))
-                end.ReportDiagnostic(Diagnostic.Create(
-                    Descriptors.SentinelRecord, site.GetSyntax(end.CancellationToken).GetLocation(), made.Name, absent.Value.GetSyntax(end.CancellationToken), known.Remedy));
-        }
-
-        private bool Tested(ISymbol? member, ILookup<ISymbol, ISymbol> holders)
-            => member is IParameterSymbol parameter
-                ? parameter.ContainingType.GetMembers().Where(held => held is IFieldSymbol or IPropertySymbol && Declares(held, parameter))
-                    .Concat(holders[parameter]).Any(held => _tested.ContainsKey(held.OriginalDefinition))
-                : member is not null && _tested.ContainsKey(member);
-
-        private static bool Declares(ISymbol held, IParameterSymbol parameter)
-            => held.DeclaringSyntaxReferences.Any(declared => parameter.DeclaringSyntaxReferences.Any(own => own.SyntaxTree == declared.SyntaxTree && own.Span == declared.Span));
-
-        private static IEnumerable<(ISymbol Member, ISymbol Parameter)> Held(IOperation found, ISymbol owner)
-            => found switch {
-                IFieldInitializerOperation { InitializedFields: var fields, Value: var value } when SkipConversions(value) is IParameterReferenceOperation { Parameter: var parameter }
-                    => fields.Select(field => ((ISymbol)field.OriginalDefinition, (ISymbol)parameter.OriginalDefinition)),
-                IPropertyInitializerOperation { InitializedProperties: var properties, Value: var value }
-                    when SkipConversions(value) is IParameterReferenceOperation { Parameter: var parameter }
-                    => properties.Select(property => ((ISymbol)property.OriginalDefinition, (ISymbol)parameter.OriginalDefinition)),
+        protected override IEnumerable<Fact> Facts(IOperation operation, OperationAnalysisContext analysis)
+            => operation switch {
+                IFieldInitializerOperation { InitializedFields: var fields, Value: var value } => fields.Select(field => Initialized(field, value, analysis)),
+                IPropertyInitializerOperation { InitializedProperties: var properties, Value: var value } => properties.Select(property => Initialized(property, value, analysis)),
+                IReturnOperation { ReturnedValue: { } value } => analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: { } property }
+                    && ContainingBody(operation) == Root(operation) ? [Initialized(property, value, analysis)] : [],
                 ISimpleAssignmentOperation {
-                    Target: IMemberReferenceOperation {
-                        Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: var member,
-                    }, Value: var value,
-                } when owner is IMethodSymbol { MethodKind: MethodKind.Constructor }
-                    && SkipConversions(value) is IParameterReferenceOperation { Parameter: var parameter }
-                    => [(member.OriginalDefinition, parameter.OriginalDefinition)],
-                _ => [],
-            };
-
-        private static IEnumerable<(ISymbol Member, IOperation Value)> Bodies(IOperation found, ISymbol owner)
-            => found switch {
-                IFieldInitializerOperation { InitializedFields: var fields, Value: var value } => fields.Select(field => ((ISymbol)field.OriginalDefinition, value)),
-                IPropertyInitializerOperation { InitializedProperties: var properties, Value: var value }
-                    => properties.Select(property => ((ISymbol)property.OriginalDefinition, value)),
-                IReturnOperation { ReturnedValue: { } value } when owner is IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: { } property }
-                    && !IsInside<IAnonymousFunctionOperation>(found) && !IsInside<ILocalFunctionOperation>(found) => [(property.OriginalDefinition, value)],
-                _ => [],
-            };
-
-        private IEnumerable<(SyntaxReference Site, ISymbol Made, int Order, ISymbol? Member, IOperation Value)> Sites(IOperation found)
-            => found switch {
+                    Target: IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: var member },
+                    Value: var value,
+                } when analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor } && SkipConversions(value) is IParameterReferenceOperation
+                    => [Initialized(member, value, analysis)],
                 ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: var member }, Value: var value, Parent: not IObjectOrCollectionInitializerOperation }
-                    when IsInSource(member) && known.Collapsed(value) => [(found.Syntax.GetReference(), member, 0, member.OriginalDefinition, value)],
-                (IObjectCreationOperation or IWithOperation) and { Type: INamedTypeSymbol made } when known.Data(made) && found.Syntax.GetReference() is var site
-                    => Values(found).Select((value, order) => (site, (ISymbol)made, order, value.Member, value.Value)),
-                _ => [],
+                    when IsInSource(member) && sentinels.ReplacesMissing(value) => Created(operation, member, [(member, value)], analysis),
+                (IObjectCreationOperation or IWithOperation) and { Type: INamedTypeSymbol type } when sentinels.IsData(type) => Created(operation, type, [
+                    .. operation.ChildOperations.OfType<IArgumentOperation>().Where(static argument => !argument.IsImplicit)
+                        .Select(static argument => (argument.Parameter, argument.Value)),
+                    .. operation.ChildOperations.OfType<IObjectOrCollectionInitializerOperation>().SelectMany(static initializer => initializer.Initializers)
+                        .OfType<ISimpleAssignmentOperation>().Select(static assignment => (TargetSymbol(assignment.Target), assignment.Value)),
+                ], analysis),
+                _ => sentinels.ComparedMember(operation) is { } member ? [new Fact.Compared(member)] : [],
             };
 
-        private static IEnumerable<(ISymbol? Member, IOperation Value)> Values(IOperation site)
-            => site.ChildOperations.OfType<IArgumentOperation>().Where(static argument => !argument.IsImplicit)
-                .Select(static argument => ((ISymbol?)argument.Parameter?.OriginalDefinition, argument.Value))
-                .Concat(
-                    from assignment in site.ChildOperations.OfType<IObjectOrCollectionInitializerOperation>().SelectMany(static initializer
-                        => initializer.Initializers).OfType<ISimpleAssignmentOperation>()
-                    let member = (assignment.Target as IMemberReferenceOperation)?.Member.OriginalDefinition
-                    where member is not null
-                    select (member, assignment.Value));
+        private Fact Initialized(ISymbol member, IOperation value, OperationAnalysisContext analysis)
+            => SkipConversions(value) is IParameterReferenceOperation { Parameter: var parameter }
+                ? new Fact.Stored(member.OriginalDefinition, parameter.OriginalDefinition)
+                : new Fact.Returned(member.OriginalDefinition, sentinels.Origins(value, analysis));
+
+        private IEnumerable<Fact> Created(
+            IOperation operation, ISymbol target, ImmutableArray<(ISymbol? Member, IOperation Value)> values, OperationAnalysisContext analysis)
+            => values.Select(value => (value.Member?.OriginalDefinition, Origins: sentinels.Origins(value.Value, analysis))).Where(static value => !value.Origins.IsEmpty)
+                .ToImmutableArray() is { IsEmpty: false } traced
+                ? [new Fact.Created(operation.Syntax.GetReference(), target.Name, traced)]
+                : [];
+
+        protected override IEnumerable<Diagnostic> Find(ImmutableArray<Fact> facts, CompilationAnalysisContext end) {
+            ImmutableHashSet<ISymbol> compared = [with(SymbolEqualityComparer.Default), .. facts.OfType<Fact.Compared>().Select(static fact => fact.Member)];
+            ILookup<ISymbol, ISymbol> stored = facts.OfType<Fact.Stored>().ToLookup(static fact => fact.Parameter, static fact => fact.Member, SymbolEqualityComparer.Default);
+            ILookup<ISymbol, Origin> returned = facts.OfType<Fact.Returned>().SelectMany(static fact => fact.Origins.Select(origin => (fact.Member, Origin: origin)))
+                .ToLookup(static row => row.Member, static row => row.Origin, SymbolEqualityComparer.Default);
+            bool IsCompared(ISymbol? member)
+                => member is IParameterSymbol parameter
+                    ? parameter.ContainingType.GetMembers()
+                        .Where(declared => declared.Locations.Any(location => location.IsInSource && parameter.Locations.Contains(location)))
+                        .Concat(stored[parameter]).Any(compared.Contains)
+                    : member is not null && compared.Contains(member);
+            return
+                from site in facts.OfType<Fact.Created>()
+                from sentinel in site.Values.Where(value => IsCompared(value.Member))
+                    .SelectMany(value => TraverseBreadthFirst(value.Origins, origin => origin is Origin.Member { Symbol: var member } ? returned[member] : []))
+                    .OfType<Origin.Sentinel>().Take(1)
+                select Diagnostic.Create(
+                    Descriptors.SentinelRecord, site.Site.GetSyntax(end.CancellationToken).GetLocation(), site.Name, sentinel.Value.GetSyntax(end.CancellationToken), sentinels.Remedy);
+        }
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DefaultComparisonRule() : CompilationStartAnalyzer(Descriptors.DefaultComparison) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Comparisons compared = host.Table(static held => new Comparisons(held));
-        string remedy = host.Table(static held => new LanguageExtSymbols(held)).Option is null
+        ImmutableArray<ISymbol> numbers = host.Members("T:System.Numerics.INumberBase`1");
+        string remedy = host.Table(static start => new LanguageExtSymbols(start)).Option is null
             ? "return a nullable value from its producer and match `null`"
             : "return absence from its producer as `Option<A>` and match `None`";
-        return [
-            new AnalyzerAction.Operation([OperationKind.Binary], (found, analysis) => {
-                if (found is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
-                    && ((compared.Generic(SkipConversions(left).Type) && compared.Absent(right, analysis)) || (compared.Generic(SkipConversions(right).Type) && compared.Absent(left, analysis))))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DefaultComparison, found.Syntax.GetLocation(), found.Syntax, remedy));
-            }),
-            new AnalyzerAction.MemberReference(compared.Members, (found, analysis) => {
-                if (found is IInvocationOperation call && compared.Generic(call) && call.Arguments.Any(argument => compared.Absent(argument.Value, analysis)))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DefaultComparison, call.Syntax.GetLocation(), call.Syntax, remedy));
-            }),
-        ];
-    }
-
-    private sealed class Comparisons(CompilationStart host) {
-        private readonly ImmutableArray<INamedTypeSymbol> _numbers = [.. host.Members("T:System.Numerics.INumberBase`1").OfType<INamedTypeSymbol>()];
-
-        internal ImmutableArray<ISymbol> Members { get; } = [
-            .. SymbolFacts.GetMethods(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals), nameof(ReferenceEquals)),
-            .. SymbolFacts.GetMethods(host.Type(typeof(EqualityComparer<>)), nameof(EqualityComparer<>.Equals)),
-            .. SymbolFacts.GetMethods(host.Type(typeof(Comparer<>)), nameof(Comparer<>.Compare)),
-            .. SymbolFacts.GetMethods(host.Type(typeof(IEquatable<>)), nameof(IEquatable<>.Equals)),
-            .. SymbolFacts.GetMethods(host.Type(typeof(IEqualityComparer<>)), nameof(IEqualityComparer<>.Equals)),
-            .. SymbolFacts.GetMethods(host.Type(typeof(IComparer<>)), nameof(IComparer<>.Compare)),
-        ];
-
-        internal bool Generic(ITypeSymbol? type)
+        bool CanBeValueType(ITypeSymbol? type)
             => type is ITypeParameterSymbol { IsReferenceType: false } parameter
-            && !parameter.ConstraintTypes.Any(constraint => IsOneOf(constraint, _numbers) || constraint.AllInterfaces.Any(contract => IsOneOf(contract, _numbers)));
-
-        internal bool Generic(IInvocationOperation call)
-            => (call.TargetMethod.ContainingType is { TypeArguments: [var element] } && Generic(element))
-            || (call.Instance is { } instance && Generic(SkipConversions(instance).Type)) || call.Arguments.Any(argument => Generic(SkipConversions(argument.Value).Type));
-
-        internal bool Absent(IOperation value, OperationAnalysisContext analysis)
-            => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value) is { IsEmpty: false } origins
-            && origins.All(origin => origin is IDefaultValueOperation { Type: var type } && Generic(type));
+            && !parameter.ConstraintTypes.Any(constraint => IsOneOf(constraint, numbers) || constraint.AllInterfaces.Any(contract => IsOneOf(contract, numbers)));
+        IEnumerable<Diagnostic> Compared(IOperation comparison, ImmutableArray<IOperation> operands, OperationAnalysisContext analysis)
+            => operands.Any(static operand => SkipConversions(operand).Type is ITypeParameterSymbol)
+            && operands.Any(operand => host.Flow(operand, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(operand) is { IsEmpty: false } origins
+                && origins.All(origin => origin is IDefaultValueOperation && CanBeValueType(origin.Type)))
+                ? [Diagnostic.Create(Descriptors.DefaultComparison, comparison.Syntax.GetLocation(), comparison.Syntax, remedy)]
+                : [];
+        return [
+            new AnalyzerAction.Operation([OperationKind.Binary], (operation, analysis)
+                => operation is IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
+                    ? Compared(operation, [left, right], analysis)
+                    : []),
+            new AnalyzerAction.MemberReference(
+                host.Members(
+                    $"O:{typeof(object).FullName}.{nameof(object.Equals)}", $"O:{typeof(object).FullName}.{nameof(ReferenceEquals)}",
+                    $"O:{typeof(EqualityComparer<>).FullName}.{nameof(EqualityComparer<>.Equals)}", $"O:{typeof(Comparer<>).FullName}.{nameof(Comparer<>.Compare)}",
+                    $"O:{typeof(IEquatable<>).FullName}.{nameof(IEquatable<>.Equals)}", $"O:{typeof(IEqualityComparer<>).FullName}.{nameof(IEqualityComparer<>.Equals)}",
+                    $"O:{typeof(IComparer<>).FullName}.{nameof(IComparer<>.Compare)}"),
+                (operation, analysis) => operation is IInvocationOperation call ? Compared(call, [.. call.Arguments.Select(static argument => argument.Value)], analysis) : []),
+        ];
     }
 }

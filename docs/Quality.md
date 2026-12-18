@@ -161,7 +161,7 @@ Owners in order: compiler, SDK analyzer row, analyzer package row, `BannedSymbol
 - Analyzer product rules cover host packages no vendor covers (LanguageExt, Thinktecture, Mapperly, RhinoCommon, Grasshopper 2, Eto)
 - `BannedSymbols.txt` bans members everywhere, `BannedSymbols.Library.txt` in libraries alone, and `BannedSymbols.Rhino.txt` in Rhino hosts
 - Banned rows hold members whose every call is a defect, `CS0618` owns `[Obsolete]` members, and `CA2000` owns undisposed results
-- `TRZ3040` reads `DefinedOutputs*.txt`, one documentation id per method with an `out` value that holds whatever its `bool` says
+- Taraz rules read `MemberRoles*.txt`, whose `<documentation id>;<role>` rows state what a signature cannot (`FilledOutput`, an `out` always set)
 - Layout owners are `TRZ3050` (an expression body's `=>`), `TRZ3117` (trailing commas), and `dotnet format whitespace` (spacing, indentation)
 - Name owners are `IDE0001` and `IDE0002` (qualifiers, `global::`, inferred type arguments), `IDE0005` (`using` lines), and `TRZ3014` (aliases)
 - `TRZ3001` and `TRZ3015` report a one-reader member only where its fold stays within the fix budget and the limit of `TRZ3047`

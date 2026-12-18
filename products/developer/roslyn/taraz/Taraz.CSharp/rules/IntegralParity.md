@@ -2,7 +2,7 @@
 
 Parity test wrong for negative odd numbers, compare with zero.
 
-Analysis evaluates the test for every possible remainder. Divisors can be named constants of 2 or -2, and a local can hold the remainder. Lengths, counts, absolute values and index parameters are nonnegative.
+Analysis evaluates the test for every possible remainder. Divisors can be named constants of 2 or -2, and a local can hold the remainder. Lengths, counts, absolute values, element indexes and unsigned values are nonnegative, and so is a `Math.Max` with a nonnegative argument. A `Count` or `Length` declared in source counts when its type is enumerable or has an `int` indexer, as a plain property of that name can hold any number.
 
 ## [01]-[REPORTS]
 

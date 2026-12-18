@@ -28,7 +28,7 @@ public sealed class RedundantMemberMappingTests {
                 [{|TRZ1303:MapProperty(nameof(Category.Id), nameof(CategoryRow.Id))|}]
                 [{|TRZ1303:MapProperty(target: nameof(CategoryRow.Name), source: nameof(Category.Name))|}]
                 [MapProperty(nameof(Category.ThreadHash), nameof(CategoryRow.ThreadHash), Use = nameof(Normalize))]
-                [MapProperty(nameof(Category.ParentId), nameof(CategoryRow.Parent))]
+                [MapProperty(new[] { nameof(Category.ParentId) }, nameof(CategoryRow.Parent))]
                 internal static partial CategoryRow Map(Category source);
 
                 [UserMapping(Default = false)]
@@ -50,7 +50,7 @@ public sealed class RedundantMemberMappingTests {
             [Mapper]
             internal static partial class Categories {
                 [MapProperty(nameof(Category.ThreadHash), nameof(CategoryRow.ThreadHash), Use = nameof(Normalize))]
-                [MapProperty(nameof(Category.ParentId), nameof(CategoryRow.Parent))]
+                [MapProperty(new[] { nameof(Category.ParentId) }, nameof(CategoryRow.Parent))]
                 internal static partial CategoryRow Map(Category source);
 
                 [UserMapping(Default = false)]

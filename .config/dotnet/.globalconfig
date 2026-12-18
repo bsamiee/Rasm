@@ -285,11 +285,6 @@ roslynator_null_check_style = pattern_matching
 roslynator_object_creation_parentheses_style = omit
 roslynator_use_collection_expression = true
 
-# --- [TARAZ_ANALYZERS] ------------------------------------------------------------------
-
-taraz.ui_effects = O:Rasm.RhinoCommon.Documents.Host.Session.OnMainThread
-taraz.release_members = O:Rasm.Traversals.Effects.Ensuring|M:Rasm.RhinoCommon.Documents.Host.Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})|O:Rasm.RhinoCommon.Documents.Host.Scopes.Released
-
 # --- [THINKTECTURE_ANALYZERS] -----------------------------------------------------------
 
 dotnet_diagnostic.TTRESG1000.severity = none # `MetadataLookup` and the `Metadata` union state smart enum items, key types, and key conversions that generic shape readers consume, and no public member states them

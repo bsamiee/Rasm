@@ -13,104 +13,86 @@ namespace Taraz.Rhino.Eto;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CachedInstanceRule() : CompilationStartAnalyzer(Descriptors.CachedInstance) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RhinoCommonSymbols sdk = host.Table(static held => new RhinoCommonSymbols(held));
-        if (sdk.SharedInstances.IsEmpty) return [];
-
-        EffectSdk effects = host.Table(static held => new EffectSdk(held));
-        ImmutableArray<ISymbol> uses = [
-            .. effects.Uses.Where(static use => use is IMethodSymbol { Parameters.Length: 1 }),
-            .. host.Members("O:LanguageExt.Prelude.useMaybe", "O:LanguageExt.Prelude.useAsync"),
-        ];
-        ImmutableArray<ISymbol> style = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)", "P:Eto.Widget.Style");
-        IFieldSymbol? resolution = host.Members("F:Grasshopper2.Eto.Drawing.TextRendering.ResolutionIndependentStyle").OfType<IFieldSymbol>().SingleOrDefault();
-        ImmutableArray<ISymbol> plain = host.Members("T:Eto.Drawing.SystemFonts", "T:Eto.Drawing.Fonts");
-
-        void Release(IOperation found, OperationAnalysisContext analysis) {
-            if (found.SemanticModel is not { } model) return;
-            bool owning = IsOneOf(TargetSymbol(found), uses);
-            IEnumerable<IOperation> resources = found switch {
-                IInvocationOperation call when owning => call.Arguments.Select(static argument => argument.Value),
+        RhinoCommonSymbols sdk = host.Table(static host => new RhinoCommonSymbols(host));
+        ImmutableArray<ISymbol> fontCaches = host.Members("T:Eto.Drawing.SystemFonts", "T:Eto.Drawing.Fonts");
+        object? logicalStyle = host.Members("F:Grasshopper2.Eto.Drawing.TextRendering.ResolutionIndependentStyle").OfType<IFieldSymbol>().SingleOrDefault()?.ConstantValue;
+        return sdk.SharedInstances.IsEmpty ? [] : [
+            new AnalyzerAction.MemberReference(sdk.Disposals, (operation, analysis) => Releases(operation, operation switch {
                 IInvocationOperation { Instance: { } receiver } => [receiver],
                 IMethodReferenceOperation { Instance: { } receiver } => [receiver],
-                IUsingOperation { Resources: not IVariableDeclarationGroupOperation and var resource } => [resource],
-                IUsingOperation { Resources: IVariableDeclarationGroupOperation group } => Initializers(group),
-                IUsingDeclarationOperation declaration => Initializers(declaration.DeclarationGroup),
                 _ => [],
-            };
-
-            foreach (IOperation resource in resources) {
-                DataFlow flow = host.Flow(resource, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-                ImmutableArray<ISymbol?> origins = [
-                    .. TraverseBreadthFirst(
-                        [(Value: resource, Origin: false, Wrapped: owning)],
-                        row => row.Origin
-                            ? Sources(row.Value, row.Wrapped).Select(static value => (value, false, true))
-                            : flow.ReachingDefinitions(row.Value).Select(value => (value, true, row.Wrapped)))
-                        .Where(static row => row.Origin && !Sources(row.Value, row.Wrapped).Any())
-                        .Select(static row => TargetSymbol(row.Value)),
-                ];
-                if (origins.FirstOrDefault(member => IsOneOf(member, sdk.SharedInstances)) is not { } cached) continue;
-                ImmutableArray<Edit> edits = origins.All(member => IsOneOf(member, sdk.SharedInstances)) ? found switch {
-                    IUsingDeclarationOperation { Syntax: LocalDeclarationStatementSyntax { AwaitKeyword.RawKind: 0, Declaration: { Variables.Count: 1 } declaration } statement }
-                        when statement.UsingKeyword.TrailingTrivia.All(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia))
-                        => [Edits.Replace(statement, $"{declaration}{statement.SemicolonToken}")],
-                    IInvocationOperation when SkipConversions(resource) is ILocalReferenceOperation or IParameterReferenceOperation
-                        && resource is not IConversionOperation { IsImplicit: false }
-                        && ExplicitParent(found) is IExpressionStatementOperation { Parent: IBlockOperation, Syntax: ExpressionStatementSyntax statement }
-                        => [Edits.Remove(statement, analysis.CancellationToken)],
-                    _ => [],
-                } : [];
-                analysis.ReportDiagnostic(Descriptors.CachedInstance.With(
-                    resource.Syntax.GetLocation(), model, edits, analysis.CancellationToken, resource.Syntax, DisplayName(cached)));
-            }
-        }
-
-        return [
+            }, isWrapped: false, analysis)),
             new AnalyzerAction.MemberReference([
-                .. sdk.Disposals,
-                .. uses,
-            ], Release),
-            new AnalyzerAction.Operation([OperationKind.Using, OperationKind.UsingDeclaration], Release),
-            new AnalyzerAction.MemberReference(style, (found, analysis) => {
-                if ((found switch {
+                .. host.Table(static host => new EffectSdk(host)).Uses.Where(static use => use is IMethodSymbol { Parameters.Length: 1 }),
+                .. host.Members("O:LanguageExt.Prelude.useMaybe", "O:LanguageExt.Prelude.useAsync"),
+            ], (operation, analysis) => operation is IInvocationOperation call ? Releases(call, call.Arguments.Select(static argument => argument.Value), isWrapped: true, analysis) : []),
+            new AnalyzerAction.Operation([OperationKind.Using, OperationKind.UsingDeclaration], (operation, analysis) => Releases(operation, operation switch {
+                IUsingOperation { Resources: IVariableDeclarationGroupOperation group } => InitialValues(group),
+                IUsingOperation { Resources: var resource } => [resource],
+                IUsingDeclarationOperation { DeclarationGroup: var group } => InitialValues(group),
+                _ => [],
+            }, isWrapped: false, analysis)),
+            new AnalyzerAction.MemberReference(
+                host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)", "P:Eto.Widget.Style"),
+                (operation, analysis) => (operation switch {
                     IInvocationOperation call => Receiver(call),
-                    IPropertyReferenceOperation { Instance: var instance, Parent: ISimpleAssignmentOperation set } when set.Target == found
-                        && resolution is { ConstantValue: string name } && set.Value.ConstantValue is { HasValue: true, Value: string requested }
-                        && string.Equals(name, requested, StringComparison.Ordinal) => instance,
+                    IPropertyReferenceOperation { Instance: var instance, Parent: ISimpleAssignmentOperation assignment } when assignment.Target == operation
+                        && assignment.Value.ConstantValue.Value is { } style && style.Equals(logicalStyle) => instance,
                     _ => null,
-                }) is { } receiver
-                    && host.Flow(receiver, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(receiver)
-                        .Select(TargetSymbol).FirstOrDefault(member => IsOneOf(member?.ContainingType, plain) && IsOneOf(member, sdk.SharedInstances)) is { } cached)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.CachedInstance, receiver.Syntax.GetLocation(), receiver.Syntax, DisplayName(cached)));
-            }),
+                }) is { } font && host.Flow(font, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(font).Select(TargetSymbol)
+                    .FirstOrDefault(member => IsOneOf(member?.ContainingType, fontCaches) && IsShared(member)) is { } shared
+                    ? [Diagnostic.Create(Descriptors.CachedInstance, font.Syntax.GetLocation(), font.Syntax, DisplayName(shared))]
+                    : []),
         ];
 
-        static IEnumerable<IOperation> Sources(IOperation origin, bool wrapped)
-            => origin switch {
-                IInvocationOperation call => Given(call, wrapped),
-                IAwaitOperation { Operation: var awaited } => [awaited],
-                IAnonymousFunctionOperation { Body: var body } => body.Descendants(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
-                    .OfType<IReturnOperation>().Select(static returned => returned.ReturnedValue).OfType<IOperation>(),
-                _ => [],
-            };
+        bool IsShared(ISymbol? member) => IsOneOf(member, sdk.SharedInstances);
 
-        static IEnumerable<IOperation> Given(IInvocationOperation call, bool wrapped)
-            => from made in call.TargetMethod.OriginalDefinition.TypeParameters.Concat(call.TargetMethod.OriginalDefinition.ContainingType.TypeParameters)
-               let returned = call.TargetMethod.OriginalDefinition.ReturnType
-               where !made.HasConstructorConstraint && made.ConstraintTypes.All(static type => type.SpecialType is SpecialType.System_IDisposable)
-                   && (wrapped ? ContainsTypeParameter(returned, made) : SymbolEqualityComparer.Default.Equals(returned, made))
-               let sources = call.Arguments.Where(argument => argument.Parameter is { OriginalDefinition.Type: var taken }
-                       && ContainsTypeParameter(taken is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var produced } ? produced : taken, made))
-                   .Select(static argument => argument.Value)
-                   .Concat(call.Instance is { } receiver && made.TypeParameterKind is TypeParameterKind.Type ? [receiver] : []).ToImmutableArray()
-               where sources.Length is 1
-               select sources[0];
-
-        static IEnumerable<IOperation> Initializers(IVariableDeclarationGroupOperation declared)
-            => from declaration in declared.Declarations
-               from declarator in declaration.Declarators
-               let initializer = declarator.Initializer ?? declaration.Initializer
-               where initializer is not null
-               select initializer.Value;
+        IEnumerable<Diagnostic> Releases(IOperation release, IEnumerable<IOperation> resources, bool isWrapped, OperationAnalysisContext analysis)
+            => release.SemanticModel is not { } model ? [] :
+               from resource in resources
+               let flow = host.Flow(resource, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+               let origins = TraverseBreadthFirst(
+                       flow.ReachingDefinitions(resource).Select(value => (Value: value, IsWrapped: isWrapped)),
+                       row => Sources(row.Value, row.IsWrapped).SelectMany(source => flow.ReachingDefinitions(source)).Select(static value => (Value: value, IsWrapped: true)))
+                   .Where(static row => !Sources(row.Value, row.IsWrapped).Any())
+                   .Select(static row => TargetSymbol(row.Value)).ToImmutableArray()
+               from shared in origins.OfType<ISymbol>().Where(IsShared).Take(1)
+               let edits = release switch {
+                   _ when !origins.All(IsShared) => ImmutableArray<Edit>.Empty,
+                   IUsingDeclarationOperation { Syntax: LocalDeclarationStatementSyntax { AwaitKeyword.RawKind: 0, Declaration: { Variables.Count: 1 } declaration } statement }
+                       when statement.UsingKeyword.TrailingTrivia.All(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia))
+                       => [Edits.Replace(statement, $"{declaration}{statement.SemicolonToken}")],
+                   IInvocationOperation when SkipConversions(resource) is ILocalReferenceOperation or IParameterReferenceOperation
+                       && resource is not IConversionOperation { IsImplicit: false }
+                       && ExplicitParent(release) is IExpressionStatementOperation { Parent: IBlockOperation, Syntax: ExpressionStatementSyntax statement }
+                       => [Edits.Remove(statement, analysis.CancellationToken)],
+                   _ => [],
+               }
+               select Descriptors.CachedInstance.With(resource.Syntax.GetLocation(), model, edits, analysis.CancellationToken, resource.Syntax, DisplayName(shared));
     }
+
+    private static IEnumerable<IOperation> InitialValues(IVariableDeclarationGroupOperation declarations)
+        => from declaration in declarations.Declarations
+           from declarator in declaration.Declarators
+           let initializer = declarator.Initializer ?? declaration.Initializer
+           where initializer is not null
+           select initializer.Value;
+
+    private static IEnumerable<IOperation> Sources(IOperation origin, bool isWrapped)
+        => origin switch {
+            IInvocationOperation { TargetMethod.OriginalDefinition: { ReturnType: var returnType, ContainingType: var containingType } method } call
+                => from parameter in method.TypeParameters.Concat(containingType.TypeParameters)
+                   where !parameter.HasConstructorConstraint && parameter.ConstraintTypes.All(static type => type.SpecialType is SpecialType.System_IDisposable)
+                       && (SymbolEqualityComparer.Default.Equals(returnType, parameter) || (isWrapped && ContainsTypeParameter(returnType, parameter)))
+                   let inputs = call.Arguments.Where(argument => argument.Parameter is { OriginalDefinition.Type: var type }
+                           && ContainsTypeParameter((type as INamedTypeSymbol)?.DelegateInvokeMethod?.ReturnType ?? type, parameter))
+                       .Select(static argument => argument.Value)
+                       .Concat(call.Instance is { } receiver && parameter.TypeParameterKind is TypeParameterKind.Type ? [receiver] : []).ToImmutableArray()
+                   where inputs.Length is 1
+                   select inputs[0],
+            IAwaitOperation { Operation: var awaited } => [awaited],
+            IAnonymousFunctionOperation { Body: var body } => body.Descendants(static part => part is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+                .OfType<IReturnOperation>().Select(static exit => exit.ReturnedValue).OfType<IOperation>(),
+            _ => [],
+        };
 }

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
@@ -14,286 +13,317 @@ namespace Taraz.CSharp.LanguageExt;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CatchPredicateRule() : CompilationStartAnalyzer(Descriptors.CatchPredicate) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static held => new LanguageExtSymbols(held));
-        static bool Testing(ITypeSymbol? type) => type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType.SpecialType: SpecialType.System_Boolean };
-        IMethodSymbol? recovery = package.Handlers.OfType<IMethodSymbol>().FirstOrDefault(method
-            => method is { Arity: 2, Parameters: [{ Type: var tested }, { Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var handled } }] }
-            && Testing(tested) && IsSame(handled, package.Kind));
-        ImmutableArray<IMethodSymbol> caught = [.. package.Catches.OfType<IMethodSymbol>()
-            .Where(static method => method.Parameters.Any(static parameter => Testing(parameter.Type)))];
-        ImmutableArray<ISymbol> suspended = [
-            .. package.Suspensions,
-            .. package.Lifts.OfType<IMethodSymbol>().Where(static method => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate)),
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        static bool IsPredicate(ITypeSymbol? type) => type is INamedTypeSymbol { DelegateInvokeMethod.ReturnType.SpecialType: SpecialType.System_Boolean };
+        IMethodSymbol? catchFunction = host.Members("O:LanguageExt.Prelude.catch").OfType<IMethodSymbol>().FirstOrDefault(method
+            => method is { Arity: 2, Parameters: [{ Type: var condition }, { Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var recovered } }] }
+            && IsPredicate(condition) && IsSame(recovered, package.Kind));
+        ImmutableArray<ISymbol> catchMethods = host.Members("O:LanguageExt.IO`1.Catch")
+            .RemoveAll(static member => member is not IMethodSymbol method || !method.Parameters.Any(static parameter => IsPredicate(parameter.Type)));
+        ImmutableArray<ISymbol> deferring = [
+            .. host.Members("O:LanguageExt.IO.pure", "O:LanguageExt.IO`1.Uninterruptible", "O:LanguageExt.IO`1.Timeout", "O:LanguageExt.IO`1.ApplyBack"),
+            .. package.Lifts.OfType<IMethodSymbol>().Where(Mutations.TakesDelegate),
         ];
-        ImmutableArray<ISymbol> recoveries = package.Alternatives;
-        bool Recovering(IParameterSymbol? parameter)
+        ImmutableArray<ISymbol> recovering = host.Members(
+            "O:LanguageExt.IO`1.Catch", "O:LanguageExt.IO`1.IfFail", "O:LanguageExt.IO`1.Match", "O:LanguageExt.IO`1.Combine");
+        bool IsDeferred(IInvocationOperation call) => IsOneOf(call.TargetMethod, deferring) || IsOneOf(call.TargetMethod, recovering);
+        bool ReturnsEffect(IParameterSymbol? parameter)
             => parameter?.OriginalDefinition.Type is INamedTypeSymbol type
             && (IsSame(type, package.IO) || (type.DelegateInvokeMethod?.ReturnType is INamedTypeSymbol returned && (IsSame(returned, package.IO) || IsSame(returned, package.Kind))));
-        IEnumerable<IOperation> Handlers(IOperation end)
-            => end is IInvocationOperation call && IsOneOf(call.TargetMethod, recoveries)
-                ? call.Arguments.Where(argument => Recovering(argument.Parameter)).Select(static argument => argument.Value)
+        IEnumerable<IOperation> Recoveries(IOperation origin)
+            => origin is IInvocationOperation call && IsOneOf(call.TargetMethod, recovering)
+                ? call.Arguments.Where(argument => ReturnsEffect(argument.Parameter)).Select(static argument => argument.Value)
                 : [];
-        IOperation? Moved(IOperation held)
-            => held switch {
+        IOperation? EffectSource(IOperation effect)
+            => effect switch {
                 IAnonymousFunctionOperation function => SingleOperation(function.Body),
-                IInvocationOperation call when IsOneOf(call.TargetMethod, suspended) || IsOneOf(call.TargetMethod, recoveries) => null,
+                IInvocationOperation call when IsDeferred(call) => null,
                 IInvocationOperation { Instance: { } receiver } call when IsSame(call.TargetMethod.ContainingType, package.IO) => receiver,
-                _ => package.Narrowed(held),
+                _ => package.NarrowedOperand(effect),
             };
-        bool Deferred(IOperation end)
-            => end switch {
-                IConversionOperation { OperatorMethod.ContainingType: { } owner } => IsSame(owner, package.IO),
-                IInvocationOperation call => IsOneOf(call.TargetMethod, suspended) || IsOneOf(call.TargetMethod, recoveries),
-                _ => false,
-            };
-        return recovery is null || caught.IsEmpty ? [] : [new AnalyzerAction.MemberReference([.. caught], (found, analysis) => {
-            if (found is IInvocationOperation {
-                    Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access },
-                    Instance: { } source,
-                    SemanticModel: { } model,
+        return catchFunction is null ? [] : [
+            new AnalyzerAction.MemberReference(catchMethods, (operation, analysis) =>
+                operation is IInvocationOperation {
+                    Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access }, Instance: { } source, SemanticModel: { } model,
                 } call
-                && !IsCapturedAsSyntax(call, host) && call.Arguments.Length == recovery.Parameters.Length
-                && call.Arguments.All(argument => argument.Parameter is { Ordinal: var ordinal } && ordinal < recovery.Parameters.Length)
-                && call.Arguments.FirstOrDefault(static argument => Testing(argument.Parameter?.Type)) is { Value: var predicate }
+                && !IsCapturedAsSyntax(call, host) && call.Arguments.Length == catchFunction.Parameters.Length
+                && call.Arguments.All(argument => argument.Parameter is { Ordinal: var ordinal } && ordinal < catchFunction.Parameters.Length)
+                && call.Arguments.FirstOrDefault(static argument => IsPredicate(argument.Parameter?.Type)) is { Value: var predicate }
                 && !(Lambda(predicate) is { } function && SingleOperation(function.Body)?.ConstantValue is { HasValue: true, Value: true })
                 && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                && TraverseBreadthFirst(flow.ReachingDefinitions(source, Moved), end => Handlers(end).SelectMany(handler => flow.ReachingDefinitions(handler, Moved))).Any(end => !Deferred(end))
+                && TraverseBreadthFirst(
+                        flow.ReachingDefinitions(source, EffectSource), origin => Recoveries(origin).SelectMany(recovery => flow.ReachingDefinitions(recovery, EffectSource)))
+                    .Any(origin => origin switch {
+                        IConversionOperation { OperatorMethod.ContainingType: { } owner } => !IsSame(owner, package.IO),
+                        IInvocationOperation inner => !IsDeferred(inner),
+                        _ => true,
+                    })
                 && call.Arguments.Where(static argument => argument.ArgumentKind is not ArgumentKind.DefaultValue)
                     .OrderBy(static argument => argument.Syntax.SpanStart)
-                    .Join(recovery.Parameters, static argument => argument.Parameter?.Ordinal, static parameter => parameter.Ordinal,
-                        static (argument, parameter) => (argument, parameter)) is var passed)
-                analysis.ReportDiagnostic(Descriptors.CatchPredicate.With(
-                    call.Syntax.GetLocation(), model, [Edits.Replace(call.Syntax, $"{access.Expression} | {recovery}({passed:,})")], analysis.CancellationToken));
-        })];
+                    .Join(catchFunction.Parameters, static argument => argument.Parameter?.Ordinal, static parameter => parameter.Ordinal,
+                        static (argument, parameter) => (argument, parameter)) is var arguments
+                    ? [
+                        Descriptors.CatchPredicate.With(
+                            call.Syntax.GetLocation(), model, [Edits.Replace(call.Syntax, $"{access.Expression} | {catchFunction}({arguments:,})")], analysis.CancellationToken),
+                    ]
+                    : []),
+        ];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ErrorTypeTestRule() : CompilationStartAnalyzer(Descriptors.ErrorTypeTest) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static held => new LanguageExtSymbols(held));
-        ISymbol? runtime = host.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(GetType)).FirstOrDefault();
-        ISymbol? display = host.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(ToString)).FirstOrDefault();
-        ImmutableArray<ISymbol> names = host.Members("P:System.Reflection.MemberInfo.Name", "P:System.Type.FullName");
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        ISymbol? getType = host.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(GetType)).FirstOrDefault();
+        ISymbol? toString = host.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(ToString)).FirstOrDefault();
+        ImmutableArray<ISymbol> typeNames = host.Members("P:System.Reflection.MemberInfo.Name", "P:System.Type.FullName");
         ImmutableArray<ISymbol> counts = host.Members("P:LanguageExt.Common.Error.Count");
         ImmutableArray<ISymbol> codes = host.Members("P:LanguageExt.Common.Error.Code");
+        ImmutableArray<ISymbol> parts = host.Members("P:LanguageExt.Common.Error.Head", "O:LanguageExt.Common.Error.Filter");
+        ImmutableArray<ISymbol> folds = host.Members("O:LanguageExt.Common.Error.FoldM", "O:LanguageExt.Common.Error.ForAllM");
+        ImmutableArray<ISymbol> searches = host.Members("O:LanguageExt.Common.Error.IsType", "O:LanguageExt.Common.Error.HasCode", "O:LanguageExt.Common.Error.Is");
         INamedTypeSymbol? exception = host.Type(typeof(Exception));
-        object? aggregate = host.Members("F:LanguageExt.Common.ErrorCodes.ManyErrors").OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue;
-        bool Shown(IInvocationOperation call)
-            => ExplicitParent(call) switch {
-                IInvocationOperation { Instance: { } receiver, TargetMethod: var method } => SkipConversions(receiver) == call && OverriddenMembersAndSelf(method).Any(held => IsSame(held, display)),
-                IPropertyReferenceOperation { Instance: { } receiver, Property: var property }
-                    => SkipConversions(receiver) == call && OverriddenMembersAndSelf(property).Any(held => IsOneOf(held, names)),
-                IInterpolationOperation or IArgumentOperation { Parent: IInvocationOperation { Parent: IInterpolatedStringAppendOperation } } => true,
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String } => true,
-                _ => false,
-            };
+        object? manyErrorsCode = host.Members("F:LanguageExt.Common.ErrorCodes.ManyErrors").OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue;
+
+        // --- [ERRORS]
+
         bool IsError(IOperation value) => IsSame(value.Type, package.Error);
-        bool Many(ITypeSymbol? type) => BaseTypesAndSelf(type).Any(held => IsSame(held, package.ManyErrors));
-        bool Case(ITypeSymbol? type) => !Many(type) && BaseTypesAndSelf(type).Skip(1).Any(held => IsSame(held, package.Error));
-        static IOperation? Owner(IOperation read, ImmutableArray<ISymbol> members)
-            => TargetSymbol(read) is { } member && OverriddenMembersAndSelf(member).Any(held => IsOneOf(held, members))
+        bool IsManyErrors(ITypeSymbol? type) => BaseTypesAndSelf(type).Any(ancestor => IsSame(ancestor, package.ManyErrors));
+        bool IsSingleErrorType(ITypeSymbol? type) => !IsManyErrors(type) && BaseTypesAndSelf(type).Skip(1).Any(ancestor => IsSame(ancestor, package.Error));
+        static IOperation? MemberOwner(IOperation read, ImmutableArray<ISymbol> members)
+            => TargetSymbol(read) is { } member && OverriddenMembersAndSelf(member).Any(declaration => IsOneOf(declaration, members))
                 ? (read as IInvocationOperation)?.Instance ?? (read as IMemberReferenceOperation)?.Instance
                 : null;
-        IOperation? Whole(IOperation part) => Owner(part, package.Parts);
-        bool Leaf(IOperation origin)
+        IOperation? WholeError(IOperation part) => MemberOwner(part, parts) is { } whole ? SkipConversions(whole) : null;
+        bool IsSingleError(IOperation origin)
             => origin is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } callback }
-                ? FirstAncestor<IAnonymousFunctionOperation>(origin, held => IsSame(held.Symbol, callback))
-                        is { Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var visitor } } } }
-                    && OverriddenMembersAndSelf(visitor).Any(held => IsOneOf(held, package.Leaves))
-                : Case(origin.Type) || (TargetSymbol(origin) is IMethodSymbol { Parameters: var given } made
-                    && (IsOneOf(made, package.Errors) || (made.MethodKind is MethodKind.Conversion && IsSame(made.ContainingType, package.Error)))
-                    && !(given is [{ Type: var only }] && BaseTypesAndSelf(only).Any(held => IsSame(held, exception))));
-        static bool Bounded(BinaryOperatorKind kind, object? bound, bool outcome)
-            => bound is int limit && outcome == (kind is BinaryOperatorKind.Equals or BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual)
-                && limit < (kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.GreaterThanOrEqual ? 3 : 2);
-        bool Single(IPatternOperation pattern, bool outcome)
+                ? FirstAncestor<IAnonymousFunctionOperation>(origin, ancestor => IsSame(ancestor.Symbol, callback))
+                        is { Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var fold } } } }
+                    && OverriddenMembersAndSelf(fold).Any(declaration => IsOneOf(declaration, folds))
+                : IsSingleErrorType(origin.Type) || (TargetSymbol(origin) is IMethodSymbol { Parameters: var parameters } factory
+                    && (IsOneOf(factory, package.ErrorFactories) || (factory.MethodKind is MethodKind.Conversion && IsSame(factory.ContainingType, package.Error)))
+                    && !(parameters is [{ Type: var input }] && BaseTypesAndSelf(input).Any(ancestor => IsSame(ancestor, exception))));
+
+        // --- [COUNTS]
+
+        static bool LimitsToOne(BinaryOperatorKind comparison, object? constant, bool outcome)
+            => constant is int limit && outcome == (comparison is BinaryOperatorKind.Equals or BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual)
+                && limit < (comparison is BinaryOperatorKind.LessThan or BinaryOperatorKind.GreaterThanOrEqual ? 3 : 2);
+        bool ProvesSingle(IPatternOperation pattern, bool outcome)
             => pattern switch {
-                INegatedPatternOperation negated => Single(negated.Pattern, !outcome),
-                IBinaryPatternOperation { OperatorKind: var joined, LeftPattern: var left, RightPattern: var right } => outcome == (joined is BinaryOperatorKind.And)
-                    ? Single(left, outcome) || Single(right, outcome)
-                    : Single(left, outcome) && Single(right, outcome),
-                IConstantPatternOperation constant => Bounded(BinaryOperatorKind.Equals, constant.Value.ConstantValue.Value, outcome),
-                IRelationalPatternOperation relation => Bounded(relation.OperatorKind, relation.Value.ConstantValue.Value, outcome),
-                ITypePatternOperation { MatchedType: var type } => !outcome && Many(type),
-                IDeclarationPatternOperation { MatchedType: var type } => !outcome && Many(type),
-                IRecursivePatternOperation { MatchedType: var type, PropertySubpatterns: var parts, DeconstructionSubpatterns: var positions } => outcome
-                    ? parts.Any(part => Owner(part.Member, counts) is not null && Single(part.Pattern, outcome))
-                    : Many(type) && parts.IsEmpty && positions.IsEmpty,
+                INegatedPatternOperation negated => ProvesSingle(negated.Pattern, !outcome),
+                IBinaryPatternOperation { OperatorKind: var combining, LeftPattern: var left, RightPattern: var right } => outcome == (combining is BinaryOperatorKind.And)
+                    ? ProvesSingle(left, outcome) || ProvesSingle(right, outcome)
+                    : ProvesSingle(left, outcome) && ProvesSingle(right, outcome),
+                IConstantPatternOperation constant => LimitsToOne(BinaryOperatorKind.Equals, constant.Value.ConstantValue.Value, outcome),
+                IRelationalPatternOperation relation => LimitsToOne(relation.OperatorKind, relation.Value.ConstantValue.Value, outcome),
+                ITypePatternOperation { MatchedType: var type } => !outcome && IsManyErrors(type),
+                IDeclarationPatternOperation { MatchedType: var type } => !outcome && IsManyErrors(type),
+                IRecursivePatternOperation { MatchedType: var type, PropertySubpatterns: var properties, DeconstructionSubpatterns: var positions } => outcome
+                    ? properties.Any(part => MemberOwner(part.Member, counts) is not null && ProvesSingle(part.Pattern, outcome))
+                    : IsManyErrors(type) && properties.IsEmpty && positions.IsEmpty,
                 _ => false,
             };
-        bool Excluded(IOperation site, ImmutableArray<IOperation> origins, DataFlow flow) {
-            bool Shared(IOperation held)
-                => origins is [var origin] && flow.ReachingDefinitions(held, Whole) is [var other]
+        bool IsGuardedSingle(IOperation site, ImmutableArray<IOperation> origins, DataFlow flow) {
+            bool IsTested(IOperation value)
+                => origins is [var origin] && flow.ReachingDefinitions(value, WholeError) is [var other]
                 && flow.SameOrigin(origin, other, static property => property.SetMethod is null or { IsInitOnly: true });
-            bool Counted(IOperation held) => Owner(SkipConversions(held), counts) is { } owner && Shared(owner);
+            bool IsTestedCount(IOperation value) => MemberOwner(SkipConversions(value), counts) is { } error && IsTested(error);
             return flow.Guarded(site, (condition, outcome) => SkipConversions(condition) switch {
-                IIsTypeOperation { ValueOperand: var held, TypeOperand: var type } => !outcome && Many(type) && Shared(held),
-                IIsPatternOperation { Value: var held, Pattern: var pattern } => Single(pattern, outcome) && (Counted(held) || Shared(held)),
-                IBinaryOperation { OperatorKind: var kind, LeftOperand: var left, RightOperand: var right } =>
-                    (Bounded(kind, right.ConstantValue.Value, outcome) && Counted(left))
-                    || (kind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals && Bounded(kind, left.ConstantValue.Value, outcome) && Counted(right)),
+                IIsTypeOperation { ValueOperand: var value, TypeOperand: var type } => !outcome && IsManyErrors(type) && IsTested(value),
+                IIsPatternOperation { Value: var value, Pattern: var pattern } => ProvesSingle(pattern, outcome) && (IsTestedCount(value) || IsTested(value)),
+                IBinaryOperation { OperatorKind: var comparison, LeftOperand: var left, RightOperand: var right }
+                    => (LimitsToOne(comparison, right.ConstantValue.Value, outcome) && IsTestedCount(left))
+                    || (comparison is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals && LimitsToOne(comparison, left.ConstantValue.Value, outcome) && IsTestedCount(right)),
                 _ => false,
             });
         }
 
-        bool Known(IOperation compared)
-            => compared.ConstantValue is { HasValue: true, Value: int stated } ? stated is not 0 && !Equals(stated, aggregate)
-                : Owner(SkipConversions(compared), codes) is IFieldReferenceOperation { Field.IsStatic: true };
-        IOperation? Coded(IOperation read) => Owner(SkipConversions(read), codes) is { } owner && IsError(owner) ? owner : null;
-        bool Accumulated(IOperation test)
+        // --- [TESTS]
+
+        bool IsSingleErrorCode(IOperation value)
+            => value.ConstantValue is { HasValue: true, Value: int code } ? code is not 0 && !Equals(code, manyErrorsCode)
+                : MemberOwner(SkipConversions(value), codes) is IFieldReferenceOperation { Field.IsStatic: true };
+        IOperation? CodeOwner(IOperation read) => MemberOwner(SkipConversions(read), codes) is { } error && IsError(error) ? error : null;
+        bool TestsManyErrors(IOperation test)
             => test.DescendantsAndSelf().Any(nested => nested switch {
-                IPatternOperation { InputType: var input, NarrowedType: var type } when IsSame(input, package.Error) && Many(type) => true,
-                { ConstantValue: { HasValue: true, Value: int stated } } => Equals(stated, aggregate),
+                IPatternOperation { InputType: var input, NarrowedType: var type } when IsSame(input, package.Error) && IsManyErrors(type) => true,
+                { ConstantValue: { HasValue: true, Value: int code } } => Equals(code, manyErrorsCode),
                 _ => false,
             });
-        bool Covers(IOperation subject, IOperation test) => IsError(subject) && test is IPatternOperation pattern ? Single(pattern, outcome: false) : Accumulated(test);
-        IOperation? Narrowing(IPatternOperation nested)
-            => nested is IConstantPatternOperation { Value: var value }
-                ? Known(value) && MatchedValue(nested) is { } read ? Coded(read) : null
-                : IsSame(nested.InputType, package.Error) && Case(nested.NarrowedType) ? MatchedValue(nested) : null;
-        IEnumerable<(IOperation Site, IOperation Tested, ITypeSymbol? Type)> Cases(IOperation site, IOperation test, IOperation subject)
-            => (test is IPatternOperation
-                    ? from nested in test.DescendantsAndSelf().OfType<IPatternOperation>()
-                      where !Iterate<IOperation>(nested, static held => held.Parent is IPatternOperation or IPropertySubpatternOperation ? held.Parent : null)
-                          .OfType<IPatternOperation>().Any(held => IsSame(held.InputType, package.Error) && Single(held, outcome: true))
-                      select (Tested: Narrowing(nested), Type: nested is IConstantPatternOperation ? null : nested.NarrowedType)
-                    : [(Known(test) ? Coded(subject) : null, null)])
-                .Where(static found => found.Tested is not null).Take(1).Select(found => (site, found.Tested, (ITypeSymbol?)found.Type));
-        IEnumerable<(IOperation Site, IOperation Tested, ITypeSymbol? Type)> Tests(IOperation operation)
-            => operation switch {
-                IIsTypeOperation test when IsError(test.ValueOperand) && Case(test.TypeOperand) => [(test, test.ValueOperand, test.TypeOperand)],
-                IConversionOperation { IsImplicit: false } cast when IsError(cast.Operand) && Case(cast.Type) => [(cast, cast.Operand, cast.Type)],
-                IInvocationOperation { Instance: { } instance } call when IsError(instance)
-                    && IsSame(call.TargetMethod, runtime) && !IsInside<INameOfOperation>(call) && !Shown(call) => [(call, instance, package.Error)],
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
-                    when (Known(right) ? Coded(left) : Known(left) ? Coded(right) : null) is { } owner => [(operation, owner, null)],
-                IIsPatternOperation test when !Accumulated(test.Pattern) => Cases(test, test.Pattern, test.Value),
-                _ when SwitchArms(operation) is ( { } subject, var arms) =>
-                    arms.TakeWhile(arm => arm.Test is not { } test || !Covers(subject, test) || arm.Guard is not (null or { ConstantValue.Value: true }))
-                        .Select(static arm => arm.Test).OfType<IOperation>().SelectMany(test => Cases(test, test, subject)),
+        bool CoversManyErrors(IOperation subject, IOperation test) => IsError(subject) && test is IPatternOperation pattern ? ProvesSingle(pattern, outcome: false) : TestsManyErrors(test);
+        bool IsTextOnly(IInvocationOperation call)
+            => ExplicitParent(call) switch {
+                IInvocationOperation { Instance: { } receiver, TargetMethod: var method }
+                    => SkipConversions(receiver) == call && OverriddenMembersAndSelf(method).Any(declaration => IsSame(declaration, toString)),
+                IPropertyReferenceOperation { Instance: { } receiver, Property: var property }
+                    => SkipConversions(receiver) == call && OverriddenMembersAndSelf(property).Any(declaration => IsOneOf(declaration, typeNames)),
+                IInterpolationOperation or IArgumentOperation { Parent: IInvocationOperation { Parent: IInterpolatedStringAppendOperation } } => true,
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String } => true,
+                _ => false,
+            };
+        bool IsInSingleErrorPattern(IPatternOperation pattern)
+            => Iterate<IOperation>(pattern, static nested => nested.Parent is IPatternOperation or IPropertySubpatternOperation ? nested.Parent : null)
+                .OfType<IPatternOperation>().Any(outer => IsSame(outer.InputType, package.Error) && ProvesSingle(outer, outcome: true));
+        IEnumerable<(IOperation Site, IOperation Error, ITypeSymbol? Type)> PatternTests(IOperation site, IPatternOperation pattern)
+            => pattern switch {
+                IConstantPatternOperation { Value: var value }
+                    => IsSingleErrorCode(value) && MatchedValue(pattern) is { } read && CodeOwner(read) is { } error ? [(site, error, null)] : [],
+                _ when IsSame(pattern.InputType, package.Error) && IsSingleErrorType(pattern.NarrowedType) && MatchedValue(pattern) is { } error
+                    => [(site, error, pattern.NarrowedType)],
                 _ => [],
             };
-        bool Searched(IOperation site)
-            => Iterate(site, static held => held.Parent is IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalOr } either ? either : null).Last()
-                .DescendantsAndSelf().Any(held => Owner(held, package.Searches) is not null);
-        return package.Error is null || package.Leaves.IsEmpty ? [] : [new AnalyzerAction.Operation(
-            [
+        IEnumerable<(IOperation Site, IOperation Error, ITypeSymbol? Type)> MatchTests(IOperation site, IOperation test, IOperation subject)
+            => test is IPatternOperation
+                ? test.DescendantsAndSelf().OfType<IPatternOperation>().Where(pattern => !IsInSingleErrorPattern(pattern)).SelectMany(pattern => PatternTests(site, pattern)).Take(1)
+                : IsSingleErrorCode(test) && CodeOwner(subject) is { } error ? [(site, error, null)] : [];
+        IEnumerable<(IOperation Site, IOperation Error, ITypeSymbol? Type)> ErrorTests(IOperation operation)
+            => operation switch {
+                IIsTypeOperation test when IsError(test.ValueOperand) && IsSingleErrorType(test.TypeOperand) => [(test, test.ValueOperand, test.TypeOperand)],
+                IConversionOperation { IsImplicit: false } cast when IsError(cast.Operand) && IsSingleErrorType(cast.Type) => [(cast, cast.Operand, cast.Type)],
+                IInvocationOperation { Instance: { } instance } call when IsError(instance)
+                    && IsSame(call.TargetMethod, getType) && !IsInside<INameOfOperation>(call) && !IsTextOnly(call) => [(call, instance, package.Error)],
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
+                    when (IsSingleErrorCode(right) ? CodeOwner(left) : IsSingleErrorCode(left) ? CodeOwner(right) : null) is { } error => [(operation, error, null)],
+                IIsPatternOperation test when !TestsManyErrors(test.Pattern) => MatchTests(test, test.Pattern, test.Value),
+                _ when SwitchArms(operation) is ( { } subject, var arms)
+                    => arms.TakeWhile(arm => arm.Test is not { } test || !CoversManyErrors(subject, test) || arm.Guard is not (null or { ConstantValue.Value: true }))
+                        .Select(static arm => arm.Test).OfType<IOperation>().SelectMany(test => MatchTests(test, test, subject)),
+                _ => [],
+            };
+        bool IsJoinedToSearch(IOperation site)
+            => Iterate(site, static operand => operand.Parent is IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalOr } either ? either : null).Last()
+                .DescendantsAndSelf().Any(operand => MemberOwner(operand, searches) is not null);
+        return package.Error is null || folds.IsEmpty ? [] : [
+            new AnalyzerAction.Operation([
                 OperationKind.IsType, OperationKind.IsPattern, OperationKind.Conversion, OperationKind.Invocation, OperationKind.Binary, OperationKind.SwitchExpression,
                 OperationKind.Switch,
-            ],
-            (operation, analysis) => {
-                foreach ((IOperation site, IOperation tested, ITypeSymbol? type) in
-                    from test in Tests(operation)
-                    where !Searched(test.Site)
-                    let flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)
-                    let origins = flow.ReachingDefinitions(test.Tested, Whole)
-                    where !origins.All(Leaf) && !Excluded(test.Site, origins, flow)
-                    select test) {
-                    SyntaxNode searched = Iterate(SkipConversions(tested), part => Whole(part) is { } whole ? SkipConversions(whole) : null).Last().Syntax;
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.ErrorTypeTest, site.Syntax.GetLocation(), site.Syntax, searched, type is null
-                        ? "Is(<error>)"
-                        : $"IsType<{(IsSame(type, package.Error) ? "E" : type.ToDisplayString(s_displayFormat))}>()"));
-                }
-            })];
+            ], (operation, analysis) =>
+                from test in ErrorTests(operation)
+                where !IsJoinedToSearch(test.Site)
+                let flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                let origins = flow.ReachingDefinitions(test.Error, WholeError)
+                where !origins.All(IsSingleError) && !IsGuardedSingle(test.Site, origins, flow)
+                select Diagnostic.Create(
+                    Descriptors.ErrorTypeTest, test.Site.Syntax.GetLocation(), test.Site.Syntax, Iterate(SkipConversions(test.Error), WholeError).Last().Syntax,
+                    test.Type is null ? "Is(<error>)" : IsSame(test.Type, package.Error) ? "IsType<E>()" : $"IsType<{test.Type.ToDisplayString(s_displayFormat)}>()")),
+        ];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RecoveredCancellationRule() : CompilationStartAnalyzer(Descriptors.RecoveredCancellation) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static held => new LanguageExtSymbols(held));
-        ISymbol? expected = host.Members("P:LanguageExt.Common.Error.IsExpected").FirstOrDefault();
-        ISymbol? exceptional = host.Members("P:LanguageExt.Common.Error.IsExceptional").FirstOrDefault();
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        ISymbol? isExpected = host.Members("P:LanguageExt.Common.Error.IsExpected").FirstOrDefault();
+        ISymbol? isExceptional = host.Members("P:LanguageExt.Common.Error.IsExceptional").FirstOrDefault();
         ISymbol? code = host.Members("P:LanguageExt.Common.Error.Code").FirstOrDefault();
-        ImmutableArray<ISymbol> thrown = host.Members("O:LanguageExt.Common.Error.HasException");
-        ImmutableArray<ISymbol> typed = host.Members("O:LanguageExt.Common.Error.IsType");
-        ImmutableArray<ISymbol> identified = host.Members("O:LanguageExt.Common.Error.Is", "O:LanguageExt.Common.Error.HasCode");
+        ImmutableArray<ISymbol> exceptionTests = host.Members("O:LanguageExt.Common.Error.HasException");
+        ImmutableArray<ISymbol> typeTests = host.Members("O:LanguageExt.Common.Error.IsType");
+        ImmutableArray<ISymbol> errorTests = host.Members("O:LanguageExt.Common.Error.Is", "O:LanguageExt.Common.Error.HasCode");
+        ImmutableArray<ISymbol> recoveries = host.Members(
+            "O:LanguageExt.Prelude.catch", "O:LanguageExt.Prelude.expected", "O:LanguageExt.Prelude.expectedOf", "O:LanguageExt.Prelude.expectedFold",
+            "O:LanguageExt.Prelude.expectedOfFold", "O:LanguageExt.FallibleExtensions.Catch", "O:LanguageExt.FallibleExtensions.CatchIO",
+            "O:LanguageExt.FallibleExtensionsE.Catch", "O:LanguageExt.IO`1.Catch", "O:LanguageExt.IO`1.IfFail", "O:LanguageExt.Eff`1.IfFail",
+            "O:LanguageExt.Eff`1.IfFailEff", "O:LanguageExt.Eff`2.IfFail", "O:LanguageExt.Eff`2.IfFailEff", "O:LanguageExt.Fin`1.IfFail");
+        ImmutableArray<ISymbol> failures = host.Members(
+            "O:LanguageExt.IO.fail", "O:LanguageExt.Fin.Fail", "O:LanguageExt.Try.Fail", "O:LanguageExt.Eff.Fail", "O:LanguageExt.Eff`1.Fail", "O:LanguageExt.Eff`2.Fail",
+            "O:LanguageExt.Prelude.Fail", "O:LanguageExt.Prelude.fail", "O:LanguageExt.Prelude.error", "O:LanguageExt.Prelude.FailEff", "O:LanguageExt.Prelude.FinFail",
+            "O:LanguageExt.Prelude.raise", "O:LanguageExt.Traits.Fallible.fail", "O:LanguageExt.Traits.Fallible.error", "O:LanguageExt.Common.Error.Throw",
+            "M:LanguageExt.Fin`1.Fail.#ctor(LanguageExt.Common.Error)");
         ISymbol? cancelled = host.Members("F:LanguageExt.Common.Errors.Cancelled").FirstOrDefault();
-        object? stated = host.Members("F:LanguageExt.Common.ErrorCodes.Cancelled").OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue;
-        static bool Reads(ISymbol read, ISymbol? member) => OverriddenMembersAndSelf(read).Any(held => IsSame(held, member));
-        static bool Given(IOperation? value, IParameterSymbol? error) => value is not null && IsSame(Variable(SkipConversions(value)), error);
-        bool? Covers(ITypeSymbol? type) => type is INamedTypeSymbol named ? InheritsFrom(package.Expected, named) : null;
-        bool? Flag(ISymbol read) => Reads(read, expected) ? true : Reads(read, exceptional) ? false : null;
-        bool? Cancels(IOperation compared)
-            => SkipConversions(compared) switch {
+        object? cancelledCode = host.Members("F:LanguageExt.Common.ErrorCodes.Cancelled").OfType<IFieldSymbol>().FirstOrDefault()?.ConstantValue;
+        static bool IsMember(ISymbol symbol, ISymbol? member) => OverriddenMembersAndSelf(symbol).Any(declaration => IsSame(declaration, member));
+        static bool IsHandledError(IOperation? value, IParameterSymbol? error) => value is not null && IsSame(Variable(SkipConversions(value)), error);
+
+        // --- [CONDITIONS]
+
+        bool? AcceptsExpected(ITypeSymbol? type) => type is INamedTypeSymbol named ? InheritsFrom(package.Expected, named) : null;
+        bool? ExpectedFlag(ISymbol property) => IsMember(property, isExpected) ? true : IsMember(property, isExceptional) ? false : null;
+        bool? IsCancelled(IOperation value)
+            => SkipConversions(value) switch {
                 IFieldReferenceOperation { Field: var field } when IsSame(field.ContainingType, cancelled?.ContainingType) => IsSame(field, cancelled),
-                IPropertyReferenceOperation { Instance: { } owner, Property: var read } when Reads(read, code) => Cancels(owner),
-                { ConstantValue: { HasValue: true, Value: int value } } => Equals(value, stated),
+                IPropertyReferenceOperation { Instance: { } error, Property: var property } when IsMember(property, code) => IsCancelled(error),
+                { ConstantValue: { HasValue: true, Value: int constant } } => Equals(constant, cancelledCode),
                 _ => null,
             };
-        bool? Matches(IPatternOperation pattern)
+        bool? MatchesFlag(IPropertySubpatternOperation part)
+            => part is {
+                Member: IPropertyReferenceOperation { Property: var property }, Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: bool flag } },
+            } ? ExpectedFlag(property) ^ !flag : null;
+        bool? MatchesCancelled(IPatternOperation pattern)
             => pattern switch {
-                INegatedPatternOperation negated => !Matches(negated.Pattern),
-                IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both => Matches(both.LeftPattern) & Matches(both.RightPattern),
-                IBinaryPatternOperation either => Matches(either.LeftPattern) | Matches(either.RightPattern),
-                ITypePatternOperation type => Covers(type.MatchedType),
-                IDeclarationPatternOperation declaration => Covers(declaration.MatchedType),
-                IRecursivePatternOperation { DeconstructionSubpatterns.IsEmpty: true } recursive => recursive.PropertySubpatterns.Aggregate(
-                    Covers(recursive.MatchedType), (held, part) => held & (part is {
-                        Member: IPropertyReferenceOperation { Property: var read },
-                        Pattern: IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: bool said } },
-                    } ? Flag(read) ^ !said : null)),
+                INegatedPatternOperation negated => !MatchesCancelled(negated.Pattern),
+                IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both => MatchesCancelled(both.LeftPattern) & MatchesCancelled(both.RightPattern),
+                IBinaryPatternOperation either => MatchesCancelled(either.LeftPattern) | MatchesCancelled(either.RightPattern),
+                ITypePatternOperation type => AcceptsExpected(type.MatchedType),
+                IDeclarationPatternOperation declaration => AcceptsExpected(declaration.MatchedType),
+                IRecursivePatternOperation { DeconstructionSubpatterns.IsEmpty: true } recursive
+                    => recursive.PropertySubpatterns.Aggregate(AcceptsExpected(recursive.MatchedType), (matches, part) => matches & MatchesFlag(part)),
                 _ => null,
             };
-        bool? Answer(IOperation test, IParameterSymbol? error) {
-            bool Compared(IOperation operand)
-                => Given(operand, error) || (SkipConversions(operand) is IPropertyReferenceOperation { Property: var read } property && Reads(read, code) && Given(property.Instance, error));
+        bool? AcceptsCancelled(IOperation test, IParameterSymbol? error) {
+            bool IsErrorOrCode(IOperation operand)
+                => IsHandledError(operand, error)
+                || (SkipConversions(operand) is IPropertyReferenceOperation { Property: var property, Instance: var owner } && IsMember(property, code) && IsHandledError(owner, error));
             return test switch {
-                IPropertyReferenceOperation { Property: var read } property when Given(property.Instance, error) => Flag(read),
-                IIsTypeOperation type when Given(type.ValueOperand, error) => Covers(type.TypeOperand),
-                IIsPatternOperation match when Given(match.Value, error) => Matches(match.Pattern),
-                IInvocationOperation { TargetMethod: var method } call when Given(call.Instance, error) => (method.TypeArguments, call.Arguments) switch {
-                    _ when IsOneOf(method, thrown) => false,
-                    ([var type], _) when IsOneOf(method, typed) => Covers(type),
-                    (_, [{ Value: var compared }]) when IsOneOf(method, identified) => Cancels(compared),
+                IPropertyReferenceOperation { Property: var property, Instance: var owner } when IsHandledError(owner, error) => ExpectedFlag(property),
+                IIsTypeOperation type when IsHandledError(type.ValueOperand, error) => AcceptsExpected(type.TypeOperand),
+                IIsPatternOperation match when IsHandledError(match.Value, error) => MatchesCancelled(match.Pattern),
+                IInvocationOperation { TargetMethod: var method } call when IsHandledError(call.Instance, error) => (method.TypeArguments, call.Arguments) switch {
+                    _ when IsOneOf(method, exceptionTests) => false,
+                    ([var type], _) when IsOneOf(method, typeTests) => AcceptsExpected(type),
+                    (_, [{ Value: var other }]) when IsOneOf(method, errorTests) => IsCancelled(other),
                     _ => null,
                 },
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } equality
-                    when Compared(left) || Compared(right) => Cancels(Compared(left) ? right : left) ^ equality.OperatorKind is BinaryOperatorKind.NotEquals,
+                    when IsErrorOrCode(left) || IsErrorOrCode(right) => IsCancelled(IsErrorOrCode(left) ? right : left) ^ equality.OperatorKind is BinaryOperatorKind.NotEquals,
                 _ => null,
             };
         }
 
-        bool Takes(IOperation condition, bool outcome, IParameterSymbol? error)
+        bool CanBeCancelled(IOperation condition, bool outcome, IParameterSymbol? error)
             => SkipConversions(condition) switch {
-                { ConstantValue: { HasValue: true, Value: bool said } } => said == outcome,
-                IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => Takes(operand, !outcome, error),
+                { ConstantValue: { HasValue: true, Value: bool constant } } => constant == outcome,
+                IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => CanBeCancelled(operand, !outcome, error),
                 IBinaryOperation {
-                    OperatorKind: (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) and var joined, LeftOperand: var left, RightOperand: var right,
-                } => outcome == (joined is BinaryOperatorKind.ConditionalAnd)
-                    ? Takes(left, outcome, error) && Takes(right, outcome, error)
-                    : Takes(left, outcome, error) || Takes(right, outcome, error),
-                var test => Answer(test, error) is { } answer ? answer == outcome : !test.DescendantsAndSelf().Any(part => Given(part, error)),
+                    OperatorKind: (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) and var combining, LeftOperand: var left, RightOperand: var right,
+                } => outcome == (combining is BinaryOperatorKind.ConditionalAnd)
+                    ? CanBeCancelled(left, outcome, error) && CanBeCancelled(right, outcome, error)
+                    : CanBeCancelled(left, outcome, error) || CanBeCancelled(right, outcome, error),
+                var test => AcceptsCancelled(test, error) is { } accepts ? accepts == outcome : !test.DescendantsAndSelf().Any(operand => IsHandledError(operand, error)),
             };
-        bool Sorts(IOperation condition)
-            => condition.DescendantsAndSelf().Any(held => held switch {
-                IPropertyReferenceOperation { Property: var read } => Flag(read) is not null,
+        bool TestsExpected(IOperation condition)
+            => condition.DescendantsAndSelf().Any(test => test switch {
+                IPropertyReferenceOperation { Property: var property } => ExpectedFlag(property) is not null,
                 IIsTypeOperation { TypeOperand: var type } => IsSame(type, package.Expected),
                 IPatternOperation { NarrowedType: var type } => IsSame(type, package.Expected),
-                IInvocationOperation { TargetMethod: { TypeArguments: [var type] } method } => IsOneOf(method, typed) && IsSame(type, package.Expected),
+                IInvocationOperation { TargetMethod: { TypeArguments: [var type] } method } => IsOneOf(method, typeTests) && IsSame(type, package.Expected),
                 _ => false,
             });
 
+        // --- [HANDLERS]
+
         bool Fails(IOperation result)
-            => result.DescendantsAndSelf().Any(held => held is IThrowOperation
-                || (TargetSymbol(held) is { } member && (IsOneOf(member, package.Refusals) || IsSame(member, cancelled)))
-                || (held is IConversionOperation { OperatorMethod: not null, Operand.Type: var source, Type: var made } && package.Wrapper(made)
-                    && BaseTypesAndSelf(source).Any(type => IsSame(type, package.Error))));
-        bool Recovers(IOperation result, IParameterSymbol? error)
+            => result.DescendantsAndSelf().Any(operation => operation is IThrowOperation
+                || (TargetSymbol(operation) is { } member && (IsOneOf(member, failures) || IsSame(member, cancelled)))
+                || (operation is IConversionOperation { OperatorMethod: not null, Operand.Type: var source, Type: var target } && package.IsKind(target)
+                    && BaseTypesAndSelf(source).Any(ancestor => IsSame(ancestor, package.Error))));
+        bool ReturnsValue(IOperation result, IParameterSymbol? error)
             => !Fails(result)
-            && !result.DescendantsAndSelf().Any(held => (held.Type?.SpecialType is SpecialType.System_Boolean ? held : SwitchArms(held)?.Subject) is { } examined
-                && examined.DescendantsAndSelf().Any(part => Given(part, error)))
+            && !result.DescendantsAndSelf().Any(operation => (operation.Type?.SpecialType is SpecialType.System_Boolean ? operation : SwitchArms(operation)?.Subject) is { } tested
+                && tested.DescendantsAndSelf().Any(operand => IsHandledError(operand, error)))
             && (result is IBlockOperation block ? SingleOperation(block) : result) is var returned
-            && !result.DescendantsAndSelf().OfType<IInvocationOperation>().Any(call => IsInSource(call.TargetMethod) && (call == returned || package.Wrapper(call.Type))
-                && (Given(call.Instance, error) || call.Arguments.Any(argument => Given(argument.Value, error))));
-        static IMethodSymbol? Taken(IArgumentOperation argument) => (argument.Parameter?.OriginalDefinition.Type as INamedTypeSymbol)?.DelegateInvokeMethod;
-        (IParameterSymbol? Error, IBlockOperation Body)? Function(IOperation value, DataFlow flow, CancellationToken cancellation)
+            && !result.DescendantsAndSelf().OfType<IInvocationOperation>().Any(call => IsInSource(call.TargetMethod) && (call == returned || package.IsKind(call.Type))
+                && (IsHandledError(call.Instance, error) || call.Arguments.Any(argument => IsHandledError(argument.Value, error))));
+        static IMethodSymbol? DelegateSignature(IArgumentOperation argument) => (argument.Parameter?.OriginalDefinition.Type as INamedTypeSymbol)?.DelegateInvokeMethod;
+        (IParameterSymbol? Error, IBlockOperation Body)? Function(IOperation value, DataFlow flow, CancellationToken token)
             => flow.ReachingDefinitions(value) is [var origin]
                 ? origin switch {
                     IAnonymousFunctionOperation { Symbol: var function, Body: var body } => (function.Parameters.FirstOrDefault(), body),
-                    IMethodReferenceOperation { Method.OriginalDefinition: { DeclaringSyntaxReferences: [var declared] } function }
-                        when host.Operation(declared.GetSyntax(cancellation), cancellation) switch {
+                    IMethodReferenceOperation { Method.OriginalDefinition: { DeclaringSyntaxReferences: [var declaration] } function }
+                        when host.Operation(declaration.GetSyntax(token), token) switch {
                             IMethodBodyOperation method => method.BlockBody ?? method.ExpressionBody,
                             ILocalFunctionOperation local => local.Body,
                             _ => null,
@@ -301,98 +331,108 @@ public sealed class RecoveredCancellationRule() : CompilationStartAnalyzer(Descr
                     _ => null,
                 }
                 : null;
-        bool Handled(IArgumentOperation recovery, DataFlow flow, CancellationToken cancellation)
-            => Taken(recovery) is { } handler
-                ? !package.Failure(handler.ReturnType) && Function(recovery.Value, flow, cancellation) is (var error, var body) && Recovers(body, error)
-                : flow.ReachingDefinitions(recovery.Value).All(origin => Variable(origin) is null && origin is not IMemberReferenceOperation && Recovers(origin, error: null));
-        bool Cancellable(IInvocationOperation call, DataFlow flow)
-            => package.Effect(call.TargetMethod.ContainingType) || call.TargetMethod.TypeArguments.Any(package.Effect)
+        bool Recovers(IArgumentOperation recovery, DataFlow flow, CancellationToken token)
+            => DelegateSignature(recovery) is { } handler
+                ? !package.IsFailure(handler.ReturnType) && Function(recovery.Value, flow, token) is (var error, var body) && ReturnsValue(body, error)
+                : flow.ReachingDefinitions(recovery.Value).All(origin => Variable(origin) is null && origin is not IMemberReferenceOperation && ReturnsValue(origin, error: null));
+        bool CanRunCancelled(IInvocationOperation call, DataFlow flow)
+            => package.IsEffect(call.TargetMethod.ContainingType) || call.TargetMethod.TypeArguments.Any(package.IsEffect)
             || (Receiver(call) is { } source && flow.ReachingDefinitions(source).Any(origin => IsOneOf(TargetSymbol(origin), package.Runs)));
-        (SyntaxNode Site, SyntaxNode Shown, string Error)? Found(IInvocationOperation call, DataFlow flow, CancellationToken cancellation) {
-            ImmutableArray<IArgumentOperation> supplied = call.Arguments.RemoveAll(argument => call.TargetMethod.IsExtensionMethod && argument.Parameter?.Ordinal is 0);
-            IArgumentOperation? predicate = supplied.FirstOrDefault(static argument => Taken(argument) is { ReturnType.SpecialType: SpecialType.System_Boolean });
-            return (predicate, supplied.RemoveAll(argument => argument == predicate)) switch {
-                ( { } tested, [.., var recovery]) when Function(tested.Value, flow, cancellation) is ( { Name: var error } input, var body) && SingleOperation(body) is { } condition
-                    && Sorts(condition) && Takes(condition, outcome: true, input) && Handled(recovery, flow, cancellation) => (tested.Value.Syntax, condition.Syntax, error),
+        (SyntaxNode Site, SyntaxNode Test, string Error)? RecoveredTest(IInvocationOperation call, DataFlow flow, CancellationToken token) {
+            ImmutableArray<IArgumentOperation> arguments = call.Arguments.RemoveAll(argument => call.TargetMethod.IsExtensionMethod && argument.Parameter?.Ordinal is 0);
+            IArgumentOperation? predicate = arguments.FirstOrDefault(static argument => DelegateSignature(argument) is { ReturnType.SpecialType: SpecialType.System_Boolean });
+            return (predicate, arguments.RemoveAll(argument => argument == predicate)) switch {
+                ( { Value: var test }, [.., var recovery]) when Function(test, flow, token) is ( { Name: var name } error, var body) && SingleOperation(body) is { } condition
+                    && TestsExpected(condition) && CanBeCancelled(condition, outcome: true, error) && Recovers(recovery, flow, token) => (test.Syntax, condition.Syntax, name),
                 (null, [{ Parameter.Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters: [{ Type: var accepted }] } } recovery])
-                    when IsSame(accepted, package.Expected) && Handled(recovery, flow, cancellation) => (call.Syntax, call.Syntax, "error"),
-                (null, [var recovery]) when Function(recovery.Value, flow, cancellation) is ( { Name: var error } input, var body)
-                    && SingleOperation(body) is IConditionalOperation { Condition: var condition, WhenTrue: var present, WhenFalse: { } absent } && Sorts(condition)
-                    && ((Takes(condition, outcome: true, input) && Recovers(present, input) && Fails(absent))
-                        || (Takes(condition, outcome: false, input) && Recovers(absent, input) && Fails(present))) => (recovery.Value.Syntax, condition.Syntax, error),
+                    when IsSame(accepted, package.Expected) && Recovers(recovery, flow, token) => (call.Syntax, call.Syntax, "error"),
+                (null, [{ Value: var handler }]) when Function(handler, flow, token) is ( { Name: var name } error, var body)
+                    && SingleOperation(body) is IConditionalOperation { Condition: var condition, WhenTrue: var whenTrue, WhenFalse: { } whenFalse } && TestsExpected(condition)
+                    && ((CanBeCancelled(condition, outcome: true, error) && ReturnsValue(whenTrue, error) && Fails(whenFalse))
+                        || (CanBeCancelled(condition, outcome: false, error) && ReturnsValue(whenFalse, error) && Fails(whenTrue))) => (handler.Syntax, condition.Syntax, name),
                 _ => null,
             };
         }
 
-        return package.Expected is null || cancelled is null ? [] : [new AnalyzerAction.MemberReference(package.Recoveries, (operation, analysis) => {
-            if (operation is IInvocationOperation call && !IsCapturedAsSyntax(call, host)
-                && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && Cancellable(call, flow)
-                && Found(call, flow, analysis.CancellationToken) is (var site, var shown, var error))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.RecoveredCancellation, site.GetLocation(), shown, error));
-        })];
+        return package.Expected is null || cancelled is null ? [] : [
+            new AnalyzerAction.MemberReference(recoveries, (operation, analysis) =>
+                operation is IInvocationOperation call && !IsCapturedAsSyntax(call, host)
+                && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && CanRunCancelled(call, flow)
+                && RecoveredTest(call, flow, analysis.CancellationToken) is (var site, var test, var error)
+                    ? [Diagnostic.Create(Descriptors.RecoveredCancellation, site.GetLocation(), test, error)]
+                    : []),
+        ];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ErrorMessageMatchRule() : CompilationStartAnalyzer(Descriptors.ErrorMessageMatch) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static held => new LanguageExtSymbols(held));
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
         INamedTypeSymbol text = host.Compilation.GetSpecialType(SpecialType.System_String);
         ImmutableArray<ISymbol> messages = host.Members("P:System.Exception.Message", "P:LanguageExt.Common.Error.Message");
-        ISymbol? rendered = host.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(ToString)).FirstOrDefault();
+        ISymbol? toString = host.Compilation.GetSpecialType(SpecialType.System_Object).GetMembers(nameof(ToString)).FirstOrDefault();
         ImmutableArray<IMethodSymbol> transforms = GetMethods(text,
             nameof(string.Trim), nameof(string.TrimStart), nameof(string.TrimEnd), nameof(string.ToLower), nameof(string.ToLowerInvariant), nameof(string.ToUpper),
             nameof(string.ToUpperInvariant), nameof(string.Normalize), nameof(string.Substring));
-        ImmutableArray<IMethodSymbol> orders = GetMethods(text, nameof(string.CompareTo), nameof(string.Compare), nameof(string.CompareOrdinal));
+        ImmutableArray<IMethodSymbol> orderings = GetMethods(text, nameof(string.CompareTo), nameof(string.Compare), nameof(string.CompareOrdinal));
         ImmutableArray<IMethodSymbol> searches = [
             .. GetMethods(text,
                 nameof(string.Contains), nameof(string.StartsWith), nameof(string.EndsWith), nameof(string.Equals), nameof(string.IndexOf), nameof(string.LastIndexOf),
                 nameof(string.IndexOfAny)),
             .. GetMethods(host.Type(typeof(Regex)), nameof(Regex.IsMatch), nameof(Regex.Match), nameof(Regex.Matches)),
-            .. GetMethods(host.Type("T:System.MemoryExtensions"), "Contains", "StartsWith", "EndsWith", "Equals", "SequenceEqual", "IndexOf"),
+            .. GetMethods(host.Type(typeof(MemoryExtensions)),
+                nameof(MemoryExtensions.Contains), nameof(MemoryExtensions.StartsWith), nameof(MemoryExtensions.EndsWith), nameof(MemoryExtensions.Equals),
+                nameof(MemoryExtensions.SequenceEqual), nameof(MemoryExtensions.IndexOf)),
         ];
-        IOperation? Transformed(IOperation held) => held is IInvocationOperation { Instance: { } inner } call && IsOneOf(call.TargetMethod, transforms) ? inner : null;
-        IOperation? Message(IEnumerable<IOperation> values, DataFlow flow)
-            => TraverseBreadthFirst(values.SelectMany(value => flow.ReachingDefinitions(value, Transformed)), origin => origin is IInterpolatedStringOperation interpolated
-                ? interpolated.Parts.OfType<IInterpolationOperation>().SelectMany(part => flow.ReachingDefinitions(part.Expression, Transformed))
+        IOperation? TransformedText(IOperation value) => value is IInvocationOperation { Instance: { } source } call && IsOneOf(call.TargetMethod, transforms) ? source : null;
+        IOperation? FailureOfMessage(ImmutableArray<IOperation> values, DataFlow flow)
+            => TraverseBreadthFirst(values.SelectMany(value => flow.ReachingDefinitions(value, TransformedText)), origin => origin is IInterpolatedStringOperation interpolated
+                ? interpolated.Parts.OfType<IInterpolationOperation>().SelectMany(part => flow.ReachingDefinitions(part.Expression, TransformedText))
                 : [])
                 .Select(origin => origin switch {
-                    IPropertyReferenceOperation { Instance: { } failure } reference when OverriddenMembersAndSelf(reference.Property).Any(held => IsOneOf(held, messages)) => failure,
-                    IInvocationOperation { Arguments.IsEmpty: true, Instance: { } failure } call
-                        when package.Failure(failure.Type) && OverriddenMembersAndSelf(call.TargetMethod).Any(held => IsSame(held, rendered)) => failure,
+                    IPropertyReferenceOperation { Instance: { } failure, Property: var property }
+                        when OverriddenMembersAndSelf(property).Any(declaration => IsOneOf(declaration, messages)) => failure,
+                    IInvocationOperation { Arguments.IsEmpty: true, Instance: { } failure, TargetMethod: var method }
+                        when package.IsFailure(failure.Type) && OverriddenMembersAndSelf(method).Any(declaration => IsSame(declaration, toString)) => failure,
                     _ => null,
                 })
-                .FirstOrDefault(static found => found is not null);
-        static bool Equated(IInvocationOperation order)
-            => ExplicitParent(order) switch {
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right } =>
-                    left.ConstantValue.Value is 0 || right.ConstantValue.Value is 0,
-                IIsPatternOperation { Pattern: var pattern } => (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern)
-                    is IConstantPatternOperation { Value.ConstantValue.Value: 0 },
+                .FirstOrDefault(static failure => failure is not null);
+        static bool IsEqualityTest(IInvocationOperation ordering)
+            => ExplicitParent(ordering) switch {
+                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
+                    => left.ConstantValue.Value is 0 || right.ConstantValue.Value is 0,
+                IIsPatternOperation { Pattern: var pattern }
+                    => (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern) is IConstantPatternOperation { Value.ConstantValue.Value: 0 },
                 _ => false,
             };
-        static bool Literal(IOperation value) => SkipConversions(value).ConstantValue.Value is string;
-        static bool Textual(IOperation pattern) => Literal(pattern) || pattern.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static constant => Literal(constant.Value));
-        return [new AnalyzerAction.Operation(
-            [OperationKind.Binary, OperationKind.Invocation, OperationKind.IsPattern, OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) => {
-                IEnumerable<IOperation>? values = operation switch {
-                    IBinaryOperation {
-                        OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals,
-                        LeftOperand.Type.SpecialType: SpecialType.System_String, RightOperand.Type.SpecialType: SpecialType.System_String,
-                    } binary when !IsNullConstant(SkipConversions(binary.LeftOperand)) && !IsNullConstant(SkipConversions(binary.RightOperand)) =>
-                        [binary.LeftOperand, binary.RightOperand],
-                    IInvocationOperation call when IsOneOf(call.TargetMethod, searches) || (IsOneOf(call.TargetMethod, orders) && Equated(call)) =>
-                        (call.Instance is { } instance ? [instance] : Enumerable.Empty<IOperation>()).Concat(call.Arguments.Select(static argument => argument.Value)),
-                    IIsPatternOperation { Pattern: var pattern, Value: var tested } when Textual(pattern) => [tested],
-                    _ when SwitchArms(operation) is ({ } tested, var arms) && arms.Any(static arm => arm.Test is { } test && Textual(test)) => [tested],
-                    _ => null,
-                };
-                if (values is not null && Message(values, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } failure)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.ErrorMessageMatch, operation.Syntax.GetLocation(), failure.Syntax,
-                        BaseTypesAndSelf(failure.Type).Any(type => IsSame(type, package.Error))
-                            ? "`IsType<E>()`, `HasException<E>()`, or `HasCode(ErrorCodes.<code>)`"
-                            : "an `is` pattern on the exception type or the code its type declares"));
-            })];
+        static bool IsTextConstant(IOperation value) => SkipConversions(value).ConstantValue.Value is string;
+        static bool MatchesText(IOperation test) => IsTextConstant(test) || test.DescendantsAndSelf().OfType<IConstantPatternOperation>().Any(static constant => IsTextConstant(constant.Value));
+        ImmutableArray<IOperation> ComparedTexts(IOperation operation)
+            => operation switch {
+                IBinaryOperation {
+                    OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals,
+                    LeftOperand: { Type.SpecialType: SpecialType.System_String } left, RightOperand: { Type.SpecialType: SpecialType.System_String } right,
+                } when !IsNullConstant(SkipConversions(left)) && !IsNullConstant(SkipConversions(right)) => [left, right],
+                IInvocationOperation call when IsOneOf(call.TargetMethod, searches) || (IsOneOf(call.TargetMethod, orderings) && IsEqualityTest(call))
+                    => [.. new[] { call.Instance }.OfType<IOperation>(), .. call.Arguments.Select(static argument => argument.Value)],
+                IIsPatternOperation { Pattern: var pattern, Value: var subject } when MatchesText(pattern) => [subject],
+                _ when SwitchArms(operation) is ( { } subject, var arms) && arms.Any(static arm => arm.Test is { } test && MatchesText(test)) => [subject],
+                _ => [],
+            };
+        return [
+            new AnalyzerAction.Operation(
+                [OperationKind.Binary, OperationKind.Invocation, OperationKind.IsPattern, OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) =>
+                    ComparedTexts(operation) is { IsEmpty: false } texts
+                    && FailureOfMessage(texts, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } failure
+                        ? [
+                            Diagnostic.Create(Descriptors.ErrorMessageMatch, operation.Syntax.GetLocation(), failure.Syntax,
+                                BaseTypesAndSelf(failure.Type).Any(ancestor => IsSame(ancestor, package.Error))
+                                    ? "`IsType<E>()`, `HasException<E>()`, or `HasCode(ErrorCodes.<code>)`"
+                                    : "an `is` pattern on the exception type or the code its type declares"),
+                        ]
+                        : []),
+        ];
     }
 }
 
@@ -401,45 +441,39 @@ public sealed class ErrorMessageTemplateRule() : CompilationStartAnalyzer(Descri
     private static readonly Regex s_placeholder = new(@"(?<=(?<!\{)\{)[^{}]+(?=\}(?!\}))", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static held => new LanguageExtSymbols(held));
-        ImmutableArray<INamedTypeSymbol> roots = [.. new[] { package.Expected, package.Exceptional }.OfType<INamedTypeSymbol>()];
-        ConcurrentDictionary<IParameterSymbol, bool> messages = new(SymbolEqualityComparer.Default);
-        IEnumerable<IParameterSymbol> Forwarded(IParameterSymbol parameter, CancellationToken cancellation)
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        ImmutableArray<INamedTypeSymbol> errorTypes = [.. new[] { package.Expected, package.Exceptional }.OfType<INamedTypeSymbol>()];
+        IEnumerable<IParameterSymbol> BaseParameters(IParameterSymbol parameter, CancellationToken token)
             => from reference in parameter.ContainingSymbol.DeclaringSyntaxReferences
-               from argument in reference.GetSyntax(cancellation) switch {
+               from argument in reference.GetSyntax(token) switch {
                    ConstructorDeclarationSyntax { Initializer: { } initializer } => initializer.ArgumentList.Arguments.AsEnumerable(),
                    TypeDeclarationSyntax { BaseList: { } bases } => bases.Types.OfType<PrimaryConstructorBaseTypeSyntax>().SelectMany(static type => type.ArgumentList.Arguments),
                    _ => [],
                }
-               let passed = host.Operation(argument, cancellation) as IArgumentOperation
-               where passed?.Parameter is not null && IsSame(Variable(SkipConversions(passed.Value)), parameter)
-               select passed!.Parameter!;
-        bool Message(IParameterSymbol parameter, CancellationToken cancellation)
-            => messages.GetOrAdd(parameter, input => TraverseBreadthFirst<IParameterSymbol>([input], held => Forwarded(held, cancellation), SymbolEqualityComparer.Default)
-                .Any(held => IsOneOf(held.ContainingType, roots) || IsOneOf(held.ContainingSymbol, package.Errors)));
-        void Report(IOperation operation, OperationAnalysisContext analysis) {
-            foreach (IOperation literal in
-                from argument in operation switch {
-                    IInvocationOperation call => call.Arguments,
-                    IObjectCreationOperation creation => creation.Arguments,
-                    _ => [],
-                }
-                where argument.Parameter is { Type.SpecialType: SpecialType.System_String }
-                select (Argument: argument, Value: SkipConversions(argument.Value)) into supplied
-                where supplied.Value is ILiteralOperation { ConstantValue: { HasValue: true, Value: string written } }
-                    && s_placeholder.Matches(written).Cast<Match>().Any(static match => SyntaxFacts.IsValidIdentifier(match.Value.Split([':', ','], count: 2)[0]))
-                    && Message(supplied.Argument.Parameter!, analysis.CancellationToken)
-                select supplied.Value)
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.ErrorMessageTemplate, literal.Syntax.GetLocation(), literal.Syntax));
-        }
-
-        return package.Errors.IsEmpty ? [] : [
-            new AnalyzerAction.MemberReference([.. package.Errors, .. roots.SelectMany(static root => root.InstanceConstructors)], Report),
-            new AnalyzerAction.Operation([OperationKind.ObjectCreation], (operation, analysis) => {
-                if (operation is IObjectCreationOperation { Constructor.ContainingType: var made }
-                    && !IsOneOf(made, roots) && roots.Any(root => InheritsFrom(made, root)))
-                    Report(operation, analysis);
-            }),
+               let operand = host.Operation(argument, token) as IArgumentOperation
+               where operand?.Parameter is not null && IsSame(Variable(SkipConversions(operand.Value)), parameter)
+               select operand!.Parameter!;
+        bool IsMessage(IParameterSymbol parameter, CancellationToken token)
+            => TraverseBreadthFirst<IParameterSymbol>([parameter], input => BaseParameters(input, token), SymbolEqualityComparer.Default)
+                .Any(target => IsOneOf(target.ContainingType, errorTypes) || IsOneOf(target.ContainingSymbol, package.ErrorFactories));
+        IEnumerable<Diagnostic> Find(IOperation operation, OperationAnalysisContext analysis)
+            => from argument in operation switch {
+                IInvocationOperation call => call.Arguments,
+                IObjectCreationOperation creation => creation.Arguments,
+                _ => [],
+            }
+               where argument.Parameter is { Type.SpecialType: SpecialType.System_String }
+               let literal = SkipConversions(argument.Value)
+               where literal is ILiteralOperation { ConstantValue: { HasValue: true, Value: string text } }
+                   && s_placeholder.Matches(text).Cast<Match>().Any(static match => SyntaxFacts.IsValidIdentifier(match.Value.Split([':', ','], count: 2)[0]))
+                   && IsMessage(argument.Parameter!, analysis.CancellationToken)
+               select Diagnostic.Create(Descriptors.ErrorMessageTemplate, literal.Syntax.GetLocation(), literal.Syntax);
+        return package.ErrorFactories.IsEmpty ? [] : [
+            new AnalyzerAction.MemberReference([.. package.ErrorFactories, .. errorTypes.SelectMany(static type => type.InstanceConstructors)], Find),
+            new AnalyzerAction.Operation([OperationKind.ObjectCreation], (operation, analysis) =>
+                operation is IObjectCreationOperation { Constructor.ContainingType: var type } && !IsOneOf(type, errorTypes) && errorTypes.Any(errorType => InheritsFrom(type, errorType))
+                    ? Find(operation, analysis)
+                    : []),
         ];
     }
 }

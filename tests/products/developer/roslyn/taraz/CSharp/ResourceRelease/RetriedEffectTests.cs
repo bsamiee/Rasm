@@ -69,6 +69,36 @@ public sealed class RetriedEffectTests : CodeFixVerifier<RetriedEffectRule, CSha
             Diagnostic("TRZ3123").WithLocation(0).WithArguments("ConcurrentDictionary.GetOrAdd", "alias.Add(value);"));
 
     [Fact]
+    public Task FillingACacheWithARepeatableValueIsNoEffect()
+        => VerifyAnalyzerAsync(
+            """
+        using System.Collections.Concurrent;
+        using System.IO;
+
+        internal sealed class Entry(string name) {
+            private static readonly ConcurrentDictionary<string, int> Lengths = new();
+            private string? _label;
+            private Stream? _stream;
+
+            internal string Label => _label ??= name.Trim();
+
+            internal Stream Content => _stream ??= File.OpenRead(name);
+
+            internal static string Labeled(ConcurrentDictionary<int, string> entries, int key, Entry entry)
+                => entries.GetOrAdd(key, _ => entry.Label);
+
+            internal static int Counted(ConcurrentDictionary<int, int> entries, int key, string text) =>
+                entries.GetOrAdd(key, _ => {
+                    Lengths.TryAdd(text, text.Length);
+                    return text.Length;
+                });
+
+            internal static Stream Opened(ConcurrentDictionary<int, Stream> entries, int key, Entry entry)
+                => entries.GetOrAdd(key, {|TRZ3123:_ => entry.Content|});
+        }
+        """);
+
+    [Fact]
     public Task SeparatesFactoryLocalDeconstructionFromWritesOutsideTheFactory()
         => VerifyAnalyzerAsync(
             """

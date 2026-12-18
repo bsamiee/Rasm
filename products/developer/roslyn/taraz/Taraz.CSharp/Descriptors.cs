@@ -1,12 +1,6 @@
-using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CodeFixes;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
-using Microsoft.CodeAnalysis.Operations;
-using Taraz.CSharp;
-using Taraz.CSharp.LanguageExt;
 
 namespace Taraz;
 
@@ -320,8 +314,7 @@ internal static partial class Descriptors {
         "Alias declaration, use the declared name or type shape",
         "`{0}` renames a type, write its declared name or type shape at each use",
         "Use an alias to distinguish two referenced types with the same name when both occur in its scope, each through an alias of its own included. " +
-            "Global aliases can cover uses across files.",
-        [WellKnownDiagnosticTags.CompilationEnd]);
+            "Global aliases can cover uses across files.");
 
     public static readonly DiagnosticDescriptor FoldedMember = Create(
         "TRZ3015", nameof(CSharp),
@@ -424,7 +417,7 @@ internal static partial class Descriptors {
         "TRZ3040", nameof(CSharp),
         "Dropped outcome beside an `out` value read afterward, branch on the outcome",
         "`{0}` returns its outcome beside an `out` value, and code reads that value with no test of the outcome, branch on what `{0}` returns",
-        "Branch on the result before reading an output that can be invalid on failure. A method listed in DefinedOutputs*.txt promises to populate it on every path.");
+        "Branch on the result before reading an output that can be invalid on failure. A method with a `FilledOutput` row in MemberRoles*.txt promises to populate it on every path.");
 
     public static readonly DiagnosticDescriptor MissingAccessorTarget = Create(
         "TRZ3041", nameof(CSharp),
@@ -474,9 +467,10 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor DroppedStructEdit = Create(
         "TRZ3048", nameof(CSharp),
-        "Struct method writes a copy, hold the value in a local first",
-        "`{0}` writes a copy of `{1}` that nothing reads, hold `{1}` in a local, call `{0}` on it, and use that local",
-        "A mutation on a temporary, readonly receiver or foreach copy can disappear with that copy. Retain writable storage when the method edits the receiver.");
+        "Struct method runs on a dropped copy, hold the value in a local first",
+        "`{0}` runs on a copy of `{1}` that nothing reads, hold `{1}` in a local, call `{0}` on it, and use that local",
+        "A method called on a temporary, readonly receiver or foreach copy runs on a copy, and an edit it makes disappears with that copy. " +
+            "Retain writable storage when the method edits the receiver.");
 
     public static readonly DiagnosticDescriptor UntestedResult = Create(
         "TRZ3052", nameof(CSharp),
@@ -588,7 +582,7 @@ internal static partial class Descriptors {
         "TRZ3119", nameof(CSharp),
         "Imperative statement, write the expression form",
         "`{0}` is a {1}, write {2}",
-        "Use expressions for decisions and folds for accumulation. Preserve loops that write buffers or perform host operations, including calls through other source files.");
+        "Use expressions for decisions and folds for accumulation. Preserve loops that write buffers or pass each item to a host call, including calls through other source files.");
 
     public static readonly DiagnosticDescriptor Suppression = Create(
         "TRZ3120", nameof(CSharp),
@@ -762,6 +756,11 @@ internal static partial class Descriptors {
         "CA1508",
         "A switch arm testing a union reads the value the union holds, and dataflow analysis reads that arm as one that always matches.");
 
+    public static readonly SuppressionDescriptor NullResult = new(
+        "TRZS2508",
+        "CA1508",
+        "The called member returns null for input it rejects, and dataflow analysis assumes its result is never null.");
+
     public static readonly SuppressionDescriptor ForeignNull = new(
         "TRZS0191",
         "MA0191",
@@ -787,77 +786,6 @@ internal static partial class Descriptors {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class FoldedSumRule() : CompilationStartAnalyzer(Descriptors.FoldedSum) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
-        ImmutableArray<ISymbol> folds = [
-            .. host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Aggregate)}").OfType<IMethodSymbol>()
-                .Concat(host.Table(static held => new LanguageExtSymbols(held)).Methods("Fold"))
-                .Where(static method => method.Parameters.Length == (method.IsExtensionMethod ? 3 : 2)),
-        ];
-        return [new AnalyzerAction.MemberReference(folds, (found, analysis) => {
-            if (found is IInvocationOperation { Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access }, SemanticModel: { } model } call
-                && !IsCapturedAsSyntax(call, host)
-                && Receiver(call) is { } receiver && receiver.Syntax == access.Expression
-                && call.Arguments.FirstOrDefault(static argument => Lambda(argument.Value) is not null) is {
-                    Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod: { Parameters: [var left, var right], ReturnType: var state } },
-                } stepped
-                && Lambda(stepped.Value) is {
-                    Symbol: {
-                        Parameters: [var head, var tail],
-                        ReturnType: { SpecialType: SpecialType.System_Int32 or SpecialType.System_Int64 or SpecialType.System_Double or SpecialType.System_Decimal } total,
-                    },
-                    Syntax: LambdaExpressionSyntax lambda,
-                } step
-                && (IsSame(left.Type, state), IsSame(right.Type, state)) switch {
-                    (true, false) => (Total: head, Item: tail),
-                    (false, true) => (Total: tail, Item: head),
-                    _ => default,
-                } is ({ } accumulator, { } item)
-                && call.Arguments.Any(argument => argument != stepped && argument.Parameter is { } seedParameter && IsSame(seedParameter.OriginalDefinition.Type, state)
-                    && argument.Value.ConstantValue is { HasValue: true, Value: var seed } && seed switch {
-                        0 or 0L => true,
-                        double floating => BitConverter.DoubleToInt64Bits(floating) is 0L,
-                        decimal exact => exact is 0m && decimal.GetBits(exact)[3] is 0,
-                        _ => false,
-                    })
-                && SingleOperation(step.Body) is IBinaryOperation {
-                    OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null or { ContainingType.SpecialType: SpecialType.System_Decimal },
-                    LeftOperand: var leftTerm, RightOperand: var rightTerm, IsChecked: var checkedAddition, Type: var sum,
-                }
-                && IsSame(sum, total)
-                && (checkedAddition || total.SpecialType is SpecialType.System_Double or SpecialType.System_Decimal)
-                && (IsSame(Variable(leftTerm), accumulator) ? rightTerm
-                    : total.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && IsSame(Variable(rightTerm), accumulator) ? leftTerm
-                    : null) is { } term
-                && !term.DescendantsAndSelf().Any(held => IsSame(Variable(held), accumulator))
-                && term.Syntax is ExpressionSyntax expression
-                && (!expression.Ancestors().TakeWhile(ancestor => ancestor != lambda).Any(static ancestor => ancestor is CheckedExpressionSyntax or CheckedStatementSyntax)
-                    || !term.DescendantsAndSelf().Any(static part => part is IBinaryOperation or IUnaryOperation or IConversionOperation
-                        or ICompoundAssignmentOperation or IIncrementOrDecrementOperation))
-                && item.DeclaringSyntaxReferences is [var declared] && declared.GetSyntax(analysis.CancellationToken) is ParameterSyntax parameter
-                && IsSame(model.GetTypeInfo(expression, analysis.CancellationToken).Type, total)
-                && SyntaxFactory.InvocationExpression(
-                    access.WithName(SyntaxFactory.IdentifierName(nameof(Enumerable.Sum))),
-                    SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(
-                        SyntaxFactory.SimpleLambdaExpression(default, lambda.Modifiers, SyntaxFactory.Parameter(parameter.Identifier.WithoutTrivia()),
-                            SyntaxFactory.Token(SyntaxKind.EqualsGreaterThanToken), block: null, expression.WithoutTrivia()))))) is var invocation
-                && model.GetSpeculativeSymbolInfo(call.Syntax.SpanStart, invocation, SpeculativeBindingOption.BindAsExpression).Symbol is
-                    IMethodSymbol { Parameters: [{ Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters: [{ Type: var element }] } }], ReturnType: var result } target
-                && IsSame(target.ContainingType, enumerable) && IsSame(result, total) && SymbolEqualityComparer.Default.Equals(element, item.Type))
-                analysis.ReportDiagnostic(Descriptors.FoldedSum.With(
-                    NameLocation(call), model,
-                    [
-                        Closures.Static(model, expression, item)
-                            ? Edits.Replace(call.Syntax, $"{access.Expression}.{target}(static {parameter.Identifier} => {expression})")
-                            : Edits.Replace(call.Syntax, $"{access.Expression}.{target}({parameter.Identifier} => {expression})"),
-                    ],
-                    analysis.CancellationToken, access, access.Expression, item.Name, expression));
-        })];
-    }
-}
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TemplateRule() : TemplateAnalyzer(

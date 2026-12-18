@@ -191,10 +191,7 @@ public sealed class OpenHostStateTests : CodeFixVerifier<OpenHostStateRule, Rhin
     [Fact]
     public Task AReleaseAttachedAfterAcquisitionCanBeSkippedBeforeItStarts()
         => new CSharpCodeFixTest<OpenHostStateRule, RhinoCodeFix> {
-            GlobalConfig = """
-                is_global = true
-                taraz.release_members = O:Cleanups.Ensuring
-                """,
+            TestState = { AdditionalFiles = { ("/MemberRoles.Fixture.txt", "O:Cleanups.Ensuring;Cleanup") } },
             TestCode = """
                 using LanguageExt;
                 using LanguageExt.Traits;

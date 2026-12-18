@@ -107,10 +107,7 @@ public sealed class UiThreadReadTests : CodeFixVerifier<UiThreadReadRule, RhinoC
     [Fact]
     public Task DispatchProtectsOnlyTheDeferredCallbackUntilItsNextWorkerHandoff()
         => new CSharpCodeFixTest<UiThreadReadRule, RhinoCodeFix> {
-            GlobalConfig = """
-                is_global = true
-                taraz.ui_effects = O:Dispatch.OnMainThread
-                """,
+            TestState = { AdditionalFiles = { ("/MemberRoles.Fixture.txt", "O:Dispatch.OnMainThread;UiDispatch") } },
             TestCode = "using LanguageExt;\n" + Components + """
                 internal static class Dispatch {
                     extension<T>(IO<T> work) {
