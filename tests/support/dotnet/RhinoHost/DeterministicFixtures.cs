@@ -22,8 +22,7 @@ public static class DeterministicFixtures {
     extension(DeterministicLcg rng) {
         public (Point3d Value, DeterministicLcg Next) NextPoint(double span) => rng.NextTriple(-span, span, static (x, y, z) => new Point3d(x, y, z));
 
-        public (Vector3d Value, DeterministicLcg Next) NextVector(double amplitude)
-            => rng.NextTriple(-1d, 1d, (x, y, z) => new Vector3d(x * amplitude, y * amplitude, z * amplitude));
+        public (Vector3d Value, DeterministicLcg Next) NextVector(double amplitude) => rng.NextTriple(-1d, 1d, (x, y, z) => new Vector3d(x * amplitude, y * amplitude, z * amplitude));
     }
 
     public static NurbsCurve CreateNurbsCurve(int controlPointCount = 200, int degree = 3, double span = 100d, uint seed = DeterministicLcg.DefaultSeed) {
@@ -147,9 +146,9 @@ public static class DeterministicFixtures {
                 }
             }).Bounds;
 
-        BoundingBox curves = Added<NurbsCurve>(BoundingBox.Empty, spec.CurveCount, unchecked(spec.Seed + 1u),
+        BoundingBox curves = Added(BoundingBox.Empty, spec.CurveCount, unchecked(spec.Seed + 1u),
             (cursor, index) => BuildCurve(cursor, 64, 3, CurveSpan, GridOffset(index, spec.CurveCount, CurveSpan * 0.25d)), doc.Objects.AddCurve);
-        BoundingBox surfaces = Added<NurbsSurface>(curves, spec.SurfaceCount, unchecked(spec.Seed + 2u), (cursor, index) => {
+        BoundingBox surfaces = Added(curves, spec.SurfaceCount, unchecked(spec.Seed + 2u), (cursor, index) => {
             Vector3d offset = GridOffset(index, spec.SurfaceCount, SurfaceExtent * 1.25d);
             (ImmutableArray<Point3d> points, DeterministicLcg next) = cursor.Generate(Side * Side, (state, at) => {
                 double u = at / Side / (double)(Side - 1);
@@ -160,11 +159,11 @@ public static class DeterministicFixtures {
             });
             return (RequireGeometry(NurbsSurface.CreateFromPoints(points, Side, Side, 3, 3)), next);
         }, doc.Objects.AddSurface);
-        BoundingBox solids = Added<Brep>(surfaces, spec.BrepCount, unchecked(spec.Seed + 3u),
+        BoundingBox solids = Added(surfaces, spec.BrepCount, unchecked(spec.Seed + 3u),
             (cursor, index) => BuildBrepBox(cursor, index, spec.BrepCount, 8d, 2d), doc.Objects.AddBrep);
         int direct = spec.CurveCount + spec.SurfaceCount + spec.BrepCount;
         int grids = spec.MeshResolution > 0 ? 1 : 0;
-        BoundingBox bounds = Added<Mesh>(solids, grids, unchecked(spec.Seed + 4u),
+        BoundingBox bounds = Added(solids, grids, unchecked(spec.Seed + 4u),
             (cursor, _) => (CreateGridMesh(spec.MeshResolution, spec.MeshResolution, perturbation: 0.75d, seed: cursor.State), cursor), doc.Objects.AddMesh, direct);
 
         _ = Enumerable.Range(0, spec.BlockDefinitionCount).Aggregate(new DeterministicLcg(unchecked(spec.Seed + 5u)), (cursor, definition) => {

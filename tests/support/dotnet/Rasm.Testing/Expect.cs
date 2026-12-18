@@ -13,6 +13,11 @@ public static class Expect {
             .Find(fault => fault.Reason.Exists(reason => Equals(reason, expected)))
             .IfNone(() => throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, the result gave {result}"));
 
+    public static Fault<TReason> FailedReason<TReason>(bool created, Fault<TReason>? fault, TReason expected) where TReason : IFaultReason
+        => !created && fault is { } refused && refused.Reason.Exists(reason => Equals(reason, expected))
+            ? refused
+            : throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, creation gave {created} with {fault}");
+
     public static async Task<Fault<TReason>> FailReasonAsync<TReason, T>(IO<T> effect, TReason expected) where TReason : IFaultReason
         => FailedReason(await RunSafeAsync(effect).ConfigureAwait(false), expected);
 
@@ -27,13 +32,22 @@ public static class Expect {
             string.Create(CultureInfo.InvariantCulture, $"{context} expected {expected}, got {actual}, distance {error}, tolerance {tolerance}"));
     }
 
+    public static void Close(Vector2 expected, Vector2 actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
+        => Close(expected, actual, tolerance, static (left, right) => Vector2.Distance(left, right), context);
+
+    public static void Close(Vector3 expected, Vector3 actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
+        => Close(expected, actual, tolerance, static (left, right) => Vector3.Distance(left, right), context);
+
+    public static void Close(Vector4 expected, Vector4 actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
+        => Close(expected, actual, tolerance, static (left, right) => Vector4.Distance(left, right), context);
+
     public static void Close(ReadOnlySpan<Vector4> expected, ReadOnlySpan<Vector4> actual, float tolerance)
         => Close(MemoryMarshal.Cast<Vector4, float>(expected), MemoryMarshal.Cast<Vector4, float>(actual), tolerance);
 
     public static void Close(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, float tolerance) {
         ArgumentOutOfRangeException.ThrowIfNegative(tolerance);
         ArgumentOutOfRangeException.ThrowIfNotEqual(float.IsFinite(tolerance), other: true, nameof(tolerance));
-        Assert.Equal<float>(expected.ToArray(), actual.ToArray(), (left, right) => float.Abs(left - right) <= tolerance);
+        Assert.Equal(expected.ToArray(), actual.ToArray(), (left, right) => float.Abs(left - right) <= tolerance);
     }
 
     extension<T>(Fin<T> result) {

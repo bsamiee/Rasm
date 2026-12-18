@@ -11,9 +11,19 @@ using RhinoInside;
 namespace Rasm.RhinoCommon.Host;
 
 internal sealed partial class ScratchProfile : IDisposable {
-    private readonly TemporaryFolder _home = new();
+    private readonly FileStream _owner;
+    private readonly TemporaryFolder _home;
 
     internal ScratchProfile(int major, string hostKind) {
+        string home = Path.Combine(Path.GetTempPath(), $"{AppDomain.CurrentDomain.FriendlyName}.rhino");
+        try {
+            _owner = new(home + ".lock",
+                new FileStreamOptions { Mode = FileMode.OpenOrCreate, Access = FileAccess.ReadWrite, Share = FileShare.None, Options = FileOptions.DeleteOnClose });
+        } catch (IOException error) {
+            throw new IOException($"Another {hostKind} run of {AppDomain.CurrentDomain.FriendlyName} holds its Rhino profile at '{home}'.", error);
+        }
+
+        _home = TemporaryFolder.Replacing(home);
         try {
             RhinoLease.SeedProfile(_home.Root.CreateSubdirectory(Path.Combine("Library", "Application Support")), major);
             Preferences = Path.Combine(_home.Root.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
@@ -33,7 +43,10 @@ internal sealed partial class ScratchProfile : IDisposable {
 
     internal string Preferences { get; }
 
-    public void Dispose() => _home.Dispose();
+    public void Dispose() {
+        _home.Dispose();
+        _owner.Dispose();
+    }
 
     [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int Set(string name, string value, int overwrite);

@@ -129,7 +129,7 @@ file sealed class BenchmarkCases(int limit) : IValidator {
             .SelectMany(group => {
                 string method = group.Key.Descriptor.DisplayInfo;
                 Seq<BenchmarkCase> cases = toSeq(group);
-                return Seq<Option<string>>(
+                return Seq(
                         group.Key.Descriptor.Categories.Length is 0 ? Some($"Benchmark '{method}' must declare a category.") : None,
                         cases.Count > limit
                             ? Some(string.Create(CultureInfo.InvariantCulture, $"Benchmark '{method}' has {cases.Count} cases for job '{group.Key.Job}', exceeding {limit}."))

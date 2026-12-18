@@ -27,6 +27,21 @@ public sealed class FixturesTests {
         });
 
     [Fact]
+    public async Task ACancelledTestSettlesItsFixturesBeyondTheRunnersCancellation() {
+        IXunitTest test = Current;
+        TestContext.SetForTest(test, TestEngineStatus.Running, TestContext.Current.CancellationToken);
+        using TestContext cancelled = Assert.IsType<TestContext>(TestContext.Current);
+        TaskCompletionSource<bool> settled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Fixtures own = new();
+        await own.OnTestStartingAsync(test);
+        await own.TakeAsync(IO.pure(new Fixture<Unit>(unit, _ => IO.lift(environment => ignore(settled.TrySetResult(environment.Token.IsCancellationRequested))))));
+        cancelled.CancelCurrentTest();
+        await own.OnTestFinishedAsync(test);
+        Assert.True(settled.Task.IsCompletedSuccessfully);
+        Assert.False(await settled.Task);
+    }
+
+    [Fact]
     public async Task OpeningThatFinishesAfterTheTestReleasesItsDirectory() {
         Fixtures own = new();
         TaskCompletionSource<Fixture<DirectoryInfo>> opened = new(TaskCreationOptions.RunContinuationsAsynchronously);

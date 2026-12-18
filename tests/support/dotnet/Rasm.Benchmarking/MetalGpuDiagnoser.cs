@@ -55,8 +55,7 @@ public sealed class MetalGpuHandler : IInProcessDiagnoserHandler, IDisposable {
 
     public void Initialize(string? serializedConfig) { }
 
-    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken)
-        => _recorder.HandleAsync(signal, cancellationToken);
+    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) => _recorder.HandleAsync(signal, cancellationToken);
 
     public string SerializeResults() => _recorder.SerializeResults();
 

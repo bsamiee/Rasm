@@ -50,8 +50,7 @@ public sealed class CpuCounterHandler : IInProcessDiagnoserHandler, IDisposable 
 
     public void Initialize(string? serializedConfig) => _process = JsonSerializer.Deserialize(serializedConfig ?? throw new InvalidDataException(), ReadingJson.Default.Boolean);
 
-    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken)
-        => _recorder.HandleAsync(signal, cancellationToken);
+    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) => _recorder.HandleAsync(signal, cancellationToken);
 
     public string SerializeResults() => _recorder.SerializeResults();
 
@@ -94,8 +93,7 @@ public sealed class PowercapHandler : IInProcessDiagnoserHandler, IDisposable {
 
     public void Initialize(string? serializedConfig) { }
 
-    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken)
-        => _recorder.HandleAsync(signal, cancellationToken);
+    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) => _recorder.HandleAsync(signal, cancellationToken);
 
     public string SerializeResults() => _recorder.SerializeResults();
 
@@ -114,8 +112,7 @@ internal sealed class QosCollector : CaseDiagnoser {
     public override IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
         => AsyncEnumerable.Empty<BenchmarkDotNet.Validators.ValidationError>();
 
-    public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase)
-        => OperatingSystem.IsMacOS() ? new(typeof(QosHandler), serializedConfig: null) : default;
+    public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => OperatingSystem.IsMacOS() ? new(typeof(QosHandler), serializedConfig: null) : default;
 
     public override void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults) { }
 }
@@ -125,8 +122,7 @@ public sealed class QosHandler : IInProcessDiagnoserHandler, IDisposable {
     private readonly EngineListener _listener;
     private Fin<Unit> _applied = unit;
 
-    public QosHandler()
-        => _listener = new EngineListener(written => _applied = written.Opcode is EventOpcode.Start ? _applied.Bind(static _ => DarwinKernel.Interactive()) : _applied);
+    public QosHandler() => _listener = new EngineListener(written => _applied = written.Opcode is EventOpcode.Start ? _applied.Bind(static _ => DarwinKernel.Interactive()) : _applied);
 
     public void Initialize(string? serializedConfig) { }
 

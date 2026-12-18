@@ -8,6 +8,7 @@
 
     <PropertyGroup Label="Rhino In Process" Condition="'$(RhinoInProcess)' == 'true'">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>
         <_RhinoHostHash>$([MSBuild]::StableStringHash('$(AssemblyName)', 'Sha256'))</_RhinoHostHash>
         <RhinoHostId>$(_RhinoHostHash.Substring(0, 8))-$(_RhinoHostHash.Substring(8, 4))-$(_RhinoHostHash.Substring(12, 4))-$(_RhinoHostHash.Substring(16, 4))-$(_RhinoHostHash.Substring(20, 12))</RhinoHostId>
     </PropertyGroup>
@@ -41,6 +42,10 @@
         <PackageReference Include="Rhino.Inside" />
     </ItemGroup>
 
+    <ItemGroup Label="Runtime Compatibility" Condition="'$(RhinoInProcess)' == 'true'">
+        <PackageReference Include="System.Runtime.Serialization.Formatters" />
+    </ItemGroup>
+
     <ItemGroup Label="Rhino Host" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
     </ItemGroup>
@@ -63,6 +68,7 @@
 
     <ItemGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true'">
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" Condition="!@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.RhinoCommon'))" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="$(MSBuildThisFileDirectory)../Rasm.Testing/Rasm.Testing.csproj" Condition="'$(IsTestApplication)' == 'true'" />
     </ItemGroup>
@@ -83,6 +89,7 @@
     <ItemGroup Label="Rhino In Process" Condition="'$(RhinoInProcess)' == 'true'">
         <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute"><_Parameter1>$(RhinoHostId)</_Parameter1></AssemblyAttribute>
         <Compile Include="$(MSBuildThisFileDirectory)RhinoPlatform.cs" Link="Host/RhinoPlatform.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)ModelGrid.cs" Link="Host/ModelGrid.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2.cs" Link="Host/Grasshopper2.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
@@ -92,8 +99,7 @@
 
     <ItemGroup Label="Rhino Test Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' == 'true'">
         <Compile Include="$(MSBuildThisFileDirectory)RhinoTestHost.cs" Link="Host/RhinoTestHost.cs" />
-        <Compile Include="$(MSBuildThisFileDirectory)PlugInIconTests.cs" Link="PlugInIconTests.cs" Condition="@(ProjectReference->AnyHaveMetadataValue('OutputItemType', 'RhinoPlugIn'))" />
-        <Compile Include="$(MSBuildThisFileDirectory)ModelGrid.cs" Link="Host/ModelGrid.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))" />
+        <Compile Include="$(MSBuildThisFileDirectory)HostTests.cs" Link="Host/HostTests.cs" Condition="'$(IncludeRhinoHostTests)' == 'true'" />
         <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2PlugIn.cs" Link="Host/Grasshopper2PlugIn.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <RuntimeEnvironmentVariable Include="CsCheck_Threads" Value="1" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))" />
         <Using Include="$(RootNamespace).SelfRegisteredExtensions" Static="true" />
@@ -130,20 +136,64 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="FilterRhinoRuntimeAssets" AfterTargets="ResolvePackageAssets" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'">
-        <ItemGroup Condition="'$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
-            <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="Exists('$(_RhinoResources)%(RuntimeCopyLocalItems.Filename)%(RuntimeCopyLocalItems.Extension)')" />
-            <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)" Condition="'%(RuntimeTargetsCopyLocalItems.AssetType)' == 'runtime' and Exists('$(_RhinoResources)%(RuntimeTargetsCopyLocalItems.Filename)%(RuntimeTargetsCopyLocalItems.Extension)')" />
+    <Target Name="EnableModelGenerators" BeforeTargets="CoreCompile" Condition="'$(RhinoInProcess)' == 'true' and @(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))">
+        <PropertyGroup>
+            <DefineConstants>$(DefineConstants);CSCHECK</DefineConstants>
+        </PropertyGroup>
+    </Target>
+
+    <Target Name="ResolveRhinoSuppliedFiles" BeforeTargets="ResolveLockFileCopyLocalFiles" DependsOnTargets="ResolveTargetingPackAssets"
+            Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
+        <ItemGroup>
+            <_RhinoFrameworkFile Include="@(Reference->HasMetadata('FrameworkReferenceName'))" />
+            <_RhinoSuppliedFile Include="$(_RhinoResources)*.dll" AssetType="runtime" />
+            <_RhinoSuppliedFile Remove="@(_RhinoFrameworkFile)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
+            <RuntimeCopyLocalItems Remove="@(_RhinoSuppliedFile)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
+            <RuntimeTargetsCopyLocalItems Remove="@(_RhinoSuppliedFile)" MatchOnMetadata="Filename;Extension;AssetType" MatchOnMetadataOptions="CaseInsensitive" />
         </ItemGroup>
     </Target>
 
-    <Target Name="FilterRhinoReferenceCopies" AfterTargets="ResolveAssemblyReferences" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'">
-        <ItemGroup Condition="'$(_RhinoResources)' != '' and Exists('$(_RhinoResources)')">
-            <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)" Condition="Exists('$(_RhinoResources)%(ReferenceCopyLocalPaths.Filename)%(ReferenceCopyLocalPaths.Extension)')" />
+    <Target Name="FilterRhinoReferenceCopies" AfterTargets="ResolveAssemblyReferences" DependsOnTargets="ResolveRhinoSuppliedFiles">
+        <ItemGroup>
+            <ReferenceCopyLocalPaths Remove="@(_RhinoSuppliedFile)" MatchOnMetadata="Filename;Extension" MatchOnMetadataOptions="CaseInsensitive" />
         </ItemGroup>
     </Target>
 
-    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" Condition="'$(_IsHostTargetFramework)' == 'true'">
+    <UsingTask TaskName="ReadRhinoRuntimeOptions" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <Configuration Required="true" />
+            <Options ParameterType="Microsoft.Build.Framework.ITaskItem[]" Output="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System.Runtime.Serialization.Json" />
+            <Using Namespace="System.Xml" />
+            <Using Namespace="System.Xml.Linq" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                using var reader = JsonReaderWriterFactory.CreateJsonReader(File.ReadAllBytes(Configuration), XmlDictionaryReaderQuotas.Max);
+                Options = XElement.Load(reader).Element("runtimeOptions")?.Element("configProperties")?.Elements()
+                    .Select(property => new TaskItem((string)property.Attribute("item") ?? property.Name.LocalName,
+                        new Dictionary<string, string> { ["Value"] = property.Value })).ToArray();
+            ]]></Code>
+        </Task>
+    </UsingTask>
+
+    <Target Name="MirrorRhinoRuntimeOptions" BeforeTargets="_GenerateRuntimeConfigurationFilesInputCache"
+            Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoResources)' != ''">
+        <PropertyGroup>
+            <_RhinoRuntimeFile>dotnetstart.$([MSBuild]::GetTargetFrameworkVersion('$(TargetFramework)', 1)).runtimeconfig.json</_RhinoRuntimeFile>
+            <_RhinoRuntimeConfiguration>$(_RhinoResources)$(_RhinoRuntimeFile)</_RhinoRuntimeConfiguration>
+            <_RhinoRuntimeConfiguration Condition="'$(TargetPlatformIdentifier)' == 'windows' and !Exists('$(_RhinoRuntimeConfiguration)')">$(_RhinoResources)../$(_RhinoRuntimeFile)</_RhinoRuntimeConfiguration>
+        </PropertyGroup>
+        <ReadRhinoRuntimeOptions Configuration="$(_RhinoRuntimeConfiguration)" Condition="Exists('$(_RhinoRuntimeConfiguration)')">
+            <Output TaskParameter="Options" ItemName="_RhinoHostOption" />
+        </ReadRhinoRuntimeOptions>
+        <ItemGroup>
+            <RuntimeHostConfigurationOption Remove="@(_RhinoHostOption)" />
+            <RuntimeHostConfigurationOption Include="@(_RhinoHostOption)" />
+        </ItemGroup>
+    </Target>
+
+    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolveRhinoSuppliedFiles" Condition="'$(_IsHostTargetFramework)' == 'true'">
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true'">
             <_RhinoArchitecture>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_RhinoArchitecture>
         </PropertyGroup>
@@ -182,8 +232,7 @@
             <RunArguments>exec &quot;$(TargetPath)&quot; $(RunArguments)</RunArguments>
         </PropertyGroup>
         <ItemGroup Condition="'$(RhinoInProcess)' == 'true'">
-            <_TargetOutputAssembly Include="$(TargetDir)*.dll" />
-            <_StaleRhinoCopy Include="@(_TargetOutputAssembly)" Condition="Exists('$(_RhinoResources)%(_TargetOutputAssembly.Filename)%(_TargetOutputAssembly.Extension)')" />
+            <_StaleRhinoCopy Include="@(_RhinoSuppliedFile->'$(TargetDir)%(Filename)%(Extension)'->Exists())" />
         </ItemGroup>
         <Error Condition="'@(_StaleRhinoCopy)' != ''" Text="Rebuild $(MSBuildProjectName) with Rhino installed at '$(RhinoApplication)' to remove host assemblies from its output (@(_StaleRhinoCopy->'%(Filename)%(Extension)', ', '))" />
     </Target>

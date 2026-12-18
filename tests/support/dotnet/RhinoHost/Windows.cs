@@ -65,7 +65,7 @@ internal static partial class RhinoPlatform {
 
     internal static partial void Close(RhinoDoc doc, string hostKind) {
         uint serial = doc.RuntimeSerialNumber;
-        using RhinoDoc replacement = Untitled() ?? throw new InvalidOperationException($"Rhino did not open a replacement for the viewed {hostKind} document.");
+        using RhinoDoc replacement = Untitled() ?? throw new InvalidOperationException($"Rhino could not create the replacement {hostKind} document.");
         _ = RhinoDoc.OpenDocuments().Any(open => open.RuntimeSerialNumber == serial)
             ? throw new InvalidOperationException($"Rhino did not close the replaced viewed {hostKind} document.")
             : unit;

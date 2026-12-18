@@ -29,8 +29,7 @@ public static class DigestValidator {
     public static T Required<T>(T? value, [CallerArgumentExpression(nameof(value))] string name = "") where T : class
         => value ?? throw new InvalidOperationException($"Benchmark fixture {name} has not been initialized.");
 
-    public static ulong RequireNonZeroDigest(string label, ulong digest)
-        => digest is not 0UL ? digest : throw new InvalidDataException($"Benchmark failed for '{label}': digest evaluated to zero.");
+    public static ulong RequireNonZeroDigest(string label, ulong digest) => digest is not 0UL ? digest : throw new InvalidDataException($"Benchmark failed for '{label}': digest evaluated to zero.");
 
     public static void RequireEqual(string label, ulong expected, ulong actual)
         => _ = expected == actual ? unit : throw new InvalidDataException($"Benchmark mismatch for '{label}': expected 0x{expected:X16}, observed 0x{actual:X16}.");

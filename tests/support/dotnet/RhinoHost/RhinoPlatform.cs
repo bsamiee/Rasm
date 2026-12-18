@@ -1,9 +1,11 @@
-using System.Diagnostics;
 using System.Drawing;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.Threading;
+using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.Display;
 using Rhino.FileIO;
@@ -29,8 +31,7 @@ internal sealed class RhinoFaults {
 
     private FileInfo? UnreadLog => _alerts is { } alerts && new FileInfo(alerts) is { Exists: true } log && log.Length > Interlocked.Read(ref _seen) ? log : null;
 
-    internal void Reported(string source, Exception exception)
-        => ImmutableInterlocked.Update(ref _faults, static (held, raised) => held.Add(raised), new InvalidOperationException(source, exception));
+    internal void Reported(string source, Exception exception) => ImmutableInterlocked.Update(ref _faults, static (held, raised) => held.Add(raised), new InvalidOperationException(source, exception));
 
     internal IO<Unit> Checked(string phase, Action<string> write)
         => IO.lift(static () => RhinoApp.CapturedCommandWindowStrings(clearBuffer: true)).OnMainThread
@@ -90,14 +91,15 @@ internal sealed class RhinoStartup {
 
     internal bool Failed(Exception error) => _completion.TrySetException(error);
 
-    internal Task<Unit> LicensedAsync(CancellationToken cancellation)
-        => RhinoProcess.WaitForAsync(_completion, "Rhino initialization and license", TimeSpan.FromMinutes(2), cancellation);
+    internal Task<Unit> LicensedAsync(CancellationToken cancellation) => _completion.Task.WaitAsync(cancellation);
 }
 
 internal static partial class RhinoPlatform {
     internal static RhinoMode Mode { get; } = Enum.Parse<RhinoMode>(Option(nameof(RhinoMode)));
 
     internal static Version SdkBuild { get; } = Version.Parse(Option("RhinoSdkBuild"));
+
+    internal static FilePath PlugInFile => FilePath.From(Option("RhinoPlugIn")).ThrowIfFail();
 
     internal static string Option(string name)
         => AppContext.GetData(name) as string is { Length: > 0 } value
@@ -126,26 +128,9 @@ internal static partial class RhinoProcess {
     private static readonly RhinoStartup s_booted = new();
     private static readonly TaskCompletionSource s_shutdownRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource s_stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly Atom<HashMap<Assembly, AsyncLazy<Fin<Unit>>>> s_applied = Atom(HashMap<Assembly, AsyncLazy<Fin<Unit>>>());
 
     internal static bool Booted => s_booted.Ready;
-
-    internal static Task WaitForAsync(Task completion, string expected, TimeSpan timeout, CancellationToken cancellation)
-        => WaitForAsync((duration, clock, token) => completion.WaitAsync(duration, clock, token).ToUnit(), () => completion.IsFaulted, expected, timeout, cancellation);
-
-    internal static Task<T> WaitForAsync<T>(TaskCompletionSource<T> signal, string expected, TimeSpan timeout, CancellationToken cancellation)
-        => WaitForAsync<T>(signal.Task.WaitAsync, () => signal.Task.IsFaulted, expected, timeout, cancellation);
-
-    internal static Task<T> WaitForAsync<T>(Task<T> completion, string expected, TimeSpan timeout, CancellationToken cancellation)
-        => WaitForAsync<T>(completion.WaitAsync, () => completion.IsFaulted, expected, timeout, cancellation);
-
-    private static async Task<T> WaitForAsync<T>(
-        Func<TimeSpan, TimeProvider, CancellationToken, Task<T>> wait, Func<bool> faulted, string expected, TimeSpan timeout, CancellationToken cancellation) {
-        try {
-            return await wait(Debugger.IsAttached ? Timeout.InfiniteTimeSpan : timeout, TimeProvider.System, cancellation).ConfigureAwait(false);
-        } catch (TimeoutException error) when (!faulted()) {
-            throw new TimeoutException($"Timed out waiting for {expected} after {timeout}.", error);
-        }
-    }
 
     internal static IO<Unit> Boot
         => IO.liftAsync(static environment => {
@@ -155,13 +140,15 @@ internal static partial class RhinoProcess {
 
     internal static IO<T> Finished<T>(IO<T> work, string phase, Action<string> write)
         => (from ran in work.Try().runFin.As()
+            from released in Session.Close.OnMainThread.Try().runFin.As()
             from faults in RhinoFaults.Current.Checked(phase, write).Try().runFin.As()
-            from stopped in IO.liftVAsync(static environment => {
-                _ = s_shutdownRequested.TrySetResult();
-                return new ValueTask(WaitForAsync(s_stopped.Task, "RhinoCore shutdown", TimeSpan.FromMinutes(2), environment.Token)).ToUnit();
-            }).Try().runFin.As()
-            select (ran, faults, stopped).Apply(static (value, _, _) => value).As())
+            from stopped in Stopped.Try().runFin.As()
+            select (ran, released, faults, stopped).Apply(static (value, _, _, _) => value).As())
         .Bind(static outcome => IO.lift(outcome));
+
+    internal static IO<Unit> Stopped
+        => IO.lift(static () => s_shutdownRequested.TrySetResult())
+            .Bind(static _ => IO.liftAsync(static environment => s_stopped.Task.WaitAsync(environment.Token).ToUnit()));
 
     internal static IO<RhinoDoc> Opened(RhinoMode mode)
         => IO.lift(() => Conversions.Required(mode switch {
@@ -180,20 +167,30 @@ internal static partial class RhinoProcess {
         return (doc.Audit(log, attemptRepair: false), log.ToString());
     }
 
-    internal static RhinoView Floating(RhinoDoc doc, string title, DefinedViewportProjection projection, Size size) {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size.Width, nameof(size));
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size.Height, nameof(size));
-        return Conversions.Required(doc.Views.Add(title, projection, new Rectangle(System.Drawing.Point.Empty, size), floating: true)).ThrowIfFail();
-    }
+    internal static IO<RhinoView> Floating(RhinoDoc doc, string title, DefinedViewportProjection projection, Size size)
+        => (from view in Scopes.Acquired(IO.lift(() => Conversions.Required(doc.Views.Add(title, projection, new Rectangle(System.Drawing.Point.Empty, size), floating: true))),
+                static view => Calls.Accepted(view.Close).OnMainThread)
+            from sized in (Bound(new HostSkin()) >> IO.lift(() => Viewports.Resize(view, size))).Bracket()
+            select view).OnMainThread;
 
-    internal static IO<Unit> Bound(Either<Skin, PlugIn> host) => use(Session.Bind(host, typeof(RhinoProcess).Assembly, NullLogger.Instance), static _ => Session.Close);
+    internal sealed class HostSkin : Skin;
 
-    internal static IO<Unit> Native
+    internal static IO<Unit> Bound(Either<Skin, PlugIn> host)
+        => IO.lift(static () => Session.Assembly.IsSucc)
+            .Bind(held => when(!held, Scopes.Acquired(Session.Bind(host, typeof(RhinoProcess).Assembly, NullLogger.Instance), static _ => Session.Close)).As());
+
+    internal static IO<Unit> Native => Grasshopper.Bind(static plugIn => Bound(plugIn));
+
+    internal static IO<Unit> Applied(Assembly body, IO<Unit> apply)
+        => IO.liftAsync(environment => s_applied.Swap(held => held.TryAdd(body, new AsyncLazy<Fin<Unit>>(() =>
+                (Grasshopper.Bind(plugIn => Session.Bind(plugIn, body, NullLogger.Instance)) >> apply.Scoped()).OnMainThread.RunSafeAsync().AsTask())))[body].GetValueAsync(environment.Token))
+            .Bind(static applied => IO.lift(applied));
+
+    private static IO<PlugIn> Grasshopper
         => from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
            from loaded in Calls.Accepted(() => PlugIn.LoadPlugIn(id))
            from plugIn in IO.lift(() => Conversions.Required(PlugIn.Find(id)))
-           from bound in Bound(plugIn)
-           select bound;
+           select plugIn;
 
     private static partial Task<int> RunAsync(string[] args, string launchDirectory);
 

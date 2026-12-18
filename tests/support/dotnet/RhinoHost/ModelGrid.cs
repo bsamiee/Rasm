@@ -1,4 +1,6 @@
+#if CSCHECK
 using CsCheck;
+#endif
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 
@@ -7,6 +9,7 @@ namespace Rasm.RhinoCommon.Host;
 public static class ModelGrid {
     public static Tolerances Model { get; } = Tolerances.Validated(RhinoMath.DefaultDistanceToleranceMillimeters, 0.01, RhinoMath.DefaultAngleTolerance).ThrowIfFail();
 
+#if CSCHECK
     public static Gen<double> Coordinate { get; } = Gen.Int[-100_000, 100_000].Select(static units => units * Model.Absolute);
 
     public static Gen<Point3d> Point { get; } = Coordinate.Select(Coordinate, Coordinate, static (x, y, z) => new Point3d(x, y, z));
@@ -24,7 +27,7 @@ public static class ModelGrid {
         let axis = new Vector3d(x, y, z)
         where axis.Length > 100d
         from steps in Gen.Int[-179_999, 179_999]
-        select (axis, steps * RhinoMath.DefaultAngleTolerance / 1000d);
+        select (axis, steps * Model.Angle / 1000d);
 
     public static Gen<double> NearTolerance(double tolerance) => Gen.OneOf(0.5 * tolerance, tolerance, 2d * tolerance);
 
@@ -36,4 +39,5 @@ public static class ModelGrid {
 
     public static Gen<Transform> Mirror { get; } =
         Point.Select(Offset.Where(static normal => normal.Length > 1d), static (origin, normal) => Transform.Mirror(new Plane(origin, normal)));
+#endif
 }

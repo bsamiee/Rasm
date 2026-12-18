@@ -656,6 +656,7 @@
 
     <ItemGroup Label="Runtime Compatibility">
         <PackageVersion Include="System.Formats.Nrbf"                                     Version="$(DotNetRuntimeVersion)" />           <!-- Safe BinaryFormatter payload reader Windows Forms clipboard code loads -->
+        <PackageVersion Include="System.Runtime.Serialization.Formatters"                 Version="10.0.0" />                            <!-- BinaryFormatter that Rhino's own runtime ships and its managed plug-ins write document data with -->
         <PackageVersion Include="System.Security.Permissions"                             Version="$(DotNetRuntimeVersion)" />           <!-- Code access permission types older .NET Framework assemblies name -->
     </ItemGroup>
 

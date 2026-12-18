@@ -1,4 +1,5 @@
 using System.Drawing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Display;
 
@@ -22,23 +23,15 @@ public sealed record ViewportSpec(
 
 public static class DisplayBenchHarness {
     public static RhinoView OpenViewport(RhinoDoc doc, ViewportSpec spec, BoundingBox bounds)
-        => RhinoBenchHost.OnMainThread(() => {
+        => RhinoBenchHost.Run(RhinoProcess.Floating(doc, spec.Title, spec.Projection, spec.Size).Map(view => {
             using DisplayModeDescription mode = DisplayModeDescription.GetDisplayMode(spec.Mode.Id())
                 ?? throw new InvalidOperationException($"Rhino display mode '{spec.Mode.Key}' could not be resolved.");
-            RhinoView view = RhinoProcess.Floating(doc, spec.Title, spec.Projection, spec.Size);
-            try {
-                RhinoViewport viewport = view.MainViewport;
-                viewport.DisplayMode = mode;
-                _ = !bounds.IsValid || viewport.ZoomBoundingBox(bounds)
-                    ? unit
-                    : throw new InvalidOperationException($"Viewport '{spec.Title}' could not zoom to bounds {bounds}.");
-                view.Redraw();
-                return view;
-            } catch {
-                _ = view.Close();
-                throw;
-            }
-        });
+            RhinoViewport viewport = view.MainViewport;
+            viewport.DisplayMode = mode;
+            _ = !bounds.IsValid || viewport.ZoomBoundingBox(bounds) ? unit : throw new InvalidOperationException($"Viewport '{spec.Title}' could not zoom to bounds {bounds}.");
+            view.Redraw();
+            return view;
+        }).BracketFail().OnMainThread);
 
     public static double WarmUp(RhinoView view, int warmupFrames = 24, double angleDeltaRadians = 0.03) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(warmupFrames);

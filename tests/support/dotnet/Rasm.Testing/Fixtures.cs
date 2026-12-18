@@ -42,7 +42,7 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
         await settles.Map<K<IO, Unit>>(settle => IO.lift(() => settle(result)).Flatten())
             .PartitionFallible<Error, IO, Unit>().As()
             .Bind(static parts => unless(parts.Fails.IsEmpty, IO.fail<Unit>(Error.Many(parts.Fails))))
-            .RunAsync(CancellationToken.None).ConfigureAwait(false);
+            .RunAsync(CancellationToken.None).AsTask().WaitAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
     }
 
     private sealed class Scope {
