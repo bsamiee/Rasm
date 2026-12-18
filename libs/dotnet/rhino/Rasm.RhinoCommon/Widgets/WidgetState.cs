@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Linq.Expressions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -10,9 +11,7 @@ using Rasm.UI.Styling;
 using Rasm.RhinoCommon.UI;
 using Rasm.UI.Typography;
 using Rhino;
-using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
-using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -90,9 +89,13 @@ public sealed record WidgetState<TState> where TState : notnull {
     public Shaping Shaping => Theme.Map(static theme => theme.Host.Shaping).IfNone(_shaping);
 
     public double Width(string text, double size, Font.FontWeight weight)
-        => Shaping.Width(text, AppearanceSettings.DefaultFontFaceName, (float)size,
-            weight is Font.FontWeight.Unset ? SKFontStyleWeight.Normal : (SKFontStyleWeight)(100 * (int)weight),
-            Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture));
+        => Width(text, size, new WidgetStyle { Weight = weight });
+
+    /// <summary>Measures the styled text advance in logical viewport points at the resolved font size.</summary>
+    public double Width(string text, double size, WidgetStyle style) {
+        CultureInfo culture = Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture);
+        return Shaping.Width(style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(culture) : text, style.Typeface(WidgetStyle.DefaultFace(Theme)), (float)size, culture);
+    }
 
     public bool Held => Observing(_scope.Held.IsSome);
 

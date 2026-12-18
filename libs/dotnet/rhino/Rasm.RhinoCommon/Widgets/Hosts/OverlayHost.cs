@@ -209,6 +209,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => FrameStage.Completes(pipeline) && !Shown.Output ? unit
             : Painted(pipeline, WidgetStyleSheet.Base.Combine(Shown.StyleSheet), Scope with {
                 PointSize = pipeline.DisplayPipelineAttributes.PointRadius,
+                Viewport = at => new Point2d((float)at.X * pipeline.Viewport.Size.Width / pipeline.DpiScale, (float)at.Y * pipeline.Viewport.Size.Height / pipeline.DpiScale),
+                Projected = (part, axis) => Origin(part).Map(place => pipeline.Viewport.WorldToClient(place)[axis] / pipeline.DpiScale).IfFail(double.NaN),
                 Proximity = part => (from place in Origin(part).ToOption()
                                      from view in Optional(pipeline.Viewport.ParentView)
                                      select pipeline.Viewport.WorldToClient(place).DistanceTo(view.ScreenToClient(MouseCursor.Location)) / pipeline.DpiScale).IfNone(double.MaxValue),
@@ -440,10 +442,10 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             (float)(style.FontSize.Map(held => held.Value(scope)).IfNone(12d) * pipeline.DpiScale),
             style.Face.IfNone(AppearanceSettings.DefaultFontFaceName),
             bold: style.Weight.Exists(static weight => weight >= Rhino.DocObjects.Font.FontWeight.Bold),
-            italic: style.Slant.Exists(static slant => slant is not Rhino.DocObjects.Font.FontStyle.Upright),
+            italic: style.Slant.Exists(static slant => slant is Rhino.DocObjects.Font.FontStyle.Italic or Rhino.DocObjects.Font.FontStyle.Oblique),
             underline: false,
             strikethrough: false,
-            applyKerning: style.Tracking.IsNone))();
+            applyKerning: true))();
 
     // --- [IMAGES]
 

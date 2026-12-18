@@ -62,14 +62,14 @@ internal sealed class StyleEnvironment(
 
     internal static IO<StyleEnvironment> Of(Option<Rasm.UI.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior) {
         LanguageExt.HashSet<DisplayChoice> choices = theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>());
-        return IO.lift(() => theme.Map(static held => held.Host.Format.Culture)
-            .IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier))).Bind(culture =>
-                prior.Filter(held => held.Choices == choices && held.Culture.Equals(culture)).Match(
+        return IO.lift(() => (Face: WidgetStyle.DefaultFace(theme), Culture: theme.Map(static held => held.Host.Format.Culture)
+            .IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier)))).Bind(text =>
+                prior.Filter(held => held.Choices == choices && held.Culture.Equals(text.Culture) && held.Face == text.Face).Match(
                     Some: static held => IO.pure(held),
                     None: () => from palette in RhinoTheme.HostPalette
                                 from view in IO.lift(palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)))
                                 select new StyleEnvironment(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)), view,
-                                    s_grounds(!ColorModifier.IsDark(view)), choices, ModelAidSettings.MousePickboxRadius, AppearanceSettings.DefaultFontFaceName, culture)));
+                                    s_grounds(!ColorModifier.IsDark(view)), choices, ModelAidSettings.MousePickboxRadius, text.Face, text.Culture)));
     }
 
     internal static IO<Seq<(BoxShadow Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles, StyleEnvironment environment)

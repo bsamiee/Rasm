@@ -4,10 +4,13 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Media;
+using Rasm.UI.Styling;
+using Rasm.UI.Typography;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI.Theme;
+using SkiaSharp;
 using Wacton.Unicolour;
 using static Rasm.RhinoCommon.Widgets.WidgetStyleSheet;
 
@@ -57,7 +60,7 @@ public sealed partial class WidgetRole {
     public static readonly WidgetRole Tick = new(ViewportStates with { Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.2d), OccludedOpacity = 0.30d });
     public static readonly WidgetRole TickLabel = new(Lettered(10.5d) with { Opacity = Some<Scalar>(0.72d), Gap = 3d });
     public static readonly WidgetRole Label = new(Lettered(11.5d) with { Gap = 11d });
-    public static readonly WidgetRole Measure = new(Lettered(11.5d) with { Weight = Font.FontWeight.Medium, Gap = 5d });
+    public static readonly WidgetRole Measure = new(Lettered(11.5d) with { Gap = 5d });
     public static readonly WidgetRole Tile = new(Lettered(11.5d).Combine(new WidgetStyle {
         Fill = Tint(Ink, 0.07d), Stroke = Some<WidgetPaint>(Ink), Width = Some<Scalar>(1.6d), HaloWidth = 0d, Reveal = WidgetReveal.Always, OccludedOpacity = 1d,
         States = HashMap(
@@ -214,6 +217,18 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<Font.FontStretch> Stretch { get; init; }
     public Option<double> Tracking { get; init; }
     public Option<bool> Uppercase { get; init; }
+
+    internal static string DefaultFace(Option<SolvedTheme> theme)
+        => theme.Bind(static held => held.Host.Face.Family).IfNone(static () => AppearanceSettings.DefaultFontFaceName);
+
+    internal TextFace Typeface(string family)
+        => new() {
+            Family = Face.IfNone(family),
+            Weight = Weight.Filter(static weight => weight is not Font.FontWeight.Unset).Map(static weight => (SKFontStyleWeight)(100 * (int)weight)),
+            Width = Stretch.Filter(static stretch => stretch is not Font.FontStretch.Unset).Map(static stretch => (SKFontStyleWidth)(int)stretch),
+            Italic = Slant.Filter(static slant => slant is not Font.FontStyle.Unset).Map(static slant => slant is not Font.FontStyle.Upright),
+            LetterSpacing = Tracking.Map(static spacing => (float)spacing),
+        };
 
     // --- [STATES]
 

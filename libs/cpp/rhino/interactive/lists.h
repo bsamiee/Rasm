@@ -509,6 +509,7 @@ typedef struct rhino_state_style {
     rhino_scalar inner;
     float corners[4];
     rhino_scalar font_size;
+    uint32_t font; // Font index plus one. Zero uses the containing style's font.
     rhino_transition transition;
     double halo_width;
     double dash_on;

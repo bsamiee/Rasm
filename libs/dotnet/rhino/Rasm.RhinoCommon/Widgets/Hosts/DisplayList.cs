@@ -458,9 +458,9 @@ internal sealed unsafe class DisplayList {
     private uint Lettered(WidgetStyle style, StyleEnvironment environment)
         => Lowered((
             style.Face.IfNone(environment.Face),
-            style.Weight.IfNone(Font.FontWeight.Normal),
-            style.Slant.IfNone(Font.FontStyle.Upright),
-            style.Stretch.IfNone(Font.FontStretch.Medium)));
+            style.Weight.Filter(static weight => weight is not Font.FontWeight.Unset).IfNone(Font.FontWeight.Normal),
+            style.Slant.Filter(static slant => slant is not Font.FontStyle.Unset).IfNone(Font.FontStyle.Upright),
+            style.Stretch.Filter(static stretch => stretch is not Font.FontStretch.Unset).IfNone(Font.FontStretch.Medium)));
 
     // --- [PARTS]
 
@@ -864,6 +864,7 @@ internal sealed unsafe class DisplayList {
             extent = Lowered(state.Extent.IfNone(0d)),
             inner = Lowered(state.Inner.IfNone(0d)),
             font_size = Lowered(state.FontSize.IfNone(0d)),
+            font = (state.Face, state.Weight, state.Slant, state.Stretch) == (idle.Face, idle.Weight, idle.Slant, idle.Stretch) ? 0u : Lettered(state, environment) + 1u,
             transition = state.Transition.Map(timing => Settled(Motion.Timed(timing, environment.Choices.Contains(DisplayChoice.LessMotion)))).IfNone(default(rhino_transition)),
             halo_width = state.HaloWidth.IfNone(marked ? 1d : 0d) + environment.Floor(0.5d),
             dash_on = state.Dash.Map(static dash => dash.On).IfNone(0d),
