@@ -5,6 +5,7 @@ using Rasm.Geometry;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
@@ -210,12 +211,16 @@ internal static class GuideDrawing {
     ];
 
     private static readonly WidgetStyle s_thrust = s_ink with {
-        Width = Some<Scalar>(1.45d), OccludedOpacity = 0.94d,
+        Width = Some<Scalar>(1.45d),
+        OccludedOpacity = 0.94d,
     };
 
     private static readonly WidgetStyle s_band = s_ink with {
-        Stroke = Some<WidgetPaint>(s_compression), Width = Some<Scalar>(0.7d), Dash = (2d, 3d),
-        Opacity = Some<Scalar>(0.53d), OccludedOpacity = 1d,
+        Stroke = Some<WidgetPaint>(s_compression),
+        Width = Some<Scalar>(0.7d),
+        Dash = (2d, 3d),
+        Opacity = Some<Scalar>(0.53d),
+        OccludedOpacity = 1d,
     };
 
     private static readonly Key s_thrustPulse = new Key.Named(nameof(ThrustOf));
@@ -253,7 +258,8 @@ internal static class GuideDrawing {
                     Role = WidgetRole.Modified,
                     Style = s_thrust with {
                         Point = failed ? PointStyle.X : PointStyle.Circle,
-                        Stroke = Some<WidgetPaint>(paint), Fill = WidgetStyleSheet.Tint(paint, 0d),
+                        Stroke = Some<WidgetPaint>(paint),
+                        Fill = WidgetStyleSheet.Tint(paint, 0d),
                         Extent = Some<Scalar>(5d),
                     },
                 };
@@ -288,7 +294,8 @@ internal static class GuideDrawing {
                     && low < high ? line.Trim(low, high) : null;
                 return stroke is not null && stroke.TryGetPolyline(out Polyline path)
                     ? Some(Trace(new Primitive.Path(toSeq(path).Map(static point => (ScalarPoint)point).Strict()), s_thrust with {
-                        Stroke = Some<WidgetPaint>(s_compression), Width = Some<Scalar>(2.8d),
+                        Stroke = Some<WidgetPaint>(s_compression),
+                        Width = Some<Scalar>(2.8d),
                         Opacity = Some<Scalar>(0.68d * double.Sin(double.Pi * phase)),
                     }))
                     : None;
@@ -356,7 +363,7 @@ internal static class GuideDrawing {
             string station = index == joints.Count - 1 ? "Right bearing" : index is 0 ? "Left bearing" : string.Create(format.Culture, $"Joint {index}");
             string magnitude = format.Write(Scale.Percent.Notation, Complex.Abs(joint.Force) / standing.Weight);
             string offset = (joint.Normal, standing.Departures.Contains(joint), double.Abs(joint.Eccentricity)) switch {
-                (< 0d, _, _) => "Tension required",
+                ( < 0d, _, _) => "Tension required",
                 (0d, _, _) => "No compression across bed",
                 (_, true, _) => "Thrust outside bed",
                 (_, _, <= Leeway) => "Compression at bed center",
