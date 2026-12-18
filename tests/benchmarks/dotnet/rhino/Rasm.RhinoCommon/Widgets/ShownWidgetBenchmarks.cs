@@ -26,6 +26,7 @@ public class ShownWidgetBenchmarks {
     private EnvIO? _widgetsScope;
     private RhinoDoc? _document;
     private IO<Seq<BoundingBox>>? _bounds;
+    private IO<Unit>? _redraw;
     private ulong _expectedBounds;
 
     [Params(4, 16, 64, 256)]
@@ -69,6 +70,7 @@ public class ShownWidgetBenchmarks {
             _expectedBounds = BoundsDigest();
             _ = RhinoBenchHost.OnMainThread(view.Redraw);
             DigestValidator.RequireEqual(nameof(Bounds), _expectedBounds, BoundsDigest());
+            _redraw = RhinoBenchHost.OnMainThread(() => ForegroundDraw(document, view));
         } catch {
             CloseScopes();
             throw;
@@ -77,6 +79,9 @@ public class ShownWidgetBenchmarks {
 
     [Benchmark]
     public Seq<BoundingBox> Bounds() => RhinoBenchHost.Run(DigestValidator.Required(_bounds));
+
+    [Benchmark]
+    public Unit RedrawToForeground() => RhinoBenchHost.Run(DigestValidator.Required(_redraw));
 
     [GlobalCleanup]
     public void Verify() {
@@ -92,6 +97,34 @@ public class ShownWidgetBenchmarks {
         Seq<BoundingBox> boxes = Bounds();
         DigestValidator.Require(nameof(Bounds), boxes.ToImmutableHashSet().Count == Widgets && boxes.ForAll(static box => box.IsValid));
         return DigestValidator.RequireNonZeroDigest(nameof(Bounds), DigestValidator.HashSpan(boxes.AsSpan()));
+    }
+
+    private static IO<Unit> ForegroundDraw(RhinoDoc document, RhinoView view) {
+        RhinoViewport viewport = view.MainViewport;
+        Guid id = viewport.Id;
+        uint serial = document.RuntimeSerialNumber;
+        Point3d target = viewport.CameraTarget;
+        Point3d opening = viewport.CameraLocation;
+        Point3d shifted = Transform.Rotation(RhinoMath.ToRadians(1d), viewport.CameraUp, target) * opening;
+        DigestValidator.Require(nameof(RedrawToForeground), !opening.EpsilonEquals(shifted, RhinoMath.ZeroTolerance));
+        return (from drawn in IO.lift(static () => new TaskCompletionSource<Unit>(TaskCreationOptions.RunContinuationsAsynchronously))
+                from requested in (from location in IO.lift(() => viewport.CameraLocation.EpsilonEquals(opening, RhinoMath.ZeroTolerance) ? shifted : opening)
+                                   from observing in Scopes.Acquired(IO.lift(() => {
+                                       EventHandler<DrawEventArgs> handler = (_, args) => ignore(
+                                           args.RhinoDoc?.RuntimeSerialNumber == serial && args.Viewport.Id == id
+                                           && !args.Display.IsPrinting && !args.Display.IsInViewCapture
+                                           && args.Viewport.CameraLocation.EpsilonEquals(location, RhinoMath.ZeroTolerance)
+                                           && drawn.TrySetResult(unit));
+                                       DisplayPipeline.DrawForeground += handler;
+                                       return handler;
+                                   }), static handler => IO.lift(() => DisplayPipeline.DrawForeground -= handler).OnMainThread)
+                                   from redrawn in IO.lift(() => {
+                                       viewport.SetCameraLocations(target, location);
+                                       view.Redraw();
+                                   })
+                                   select unit).OnMainThread
+                from observed in Session.Waited(cancellation => drawn.Task.WaitAsync(TimeSpan.FromSeconds(2d), cancellation))
+                select observed).Bracket();
     }
 
     private static ulong Captured(RhinoView view)

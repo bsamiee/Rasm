@@ -126,13 +126,14 @@ public class DisplayListBenchmarks {
             .Map(static slot => slot.Of(static item => item.Offset).Within(0d, 10d))
             .Strict();
         Widget handles = Monoid.combine(bounds.Map(static (bound, index) => (Widget)Handles.Along(bound, new Ray3d(new Point3d(index * 4d, 0d, 0d), Vector3d.YAxis))));
+        double end = (Grips - 1) * 4d;
+        double elevation = MarkerElevation + state.Value.Slots[0].Offset;
         WidgetPart marker = Regime switch {
-            DragFrameRegime.ValuesOnly => new WidgetPart(new Primitive.Path(new ScalarPoint(0d, MarkerElevation, 0d))) {
+            DragFrameRegime.ValuesOnly => new WidgetPart(new Primitive.Path(
+                new ScalarPoint(0d, MarkerElevation, 0d), new ScalarPoint(end, MarkerElevation, 0d))) {
                 Motions = [new Motion.Translate(bounds[0], Plane.WorldXY, Axes.Y)],
             },
-            DragFrameRegime.ShapeChanged => new WidgetPart(new Primitive.Path(
-                new Point3d(0d, state.Value.Slots[0].Offset + MarkerElevation, 0d),
-                new Point3d((Grips - 1) * 4d, state.Value.Slots[0].Offset + MarkerElevation, 0d))),
+            DragFrameRegime.ShapeChanged => new WidgetPart(new Primitive.Path(new Point3d(0d, elevation, 0d), new Point3d(end, elevation, 0d))),
         };
         return handles + marker;
     }
