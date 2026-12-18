@@ -489,6 +489,8 @@ public closed record Vignette : IEffect<Vignette> {
                        && outline.Height is >= 0f and < float.PositiveInfinity && outline.Roundness is >= 0f and <= 1f,
                },
                ImagingReason.Range, this)
+           let canvas = context.Window.Map(static region => region.Extent).IfNone(context.Extent)
+           let origin = context.Window.Map(static region => new Vector2(region.Origin.X, region.Origin.Y)).IfNone(Vector2.Zero)
            select (this switch {
                Natural natural => context.Camera.Bind(static camera => camera.Rectilinear)
                    .Map(lens => new PositionalOperation.Pull(new SignalLight(Vector4.UnitW, context.Signal.Encode), new PullField.Illumination(lens, natural.Reach), Highlights)),
@@ -496,9 +498,9 @@ public closed record Vignette : IEffect<Vignette> {
                    context.Encoded(outline.Pull),
                    new PullField.Coverage(
                        new DistanceField.Placed(
-                           new DistanceField.Box(context.Extent.Point(new Vector2(outline.Width, outline.Height) / 2f), outline.Roundness),
-                           context.Extent.Point(outline.Center.Vector), Angle.Zero),
-                       DistanceField.Band(outline.Feather, context.Extent)), Highlights)),
+                           new DistanceField.Box(canvas.Point(new Vector2(outline.Width, outline.Height) / 2f), outline.Roundness),
+                           canvas.Point(outline.Center.Vector) - origin, Angle.Zero),
+                       DistanceField.Band(outline.Feather, canvas)), Highlights)),
            }).Map(EffectResult (pull) => new PixelPass.Positional(input, pull));
 }
 
