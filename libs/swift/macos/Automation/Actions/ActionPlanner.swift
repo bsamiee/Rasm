@@ -26,7 +26,6 @@ extension ActionStep {
         let session: ApplicationSession
         let presented: Bool
         let policy: ActionPolicy
-        let window: AXUIElement?
         let sample: ActionStep.Sample?
         let located: CGWindowID?
         let drawn: (number: CGWindowID, host: pid_t?)?
@@ -69,13 +68,6 @@ extension ActionStep {
             }
         }
 
-        func raised(then write: () -> AXError) throws(AutomationError) -> AXError {
-            switch try window.map({ window throws(AutomationError) in try window.becomeMain() }) ?? .success {
-            case .success: write()
-            case let refused: refused
-            }
-        }
-
         func opened<Value>(_ target: AXUIElement, by action: NSAccessibility.Action, then: () throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
             switch try await session.press(target, action: action) {
             case .success: try then()
@@ -90,11 +82,9 @@ extension ActionStep {
                 switch from {
                 case _ where try element.acceptsKeyboardFocus(): .success
                 case .accessibility:
-                    try raised {
-                        remote
-                            ? selection.map { selection in element.writeAttribute(.selectedTextRange, value: selection) } ?? .attributeUnsupported
-                            : element.writeAttribute(.focused, value: true as NSNumber)
-                    }
+                    remote
+                        ? selection.map { selection in element.writeAttribute(.selectedTextRange, value: selection) } ?? .attributeUnsupported
+                        : element.writeAttribute(.focused, value: true as NSNumber)
                 case .source, .window, .focused: nil
                 }
             return switch written {
@@ -385,7 +375,10 @@ extension ActionStep {
                 case .text(let sought) where parameterized.contains(.selectTextWithCriteria):
                     ([kAXSelectTextSearchStrings: [sought], kAXSelectTextActivity: text.map { _ in kAXSelectTextActivityFindAndReplace }, kAXSelectTextReplacementString: text], nil)
                 case .text(let sought): (nil, value.range(of: sought).map { match in NSRange(match, in: value) })
-                case .characters(let span): (nil, span.upperBound <= value.utf16.count ? NSRange(span) : nil)
+                case .characters(let span) where span.lowerBound >= 0 && span.upperBound <= value.utf16.count
+                    && [span.lowerBound, span.upperBound].allSatisfy({ offset in String.Index(utf16Offset: offset, in: value).samePosition(in: value.unicodeScalars) != nil }):
+                    (nil, NSRange(span))
+                case .characters: (nil, nil)
                 }
             return switch (criteria, found) {
             case (let criteria?, _):
@@ -410,18 +403,15 @@ extension ActionStep {
                 try element.parameterized(.textMarkerForIndex, offset as NSNumber)
             }.compactMap { raw in raw.flatMap(AXTextMarker.decode) }
             let marking: (range: AXTextMarkerRange, origin: Int)? = origin.flatMap { origin in ends.count == 2 ? (AXTextMarkerRangeCreate(nil, ends[0], ends[1]), origin) : nil }
-            let hasFocus = try element.isRemoteWebContent ? true : element.acceptsKeyboardFocus()
             let selected: AXError =
-                switch (try raised(then: { hasFocus ? .success : element.writeAttribute(.focused, value: true as NSNumber) }), marking) {
-                case (.success, let marking?): element.writeAttribute(.selectedTextMarkerRange, value: marking.range)
-                case (.success, nil):
-                    AXValue.encode(CFRange(location: span.location, length: span.length)).map { boxed in element.writeAttribute(.selectedTextRange, value: boxed) } ?? .illegalArgument
-                case (let refused, _): refused
+                switch marking {
+                case let marking?: element.writeAttribute(.selectedTextMarkerRange, value: marking.range)
+                case nil: AXValue.encode(CFRange(location: span.location, length: span.length)).map { boxed in element.writeAttribute(.selectedTextRange, value: boxed) } ?? .illegalArgument
                 }
             let landed: (location: Int, length: Int)? =
-                switch marking {
-                case .none: try element.value(.selectedTextRange)?.range
-                case .some((_, let origin)):
+                switch (selected, marking) {
+                case (.success, nil): try element.value(.selectedTextRange)?.range
+                case (.success, (_, let origin)?):
                     switch element.rawAttribute(.selectedTextMarkerRange) {
                     case (.success, let raw), (.noValue, let raw), (.attributeUnsupported, let raw):
                         try raw.flatMap(AXTextMarkerRange.decode).flatMap { selection throws(AutomationError) -> (location: Int, length: Int)? in
@@ -431,38 +421,36 @@ extension ActionStep {
                         }
                     case (let refused, _): throw element.failure(refused)
                     }
+                case (_, _): nil
                 }
             let held = read.values[.selectedText]?.scalar
             let chosen: AttributeValue.Scalar = .text((value as NSString).substring(with: span))
             let settled = landed.map { landed in landed == (span.location, span.length) } == true
             let unmoved = landed.flatMap { landed in read.values[.selectedTextRange]?.range.map { stated in landed == stated } } == true
-            let answered: ReadBack = held == chosen || span.length == 0 ? .change : .value(attribute: .selectedText, before: held, after: chosen)
-            let keyed = { (replacement: (text: String, expected: String), refusal: AutomationError) throws(AutomationError) -> Planned in
-                Planned(
-                    window: located,
-                    plan: .posting(
-                        route: try receiving, inputs: [Input(entering: replacement.text)],
-                        readBack: .value(attribute: .value, before: .text(value), after: .text(replacement.expected), masked: masked)), tried: [.accessibility(refusal)], focusRef: step.action.ref)
+            return switch (selected, settled, text) {
+            case (.success, true, nil): planned(.proven(.value))
+            case (.success, true, let inserted?): try replaceSelection(with: inserted, at: span, in: value)
+            case (.success, false, nil) where unmoved && held != chosen && span.length > 0:
+                planned(.answered(.value(attribute: .selectedText, before: held, after: chosen)))
+            case (.success, false, _): throw .init(.readBack(try element.value(.selectedText)?.scalar))
+            case (let refused, _, _): throw .init(refused, process: element.process, call: .action)
             }
-            return switch (selected, text.map { text in (text: text, expected: (value as NSString).replacingCharacters(in: span, with: text)) }) {
-            case (.success, nil) where settled: planned(.proven(.value))
-            case (.success, nil) where unmoved: planned(.answered(answered))
-            case (.success, let replacement?) where settled:
-                switch try window?.value(.document)?.text {
-                case .some: try keyed(replacement, .init(.refused))
-                case .none:
-                    switch element.writeAttribute(.selectedText, value: replacement.text as CFString) {
-                    case .success:
-                        switch try element.value(.value)?.text ?? "" {
-                        case replacement.expected: planned(.proven(.value))
-                        case let after: throw .init(.readBack(.text(after)))
-                        }
-                    case let refused where [.attributeUnsupported, .notImplemented].contains(refused): try keyed(replacement, .init(refused, process: element.process, call: .action))
-                    case let refused: throw .init(refused, process: element.process, call: .action)
-                    }
+        }
+
+        private func replaceSelection(with inserted: String, at span: NSRange, in value: String) throws(AutomationError) -> Planned {
+            let expected = (value as NSString).replacingCharacters(in: span, with: inserted)
+            let result: ReadBack = .value(attribute: .value, before: .text(value), after: .text(expected), masked: masked)
+            return switch expected == value {
+            case true: planned(.proven(.unchanged))
+            case false:
+                switch try element.settable(.selectedText) ? element.writeAttribute(.selectedText, value: inserted as CFString) : .attributeUnsupported {
+                case .success: planned(.answered(result))
+                case let refused where refused == .attributeUnsupported || refused == .notImplemented:
+                    Planned(
+                        window: located, plan: .posting(route: try receiving, inputs: [Input(entering: inserted)], readBack: result),
+                        tried: [.accessibility(AutomationError(refused, process: element.process, call: .action))], focusRef: step.action.ref)
+                case let refused: throw .init(refused, process: element.process, call: .action)
                 }
-            case (.success, _): throw .init(.readBack(try element.value(.selectedText)?.scalar))
-            case (let refused, _): throw .init(refused, process: element.process, call: .action)
             }
         }
     }
@@ -487,7 +475,7 @@ extension ActionStep {
             case (.some, _, _), (nil, nil, _), (nil, .some, nil): nil
             }
         let planner = Planner(
-            step: self, element: element, read: read, session: session, presented: presented, policy: policy, window: window, sample: sample, located: named ?? drawn?.number, drawn: drawn)
+            step: self, element: element, read: read, session: session, presented: presented, policy: policy, sample: sample, located: named ?? drawn?.number, drawn: drawn)
         return switch (action, read.secured, read.disabled) {
         case (.set, let reason?, _), (.select, let reason?, _), (.replace, let reason?, _), (.input, let reason?, _), (.arrange, let reason?, _), (.press, _, let reason?), (.set, _, let reason?),
             (.select, _, let reason?), (.replace, _, let reason?):

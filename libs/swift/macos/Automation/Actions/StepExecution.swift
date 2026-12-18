@@ -138,7 +138,7 @@ extension ActionStep {
             let process = session.instance.process.pid
             let front = try ProcessSerial.frontPID
             let focusing =
-                !foreign && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) }
+                !foreign && allowed.contains(.focused) && inputs.contains { input in input.contact.is(\.key) || input.contact.is(\.text) }
                 && (step.from == .focused || (step.from ?? .accessibility) == .accessibility && front != process)
                 && (target.flatMap { number in windowRecords.first { row in row.id == number } ?? session.connection.window(id: number, reading: []) }?.isTransientSurface != true)
             let route: InputRoute =
