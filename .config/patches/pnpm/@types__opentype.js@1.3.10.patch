@@ -1,5 +1,5 @@
 diff --git a/index.d.ts b/index.d.ts
-index c13ffe466ddfc8ffa744246d508ab06485d0dda8..71502bf640e7b7610919e3287d9bbaffb2008925 100644
+index c13ffe4..fc8ce2b 100644
 --- a/index.d.ts
 +++ b/index.d.ts
 @@ -17,6 +17,8 @@ export class Font {
@@ -30,7 +30,7 @@ index c13ffe466ddfc8ffa744246d508ab06485d0dda8..71502bf640e7b7610919e3287d9bbaff
  }
  
  export type PathCommand =
-@@ -353,8 +367,90 @@ export interface Encoding {
+@@ -353,8 +367,87 @@ export interface Encoding {
      font: Font;
  }
  
@@ -51,10 +51,9 @@ index c13ffe466ddfc8ffa744246d508ab06485d0dda8..71502bf640e7b7610919e3287d9bbaff
 +    by: number;
 +}
 +
-+export class Substitution {
++export interface Substitution {
 +    font: Font;
 +    tableName: "gsub";
-+    constructor(font: Font);
 +    getSingle(feature: string, script?: string, language?: string): SingleSubstitution[];
 +    getMultiple(feature: string, script?: string, language?: string): MultipleSubstitution[];
 +    getAlternates(feature: string, script?: string, language?: string): MultipleSubstitution[];
@@ -80,10 +79,9 @@ index c13ffe466ddfc8ffa744246d508ab06485d0dda8..71502bf640e7b7610919e3287d9bbaff
 +
 +export type PaletteColor = string | number | BgraColor;
 +
-+export class PaletteManager {
++interface PaletteManager {
 +    defaultValue: number;
 +    font: Font;
-+    constructor(font: Font);
 +    getAll(colorFormat?: ColorFormat): string[][];
 +    getAll(colorFormat: "raw" | "cpal"): number[][];
 +    getAll(colorFormat: "bgra"): BgraColor[][];
@@ -110,9 +108,8 @@ index c13ffe466ddfc8ffa744246d508ab06485d0dda8..71502bf640e7b7610919e3287d9bbaff
 +    paletteIndex: number;
 +}
 +
-+export class LayerManager {
++interface LayerManager {
 +    font: Font;
-+    constructor(font: Font);
 +    ensureCOLR(): Font;
 +    get(glyphIndex: number): Array<{ glyph: Glyph; paletteIndex: number }>;
 +    add(glyphIndex: number, layers: ColorLayer | readonly ColorLayer[], position?: number): void;

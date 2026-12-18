@@ -1,5 +1,5 @@
 diff --git a/node/transformation/split/split-by-deviation-from-straight-line-cubic.js b/node/transformation/split/split-by-deviation-from-straight-line-cubic.js
-index da7f7ea2159cb27b96106be93859ef78eea0f54b..c7dc3bc3eb93b1fa549cfc7d0a22b056299e6ac8 100644
+index da7f7ea..301244e 100644
 --- a/node/transformation/split/split-by-deviation-from-straight-line-cubic.js
 +++ b/node/transformation/split/split-by-deviation-from-straight-line-cubic.js
 @@ -1,4 +1,5 @@
@@ -8,16 +8,25 @@ index da7f7ea2159cb27b96106be93859ef78eea0f54b..c7dc3bc3eb93b1fa549cfc7d0a22b056
  import { getDistanceToLineFunction } from '../../utils/get-distance-to-line-function.js';
  import { fromTo } from './from-to.js';
  const { abs, max } = Math;
-@@ -27,7 +28,7 @@ function splitByDeviationFromStraightLine_Cubic(ps, maxD) {
+@@ -26,15 +27,15 @@ function splitByDeviationFromStraightLine_Cubic(ps, maxD) {
+     while (true) {
          const tS = tsS[tsS.length - 1];
          const tE = tsE[tsE.length - 1];
++        const t = (tS + tE) / 2;
          const ps_ = fromTo(ps, tS, tE);
 -        if ((!isCubicObtuse(ps_) && getMaxD(ps_) <= maxD)) {
-+        if ((!isCubicObtuse(ps_) && getMaxD(ps_) <= maxD) || getHullD(ps_) <= maxD || isExhausted(tS, tE)) {
++        if ((!isCubicObtuse(ps_) && getMaxD(ps_) <= maxD) || getHullD(ps_) <= maxD || t === tS || t === tE) {
              tsS.push(tsE.pop());
              if (tE === 1) {
                  return tsS;
-@@ -52,5 +53,27 @@ function getMaxD(ps) {
+             }
+             continue;
+         }
+-        const t = (tS + tE) / 2;
+         tsE.push(t);
+     }
+ }
+@@ -52,5 +53,19 @@ function getMaxD(ps) {
      const C = d1 * d2 <= 0 ? 4 / 9 : 3 / 4;
      return C * max(abs(d1), abs(d2));
  }
@@ -31,23 +40,15 @@ index da7f7ea2159cb27b96106be93859ef78eea0f54b..c7dc3bc3eb93b1fa549cfc7d0a22b056
 + * at every scale.
 + */
 +function getHullD(ps) {
-+    return Math.sqrt(Math.max(...ps.slice(1, 3).map(p => squaredDistanceBetweenPointAndLineSegment(p, [ps[0], ps[3]]))));
-+}
-+
-+/**
-+ * Returns `true` when no double lies strictly between `tS` and `tE`, so the
-+ * piece admits no further split.
-+ */
-+function isExhausted(tS, tE) {
-+    const t = (tS + tE) / 2;
-+    return t === tS || t === tE;
++    const chord = [ps[0], ps[3]];
++    return Math.sqrt(max(squaredDistanceBetweenPointAndLineSegment(ps[1], chord), squaredDistanceBetweenPointAndLineSegment(ps[2], chord)));
 +}
 +
  export { splitByDeviationFromStraightLine_Cubic };
  //# sourceMappingURL=split-by-deviation-from-straight-line-cubic.js.map
 \ No newline at end of file
 diff --git a/node/transformation/split/split-by-deviation-from-straight-line-quad.js b/node/transformation/split/split-by-deviation-from-straight-line-quad.js
-index 714ba8bdfb10425ac7eedd91e1aed190b176cef2..2f0bf282fb3dc4f274bf745f1113a5ccd386560c 100644
+index 714ba8b..91e160f 100644
 --- a/node/transformation/split/split-by-deviation-from-straight-line-quad.js
 +++ b/node/transformation/split/split-by-deviation-from-straight-line-quad.js
 @@ -1,4 +1,5 @@
@@ -56,16 +57,25 @@ index 714ba8bdfb10425ac7eedd91e1aed190b176cef2..2f0bf282fb3dc4f274bf745f1113a5cc
  import { isQuadObtuse } from '../../global-properties/classification/is-quad-obtuse.js';
  import { evalDeCasteljau } from '../../local-properties-at-t/evaluate/double/eval-de-casteljau.js';
  import { getDistanceToLineFunction } from '../../utils/get-distance-to-line-function.js';
-@@ -19,7 +20,7 @@ function splitByDeviationFromStraightLine_Quad(ps, maxD) {
+@@ -18,15 +19,15 @@ function splitByDeviationFromStraightLine_Quad(ps, maxD) {
+     while (true) {
          const tS = tsS[tsS.length - 1];
          const tE = tsE[tsE.length - 1];
++        const t = (tS + tE) / 2;
          const ps_ = fromTo(ps, tS, tE);
 -        if ((!isQuadObtuse(ps_) && getMaxD(ps_) <= maxD)) {
-+        if ((!isQuadObtuse(ps_) && getMaxD(ps_) <= maxD) || getHullD(ps_) <= maxD || isExhausted(tS, tE)) {
++        if ((!isQuadObtuse(ps_) && getMaxD(ps_) <= maxD) || getHullD(ps_) <= maxD || t === tS || t === tE) {
              tsS.push(tsE.pop());
              if (tE === 1) {
                  return tsS;
-@@ -38,5 +39,27 @@ function getMaxD(ps) {
+             }
+             continue;
+         }
+-        const t = (tS + tE) / 2;
+         tsE.push(t);
+     }
+ }
+@@ -38,5 +39,18 @@ function getMaxD(ps) {
      const dF = getDistanceToLineFunction(ps[0], ps[2]);
      return abs(dF(p));
  }
@@ -79,16 +89,7 @@ index 714ba8bdfb10425ac7eedd91e1aed190b176cef2..2f0bf282fb3dc4f274bf745f1113a5cc
 + * at every scale.
 + */
 +function getHullD(ps) {
-+    return Math.sqrt(Math.max(...ps.slice(1, 2).map(p => squaredDistanceBetweenPointAndLineSegment(p, [ps[0], ps[2]]))));
-+}
-+
-+/**
-+ * Returns `true` when no double lies strictly between `tS` and `tE`, so the
-+ * piece admits no further split.
-+ */
-+function isExhausted(tS, tE) {
-+    const t = (tS + tE) / 2;
-+    return t === tS || t === tE;
++    return Math.sqrt(squaredDistanceBetweenPointAndLineSegment(ps[1], [ps[0], ps[2]]));
 +}
 +
  export { splitByDeviationFromStraightLine_Quad };

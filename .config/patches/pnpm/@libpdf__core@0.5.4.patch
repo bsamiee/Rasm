@@ -1,5 +1,5 @@
 diff --git a/dist/index.d.mts b/dist/index.d.mts
-index 738851117ca9dd5b7a230763678fff111c19a1a8..e2a2b13868404f200e5570673078096d35b4feda 100644
+index 7388511..e2a2b13 100644
 --- a/dist/index.d.mts
 +++ b/dist/index.d.mts
 @@ -1681,6 +1681,68 @@ declare class Operator {
@@ -101,7 +101,7 @@ index 738851117ca9dd5b7a230763678fff111c19a1a8..e2a2b13868404f200e5570673078096d
  //# sourceMappingURL=index.d.mts.map
 \ No newline at end of file
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 6e86c4afd1e326812f18ba49662e3c91faf717e1..8311121c2e92765dd8f0f4119726acc4ebe684ae 100644
+index 6e86c4a..f5071a2 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -3804,14 +3804,14 @@ const paintShading = (name) => Operator.of(Op.PaintShading, normalizeName(name))
@@ -138,7 +138,7 @@ index 6e86c4afd1e326812f18ba49662e3c91faf717e1..8311121c2e92765dd8f0f4119726acc4
  /** End the current marked content sequence. */
  const endMarkedContent = () => Operator.of(Op.EndMarkedContent);
  //#endregion
-@@ -42369,7 +42369,20 @@ var PDFSignature = class {
+@@ -42369,7 +42369,26 @@ var PDFSignature = class {
  		if (resolved.reason) signatureDict.set("Reason", PdfString.fromString(escapePdfString(resolved.reason)));
  		if (resolved.location) signatureDict.set("Location", PdfString.fromString(escapePdfString(resolved.location)));
  		if (resolved.contactInfo) signatureDict.set("ContactInfo", PdfString.fromString(escapePdfString(resolved.contactInfo)));
@@ -155,11 +155,17 @@ index 6e86c4afd1e326812f18ba49662e3c91faf717e1..8311121c2e92765dd8f0f4119726acc4
 +			})]));
 +		}
  		const signatureRef = this.pdf.context.registry.register(signatureDict);
-+		if (resolved.certification) this.pdf.getCatalog().set("Perms", PdfDict.of({ DocMDP: signatureRef }));
++		if (resolved.certification) {
++			const catalog = this.pdf.getCatalog();
++			const registry = this.pdf.context.registry;
++			const permissions = catalog.getDict("Perms", registry.resolve.bind(registry))?.clone() ?? new PdfDict();
++			permissions.set("DocMDP", signatureRef);
++			catalog.set("Perms", permissions);
++		}
  		this.prepareSignatureField({
  			fieldName: resolved.fieldName,
  			pageRef: firstPageRef,
-@@ -42865,7 +42878,8 @@ var PDFSignature = class {
+@@ -42865,7 +42884,8 @@ var PDFSignature = class {
  			timestampAuthority: options.timestampAuthority,
  			longTermValidation: options.longTermValidation ?? false,
  			revocationProvider: options.revocationProvider,
@@ -169,7 +175,7 @@ index 6e86c4afd1e326812f18ba49662e3c91faf717e1..8311121c2e92765dd8f0f4119726acc4
  		};
  	}
  	/**
-@@ -46228,6 +46242,6 @@ var Standard14Font = class Standard14Font {
+@@ -46228,6 +46248,6 @@ var Standard14Font = class Standard14Font {
  	}
  };
  //#endregion
