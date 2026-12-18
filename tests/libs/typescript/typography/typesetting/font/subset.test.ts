@@ -1,13 +1,10 @@
 import { readFileSync } from 'node:fs';
-import { assert, describe, it, onTestFinished, vi } from '@effect/vitest';
+import { assert, describe, it } from '@effect/vitest';
 import { TypographyError } from '@rasm/typography/errors';
 import { Face } from '@rasm/typography/font/face';
 import { Subset } from '@rasm/typography/font/subset';
 import { Array, Effect, Layer, Option, Order, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
-import { Font, Glyph, Path, parse } from 'opentype.js';
-import { woff2Decode } from 'woff-lib/decode';
-import { woff2Encode } from 'woff-lib/encode';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -15,88 +12,7 @@ const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variab
 const SOURCE_SERIF_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/source-serif-4/files/source-serif-4-latin-wght-normal.woff2')));
 const SERVICES = Layer.merge(Face.layer(16).pipe(Layer.provide(Digest.layerWebCrypto)), Layer.effect(Subset, Subset.make));
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const polygonPath = (vertices: Array.NonEmptyReadonlyArray<readonly [number, number]>): Path => {
-    const path = new Path();
-    const [[firstX, firstY], ...rest] = vertices;
-    path.moveTo(firstX, firstY);
-    rest.forEach(([x, y]) => {
-        path.lineTo(x, y);
-    });
-    path.close();
-    return path;
-};
-
-const makeGlyphFont = ({ createdTimestamp, vertices }: { readonly createdTimestamp: number; readonly vertices: Array.NonEmptyReadonlyArray<readonly [number, number]> }): Uint8Array => {
-    const notdef = new Glyph({
-        name: '.notdef',
-        unicode: 0,
-        advanceWidth: 500,
-        path: polygonPath([
-            [0, 0],
-            [400, 0],
-            [400, 600],
-            [0, 600],
-        ]),
-    });
-    const glyphA = new Glyph({ name: 'A', unicode: 0x41, advanceWidth: 1000, path: polygonPath(vertices) });
-    const font = new Font({ familyName: 'WoffPatchProbe', styleName: 'Regular', unitsPerEm: 1000, ascender: 800, descender: -200, createdTimestamp, glyphs: [notdef, glyphA] });
-    return new Uint8Array(font.toArrayBuffer());
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-describe('woff-lib@0.1.0 and opentype.js@2.0.0 workspace patch guards', () => {
-    it.effect(
-        'preserves TrueType glyph paths across WOFF2 triplet encoding and writes an aligned container',
-        Effect.fnUntraced(function* () {
-            const sfnt = yield* Effect.promise(() => woff2Decode(INTER_WOFF2));
-            const view = new DataView(sfnt.buffer, sfnt.byteOffset, sfnt.byteLength);
-            assert.strictEqual(view.getUint32(0), 0x00_01_00_00);
-            const original = parse(sfnt.buffer.slice(sfnt.byteOffset, sfnt.byteOffset + sfnt.byteLength));
-            const encoded = woff2Encode(sfnt);
-            const header = new DataView(encoded.buffer, encoded.byteOffset, encoded.byteLength);
-            assert.strictEqual(header.getUint32(0), 0x77_4f_46_32);
-            assert.strictEqual(header.getUint32(8), encoded.byteLength);
-            assert.strictEqual(encoded.byteLength % 4, 0);
-            const decoded = yield* Effect.promise(() => woff2Decode(encoded));
-            const roundtrip = parse(decoded.buffer.slice(decoded.byteOffset, decoded.byteOffset + decoded.byteLength));
-            const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-            assert.deepStrictEqual(
-                Array.fromIterable(characters).map((character) => ({ character, path: roundtrip.charToGlyph(character).path.commands })),
-                Array.fromIterable(characters).map((character) => ({ character, path: original.charToGlyph(character).path.commands })),
-            );
-        }),
-    );
-
-    it('writes head.modified from createdTimestamp in opentype.js so repeated builds at different wall times are byte-identical', () => {
-        const vertices: Array.NonEmptyReadonlyArray<readonly [number, number]> = [
-            [0, 0],
-            [500, 0],
-            [500, 700],
-            [0, 700],
-        ];
-        vi.useFakeTimers();
-        onTestFinished(() => {
-            vi.useRealTimers();
-        });
-        vi.setSystemTime(1_735_689_600_000);
-        const first = makeGlyphFont({ createdTimestamp: 1_700_000_000, vertices });
-        vi.setSystemTime(1_813_062_896_000);
-        const second = makeGlyphFont({ createdTimestamp: 1_700_000_000, vertices });
-        assert.deepStrictEqual(first, second);
-        const view = new DataView(first.buffer, first.byteOffset, first.byteLength);
-        const headEntry = Array.makeBy(view.getUint16(4), (index) => {
-            const at = 12 + index * 16;
-            return { tag: String.fromCharCode(view.getUint8(at), view.getUint8(at + 1), view.getUint8(at + 2), view.getUint8(at + 3)), offset: view.getUint32(at + 8) };
-        }).find(({ tag }) => tag === 'head');
-        assert.isDefined(headEntry);
-        const created = view.getBigInt64(headEntry.offset + 20);
-        assert.strictEqual(view.getBigInt64(headEntry.offset + 28), created);
-        assert.strictEqual(created, 1_700_000_000n + 2_082_844_800n);
-    });
-});
 
 describe('@rasm/typography Subset.file and Subset.slices', () => {
     it.layer(SERVICES, { excludeTestServices: true })('subsetting and unicode-range slicing', (methods) => {

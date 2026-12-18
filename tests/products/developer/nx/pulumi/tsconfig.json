@@ -1,1 +1,1 @@
-{ "extends": "../../../../tsconfig.base.json", "references": [{ "path": "../../../../support/typescript/nx" }, { "path": "../../../../../products/developer/nx/pulumi" }, { "path": "../../../../../products/developer/nx/docker" }] }
+{ "extends": "../../../../tsconfig.base.json", "references": [{ "path": "../../../../support/typescript/nx" }, { "path": "../../../../../products/developer/nx/pulumi" }] }

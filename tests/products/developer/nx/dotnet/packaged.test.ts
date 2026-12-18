@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
-import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -27,7 +26,7 @@ describe('packaged analyzer', () => {
     it('infers no MSBuild project where the package ships no analyzer and launches nothing, warning once', async ({ workspace, analyzer, report }) => {
         vi.stubEnv('NX_DOTNET_REQUIRE_PROJECT_GRAPH', undefined);
         const logged = vi.spyOn(console, 'warn').mockReturnValue(undefined);
-        Workspace.replacePath(analyzer.folder, { dotnet: `echo launched >> ${analyzer.folder}/launches.log\nexec /bin/cat ${analyzer.report}` });
+        workspace.commands({ dotnet: `echo launched >> ${analyzer.folder}/launches.log\nexec /bin/cat ${analyzer.report}` }, { folder: analyzer.folder, path: '' });
 
         const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', 'apps/App/App.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n', ...report({ 'apps/App/App.csproj': {} }) }).graph(plugin);
 

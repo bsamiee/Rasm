@@ -5,6 +5,7 @@ import { stderr } from 'node:process';
 import docker from '@rasm/nx-docker';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
@@ -52,7 +53,7 @@ describe('engine project', () => {
         homed(join(workspace.root, '.cache/colima'));
         const graph = await workspace.write(HOSTED).graph(docker);
 
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['docker'], targets: ['serve', 'clean'] });
+        const { dependencies } = createTaskGraph(graph, {}, ['docker'], ['serve', 'clean'], undefined, {});
 
         expect([graph.nodes['docker']?.data.root, graph.nodes['docker']?.data.metadata, dependencies]).toStrictEqual(['.cache/colima', { technologies: ['docker'] }, { 'docker:serve': [], 'docker:clean': [] }]);
     });
@@ -80,7 +81,7 @@ describe('engine project', () => {
     it('honors custom target names and emits zero docker tags', async ({ workspace }) => {
         homed(join(workspace.root, '.cache/colima'));
         const graph = await workspace.write({ ...HOSTED, ...suite('suite', { devDependencies: { testcontainers: '12.2.2' } }) }).graph(docker, { serveTargetName: 'start-engine', cleanTargetName: 'prune-engine', upgradeTargetName: 'update-engine' });
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['suite'], targets: ['test'] });
+        const { dependencies } = createTaskGraph(graph, {}, ['suite'], ['test'], undefined, {});
 
         expect({ engineTargets: Record.keys(graph.nodes['docker']?.data.targets ?? {}).toSorted(), suiteTags: (graph.nodes['suite']?.data.tags ?? []).filter((tag) => !tag.startsWith('npm:')), suiteTestDeps: dependencies['suite:test'] }).toStrictEqual({
             engineTargets: ['prune-engine', 'start-engine', 'update-engine'],
@@ -106,7 +107,7 @@ describe('engine edges', () => {
         const graph = await workspace.graph(docker);
         const written = vi.spyOn(stderr, 'write');
 
-        const tasks = Workspace.taskGraph({ graph, projects: ['containers', 'stack', 'unrelated'], targets: ['test', 'install'] });
+        const tasks = createTaskGraph(graph, {}, ['containers', 'stack', 'unrelated'], ['test', 'install'], undefined, {});
         const tags = Record.values(graph.nodes).flatMap(({ data }) => (data.tags ?? []).filter((tag) => !tag.startsWith('npm:')));
 
         expect([tasks.dependencies, Record.keys(graph.nodes['bare']?.data.targets ?? {}), tags, written.mock.calls]).toStrictEqual([
@@ -201,7 +202,7 @@ describe('inference cache', () => {
         const bare = await workspace.graph(docker, { clients: [] });
         const opted = await workspace.graph(docker, { clients: ['vitest'] });
 
-        expect([bare, opted].map((graph) => Workspace.taskGraph({ graph, projects: ['suite'], targets: ['test'] }).dependencies['suite:test'])).toStrictEqual([[], [{ id: 'docker:serve' }]]);
+        expect([bare, opted].map((graph) => createTaskGraph(graph, {}, ['suite'], ['test'], undefined, {}).dependencies['suite:test'])).toStrictEqual([[], [{ id: 'docker:serve' }]]);
     });
 
     it('wires a package that gains an engine client after the last graph', async ({ workspace }) => {
@@ -210,7 +211,7 @@ describe('inference cache', () => {
 
         const graph = await workspace.write(suite('suite', { devDependencies: { testcontainers: '12.2.2' } })).graph(docker);
 
-        expect(Workspace.taskGraph({ graph, projects: ['suite'], targets: ['test'] }).dependencies['suite:test']).toStrictEqual([{ id: 'docker:serve' }]);
+        expect(createTaskGraph(graph, {}, ['suite'], ['test'], undefined, {}).dependencies['suite:test']).toStrictEqual([{ id: 'docker:serve' }]);
     });
 
     it('keeps upgrade inferred from Containerfile when Dockerfile is deleted on a warm graph', async ({ workspace }) => {

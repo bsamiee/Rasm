@@ -4,7 +4,7 @@ import { Catalog } from '@rasm/database/catalog';
 import { Clickhouse } from '@rasm/database/dialects/clickhouse';
 import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
-import { containers } from '@rasm/testing/containers';
+import { containerImages } from '@rasm/testing/container-images';
 import { ClickHouseContainer, type StartedClickHouseContainer } from '@testcontainers/clickhouse';
 import { Array, BigDecimal, Context, DateTime, Effect, Layer, Number, Option, Predicate, Ref, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError } from 'effect/sql';
@@ -162,7 +162,7 @@ const metricBatch = Array.make({ id: '01900000-0000-7000-8000-000000000001', gro
 class Server extends Context.Service<Server, { readonly container: StartedClickHouseContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/clickhouse.test/Server') {}
 
 const layer = Effect.gen(function* () {
-    const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(containers.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
+    const container = yield* Effect.acquireDisposable(Effect.promise(() => new ClickHouseContainer(containerImages.clickhouse).withTmpFs({ '/var/lib/clickhouse': 'rw' }).start()));
     const admin = Context.get(yield* Layer.build(ClickhouseClient.layer(container.getClientOptions())), SqlClient.SqlClient);
     return { container, admin, created: yield* Ref.make(0) };
 }).pipe(Layer.effect(Server));

@@ -22,11 +22,13 @@ Extension code shares `@rasm/web-extension`:
 - `Shortcut.held` detects modifier-key clicks, and `ExtensionError` wraps browser extension API failures as Effect tagged errors
 
 Suites sit in `tests/products/apps/chrome/<name>/`, and `*.media.ts` files of a suite write store images:
-- `Extension.test` of `@rasm/testing/playwright/extension` loads the build into one Chromium per Playwright worker and uninstalls it after each test
+- `ChromeExtension.test` (`@rasm/testing/playwright/chrome-extension`) loads one Chromium per worker and uninstalls the build per test
+- Tests fail on any uncaught page error, `console.error`, or service worker error
+- `extension.act`, `command`, and `popup` trigger the extension, `toolbar` reads its badge and title, `evaluate` runs in its isolated world
 - `extension.stop` and `extension.liveWorker` stop and start the service worker, and `evaluate` on `extension.worker` waits for a start
-- `StoreMedia.define(brand, scenes)` in `@rasm/testing/playwright/store-media` captures 1 to 5 scenes as 1280x800 `screenshot-<n>-<scene>.png`
+- `storeMedia(brand, scenes)` in `@rasm/testing/playwright/store-media` captures 1 to 5 scenes as 1280x800 `screenshot-<n>-<scene>.png`
 - Promo tiles `small-promo-tile.png` and `marquee-promo-tile.png` draw `icons/mark.svg` and the built manifest's name on `config.brand`
-- Scenes with `shows` wait for the extension's transitions to finish, then pause its animations before capture
+- Each scene's `after` drives the page and extension, and capture waits for fonts and images in every frame, then disables animations
 
 ## [02]-[TARGETS]
 

@@ -1,9 +1,10 @@
+import { runInNewContext } from 'node:vm';
 import { assert, it } from '@effect/vitest';
 import { Completion } from '@rasm/extendscript/completion';
 import { bundleScript } from '@rasm/extendscript/vite';
 import { DoScriptEnvelope } from '@rasm/indesign/scripting/do-script';
-import { ScriptVm } from '@rasm/testing/adobe/script-vm';
-import { Cause, Context, Effect, Formatter, Function, Layer, Option, Record, Result, Schema } from 'effect';
+import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { Cause, Context, Effect, Formatter, Function, Layer, Result, Schema } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -38,11 +39,9 @@ const scripted = Effect.fnUntraced(function* (body: string, ran: (step: () => vo
         UserInteractionLevels: { NEVER_INTERACT: 'NEVER_INTERACT' },
     };
     const uxp = { script: { setResult } };
-    const { result } = yield* ScriptVm.run(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${DoScriptEnvelope.wrap(`(function body() {\n${body}\n})`, host, LABEL)}\nError.prepareStackTrace === original;`, {
-        sandbox: { require: (id: string) => Record.get<string, unknown>(denied ? { uxp } : { uxp, indesign }, id).pipe(Option.getOrThrowWith(() => new Error(`Cannot find module '${id}'`))) },
-    });
+    const restored: unknown = runInNewContext(`const original = () => 'previous stack'; Error.prepareStackTrace = original;\n${DoScriptEnvelope.wrap(`(function body() {\n${body}\n})`, host, LABEL)}\nError.prepareStackTrace === original;`, { require: hostRequire(denied ? { uxp } : { uxp, indesign }) });
     const answers = yield* Effect.forEach(setResult.mock.calls, ([reply]) => decodeReply(reply));
-    return { steps: undo.mock.calls.flat(), answers, level: scriptPreferences.userInteractionLevel, restored: result };
+    return { steps: undo.mock.calls.flat(), answers, level: scriptPreferences.userInteractionLevel, restored };
 });
 const decodeReply = Schema.decodeEffect(Completion.UriComponent);
 const rolledBack =

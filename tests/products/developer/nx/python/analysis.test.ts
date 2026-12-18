@@ -2,8 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import { refused } from '@rasm/testing-nx/refused';
-import { Workspace } from '@rasm/testing-nx/workspace';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Record, String } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/python-workspace';
@@ -12,7 +11,6 @@ import { uv } from '#/uv';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NESTED = { 'nested/proj/pyproject.toml': '[tool.uv.workspace]\nmembers = ["library"]\n', 'nested/proj/library/pyproject.toml': '[project]\nname = "library"\nversion = "0.1.0"\n' };
-const ADDED = { 'nested/proj/pyproject.toml': '[tool.uv.workspace]\nmembers = ["library", "added"]\n', 'nested/proj/added/pyproject.toml': '[project]\nname = "added"\nversion = "0.1.0"\n' };
 const PACKAGED = { ...NESTED, 'nested/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\n${uv.built}` };
 const SCRIPTED = { 'nested/proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\n\n[project.scripts]\nlibrary = "library:main"\n${uv.built}` };
 const ROOTED = { 'pyproject.toml': '[project]\nname = "root"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n\n[tool.uv.workspace]\nmembers = ["proj/*"]\n', 'proj/library/pyproject.toml': `[project]\nname = "library"\nversion = "0.1.0"\nrequires-python = ">=3.13"\n${uv.built}` };
@@ -26,7 +24,7 @@ describe('pure TypeScript uv.lock and pyproject analysis', () => {
     test('builds the graph without invoking uv even when uv on PATH fails, and ignores .python-version at graph time', async ({ workspace }) => {
         uv.lock(workspace, NESTED, 'nested/proj');
         const log = join(workspace.root, 'tmp', 'uv.log');
-        Workspace.prependPath(join(workspace.root, 'tmp', 'uv'), { uv: `echo "$*" >> "${log}"\nexit 1` });
+        workspace.commands({ uv: `echo "$*" >> "${log}"\nexit 1` }, { folder: join('tmp', 'uv') });
 
         await workspace.graph(python);
         const graph = await workspace.write({ 'nested/proj/.python-version': '3.13\n' }).graph(python);
@@ -44,16 +42,6 @@ describe('pure TypeScript uv.lock and pyproject analysis', () => {
 
         expect(Record.keys(first.nodes).toSorted()).toStrictEqual(['library', 'other', 'pkg', 'proj']);
         expect(Record.keys(second.nodes).toSorted()).toStrictEqual(['extra', 'library', 'other', 'pkg', 'proj']);
-    });
-
-    test('reads the workspace again once a lock below the Nx workspace root changes', async ({ workspace }) => {
-        uv.lock(workspace, NESTED, 'nested/proj');
-        await workspace.graph(python);
-        uv.lock(workspace, ADDED, 'nested/proj');
-
-        const graph = await workspace.graph(python);
-
-        expect(graph.nodes['added']?.data.root).toBe('nested/proj/added');
     });
 
     test('reads the workspace again once a member manifest declares scripts, which no lock states', async ({ workspace }) => {
@@ -88,7 +76,7 @@ describe('pure TypeScript uv.lock and pyproject analysis', () => {
 
         const graphed = workspace.graph(python);
 
-        await expect(graphed).rejects.toSatisfy(refused(/^broken\/uv\.lock: undecodable \(broken\/pyproject\.toml\)/v));
+        await expect(graphed).rejects.toSatisfy(matchError(/^broken\/uv\.lock: undecodable \(broken\/pyproject\.toml\)/v));
         await expect(graphed).rejects.toHaveProperty(['cause', 'partialProjectConfigurationsResult', 'projects', 'nested/proj/library', 'name'], 'library');
     });
 

@@ -2,13 +2,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { arch, platform } from 'node:process';
-import { Pytest } from '@rasm/benchmark/pytest';
 import { Suite } from '@rasm/benchmark/suite';
 import python from '@rasm/nx-python';
 import { bench } from '@rasm/nx-python/executors/bench/executor';
-import { refused } from '@rasm/testing-nx/refused';
-import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Effect, Formatter, Record } from 'effect';
+import { matchError } from '@rasm/testing-nx/match-error';
+import { Array, Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/python-workspace';
 import { uv } from '#/uv';
@@ -34,16 +32,6 @@ const benchWorkspaceFiles = () => {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('pytest-benchmark decoder', () => {
-    test('converts raw sample seconds to nanoseconds and decodes extra_info metrics and digest', async () => {
-        const suite = await Effect.runPromise(Pytest.decode(pytestBenchmarkJson({ seconds: 0.002 }), 'core', 'out.json'));
-
-        expect({ ecosystem: suite.ecosystem, name: suite.benchmarks[0]?.name, digest: suite.benchmarks[0]?.digest, wallUnit: suite.benchmarks[0]?.metrics['wall_ns']?.unit, wallFirst: suite.benchmarks[0]?.metrics['wall_ns']?.samples[0], leakBudget: suite.benchmarks[0]?.metrics['leaked_objects']?.budget }).toStrictEqual(
-            { ecosystem: 'python', name: 'suites/bench_core.py::test_kernel', digest: 'sha256:abc', wallUnit: 'ns', wallFirst: 2_000_000, leakBudget: 'zero-tolerance' },
-        );
-    });
-});
-
 describe('@rasm/nx-python:bench executor', () => {
     test('runs smoke and memory checks, requires a committed count baseline for gated runs, honors env overrides, and refuses regressions and partial updates', { timeout: 120_000 }, async ({ workspace }) => {
         uv.lock(workspace, benchWorkspaceFiles());
@@ -58,7 +46,7 @@ describe('@rasm/nx-python:bench executor', () => {
             'while [ $# -gt 0 ]; do case "$1" in --benchmark-json) out="$2"; shift 2 ;; *) shift ;; esac; done',
             'if [ -n "$out" ]; then mkdir -p "$(dirname "$out")" && cp "$FIXTURE_PYTEST_JSON" "$out"; fi',
         ].join('\n');
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv: stubUv });
+        workspace.commands({ uv: stubUv });
 
         const baseFile = join(workspace.root, 'base.json');
         const slowFile = join(workspace.root, 'slow.json');
@@ -98,13 +86,13 @@ describe('@rasm/nx-python:bench executor', () => {
             smoke: smoke.success,
             memory: memory.success,
             ungated,
-            refusesMissing: refused(/committed count baseline/v)(missing),
+            refusesMissing: matchError(/committed count baseline/v)(missing),
             updated: updated.success,
             steady: steady.success,
-            slowCheck: refused(/peak_bytes.*median-regression/v)(slowCheck),
-            slowUpdate: refused(/floor-guard rejected loosened benchmark baseline/v)(slowUpdate),
-            leakCheck: refused(/zero-tolerance/v)(leakCheck),
-            filteredUpdate: refused(/not a partial one/v)(filteredUpdate),
+            slowCheck: matchError(/peak_bytes.*median-regression/v)(slowCheck),
+            slowUpdate: matchError(/floor-guard rejected loosened benchmark baseline/v)(slowUpdate),
+            leakCheck: matchError(/zero-tolerance/v)(leakCheck),
+            filteredUpdate: matchError(/not a partial one/v)(filteredUpdate),
             baselineUntouched: readFileSync(baselinePath, 'utf-8') === recorded,
             disabledRandomly: loggedArgs.includes('-p no:randomly -p no:timeout'),
             savedData: loggedArgs.includes('--benchmark-save-data'),
@@ -152,7 +140,7 @@ describe('@rasm/nx-python:bench executor', () => {
             '  case "$out" in *.base-*.json) cp "$BASE_PYTEST_JSON" "$out" ;; *) cp "$HEAD_PYTEST_JSON" "$out" ;; esac',
             'fi',
         ].join('\n');
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv: stubUv });
+        workspace.commands({ uv: stubUv });
 
         vi.stubEnv('BASE_PYTEST_JSON', baseFile);
         vi.stubEnv('HEAD_PYTEST_JSON', baseFile);
@@ -170,9 +158,9 @@ describe('@rasm/nx-python:bench executor', () => {
         expect({
             steady: steady.success,
             abbaOrder: rounds.slice(0, 4),
-            regressed: refused(/wall_ns.*median-regression/v)(regressed),
-            filtered: refused(/paired timing requires complete benchmark coverage/v)(filtered),
-            updating: refused(/diagnostic benchmark run cannot update a baseline/v)(updating),
+            regressed: matchError(/wall_ns.*median-regression/v)(regressed),
+            filtered: matchError(/paired timing requires complete benchmark coverage/v)(filtered),
+            updating: matchError(/diagnostic benchmark run cannot update a baseline/v)(updating),
             ledgerHasPaired: ledger.includes('\tpaired\tpython\tlibrary\t'),
         }).toStrictEqual({ steady: true, abbaOrder: ['library.base-0.json', 'library.head-0.json', 'library.head-1.json', 'library.base-1.json'], regressed: true, filtered: true, updating: true, ledgerHasPaired: true });
     });

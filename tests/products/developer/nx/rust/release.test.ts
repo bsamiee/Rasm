@@ -43,7 +43,7 @@ const it = test.extend('tagged', ({ workspace }) =>
             .write({ ...crates, ...written, '.gitignore': '.bin\n*.txt\nnode_modules\n', 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }' })
             .committed(...tags);
         const graph = await workspace.graph(rust);
-        Workspace.prependPath(join(workspace.root, '.bin'), { cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
+        workspace.commands({ cargo: String.raw`printf '%s\n' "$*" >> "$(dirname "$0")/../cargo.txt"` });
         vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => Promise.resolve(new Request(input, init).url === 'https://index.crates.io/3/a/app' ? new Response('{"name":"app","vers":"0.2.0","yanked":false}\n', { status }) : new Response(null, { status: 404 })));
         vi.stubEnv('CARGO_REGISTRY_TOKEN', 'token');
         await workspace.execute(releasePublish, { graph, project: 'app', target: 'nx-release-publish' });

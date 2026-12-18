@@ -1,7 +1,8 @@
 import { Specifier } from '@rasm/object-model/specifier';
 import { PremierePro } from '@rasm/premierepro/scripting/application';
-import { Uxp } from '@rasm/testing/adobe/uxp';
-import { Deferred, Effect, Function, Layer, Path, Record } from 'effect';
+import { HostEmitter } from '@rasm/testing/adobe/host-emitter';
+import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { Effect, Function, Layer, Path, Record } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -71,16 +72,8 @@ const Fixture = {
         const sequences = [new Sequence('Assembly', 'a1', 2), new Sequence('Final', 'b2', 5)] as const;
         const project = new Project(sequences);
         const exportSequenceFrame = vi.fn<(...args: readonly unknown[]) => Promise<boolean>>(Function.constant(Promise.resolve(answer)));
-        const ready = Deferred.makeUnsafe<void>();
         const constants = options.constants ?? Constants;
-        const names = [...Record.values(constants.ProjectEvent), ...Record.values(constants.SequenceEvent)];
-        const emitter: EventTarget & { readonly listenerCount: (name?: string) => number } = Uxp.makeEmitter({
-            onAdd: () => {
-                if (names.every((name) => emitter.listenerCount(String(name)) > 0)) {
-                    Deferred.doneUnsafe(ready, Effect.void);
-                }
-            },
-        });
+        const emitter = new HostEmitter([...Record.values(constants.ProjectEvent), ...Record.values(constants.SequenceEvent)].map(String));
         const EventManager = {
             addGlobalEventListener: vi.fn((name: string | number, listener: EventListener) => {
                 options.beforeListen?.(name);
@@ -90,7 +83,8 @@ const Fixture = {
         };
         const getActiveProject = options.activeProject ?? (() => Promise.resolve(project));
         const module = { Project: { getActiveProject }, Exporter: { exportSequenceFrame }, EventManager, Constants: constants };
-        return { sequences, exportSequenceFrame, emitter, ready: Deferred.await(ready), listeners: EventManager, run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(PremierePro.make.pipe(Layer.effect(PremierePro), Layer.merge(Path.layer))), Uxp.withRequire({ premierepro: module })) };
+        vi.stubGlobal('require', hostRequire({ premierepro: module }));
+        return { sequences, exportSequenceFrame, emitter, listeners: EventManager, run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(PremierePro.make.pipe(Layer.effect(PremierePro), Layer.merge(Path.layer)))) };
     },
     requested: Specifier.parse,
     WRITTEN: { name: 'rendered.png', nativePath: '/private/var/folders/plugin-temp/rendered.png' } as const,

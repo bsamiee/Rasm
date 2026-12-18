@@ -5,12 +5,11 @@ import { assertTrue } from '@effect/vitest/utils';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { Peer } from '@rasm/rpc/transport/peer';
-import { Uxp } from '@rasm/testing/adobe/uxp';
 import { UxpHost } from '@rasm/uxp/host';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
 import { UxpPlugin } from '@rasm/uxp/plugin';
-import { Array, Cause, Context, Deferred, Effect, flow, Layer, Option, Schema, type Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, flow, Layer, Option, Ref, Schema, type Scope, Stream, Struct } from 'effect';
 import { HttpRouter, HttpServer, Url } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { RpcSerialization } from 'effect/rpc';
@@ -23,10 +22,7 @@ const ORIGIN = 'http://suite.test';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const native = vi.hoisted(() => ({
-    manifest: vi.fn<() => string>(),
-    setup: vi.fn<(handlers: { readonly plugin: { readonly create: () => Promise<void> } }) => void>(),
-}));
+const native = vi.hoisted(() => ({ manifest: vi.fn<() => string>(), setup: vi.fn<(handlers: { readonly plugin: { readonly create: () => Promise<void> } }) => void>() }));
 const encodeIdentity = Schema.encodeEffect(UxpManifest.Identity);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -34,8 +30,10 @@ const encodeIdentity = Schema.encodeEffect(UxpManifest.Identity);
 const linked = Peer.listen(UxpPeer.group(UxpPeer.Evaluate.merge(InterfaceDescription.Rpcs)), UxpPeer.listener(ORIGIN)).pipe(Effect.provide(RpcSerialization.layerJson));
 const firstClient = (links: Effect.Success<typeof linked>) => links.peers.pipe(Effect.flatMap(flow(Array.head, Effect.fromOption)), Effect.map(Struct.get('client')));
 const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) => Effect.Effect<unknown, ObjectModelError, Scope.Scope>, ended: Stream.Stream<never, ObjectModelError>) {
-    const [ready, fixture] = yield* Effect.all([Deferred.make<Effect.Success<typeof linked>>(), Uxp.makePeerHost()]);
-    const { host, observe, seen } = fixture;
+    const ready = yield* Deferred.make<Effect.Success<typeof linked>>();
+    const observed = yield* Ref.make<readonly string[]>([]);
+    const host = { level: 'interactive' };
+    const observe = Effect.suspend(() => Ref.update(observed, Array.append(host.level)).pipe(Effect.as(host.level)));
     const routes = Effect.flatMap(linked, (listened) => Deferred.succeed(ready, listened)).pipe(Layer.effectDiscard);
     const { address } = yield* HttpRouter.serve(routes, { disableLogger: true, disableListenLog: true }).pipe(Layer.provideMerge(layerTest), Layer.build, Effect.map(Context.get(HttpServer.HttpServer)));
     assertTrue(NetAddress.isInetAddress(address), 'UXP peer listener must bind to IP address');
@@ -52,7 +50,8 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     const created = yield* Deferred.make<void>();
     const identity = yield* encodeIdentity({ id: 'app.rasm.suite', host: { app: 'ID' }, requiredPermissions: { network: { domains: ['https://example.com', 'ws://localhost:7490'] } } });
     const callbacks = new EventTarget();
-    yield* Uxp.stubGlobals({ addEventListener: callbacks.addEventListener.bind(callbacks), removeEventListener: callbacks.removeEventListener.bind(callbacks) });
+    vi.stubGlobal('addEventListener', callbacks.addEventListener.bind(callbacks));
+    vi.stubGlobal('removeEventListener', callbacks.removeEventListener.bind(callbacks));
     yield* Effect.acquireRelease(
         Effect.sync(() => {
             native.manifest.mockReturnValue(identity);
@@ -82,7 +81,7 @@ const dialed = Effect.fnUntraced(function* (dialogs: (host: { level: string }) =
     }).pipe(Effect.forkScoped);
     yield* Deferred.await(created).pipe(Effect.timeout('20 seconds'));
     yield* links.changes.pipe(Stream.filter(Array.isReadonlyArrayNonEmpty), Stream.runHead, Effect.timeoutOrElse({ duration: '20 seconds', orElse: () => new Cause.TimeoutError(`suite plugin linked to no listener on port ${address.port} within 20 seconds`) }));
-    return { links, host, seen };
+    return { links, host, seen: Ref.get(observed) };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

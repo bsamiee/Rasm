@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { runCommandsExecutor } from '@nx/devkit/internal';
 import pulumi from '@rasm/nx-pulumi';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
@@ -7,8 +8,8 @@ import { describe, expect, vi } from 'vitest';
 const { it } = Workspace;
 
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing-nx/windows-path');
-    return windows(await actual());
+    const { win32Path } = await import('@rasm/testing-nx/win32-path');
+    return win32Path(await actual());
 });
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -28,7 +29,7 @@ describe('Windows path separators', () => {
     it('hands Nx workspace-relative posix roots, inputs, and working folders, and runs a program in a parent-relative folder from a package it hosts', async ({ workspace }) => {
         const graph = await workspace.write(NESTED).graph(pulumi);
 
-        const { success } = await workspace.run({ graph, project: 'web', target: 'deploy' });
+        const { success } = await workspace.execute(runCommandsExecutor, { graph, project: 'web', target: 'deploy' });
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(success).toBe(true);

@@ -1,7 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join, relative } from 'node:path';
 import rust from '@rasm/nx-rust';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Predicate, Record, Schema, Struct } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -38,7 +38,7 @@ describe('inferred projects', () => {
     test('refuses a member manifest it cannot parse, naming its file and line', async ({ workspace }) => {
         const pending = workspace.write({ ...crates, 'crates/broken/Cargo.toml': '[package\nname = ' }).graph(rust);
 
-        await expect(pending).rejects.toSatisfy((error) => refused(/crates\/broken\/Cargo\.toml/v)(error) && refused(/line 1/v)(error));
+        await expect(pending).rejects.toSatisfy((error) => matchError(/crates\/broken\/Cargo\.toml/v)(error) && matchError(/line 1/v)(error));
     });
 
     test('reads a nested Cargo workspace under the configuration layers of its own folder, as its tasks load them', async ({ workspace }) => {
@@ -56,12 +56,12 @@ describe('inferred projects', () => {
             'crates/replacement/Cargo.toml': '[package]\nname = "replacement"\nversion = "0.1.0"\nedition = "2024"\n',
             'crates/replacement/src/lib.rs': 'pub fn one() -> u32 { 1 }\n',
         });
-        const before = await workspace.built(rust);
+        const before = await workspace.graph(rust);
 
         workspace.write({ 'Cargo.toml': `${crates['Cargo.toml']}\n[workspace.dependencies]\nselection = { package = "replacement", path = "crates/replacement" }\n` });
-        const after = await workspace.built(rust, undefined, before.projectFileMapCache);
+        const after = await workspace.graph(rust, undefined, before);
 
-        expect([before, after].map(({ projectGraph }) => projectGraph.dependencies['cli']?.map(Struct.get('target')).toSorted())).toStrictEqual([['core_kit'], ['replacement']]);
+        expect([before, after].map(({ dependencies }) => dependencies['cli']?.map(Struct.get('target')).toSorted())).toStrictEqual([['core_kit'], ['replacement']]);
     });
 
     test.for([
@@ -76,7 +76,7 @@ describe('inferred projects', () => {
     test('refuses an implicit dependency a Cargo package could name when no project carries it', async ({ workspace }) => {
         const pending = workspace.write({ ...crates, 'crates/cli/Cargo.toml': `${crates['crates/cli/Cargo.toml']}\n[package.metadata.nx]\nimplicitDependencies = ["core_kti"]\n` }).graph(rust);
 
-        await expect(pending).rejects.toSatisfy(refused(/non-existent project\(s\):\s+cli\s+core_kti/v));
+        await expect(pending).rejects.toSatisfy(matchError(/non-existent project\(s\):\s+cli\s+core_kti/v));
     });
 
     test('emits zero technology:* or os:* tags, maps platforms to metadata.platforms, emits bare release only when versioned, and honors *TargetName overrides', async ({ workspace }) => {
@@ -210,7 +210,7 @@ describe('task hashes', () => {
 describe('stored readings', () => {
     test('infers the workspace graph purely from Cargo.toml without cargo on PATH', async ({ workspace }) => {
         workspace.write(crates);
-        Workspace.replacePath(join(workspace.root, '.bin'), {});
+        workspace.commands({}, { path: '' });
 
         const graph = await workspace.graph(rust);
 

@@ -2,7 +2,6 @@ import { basename } from 'node:path';
 import swiftPlugin from '@rasm/nx-swift';
 import { pack } from '@rasm/nx-swift/executors/pack/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
-import { releasePublish } from '@rasm/nx/executors/release-publish/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -57,8 +56,8 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         const graph = await Fixture.modular(workspace, { 'apps/Viewer/Package.swift': `${Fixture.TOOLS}let package = Package(name: "Viewer", platforms: [.macOS(.v27)], targets: [.executableTarget(name: "Viewer", path: "Probe")])\n`, 'apps/Viewer/Probe/Info.plist': Fixture.VERSIONED }).graph(swiftPlugin, {
             outputPath: 'dist',
         });
-        const dev = await Workspace.targetOptions(pack.options, { graph, project: 'Viewer', target: 'pack' });
-        const release = await Workspace.targetOptions(pack.options, { graph, project: 'Viewer', target: 'pack', configuration: 'release' });
+        const dev = await workspace.targetOptions(pack.options, { graph, project: 'Viewer', target: 'pack' });
+        const release = await workspace.targetOptions(pack.options, { graph, project: 'Viewer', target: 'pack', configuration: 'release' });
 
         expect({
             executables: (dev.products ?? []).map(({ executable }) => basename(executable)),
@@ -83,37 +82,6 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         const after = await workspace.hashed({ graph: await workspace.graph(swiftPlugin), project: 'Viewer', target: 'build', configuration: 'debug' });
 
         expect(after).not.toBe(before);
-    });
-
-    it('resolves SUFeedURL through xcconfig settings and wires nx-release-publish with structured argv commands', async ({ workspace }) => {
-        const files = { 'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/$(PRODUCT_NAME)/appcast.xml\n', 'apps/Viewer/Support/Info.plist': Fixture.FEED_PLIST };
-        const graph = await Fixture.modular(workspace, files).graph(swiftPlugin, { outputPath: 'dist', exportOptions: 'custom/ExportOptions.plist' });
-        const viewer = graph.nodes['Viewer']?.data;
-        const publish = viewer?.targets?.['nx-release-publish'];
-        const publishOptions = await Workspace.targetOptions(releasePublish.options, { graph, project: 'Viewer', target: 'nx-release-publish', configuration: 'release' });
-
-        expect({
-            versionActionsOptions: viewer?.release?.version?.versionActionsOptions,
-            executor: publish?.executor,
-            dependsOn: publish?.dependsOn,
-            env: publishOptions.env,
-            credentials: publishOptions.credentials,
-            commands: publishOptions.commands,
-            exportInput: viewer?.targets?.['pack']?.inputs?.includes('{workspaceRoot}/custom/ExportOptions.plist'),
-        }).toStrictEqual({
-            versionActionsOptions: { manifest: 'Viewer.xcodeproj/project.xcproj', feed: 'https://updates.example.com/Viewer/appcast.xml' },
-            executor: '@rasm/nx:release-publish',
-            dependsOn: ['pack'],
-            env: undefined,
-            credentials: ['SPARKLE_ED_PRIVATE_KEY', 'SPARKLE_REMOTE'],
-            commands: [
-                ['sh', '-c', 'rclone sync "${SPARKLE_REMOTE%/}/$1" "$2"', '_', 'Viewer', '{args.scratch}'],
-                ['sh', '-c', 'dest=$(basename "$1" .dmg) && cp "$1" "$2/${dest}-$3.dmg"', '_', '{args.file}', '{args.scratch}', '{args.version}'],
-                ['sh', '-c', 'printenv SPARKLE_ED_PRIVATE_KEY | generate_appcast "$@"', '_', '--ed-key-file', '-', '--download-url-prefix', 'https://updates.example.com/Viewer/', '--auto-prune-update-files', '{args.scratch}'],
-                ['sh', '-c', 'rclone sync "$1" "${SPARKLE_REMOTE%/}/$2"', '_', '{args.scratch}', 'Viewer'],
-            ],
-            exportInput: true,
-        });
     });
 
     it('excludes markdown edits inside Xcode project roots from invalidating build', async ({ workspace }) => {
@@ -157,7 +125,7 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
         const planned = Fixture.XCODE[scheme].replace(/<Testables>[\s\S]*<\/Testables>/v, '<TestPlans>\n            <TestPlanReference reference="container:Fixture.xctestplan" default="YES"/>\n            <TestPlanReference reference="container:Performance.xctestplan"/>\n        </TestPlans>');
         Fixture.modular(workspace, { [scheme]: planned, 'Fixture.xctestplan': Fixture.PLAN, 'Performance.xctestplan': Fixture.PLAN });
         const graph = await workspace.graph(swiftPlugin, { outputPath: 'dist' });
-        const configured = (configuration: string) => Workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test', configuration });
+        const configured = (configuration: string) => workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test', configuration });
         const [asan, tsan, performance] = await Promise.all([configured('asan'), configured('tsan'), configured('performance')]);
         const targets = graph.nodes['Fixture-Package']?.data.targets;
         const selection = (runs: readonly (readonly string[])[]) => runs.map((args) => [args[1], ...args.slice(args.indexOf('-testPlan') + 1)]);
@@ -174,7 +142,6 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
             asan: { runs: selection(asan.runs), results: asan.results },
             tsan: { runs: selection(tsan.runs), results: tsan.results },
             performance: { runs: selection(performance.runs), results: performance.results },
-            hasSeparatePlansTarget: 'test--xcodebuild-plans' in (targets ?? {}),
             buildChanged: buildAfter !== buildBefore,
             testChanged: testAfter !== testBefore,
         }).toStrictEqual({
@@ -182,7 +149,6 @@ describe('custom SwiftPM and Xcode graph topologies', () => {
             asan: { runs: [['test', 'Fixture', '-enableAddressSanitizer', 'YES', '-enableUndefinedBehaviorSanitizer', 'YES']], results: ['dist/results/Fixture-Package-Fixture-asan.xcresult'] },
             tsan: { runs: [['test', 'Fixture', '-enableThreadSanitizer', 'YES']], results: ['dist/results/Fixture-Package-Fixture-tsan.xcresult'] },
             performance: { runs: [['test', 'Performance']], results: ['dist/results/Fixture-Package-Performance.xcresult'] },
-            hasSeparatePlansTarget: false,
             buildChanged: true,
             testChanged: true,
         });

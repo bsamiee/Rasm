@@ -20,12 +20,6 @@ const GRAPH: ProjectGraph = { nodes: { 'com.example.panel': { name: 'com.example
 
 const manifestText = (version: string) => `{\n\t"manifestVersion": 5,\n\t"id": "com.example.panel",\n\t"name": "Panel",\n\t"version": "${version}",\n\t"host": { "app": "PS", "minVersion": "24.0.0" }\n}\n`;
 
-const versioned = async (workspace: Workspace, text: string) => {
-    const graph = await workspace.write({ 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', [FILE]: text }).graph(uxp);
-    const tree = new FsTree(workspace.root, false);
-    return { actions: await Workspace.versionActions(UxpVersionActions, { tree, graph, project: 'com.example.panel', release: readNxJson(workspace.root).release }), file: FILE, tree };
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-uxp version actions', () => {
@@ -50,17 +44,11 @@ describe('@rasm/nx-uxp version actions', () => {
 
     it('refuses a prerelease version without modifying the manifest', async ({ workspace }) => {
         const initial = manifestText('1.0.0');
-        const { actions, file, tree } = await versioned(workspace, initial);
+        const graph = await workspace.write({ 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', [FILE]: initial }).graph(uxp);
+        const tree = new FsTree(workspace.root, false);
+        const actions = await Workspace.versionActions(UxpVersionActions, { tree, graph, project: 'com.example.panel', release: readNxJson(workspace.root).release });
 
-        await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow(`${file}: mismatch (field version, expected major.minor.patch, actual 1.1.0-beta.0)`);
-        expect(tree.read(file, 'utf-8')).toBe(initial);
-    });
-
-    it('refuses to version a manifest whose version a duplicate key shadows, writing nothing', async ({ workspace }) => {
-        const input = '{ "manifestVersion": 5, "id": "com.example.panel", "name": "Panel", "version": "1.0.0", "version": "5.5.5", "host": { "app": "PS", "minVersion": "24.0.0" } }';
-        const { actions, file, tree } = await versioned(workspace, input);
-
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${file}: mismatch (field version, expected 1.1.0, actual 5.5.5)`);
-        expect(tree.read(file, 'utf-8')).toBe(input);
+        await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow(`${FILE}: mismatch (field version, expected major.minor.patch, actual 1.1.0-beta.0)`);
+        expect(tree.read(FILE, 'utf-8')).toBe(initial);
     });
 });

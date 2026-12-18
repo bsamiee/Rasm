@@ -1,6 +1,6 @@
 import { AfterEffects } from '@rasm/aftereffects/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Uxp } from '@rasm/testing/adobe/uxp';
+import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Effect, Schema } from 'effect';
 import { vi } from 'vitest';
 
@@ -44,7 +44,8 @@ const Host = {
             endUndoGroup: vi.fn<() => void>(),
         };
         const module = { app, CompItem, FolderItem, FootageItem, ToolType: { Tool_Pen: 7, Tool_Arrow: 13 } };
-        return { app, comp, other, folder, footage, run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideServiceEffect(AfterEffects, AfterEffects.make), Uxp.withRequire({ aftereffects: module })) };
+        vi.stubGlobal('require', hostRequire({ aftereffects: module }));
+        return { app, comp, other, folder, footage, run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideServiceEffect(effect, AfterEffects, AfterEffects.make) };
     },
 };
 

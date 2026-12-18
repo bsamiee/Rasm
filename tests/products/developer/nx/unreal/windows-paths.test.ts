@@ -1,13 +1,14 @@
 import plugin from '@rasm/nx-unreal';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record, Schema } from 'effect';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
 
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing-nx/windows-path');
-    return windows(await actual());
+    const { win32Path } = await import('@rasm/testing-nx/win32-path');
+    return win32Path(await actual());
 });
 vi.mock(import('node:process'), async (actual) => {
     const platform: NodeJS.Platform = 'darwin';
@@ -37,7 +38,7 @@ describe('@rasm/nx-unreal under Windows path separators', () => {
         const graph = await workspace.write({ ...FILES, ...ENGINE }).graph(plugin);
         const leaked = Record.keys(Record.filter(graph.nodes, ({ data }) => Formatter.formatJson(data.targets).includes(workspace.root)));
         const stated = Record.filterMap(graph.nodes, ({ data }) => Schema.decodeUnknownResult(Built)(data.targets?.['build']?.options));
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['Game'], targets: ['build'] });
+        const { dependencies } = createTaskGraph(graph, {}, ['Game'], ['build'], undefined, {});
 
         expect(Workspace.unportable(graph)).toStrictEqual([]);
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['Game', 'Marker', 'Retired', 'Tools']);

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, realpathSync, symlinkSync, unlinkSync } from 'no
 import { join, matchesGlob, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import swiftPlugin from '@rasm/nx-swift';
+import { bench } from '@rasm/nx-swift/executors/bench/executor';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { run } from '@rasm/nx-swift/executors/run/executor';
 import { executor } from '@rasm/nx/executor';
@@ -10,6 +11,7 @@ import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Array, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/swift-workspace';
@@ -103,8 +105,8 @@ describe('SwiftPM packages as swift package describe reports them', () => {
         expect({ compiled: compiled.length, uncovered: compiled.filter((file) => !covered(file)), foreign: ['apps/Tool/main.swift', 'packages/signer/Sources/Signer/main.swift'].filter(covered) }).toStrictEqual({ compiled: 2, uncovered: [], foreign: [] });
     });
 
-    test('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ fixture: { graph } }) => {
-        const { products = [] } = await Workspace.targetOptions(install.options, { graph, project: 'Signer', target: 'install' });
+    test('signs and versions an executable product named apart from its module by the entitlements and Info.plist that module holds', async ({ fixture: { graph, workspace } }) => {
+        const { products = [] } = await workspace.targetOptions(install.options, { graph, project: 'Signer', target: 'install' });
         const signer = graph.nodes['Signer']?.data;
 
         expect({
@@ -118,9 +120,9 @@ describe('SwiftPM packages as swift package describe reports them', () => {
 });
 
 describe('Xcode projects and their shared schemes', () => {
-    test('gives the folder of a Swift package and an Xcode project one project merging the targets of both under zero fabricated tags', async ({ fixture: { graph } }) => {
+    test('gives the folder of a Swift package and an Xcode project one project merging the targets of both under zero fabricated tags', async ({ fixture: { graph, workspace } }) => {
         const viewer = Option.getOrThrow(Record.get(graph.nodes, 'Viewer'));
-        const { runs } = await Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'build' });
+        const { runs } = await workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'build' });
 
         expect({ technologies: viewer.data.metadata?.technologies?.toSorted(), platforms: readPlatforms(viewer.data.metadata), tags: viewer.data.tags, tools: runs.map(([tool]) => tool), hasCheck: 'check' in (viewer.data.targets ?? {}) }).toStrictEqual({
             technologies: ['swift', 'xcode'],
@@ -134,13 +136,13 @@ describe('Xcode projects and their shared schemes', () => {
     it('runs Xcode analysis for an app compiling native sources', async ({ workspace }) => {
         Fixture.modular(workspace, { 'apps/Viewer/Sources/Bridge.c': 'int bridge(void) { return 1; }\n' });
         const graph = await workspace.graph(swiftPlugin);
-        const { runs } = await Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' });
+        const { runs } = await workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'check' });
 
         expect(runs.map(([tool, ...words]) => [tool, ...words.filter((word) => word === 'clean' || word === 'analyze')])).toStrictEqual([['xcodebuild', 'clean', 'analyze']]);
     });
 
     test('hashes each Info.plist and entitlements file xcodebuild resolves for the target in every configuration of its build', async ({ fixture: { root, graph, workspace } }) => {
-        const { runs } = await Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'build' });
+        const { runs } = await workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'build' });
         const located = runs
             .filter(([tool]) => tool === 'xcodebuild')
             .flatMap(([, ...words]) => ['Debug', 'Release'].flatMap((configuration) => settings(workspace, words.with(words.indexOf('-configuration') + 1, configuration))))
@@ -169,7 +171,7 @@ describe('Xcode projects and their shared schemes', () => {
     });
 
     test('builds the application its install command installs at /Applications/Viewer.app below its DSTROOT, as xcodebuild resolves that command', async ({ fixture: { graph, workspace } }) => {
-        const { runs = [] } = await Workspace.targetOptions(install.options, { graph, project: 'Viewer', target: 'install' });
+        const { runs = [] } = await workspace.targetOptions(install.options, { graph, project: 'Viewer', target: 'install' });
         const [tool, ...words] = runs[0]?.run ?? [];
 
         expect({ invocations: runs.length, tool, landed: settings(workspace, words).map(({ buildSettings }) => join(sep, relative(buildSettings.DSTROOT, buildSettings.TARGET_BUILD_DIR), buildSettings.WRAPPER_NAME)) }).toStrictEqual({ invocations: 1, tool: 'xcodebuild', landed: ['/Applications/Viewer.app'] });
@@ -180,7 +182,7 @@ describe('Xcode projects and their shared schemes', () => {
     });
 
     test('attaches pack outputs cleanly without keeping the .xcarchive beside them', ({ fixture: { graph } }) => {
-        const tasks = Workspace.taskGraph({ graph, projects: ['Viewer'], targets: ['attach'], configuration: 'release' });
+        const tasks = createTaskGraph(graph, {}, ['Viewer'], ['attach'], 'release', {});
         const packReleaseOutputs = Workspace.outputs({ graph, project: 'Viewer', target: 'pack', configuration: 'release' });
         const buildReleaseOutputs = Workspace.outputs({ graph, project: 'Viewer', target: 'build', configuration: 'release' });
 
@@ -193,14 +195,14 @@ describe('Xcode projects and their shared schemes', () => {
 });
 
 describe('a package a workspace scheme lists', () => {
-    test('builds and tests the package through its workspace scheme in place of swift build and swift test, hashing the Package.resolved the workspace one links to', async ({ fixture: { graph } }) => {
+    test('builds and tests the package through its workspace scheme in place of swift build and swift test, hashing the Package.resolved the workspace one links to', async ({ fixture: { graph, workspace } }) => {
         const targets = ['build', 'test'] as const;
-        const [built, tested] = await Promise.all([Workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'build' }), Workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test' })]);
+        const [built, tested] = await Promise.all([workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'build' }), workspace.targetOptions(run.options, { graph, project: 'Fixture-Package', target: 'test' })]);
 
         expect({
             compiled: Array.intersection([...targets], Record.keys(graph.nodes['Fixture-Package']?.data.targets ?? {})),
             actions: [...built.runs, ...tested.runs].map(([tool, action]) => [tool, action]),
-            dependencies: Workspace.taskGraph({ graph, projects: ['Fixture-Package'], targets: ['test'] }).dependencies['Fixture-Package:test'],
+            dependencies: createTaskGraph(graph, {}, ['Fixture-Package'], ['test'], undefined, {}).dependencies['Fixture-Package:test'],
             locked: targets.map((target) => graph.nodes['Fixture-Package']?.data.targets?.[target]?.inputs?.includes('{workspaceRoot}/Package.resolved')),
         }).toStrictEqual({
             compiled: targets,
@@ -214,7 +216,7 @@ describe('a package a workspace scheme lists', () => {
     });
 
     test('runs the sync generator writing the scheme from SwiftPM before the build and test of the scheme, and before no task of an application scheme', ({ fixture: { root, graph } }) => {
-        const synced = (project: string, target: string) => [...collectEnabledTaskSyncGeneratorsFromTaskGraph(Workspace.taskGraph({ graph, projects: [project], targets: [target] }), graph, readNxJson(root))];
+        const synced = (project: string, target: string) => [...collectEnabledTaskSyncGeneratorsFromTaskGraph(createTaskGraph(graph, {}, [project], [target], undefined, {}), graph, readNxJson(root))];
 
         expect({ build: synced('Fixture-Package', 'build'), test: synced('Fixture-Package', 'test'), application: synced('Viewer', 'build') }).toStrictEqual({ build: ['@rasm/nx-swift:package-schemes'], test: ['@rasm/nx-swift:package-schemes'], application: [] });
     });
@@ -252,8 +254,8 @@ describe('a package a workspace scheme lists', () => {
         });
     });
 
-    test('merges the SwiftPM and Xcode upgrade steps on Fixture-Package without self-dependence, then cleans the package and the workspace once, as Viewer resolves through Fixture-Package', async ({ fixture: { graph } }) => {
-        const [{ commands, cacheCommands = [] }, viewer] = await Promise.all([Workspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' }), Workspace.targetOptions(upgrade.options, { graph, project: 'Viewer', target: 'upgrade' })]);
+    test('merges the SwiftPM and Xcode upgrade steps on Fixture-Package without self-dependence, then cleans the package and the workspace once, as Viewer resolves through Fixture-Package', async ({ fixture: { graph, workspace } }) => {
+        const [{ commands, cacheCommands = [] }, viewer] = await Promise.all([workspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' }), workspace.targetOptions(upgrade.options, { graph, project: 'Viewer', target: 'upgrade' })]);
 
         expect({ viewer: viewer.commands, dependsOn: graph.nodes['Fixture-Package']?.data.targets?.['upgrade']?.dependsOn ?? [], commands, cleans: decodeEntries(cacheCommands).map((entry) => ('command' in entry ? entry.command.slice(0, 2) : [entry.executor])) }).toMatchObject({
             viewer: [{ executor: '@rasm/nx-swift:upgrade', options: { packages: ['apps/Viewer'], requirements: [] } }],
@@ -323,10 +325,10 @@ describe('ClangTarget, MetalShaderPlugin host tests, and standalone SwiftPM chec
         const graph = await workspace.graph(swiftPlugin);
         const checkTarget = graph.nodes['Native']?.data.targets?.['check'];
         const [checkOptions, fixOptions, headerOptions, cppOptions] = await Promise.all([
-            Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'check' }),
-            Workspace.targetOptions(run.options, { graph, project: 'Native', target: 'fix' }),
-            Workspace.targetOptions(run.options, { graph, project: 'StandaloneABI', target: 'check' }),
-            Workspace.targetOptions(run.options, { graph, project: 'StandardCpp', target: 'check' }),
+            workspace.targetOptions(run.options, { graph, project: 'Native', target: 'check' }),
+            workspace.targetOptions(run.options, { graph, project: 'Native', target: 'fix' }),
+            workspace.targetOptions(run.options, { graph, project: 'StandaloneABI', target: 'check' }),
+            workspace.targetOptions(run.options, { graph, project: 'StandardCpp', target: 'check' }),
         ]);
 
         const sdkPath = execFileSync('xcrun', ['--sdk', 'macosx', '--show-sdk-path'], { encoding: 'utf-8' }).trim();
@@ -425,5 +427,77 @@ describe('ClangTarget, MetalShaderPlugin host tests, and standalone SwiftPM chec
             hasTestHost: 'test-host' in (effectsTests?.targets ?? {}),
         }).toStrictEqual({ interfaceOwners: ['MetalSuite-Package'], hashesExcludedShader: true, hashesShaderNotes: false, hasTestHost: true });
         expect(effectsTests?.metadata).toMatchObject({ host: 'metal' });
+    });
+});
+
+describe('Swift benchmark package inference and gate configurations', () => {
+    it('routes benchmark executables to timed and counted builds with separate scratch paths and committed baselines', async ({ workspace }) => {
+        const graph = await workspace
+            .install(...Fixture.INSTALLED)
+            .write(Fixture.BENCHMARKS)
+            .graph(swiftPlugin);
+        const packaged = graph.nodes['swift-benchmarks']?.data;
+        const suite = graph.nodes['CoreBenchmarks']?.data;
+        const benchTarget = suite?.targets?.['bench'];
+        const benchInputs = new Set((benchTarget?.inputs ?? []).filter(Predicate.isString));
+        const options = (project: string, configuration?: string) => workspace.targetOptions(bench.options, { graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
+        const [build, counted, gated, update, smoke, stacks, smoothness] = await Promise.all([
+            workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'build' }),
+            workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'build', configuration: 'counted' }),
+            options('CoreBenchmarks'),
+            options('CoreBenchmarks', 'update'),
+            options('CoreBenchmarks', 'smoke'),
+            options('CoreBenchmarks', 'stacks'),
+            options('SmoothnessHost'),
+        ]);
+        const buildArgs = new Set(build.runs.flat());
+        const countedArgs = new Set(counted.runs.flat());
+        const host: unknown = suite?.metadata?.['host'];
+
+        expect({
+            suites: ['CoreBenchmarks', 'SmoothnessHost'].filter((name) => name in graph.nodes),
+            packageTargets: ['check', 'install', 'pack', 'bench'].filter((name) => name in (packaged?.targets ?? {})),
+            suiteTargets: Record.keys(suite?.targets ?? {}).toSorted(),
+            companionTargets: Record.keys(graph.nodes['SmoothnessHost']?.data.targets ?? {}).toSorted(),
+            releaseBuild: ['--configuration', 'release', '--product', 'CoreBenchmarks'].every((flag) => buildArgs.has(flag)) && !buildArgs.has('--traits'),
+            countedBuild: ['--traits', 'AllocationCounting', '--product', 'CoreBenchmarks'].every((flag) => countedArgs.has(flag)) && countedArgs.values().some((flag) => flag.endsWith('.build-AllocationCounting')),
+            suiteRoot: suite?.root,
+            tags: suite?.tags,
+            host,
+            executor: benchTarget?.executor,
+            cache: benchTarget?.cache,
+            parallelism: benchTarget?.parallelism,
+            configurationNames: Record.keys(benchTarget?.configurations ?? {}).toSorted(),
+            hasCoreSourceInput: benchInputs.has('{workspaceRoot}/packages/core/Sources/Core/**/*'),
+            hasCoreEdge: (graph.dependencies['CoreBenchmarks'] ?? []).some(({ target, type }) => target === 'Core' && type === 'implicit'),
+            hasSuiteEdge: (graph.dependencies['swift-benchmarks'] ?? []).some(({ target }) => target === 'CoreBenchmarks'),
+            gated,
+            update,
+            smoke,
+            stacks,
+            smoothness,
+        }).toMatchObject({
+            suites: ['CoreBenchmarks', 'SmoothnessHost'],
+            packageTargets: [],
+            suiteTargets: ['bench', 'build'],
+            companionTargets: ['bench', 'build'],
+            releaseBuild: true,
+            countedBuild: true,
+            suiteRoot: `${Fixture.BENCHMARK_PACKAGE}/Benchmarks/CoreBenchmarks`,
+            tags: ['bench:headless'],
+            host: undefined,
+            executor: '@rasm/nx-swift:bench',
+            cache: undefined,
+            parallelism: false,
+            configurationNames: ['paired', 'smoke', 'stacks', 'update', 'update-force'],
+            hasCoreSourceInput: true,
+            hasCoreEdge: true,
+            hasSuiteEdge: true,
+            gated: { packagePath: Fixture.BENCHMARK_PACKAGE, target: 'CoreBenchmarks' },
+            update: { packagePath: Fixture.BENCHMARK_PACKAGE, target: 'CoreBenchmarks', updateBaseline: true },
+            smoke: { packagePath: Fixture.BENCHMARK_PACKAGE, target: 'CoreBenchmarks', mode: 'smoke' },
+            stacks: { packagePath: Fixture.BENCHMARK_PACKAGE, target: 'CoreBenchmarks', mode: 'stacks' },
+            smoothness: { packagePath: Fixture.BENCHMARK_PACKAGE, mode: 'executable', executable: 'SmoothnessHost' },
+        });
     });
 });

@@ -1,7 +1,7 @@
 {
     "name": "@rasm/testing",
     "private": true,
-    "description": "Shared test fixtures, configs, and environments for Vitest, Playwright, containers, web pages, typography, and Adobe hosts",
+    "description": "Shared test fixtures, configs, and environments for Vitest, Playwright, container images, web pages, synthetic fonts, and Adobe hosts",
     "type": "module",
     "sideEffects": false,
     "imports": {
@@ -9,22 +9,22 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./adobe/uxp-host": "./adobe/uxp-host.ts",
-        "./containers": "./containers.ts",
-        "./playwright/budgets": "./playwright/budgets.ts",
+        "./adobe/host-emitter": "./adobe/host-emitter.ts",
+        "./adobe/host-require": "./adobe/host-require.ts",
+        "./adobe/run-es5": "./adobe/run-es5.ts",
+        "./container-images": "./container-images.ts",
+        "./playwright/chrome-extension": "./playwright/chrome-extension.ts",
         "./playwright/config": "./playwright/config.ts",
-        "./playwright/extension": "./playwright/extension.ts",
-        "./playwright/fixture-server": "./playwright/fixture-server.ts",
+        "./playwright/layout-shift": "./playwright/layout-shift.ts",
         "./playwright/store-media": "./playwright/store-media.ts",
-        "./typography/synthetic-font": "./typography/synthetic-font.ts",
+        "./synthetic-font": "./synthetic-font.ts",
         "./vitest": "./vitest.ts",
         "./web/accessibility": "./web/accessibility.ts",
-        "./web/html": "./web/html.ts",
-        "./web/served": "./web/served.ts",
+        "./web/start-app": "./web/start-app.ts",
+        "./web/validate-html": "./web/validate-html.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
-        "@effect/platform-node": "catalog:",
         "opentype.js": "catalog:"
     },
     "devDependencies": {

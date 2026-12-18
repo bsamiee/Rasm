@@ -1,5 +1,5 @@
 import { Specifier } from '@rasm/object-model/specifier';
-import { Uxp } from '@rasm/testing/adobe/uxp';
+import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Effect, Function, Record } from 'effect';
 import { vi } from 'vitest';
 
@@ -44,23 +44,26 @@ const collection = <T extends object>(items: readonly T[]): ArrayLike<T> => ({ .
 const Host = {
     ImageCaptureOptions,
     requested: Specifier.parse,
-    hosted: Effect.fnUntraced(function* () {
-        const documents = [new Document({ name: '/art/A.ai', artboardRect: [11, 230, 510, 25], visibleBounds: [51, 180, 170, 40], uuid: 'item-a' }), new Document({ name: '/art/B.ai', artboardRect: [5, 700, 640, 33], visibleBounds: [-20, 65, 25, -10], uuid: 'item-b' })] as const;
-        const app = {
-            name: 'Adobe Illustrator',
-            path: '/Applications/Illustrator',
-            userInteractionLevel: 'interactive',
-            selectedTool: 'Adobe Select Tool',
-            documents: collection(documents),
-            foreign: { artboardRect: [2, 100, 60, 1] },
-            getSelectedToolName() {
-                return this.selectedTool;
-            },
-            selectTool: Function.constVoid,
-        };
-        yield* Uxp.stubRequire({ illustrator: { app } }, { UserInteractionLevel: { DONTDISPLAYALERTS: 'silent' }, ImageCaptureOptions });
-        return { app, documents };
-    }),
+    hosted: () =>
+        Effect.sync(() => {
+            const documents = [new Document({ name: '/art/A.ai', artboardRect: [11, 230, 510, 25], visibleBounds: [51, 180, 170, 40], uuid: 'item-a' }), new Document({ name: '/art/B.ai', artboardRect: [5, 700, 640, 33], visibleBounds: [-20, 65, 25, -10], uuid: 'item-b' })] as const;
+            const app = {
+                name: 'Adobe Illustrator',
+                path: '/Applications/Illustrator',
+                userInteractionLevel: 'interactive',
+                selectedTool: 'Adobe Select Tool',
+                documents: collection(documents),
+                foreign: { artboardRect: [2, 100, 60, 1] },
+                getSelectedToolName() {
+                    return this.selectedTool;
+                },
+                selectTool: Function.constVoid,
+            };
+            vi.stubGlobal('require', hostRequire({ illustrator: { app } }));
+            vi.stubGlobal('UserInteractionLevel', { DONTDISPLAYALERTS: 'silent' });
+            vi.stubGlobal('ImageCaptureOptions', ImageCaptureOptions);
+            return { app, documents };
+        }),
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

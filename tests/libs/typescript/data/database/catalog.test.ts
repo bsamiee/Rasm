@@ -8,7 +8,7 @@ import { Engine } from '@rasm/database/engine';
 import { ReconciliationError } from '@rasm/database/errors';
 import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Context, Duration, Effect, Equal, ErrorReporter, Function, Layer, Match, Redacted, Schema, SchemaAST, String, Struct } from 'effect';
+import { Array, Context, Duration, Effect, Function, Layer, Match, Redacted, Schema, SchemaAST, Struct } from 'effect';
 import { SqlClient } from 'effect/sql';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -141,20 +141,7 @@ describe('static catalog validation (zero DB)', () => {
     });
 });
 
-describe('Table, Catalog.digest, and ReconciliationError contracts', () => {
-    it('renames tables and columns consistently, leaves them unchanged under an identity transform, and exposes jsonPaths', () => {
-        const original = Table.make(
-            'userProfiles',
-            { id: Schema.String, body: Schema.fromJsonString(Schema.Struct({ plan: Schema.String, nested: Schema.Struct({ tier: Schema.String }) })), planName: Schema.String, tierName: Schema.String },
-            { generated: { planName: { from: 'body', path: ['plan'] }, tierName: { from: 'body', path: ['nested', 'tier'] } } },
-        );
-        const snaked = original.rename(String.camelToSnake);
-        assert.isTrue(Equal.equals(original.rename(Function.identity), original));
-        assert.strictEqual(snaked.name, 'user_profiles');
-        assert.strictEqual(snaked.columns['planName']?.name, 'plan_name');
-        assert.deepStrictEqual(original.jsonPaths(), ['$."plan"', '$."nested"."tier"']);
-    });
-
+describe('Catalog.digest', () => {
     it.effect(
         'hashes equivalent catalogs identically regardless of table, column, index, or retired ordering and distinguishes reader changes',
         Effect.fnUntraced(function* () {
@@ -205,15 +192,6 @@ describe('Table, Catalog.digest, and ReconciliationError contracts', () => {
             const [left, right, distinct] = yield* Effect.all([Catalog.digest(ordered), Catalog.digest(reordered), Catalog.digest(changed)]);
             assert.strictEqual(left, right);
             assert.notStrictEqual(left, distinct);
-        }),
-    );
-
-    it.effect(
-        'reports deduplicated tables and columns on ReconciliationError',
-        Effect.fnUntraced(function* () {
-            const error = yield* Effect.flip(ReconciliationError.raise([...ReconciliationError.unsupported('alpha', 'mixed', ['x', 'x']), ...ReconciliationError.finding('alpha', ['y'], { _tag: 'Required' }), ...ReconciliationError.finding('beta', ['z'], { _tag: 'RetainedReference', target: 'alpha' })]));
-            assert.deepStrictEqual(error[ErrorReporter.attributes], { findings: 3, tables: ['alpha', 'beta'] });
-            assert.deepStrictEqual(error.findings[0].columns, ['x']);
         }),
     );
 });

@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { Uxp } from '@rasm/testing/adobe/uxp';
+import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { UxpHost } from '@rasm/uxp/host';
 import fs from 'adobe:fs';
 import uxp from 'adobe:uxp';
@@ -80,7 +80,7 @@ it.effect('names the body line an error was built on when the body read its stac
 it.effect(
     'decodes the host module require resolves by name through the given schema, and refuses a name it resolves none for',
     Effect.fnUntraced(function* () {
-        yield* Uxp.stubRequire({ indesign: { app: { version: '21.2' } } });
+        vi.stubGlobal('require', hostRequire({ indesign: { app: { version: '21.2' } } }));
         const [loaded, refused] = yield* Effect.all([UxpHost.require('indesign', Schema.Struct({ app: Schema.Struct({ version: Schema.String }) })), Effect.flip(UxpHost.require('photoshop', Schema.String))]);
         assert.instanceOf(refused, ObjectModelError);
         assert.deepStrictEqual([loaded, refused.reason, refused.subject], [{ app: { version: '21.2' } }, { _tag: 'Refused' }, "require('photoshop')"]);

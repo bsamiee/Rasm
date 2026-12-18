@@ -4,6 +4,7 @@ import { Formatter, Record } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { computeAffectedTasks } from 'nx/src/project-graph/affected/affected-tasks';
 import { calculateFileChanges } from 'nx/src/project-graph/file-utils';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
 
 const { it } = Workspace;
@@ -73,7 +74,7 @@ describe('Pulumi programs and the packages running them', () => {
                 [stories]: '{}',
             })
             .graph(pulumi);
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['install', 'deploy', 'dry-run'] });
+        const { dependencies } = createTaskGraph(graph, {}, ['site'], ['install', 'deploy', 'dry-run'], undefined, {});
         const nxJson = readNxJson(workspace.root);
         const affected = async (file: string) => {
             const { affectedTaskIds } = await computeAffectedTasks({ projectGraph: graph, nxJson, targets: ['deploy'], touchedFiles: calculateFileChanges([file]) });
@@ -106,7 +107,7 @@ describe('Pulumi programs and the packages running them', () => {
                 [unrelated]: 'export {};',
             })
             .graph(pulumi);
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['install'] });
+        const { dependencies } = createTaskGraph(graph, {}, ['site'], ['install'], undefined, {});
         const { files } = await workspace.planned({ graph, project: 'site', target: 'install' });
 
         expect({ dependencies: dependencies['site:install']?.map(({ id }) => id).toSorted(), hashesProgram: files.includes(entry), hashesUnrelated: files.includes(unrelated) }).toStrictEqual({ dependencies: ['site:build', 'stacks:install'], hashesProgram: true, hashesUnrelated: false });
@@ -139,7 +140,7 @@ describe('Pulumi programs and the packages running them', () => {
         const graph = await workspace
             .write({ 'tools/cloud/project.json': '{"name":"cloud-infra"}', 'tools/cloud/package.json': Formatter.formatJson({ ...PROGRAM, name: '@scope/infra', nx: { metadata: { pulumi: { appConfig: 'hosting.config.ts' } } } }), 'tools/cloud/stacks.mjs': 'export {};\n', 'tools/cloud/Pulumi.json': PROJECT })
             .graph(pulumi);
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['site'], targets: ['install'] });
+        const { dependencies } = createTaskGraph(graph, {}, ['site'], ['install'], undefined, {});
 
         expect(dependencies['site:install']?.map(({ id }) => id).toSorted()).toStrictEqual(['cloud-infra:install', 'site:build']);
     });
@@ -169,7 +170,7 @@ describe('Pulumi programs and the packages running them', () => {
         expect(graph.nodes['site']?.data.targets?.['deploy']?.inputs).toContainEqual({ dependentTasksOutputFiles: '**/*', transitive: true });
         expect([...affectedTaskIds].filter((id) => id.startsWith('site:')).toSorted()).toStrictEqual(['site:deploy']);
         expect(
-            Workspace.taskGraph({ graph, projects: ['site'], targets: ['deploy'] })
+            createTaskGraph(graph, {}, ['site'], ['deploy'], undefined, {})
                 .dependencies['site:deploy']?.map(({ id }) => id)
                 .toSorted(),
         ).toStrictEqual(['site:build']);

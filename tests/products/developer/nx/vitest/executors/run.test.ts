@@ -215,7 +215,7 @@ describe('batched test tasks', () => {
 
         const after = vi.getRealSystemTime();
 
-        expect(results).toStrictEqual({ 'a:test': Workspace.taskTimes(before, after), 'b:test': Workspace.taskTimes(before, after) });
+        expect(Record.map(results, ({ startTime = 0, endTime = 0 }) => [before, startTime, endTime, after].filter((at, index, times) => at < (times[index - 1] ?? at)))).toStrictEqual({ 'a:test': [], 'b:test': [] });
         expect([(results['a:test']?.endTime ?? 0) - (results['a:test']?.startTime ?? 0) >= 300, (results['a:test']?.startTime ?? 0) > (results['b:test']?.startTime ?? Infinity)]).toStrictEqual([true, true]);
     });
 

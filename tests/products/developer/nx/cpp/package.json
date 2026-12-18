@@ -17,6 +17,9 @@
         "vitest": "catalog:"
     },
     "nx": {
+        "metadata": {
+            "vitestIsolate": true
+        },
         "targets": {
             "test": {
                 "inputs": [

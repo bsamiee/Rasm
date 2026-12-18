@@ -18,5 +18,10 @@
         "effect": "catalog:",
         "indesign-uxp-types": "catalog:",
         "vitest": "catalog:"
+    },
+    "nx": {
+        "metadata": {
+            "vitestIsolate": true
+        }
     }
 }

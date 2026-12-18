@@ -3,8 +3,8 @@ import { AcrobatEnvelope } from '@rasm/acrobat/envelope';
 import { Completion } from '@rasm/extendscript/completion';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { bundleScript } from '@rasm/extendscript/vite';
-import { ScriptVm } from '@rasm/testing/adobe/script-vm';
-import { Cause, Effect } from 'effect';
+import { runEs5 } from '@rasm/testing/adobe/run-es5';
+import { Cause, Effect, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -34,12 +34,10 @@ it.effect(
 
         const lowered = yield* ExtendScript.lower(AcrobatEnvelope.program('function () { return { alert: app.alert("hi", 0, 2), name: this.docName }; }'), 'body.ts', { targets: AcrobatEnvelope.engine });
         const okScript = AcrobatEnvelope.wrap(lowered.code, host, dialogs);
-        const okDecoded = yield* ScriptVm.decode(okScript, Completion.UriComponent, { sandbox, es5: true });
-        assert.deepStrictEqual(okDecoded.result, { _tag: 'Value', value: { result: { alert: 3, name: 'spec.pdf' } } });
+        assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Completion.UriComponent)(runEs5(okScript, sandbox)), { _tag: 'Value', value: { result: { alert: 3, name: 'spec.pdf' } } });
 
         const refused = yield* ExtendScript.lower(AcrobatEnvelope.program('function () { return app.execMenuItem("SaveAs"); }'), 'refused.ts', { targets: AcrobatEnvelope.engine });
         const refusedScript = AcrobatEnvelope.wrap(refused.code, host, dialogs);
-        const refusedDecoded = yield* ScriptVm.decode(refusedScript, Completion.UriComponent, { sandbox, es5: true });
-        assert.deepStrictEqual(refusedDecoded.result, { _tag: 'IllegalArgument', message: 'execMenuItem SaveAs opens a dialog' });
+        assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Completion.UriComponent)(runEs5(refusedScript, sandbox)), { _tag: 'IllegalArgument', message: 'execMenuItem SaveAs opens a dialog' });
     }),
 );

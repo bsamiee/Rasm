@@ -22,7 +22,7 @@ const SETTINGS = { outputPath: '.artifacts/blender/{projectName}' };
 describe('@rasm/nx-blender:pack', () => {
     it('stages sources of an extension whose folder name holds glob characters and caches exact zip outputs', async ({ workspace }) => {
         const uv = `case "$*" in *export*) printf 'requires-python = "==3.13.*"\\npackages = []\\n' ;; *--target*) for folder; do :; done; mkdir -p "$folder" ;; *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; (cd "$2" && find . -type f | sort) > "$4/marker_tools-1.2.3.zip" ;; esac`;
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
+        workspace.commands({ uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
             .write({
@@ -45,7 +45,7 @@ describe('@rasm/nx-blender:pack', () => {
     it('packs a manifest-only extension without calling uv export and removes stale archives while keeping unrelated files', async ({ workspace }) => {
         const calls = join(workspace.root, 'uv-calls.log');
         const uv = `printf '%s\\n' "$*" >> "${calls}"; case "$*" in *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; printf 'packed' > "$4/marker_tools-1.2.3.zip" ;; esac`;
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
+        workspace.commands({ uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
             .write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n*.log\n', 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n', 'tools/marker_tools-1.2.2.zip': 'stale archive', 'tools/notes.txt': 'kept' })
@@ -59,7 +59,7 @@ describe('@rasm/nx-blender:pack', () => {
 
     it('refuses pyproject requires-python that does not pin single Python minor', async ({ workspace }) => {
         const uv = `case "$*" in *export*) printf 'requires-python = ">=3.13"\\npackages = []\\n' ;; esac`;
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
+        workspace.commands({ uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
             .write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n', 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n', 'tools/pyproject.toml': '[project]\nname = "marker-tools"\n', 'tools/uv.lock': 'version = 1\n' })
@@ -128,7 +128,7 @@ describe('@rasm/nx-blender:pack', () => {
             '    if grep -q macos-arm64 "$src/blender_manifest.toml"; then cp "$src/blender_manifest.toml" "$out/marker_tools-1.2.3-macos_arm64.zip"; fi ;;',
             'esac',
         ].join('\n');
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
+        workspace.commands({ uv });
         const wheelStore = '.cache/custom-wheels';
         const configuration = 'arm';
         const graph = await workspace
@@ -211,7 +211,7 @@ describe('@rasm/nx-blender:pack', () => {
             '  *--source-dir*) while [ "$1" != --source-dir ]; do shift; done; printf "zip" > "$4/marker_tools-1.2.3.zip" ;;',
             'esac',
         ].join('\n');
-        Workspace.prependPath(join(workspace.root, '.bin'), { uv });
+        workspace.commands({ uv });
         const graph = await workspace
             .install(PLUGIN_MANIFEST)
             .write({

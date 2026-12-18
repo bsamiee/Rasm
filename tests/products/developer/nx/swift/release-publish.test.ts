@@ -68,7 +68,7 @@ describe('Sparkle R2 release-publish', () => {
         });
         const feedUrl = `http://127.0.0.1:${port}/Relay/appcast.xml`;
         const graph = await tagged({ ...relayApp(feedUrl), 'dist/packages/Relay/Relay.dmg': 'dmg-bytes' }, TAGS);
-        Workspace.prependPath(join(workspace.root, '.bin'), {
+        workspace.commands({
             rclone: String.raw`
 printf '%s | %s\n' "$RCLONE_S3_PROVIDER" "$*" >> "${workspace.root}/rclone.log"
 if [ "$1" = "sync" ] && [ -d "$2" ]; then

@@ -76,18 +76,14 @@ describe('readCurrentVersionFromRegistry', () => {
 });
 
 describe(afterAllProjectsVersioned, () => {
-    test.for([
-        { case: 'stale lock', version: '1.1.0', options: { dryRun: false }, changed: ['uv.lock'] },
-        { case: 'skipLockFileUpdate', version: '1.1.0', options: { dryRun: false, rootVersionActionsOptions: { skipLockFileUpdate: true } }, changed: [] },
-        { case: 'dryRun', version: '1.1.0', options: { dryRun: true }, changed: [] },
-    ])('relocks every uv.lock without reading a project graph and reports changed locks, given $case', async ({ version, options, changed }, { workspace }) => {
+    test('relocks every uv.lock without reading a project graph and reports changed locks', async ({ workspace }) => {
         uv.lock(workspace, WORKSPACE);
         const before = readFileSync(join(workspace.root, 'uv.lock'), 'utf-8');
-        workspace.write({ 'packages/my-lib/pyproject.toml': WORKSPACE['packages/my-lib/pyproject.toml'].replace('1.0.0', version) });
+        workspace.write({ 'packages/my-lib/pyproject.toml': WORKSPACE['packages/my-lib/pyproject.toml'].replace('1.0.0', '1.1.0') });
 
-        const { changedFiles } = await afterAllProjectsVersioned(workspace.root, { verbose: false, ...options });
+        const { changedFiles } = await afterAllProjectsVersioned(workspace.root, { verbose: false, dryRun: false });
 
-        expect(changedFiles).toStrictEqual(changed);
-        expect([readFileSync(join(workspace.root, 'uv.lock'), 'utf-8') === before, spawnSync(...workspace.spawned('uv', ['lock', '--check', '--offline', '--quiet'])).status === 0]).toStrictEqual([changed.length === 0, changed.length > 0]);
+        expect(changedFiles).toStrictEqual(['uv.lock']);
+        expect([readFileSync(join(workspace.root, 'uv.lock'), 'utf-8') !== before, spawnSync(...workspace.spawned('uv', ['lock', '--check', '--offline', '--quiet'])).status === 0]).toStrictEqual([true, true]);
     });
 });

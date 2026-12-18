@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { runCommandsExecutor } from '@nx/devkit/internal';
 import python from '@rasm/nx-python';
 import { runCommands } from '@rasm/nx/executors/run/executor';
 import { Record } from 'effect';
@@ -21,7 +22,7 @@ describe('checker targets', () => {
         const graph = await workspace.graph(python, { environmentPath: 'tmp/environments/{projectName}' });
 
         const checked = await check({ graph, project: 'library', target: 'check' });
-        const tested = await workspace.run({ graph, project: 'library', target: 'test' });
+        const tested = await workspace.execute(runCommandsExecutor, { graph, project: 'library', target: 'test' });
         const files = workspace.files('.venv');
         const environments = files.values().filter((file) => file.startsWith('tmp/environments/library/') && file.endsWith('/pyvenv.cfg'));
 

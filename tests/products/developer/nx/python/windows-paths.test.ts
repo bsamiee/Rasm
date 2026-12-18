@@ -6,8 +6,8 @@ import { test } from '#/python-workspace';
 import { uv } from '#/uv';
 
 vi.mock(import('node:path'), async (actual) => {
-    const { windows } = await import('@rasm/testing-nx/windows-path');
-    return windows(await actual());
+    const { win32Path } = await import('@rasm/testing-nx/win32-path');
+    return win32Path(await actual());
 });
 
 // --- [CONSTANTS] -----------------------------------------------------------------------

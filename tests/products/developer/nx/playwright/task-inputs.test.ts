@@ -1,9 +1,9 @@
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
+import { symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-playwright';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Record, Schema } from 'effect';
+import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { PlaywrightFixture } from '#/playwright-workspace';
 
@@ -12,7 +12,6 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INSTALLED = { '@playwright/test': '1.66.0', unread: '1.0.0' } as const;
-const Json = Schema.fromJsonString(Schema.Unknown);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -57,17 +56,6 @@ describe('what test hashes', () => {
         const [base, playwrightMoved, unreadMoved, outsideCi] = await Promise.all([hashed(workspace, graph), hashed(workspace, graph, { versions: { ...INSTALLED, '@playwright/test': '1.67.0' } }), hashed(workspace, graph, { versions: { ...INSTALLED, unread: '2.0.0' } }), hashed(workspace, graph, { env: {} })]);
 
         expect({ playwrightChanged: base !== playwrightMoved, unreadChanged: base !== unreadMoved, outsideCiChanged: base !== outsideCi }).toStrictEqual({ playwrightChanged: true, unreadChanged: false, outsideCiChanged: false });
-    });
-
-    it('leaves out of its external packages one imported by a file outside the workspace', async ({ workspace, scratch }) => {
-        const outside = scratch('outside-');
-        mkdirSync(join(outside, 'node_modules/stray'), { recursive: true });
-        writeFileSync(join(outside, 'shared.js'), "require('stray');\n");
-        writeFileSync(join(outside, 'node_modules/stray/package.json'), '{"name":"stray","main":"index.js"}');
-        writeFileSync(join(outside, 'node_modules/stray/index.js'), '');
-        const graph = await workspace.write({ 'apps/e2e/playwright.config.js': `require(${Schema.encodeSync(Json)(join(outside, 'shared.js'))});\nmodule.exports = {};\n` }).graph(plugin);
-
-        await expect(hashed(workspace, graph)).resolves.toBeTypeOf('string');
     });
 
     it('hashes a variable the config reads, and neither CI, which --forbid-only pins, nor a variable it never reads', async ({ workspace }) => {

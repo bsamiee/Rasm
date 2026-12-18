@@ -1,133 +1,128 @@
 import { execFileSync, type SpawnSyncOptions, type SpawnSyncOptionsWithBufferEncoding } from 'node:child_process';
-import { globSync, mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { globSync, mkdirSync, mkdtempDisposableSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { url } from 'node:inspector';
 import { devNull, tmpdir } from 'node:os';
-import { basename, delimiter, dirname, join, relative, resolve } from 'node:path';
-import process, { chdir, cwd, execPath } from 'node:process';
+import { basename, delimiter, dirname, join, relative, resolve, sep } from 'node:path';
+import process, { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectConfiguration, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TargetConfiguration, type TaskGraphExecutor, type Tree, workspaceRoot } from '@nx/devkit';
-import { type FileMapCache, getLastValueFromAsyncIterableIterator, interpolate, readNxJsonFromDisk, resetWorkspaceContext, runCommandsExecutor, setWorkspaceRoot } from '@nx/devkit/internal';
+import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type ProjectGraph, readJsonFile, readProjectsConfigurationFromProjectGraph, readTargetOptions, type Target, type TaskGraphExecutor, type Tree, workspaceRoot } from '@nx/devkit';
+import { type FileMapCache, getLastValueFromAsyncIterableIterator, readNxJsonFromDisk, resetWorkspaceContext, setWorkspaceRoot } from '@nx/devkit/internal';
 import { Release } from '@rasm/nx/release';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, DateTime, Duration, Effect, Match, Option, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, Exit, Option, Predicate, Record, Schema, Scope, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Zip } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
+import { daemonClient } from 'nx/src/daemon/client/client';
 import { formatProjectGraphError, isProjectConfigurationsError, LoadedNxPlugin, retrieveProjectConfigurations } from 'nx/src/devkit-internals';
 import { createTaskHasher } from 'nx/src/hasher/create-task-hasher';
 import { HashPlanInspector } from 'nx/src/hasher/hash-plan-inspector';
-import { getFilesForOutputsBatch, ReadinessProbe } from 'nx/src/native';
+import { getFilesForOutputsBatch } from 'nx/src/native';
 import { ProjectJsonProjectsPlugin } from 'nx/src/plugins/project-json/build-nodes/project-json';
 import { buildProjectGraphUsingProjectFileMap } from 'nx/src/project-graph/build-project-graph';
 import { retrieveWorkspaceFiles } from 'nx/src/project-graph/utils/retrieve-workspace-files';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
-import { getReadyWhen } from 'nx/src/tasks-runner/readiness/ready-when';
-import { expect, type RunnerTestCase, test, TestRunner, vi } from 'vitest';
+import { type RunnerTestCase, test, TestRunner, vi } from 'vitest';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Spawned<O> = readonly [file: string, args: readonly string[], options: O];
-
 type Task = Omit<Target, 'configuration'> & { readonly graph: ProjectGraph; readonly configuration?: string | undefined };
-type WorkspaceFrame = { readonly cwd: string; readonly workspaceRoot: string };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const REPORTING = Duration.seconds(5);
 const FILE_HOOK_TIMEOUT = Duration.minutes(2);
 const TEMP_ROOT = realpathSync(tmpdir());
+const NUGET_PACKAGES = join(workspaceRoot, '.cache', '.build', 'nuget', 'packages');
 const DEFAULT_PLUGINS = [await import('nx/src/plugins/package-json'), ProjectJsonProjectsPlugin].map((plugin) => new LoadedNxPlugin(plugin, plugin.name));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String), bin: Schema.optionalKey(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)])) }));
-const Routed = Schema.Struct({ plugin: Schema.String, options: Schema.Struct({ outputPath: Schema.String }) });
-const decodeWorkingDirectory = Schema.decodeUnknownResult(Schema.Struct({ cwd: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const writeScripts = (folder: string, scripts: Record.ReadonlyRecord<string, string>, path: string) => {
-    mkdirSync(folder, { recursive: true });
-    Record.toEntries(scripts).forEach(([name, body]) => writeFileSync(join(folder, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }));
-    vi.stubEnv('PATH', path);
+const enter = (root: string, variables: NodeJS.ProcessEnv) => {
+    const left = { root: process.env['NX_WORKSPACE_ROOT'] ?? workspaceRoot, variables: Record.map(variables, (_, name) => process.env[name]) };
+    Record.toEntries(variables).forEach(([name, value]) =>
+        UndefinedOr.match(value, {
+            onUndefined: () => {
+                Reflect.deleteProperty(process.env, name);
+            },
+            onDefined: (defined) => {
+                process.env[name] = defined;
+            },
+        }),
+    );
+    setWorkspaceRoot(root);
+    resetWorkspaceContext();
+    daemonClient.reset();
+    return left;
 };
 
-const inputPaths = (inputs: NonNullable<TargetConfiguration['inputs']>) =>
-    inputs.flatMap((input) =>
-        Match.value(input).pipe(
-            Match.when(Predicate.isString, (path) => [path]),
-            Match.when({ fileset: Match.string }, ({ fileset }) => [fileset]),
-            Match.when({ json: Match.string }, ({ json }) => [json]),
-            Match.orElse(() => []),
-        ),
+const entered = (root: string) =>
+    Effect.acquireRelease(
+        Effect.sync(() => enter(root, { NX_DAEMON: 'false', ...NxWorkspace.isolatedDirectories(join(root, '.cache', 'nx')), NX_WORKSPACE_ROOT: root, ...(process.env['NX_WORKSPACE_ROOT'] !== root && { CACHE_DIR: join(root, '.cache') }) })),
+        (left) => Effect.sync(() => enter(left.root, left.variables)),
     );
 
-const optionCwds = (options: unknown, field: string) => {
-    const nested = ['commands', 'cacheCommands'].flatMap((key) => (Predicate.hasProperty(options, key) && globalThis.Array.isArray(options[key]) ? options[key].map((entry: unknown, index: number) => ({ field: `${field}.${key}.${index}`, entry })) : []));
-    return Array.filterMap([{ field, entry: options }, ...nested], (row) => Result.map(decodeWorkingDirectory(row.entry), ({ cwd: path }) => ({ field: `${row.field}.cwd`, path })));
+const scheduled = ({ graph, project, target, configuration }: Task) => {
+    const tasks = createTaskGraph(graph, {}, [project], [target], configuration, {});
+    return {
+        tasks,
+        task: Option.getOrThrowWith(
+            Array.findFirst(Record.values(tasks.tasks), (each) => each.target.project === project && each.target.target === target),
+            () => new Cause.NoSuchElementError(`${project} has no task ${target} in the task graph`),
+        ),
+    };
 };
 
-// --- [SERVICES] ------------------------------------------------------------------------
+const strings = (value: unknown, field: string): readonly { readonly field: string; readonly path: string }[] => (Predicate.isObjectOrArray(value) ? Object.entries(value).flatMap(([key, each]) => strings(each, `${field}.${key}`)) : [value].filter(Predicate.isString).map((path) => ({ field, path })));
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 class Workspace {
     // --- [LIFECYCLE]
 
-    static #scope = Option.none<{ readonly origin: WorkspaceFrame; readonly entered: readonly Workspace[] }>();
-    readonly #temp = mkdtempDisposableSync(join(TEMP_ROOT, 'nx-workspace-'));
-    readonly root = realpathSync(this.#temp.path);
+    readonly #held = new DisposableStack();
+    readonly #fileMaps = new WeakMap<ProjectGraph, FileMapCache>();
+    readonly root = realpathSync(this.#held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-workspace-'))).path);
 
-    static get it() {
-        const value = test
-            .extend('workspace', ({ onTestFinished }) => Workspace.enter(onTestFinished))
-            .extend('fileWorkspace', { scope: 'file' }, ({}, { onCleanup }) => Workspace.enter(onCleanup, true))
-            .extend('scratch', ({}, { onCleanup }) => {
-                const made = new DisposableStack();
-                onCleanup(() => made.dispose());
-                return (prefix: string) => made.use(mkdtempDisposableSync(join(TEMP_ROOT, prefix))).path;
-            });
-        Object.defineProperty(Workspace, 'it', { value, configurable: true });
-        return value;
+    constructor() {
+        const scope = Scope.makeUnsafe();
+        this.#held.defer(() => Effect.runSync(Scope.close(scope, Exit.void)));
+        entered(this.root).pipe(Scope.provide(scope), Effect.runSync);
     }
 
-    static get #workspaceRoot() {
-        return Option.match(Workspace.#scope, { onNone: () => workspaceRoot, onSome: ({ entered, origin }) => Option.match(Array.last(entered), { onNone: () => origin.workspaceRoot, onSome: (current) => current.root }) });
-    }
+    static readonly it = test
+        .extend('workspace', ({ onTestFinished }) => {
+            const workspace = new Workspace();
+            onTestFinished(() => workspace[Symbol.dispose]());
+            return workspace;
+        })
+        .extend('fileWorkspace', { scope: 'file' }, ({}, { onCleanup }) => {
+            const workspace = new Workspace();
+            onCleanup(() => workspace[Symbol.dispose]());
+            return workspace;
+        })
+        .extend('scratch', ({}, { onCleanup }) => {
+            const made = new DisposableStack();
+            onCleanup(() => made.dispose());
+            return (prefix: string) => made.use(mkdtempDisposableSync(join(TEMP_ROOT, prefix))).path;
+        });
 
-    static enter(onCleanup: (dispose: () => void) => void, shared = false) {
-        const workspace = new Workspace();
-        Record.collect(NxWorkspace.isolatedDirectories(join(workspace.root, '.cache', 'nx')), (name, value) => vi.stubEnv(name, value));
-        vi.stubEnv('CACHE_DIR', join(workspace.root, '.cache'));
-        vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
-        const { origin, entered } = Option.getOrElse(Workspace.#scope, () => ({ origin: { cwd: cwd(), workspaceRoot }, entered: [] }));
-        Workspace.#activate(origin, shared ? [workspace, ...entered] : [...entered, workspace]);
-        onCleanup(() => workspace[Symbol.dispose]());
-        return workspace;
-    }
-    static #activate(origin: WorkspaceFrame, entered: readonly Workspace[]) {
-        const frame = Option.match(Array.last(entered), { onNone: () => origin, onSome: (current) => ({ cwd: current.root, workspaceRoot: current.root }) });
-        chdir(frame.cwd);
-        setWorkspaceRoot(frame.workspaceRoot);
-        resetWorkspaceContext();
-        Workspace.#scope = Option.liftPredicate({ origin, entered }, (state) => Array.isReadonlyArrayNonEmpty(state.entered));
-    }
     [Symbol.dispose]() {
-        if (Option.isSome(Workspace.#scope)) {
-            const { origin, entered } = Workspace.#scope.value;
-            Workspace.#activate(
-                origin,
-                entered.filter((workspace) => workspace !== this),
-            );
-        }
-        this.#temp[Symbol.dispose]();
+        this.#held.dispose();
     }
 
     // --- [FILES]
 
     static readonly typescript = ['typescript', import.meta.resolve('@typescript/native/package.json')] as const;
 
-    write(files: Readonly<Record<string, string | Uint8Array>>) {
+    write(files: Readonly<Record<string, string | Uint8Array | null>>) {
         Record.toEntries(files).forEach(([path, content]) => {
-            mkdirSync(dirname(join(this.root, path)), { recursive: true });
-            writeFileSync(join(this.root, path), content);
+            const at = join(this.root, path);
+            mkdirSync(dirname(at), { recursive: true });
+            Option.match(Option.fromNullOr(content), { onNone: () => rmSync(at), onSome: (written) => writeFileSync(at, written) });
         });
         return this;
     }
@@ -140,10 +135,6 @@ class Workspace {
                 Effect.runPromise,
             )
             .then((bytes) => this.write({ [path]: bytes }));
-    }
-    remove(...paths: readonly string[]) {
-        paths.forEach((path) => unlinkSync(join(this.root, path)));
-        return this;
     }
     install(...manifests: readonly (string | readonly [name: string, manifest: string])[]) {
         const modules = join(this.root, 'node_modules');
@@ -160,17 +151,13 @@ class Workspace {
         return this;
     }
     files(...ignored: readonly string[]) {
-        const omitted = new Set(ignored.map((folder) => resolve(this.root, folder)));
-        const leaves = (folder: string): Iterable<string> =>
-            readdirSync(folder, { withFileTypes: true })
-                .values()
-                .flatMap((entry) => {
-                    const path = join(folder, entry.name);
-                    const kept = !omitted.has(path);
-                    const children = kept && entry.isDirectory() ? leaves(path) : [];
-                    return kept && entry.isFile() ? [relative(this.root, path)] : children;
-                });
-        return new Set(omitted.has(this.root) ? [] : leaves(this.root));
+        const omitted = ignored.map((path) => resolve(this.root, path));
+        return new Set(
+            readdirSync(this.root, { recursive: true, withFileTypes: true }).flatMap((entry) => {
+                const path = join(entry.parentPath, entry.name);
+                return entry.isFile() && !omitted.some((at) => path === at || path.startsWith(`${at}${sep}`)) ? [relative(this.root, path)] : [];
+            }),
+        );
     }
     committed(...tags: readonly string[]) {
         const git = (...args: readonly string[]) => execFileSync(...this.spawned('git', args, { env: { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'Suite', GIT_AUTHOR_EMAIL: 'suite@example.com', GIT_COMMITTER_NAME: 'Suite', GIT_COMMITTER_EMAIL: 'suite@example.com' } }));
@@ -185,99 +172,36 @@ class Workspace {
 
     // --- [PROCESSES]
 
-    static spawned(file: string, args: readonly string[]): Spawned<SpawnSyncOptionsWithBufferEncoding>;
-    static spawned<O extends SpawnSyncOptions>(file: string, args: readonly string[], options: O): Spawned<O>;
-    static spawned(file: string, args: readonly string[], options: SpawnSyncOptions = {}): Spawned<SpawnSyncOptions> {
-        const current = TestRunner.getCurrentTest<RunnerTestCase | undefined>();
-        const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
-        const left = current === undefined ? Duration.toMillis(FILE_HOOK_TIMEOUT) : Math.max(1, (current.result?.startTime ?? now) + current.timeout - now);
-        return [file, file === execPath && url() === undefined ? [`--process-timeout=${Math.max(1, left - Duration.toMillis(REPORTING))}ms`, '--process-timeout-worker-stacks', ...args] : args, { ...options, timeout: left }];
-    }
-    static prependPath(folder: string, scripts: Record.ReadonlyRecord<string, string>) {
-        writeScripts(folder, scripts, Array.dedupe([folder, ...(process.env['PATH']?.split(delimiter) ?? [])]).join(delimiter));
-    }
-    static replacePath(folder: string, scripts: Record.ReadonlyRecord<string, string>) {
-        writeScripts(folder, scripts, folder);
+    commands(scripts: Readonly<Record<string, string>>, { folder = '.bin', path = process.env['PATH'] ?? '' }: { readonly folder?: string; readonly path?: string } = {}) {
+        const at = resolve(this.root, folder);
+        mkdirSync(at, { recursive: true });
+        Record.toEntries(scripts).forEach(([name, body]) => writeFileSync(join(at, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 }));
+        vi.stubEnv(
+            'PATH',
+            Array.dedupe([at, ...path.split(delimiter)])
+                .filter(String.isNonEmpty)
+                .join(delimiter),
+        );
+        return this;
     }
     environment(set: NodeJS.ProcessEnv = {}) {
         const inherited = Record.filter(process.env, (value, name): value is string => Predicate.isString(value) && !['NX_', 'VITEST', 'npm_'].some((prefix) => name.startsWith(prefix)) && !['NODE_ENV', 'NO_COLOR', 'VIRTUAL_ENV', 'GITHUB_ACTIONS'].includes(name));
-        return {
-            ...inherited,
-            NX_DAEMON: 'false',
-            NX_TUI: 'false',
-            ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')),
-            NUGET_PACKAGES: join(Option.match(Workspace.#scope, { onNone: () => workspaceRoot, onSome: ({ origin }) => origin.workspaceRoot }), '.cache', '.build', 'nuget', 'packages'),
-            FORCE_COLOR: '0',
-            PATH: [join(this.root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter),
-            ...set,
-        };
+        return { ...inherited, NX_DAEMON: 'false', NX_TUI: 'false', ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')), NUGET_PACKAGES, FORCE_COLOR: '0', PATH: [join(this.root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter), ...set };
     }
-    spawned(file: string, args: readonly string[]): Spawned<SpawnSyncOptionsWithBufferEncoding>;
-    spawned<O extends SpawnSyncOptions>(file: string, args: readonly string[], options: O): Spawned<O>;
-    spawned(file: string, args: readonly string[], options: SpawnSyncOptions = {}): Spawned<SpawnSyncOptions> {
-        return Workspace.spawned(file, args, { cwd: this.root, ...options, env: this.environment(options.env) });
+    spawned<O extends SpawnSyncOptions = SpawnSyncOptionsWithBufferEncoding>(file: string, args: readonly string[], options?: O) {
+        const current = TestRunner.getCurrentTest<RunnerTestCase | undefined>();
+        const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+        const timeout = current === undefined ? Duration.toMillis(FILE_HOOK_TIMEOUT) : Math.max(1, (current.result?.startTime ?? now) + current.timeout - now);
+        const limits = file === execPath && url() === undefined ? [`--process-timeout=${Math.max(1, timeout - Duration.toMillis(REPORTING))}ms`, '--process-timeout-worker-stacks'] : [];
+        const placed = { cwd: this.root };
+        return [file, [...limits, ...args], Object.assign(placed, options, { env: this.environment(options?.env), timeout })] as const;
     }
 
     // --- [GRAPH]
 
-    static outputPath(plugin: string, projectName: string) {
-        return Array.findFirst(readNxJsonFromDisk().plugins ?? [], (row) => Option.filter(Schema.decodeUnknownOption(Routed)(row), (decoded) => decoded.plugin === plugin)).pipe(Option.map(({ options }) => join(Workspace.#workspaceRoot, interpolate(options.outputPath, { projectName }))));
-    }
-    static graphOf(projects: (ProjectConfiguration & { readonly name: string }) | Record.ReadonlyRecord<string, ProjectConfiguration>, dependencies: ProjectGraph['dependencies'] = {}): ProjectGraph {
-        const entries = Match.value(projects).pipe(
-            Match.when(
-                (value): value is ProjectConfiguration & { readonly name: string } => Predicate.hasProperty(value, 'name') && Predicate.isString(value.name) && Predicate.hasProperty(value, 'root') && Predicate.isString(value.root),
-                (value): readonly (readonly [string, ProjectConfiguration])[] => [[value.name, value]],
-            ),
-            Match.orElse((record) => Record.toEntries(record)),
-        );
-        return {
-            nodes: Record.fromEntries(entries.map(([name, data]): readonly [string, ProjectGraph['nodes'][string]] => [name, { name, type: data.projectType === 'application' ? 'app' : 'lib', data: { name, ...data } }])),
-            dependencies: { ...Record.fromEntries(entries.map(([name]) => [name, []])), ...dependencies },
-        };
-    }
-    static taskGraph({ graph, projects, targets, configuration, overrides = {} }: { readonly graph: ProjectGraph; readonly projects: readonly string[]; readonly targets: readonly string[]; readonly configuration?: string | undefined; readonly overrides?: Record.ReadonlyRecord<string, unknown> }) {
-        return createTaskGraph(graph, {}, [...projects], [...targets], configuration, { ...overrides });
-    }
-    static #task({ graph, project, target, configuration }: Task, overrides: Record.ReadonlyRecord<string, unknown> = {}) {
-        const tasks = Workspace.taskGraph({ graph, projects: [project], targets: [target], configuration, overrides });
-        return {
-            tasks,
-            task: Option.getOrThrowWith(
-                Array.findFirst(Record.values(tasks.tasks), (each) => each.target.project === project && each.target.target === target),
-                () => new Cause.NoSuchElementError(`${project} has no task ${target} in the task graph`),
-            ),
-        };
-    }
-    static outputs(task: Task, overrides: Record.ReadonlyRecord<string, unknown> = {}) {
-        return Workspace.#task(task, overrides).task.outputs;
-    }
-    static targetOptions<S extends Schema.Constraint>(schema: S, task: Task) {
-        const root = Workspace.#workspaceRoot;
-        return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(readTargetOptions(Workspace.#task(task).task.target, { root, cwd: root, isVerbose: false, projectGraph: task.graph, projectsConfigurations: readProjectsConfigurationFromProjectGraph(task.graph), nxJsonConfiguration: readNxJsonFromDisk(root) }));
-    }
-    static unportable(graph: ProjectGraph) {
-        return Record.values(graph.nodes)
-            .flatMap(({ name, data: { root, namedInputs = {}, targets = {} } }) => [
-                { project: name, field: 'root', path: root },
-                ...Record.collect(namedInputs, (group, entries) => inputPaths(entries).map((path) => ({ project: name, field: `namedInputs.${group}`, path }))).flat(),
-                ...Record.collect(targets, (target, { inputs = [], outputs = [], options, configurations = {} }) =>
-                    [
-                        ...inputPaths(inputs).map((path) => ({ field: `${target}.inputs`, path })),
-                        ...outputs.map((path) => ({ field: `${target}.outputs`, path })),
-                        ...optionCwds(options, `${target}.options`),
-                        ...Record.collect(configurations, (configuration, stated) => optionCwds(stated, `${target}.configurations.${configuration}`)).flat(),
-                    ].map((entry) => ({ project: name, ...entry })),
-                ).flat(),
-            ])
-            .filter(({ path }) => /\\|^!?(?:\/|[A-Za-z]:)/v.test(path));
-    }
-    graph<T>(plugin: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T): Promise<ProjectGraph> {
-        return this.built(plugin, options).then(({ projectGraph }) => projectGraph);
-    }
-    built<T>({ createNodes, createDependencies }: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T, files: FileMapCache | null = null) {
+    graph<T>({ createNodes, createDependencies }: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T, previous?: ProjectGraph): Promise<ProjectGraph> {
         return Effect.gen({ self: this }, function* () {
-            resetWorkspaceContext();
+            yield* entered(this.root);
             const specifiedPlugins = [
                 new LoadedNxPlugin(
                     { name: 'plugin-under-test', ...(createNodes !== undefined && { createNodes: [createNodes[0], (matched, _, context) => createNodes[1](matched, options, context)] }), ...(createDependencies !== undefined && { createDependencies: (_, context) => createDependencies(options, context) }) },
@@ -286,18 +210,7 @@ class Workspace {
             ];
             const read = yield* Effect.tryPromise({
                 try: () => retrieveProjectConfigurations({ specifiedPlugins, defaultPlugins: DEFAULT_PLUGINS }, this.root, readNxJsonFromDisk(this.root)),
-                catch: (cause) =>
-                    new Cause.UnknownError(
-                        cause,
-                        Match.value(cause).pipe(
-                            Match.when(isProjectConfigurationsError, (error) => {
-                                const { title, bodyLines } = formatProjectGraphError(error, process.env['NX_VERBOSE_LOGGING'] === 'true');
-                                return [title, ...bodyLines].join('\n');
-                            }),
-                            Match.when(Predicate.isError, ({ message }) => message),
-                            Match.orElse(() => 'Nx could not read project configurations'),
-                        ),
-                    ),
+                catch: (cause) => new Cause.UnknownError(cause, isProjectConfigurationsError(cause) ? Object.values(formatProjectGraphError(cause, false)).flat().join('\n') : globalThis.String(cause)),
             });
             const { fileMap, rustReferences } = yield* Effect.promise(() => retrieveWorkspaceFiles(this.root, read.projectRootMap));
             const modules = join(this.root, 'node_modules');
@@ -310,40 +223,44 @@ class Workspace {
                     return version === undefined || NxWorkspace.isWorkspacePath(relative(this.root, manifest)) ? [] : [[name, { name, type: 'npm', data: { packageName, version } }] as const];
                 }),
             );
-            return yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, { ...installed, ...read.externalNodes }, fileMap, rustReferences, files, specifiedPlugins, read.sourceMaps));
-        }).pipe(Effect.ensuring(Effect.sync(resetWorkspaceContext)), Effect.runPromise);
+            const { projectGraph, projectFileMapCache } = yield* Effect.promise(() => buildProjectGraphUsingProjectFileMap(read.projects, { ...installed, ...read.externalNodes }, fileMap, rustReferences, (previous && this.#fileMaps.get(previous)) ?? null, specifiedPlugins, read.sourceMaps));
+            this.#fileMaps.set(projectGraph, projectFileMapCache);
+            return projectGraph;
+        }).pipe(Effect.scoped, Effect.runPromise);
+    }
+    static unportable(graph: ProjectGraph) {
+        return Record.values(graph.nodes)
+            .flatMap(({ name, data: { root, namedInputs, targets = {} } }) => [
+                ...strings({ root, namedInputs }, name),
+                ...Record.collect(targets, (target, { inputs, outputs, ...run }) => [...strings({ inputs, outputs }, `${name}:${target}`), ...strings(run, `${name}:${target}`).filter(({ field }) => field.endsWith('.cwd'))]).flat(),
+            ])
+            .filter(({ field, path }) => !field.endsWith('.runtime') && /\\|^!?(?:\/|[A-Za-z]:)/v.test(path));
+    }
+
+    // --- [TASKS]
+
+    static outputs(task: Task) {
+        return scheduled(task).task.outputs;
     }
     cached(task: Task) {
         return new Set(getFilesForOutputsBatch(this.root, [Workspace.outputs(task)]).flat());
     }
-    ready(task: Task, overrides: Record.ReadonlyRecord<string, unknown> = {}) {
-        return getReadyWhen(Workspace.#task(task, overrides).task, task.graph, readProjectsConfigurationFromProjectGraph(task.graph).projects, this.root, process.env);
-    }
-    poll(task: Task, overrides: Record.ReadonlyRecord<string, unknown> = {}) {
-        const probe = Option.filter(Option.fromNullishOr(this.ready(task, overrides)), ({ kind }) => kind !== 'signal' && kind !== 'logMatches');
-        return (within: Duration.Input) =>
-            Effect.fromOption(probe, () => new Cause.NoSuchElementError(`${task.project}:${task.target} states no url, port, or command readiness probe`)).pipe(
-                Effect.flatMap((stated) => Effect.promise(() => new ReadinessProbe({ ...stated, timeout: Duration.toMillis(within) }, this.root).wait())),
-                Effect.runPromise,
-            );
-    }
-
-    // --- [HASHING]
-
     hashed(task: Task, variables: NodeJS.ProcessEnv = process.env) {
-        const { tasks, task: found } = Workspace.#task(task);
-        return createTaskHasher(task.graph, readNxJsonFromDisk(this.root))
-            .hashTask(found, tasks, variables)
-            .then(({ value }) => value);
+        const { tasks, task: found } = scheduled(task);
+        return entered(this.root).pipe(Effect.andThen(Effect.promise(() => createTaskHasher(task.graph, readNxJsonFromDisk(this.root)).hashTask(found, tasks, variables, this.root))), Effect.map(Struct.get('value')), Effect.scoped, Effect.runPromise);
     }
-    planned(task: Task, excluded = false) {
-        const inspector = new HashPlanInspector(task.graph, this.root);
-        const { target, id } = Workspace.#task(task).task;
-        return inspector.init().then(() => Option.getOrThrowWith(Record.get(inspector.inspectTaskInputs(target, {}, {}, excluded), id), () => new Cause.NoSuchElementError(`${id} has no hash plan`)));
+    planned(task: Task) {
+        const { target, id } = scheduled(task).task;
+        return Effect.gen({ self: this }, function* () {
+            yield* entered(this.root);
+            const inspector = new HashPlanInspector(task.graph, this.root);
+            yield* Effect.promise(() => inspector.init());
+            return yield* Effect.fromOption(Record.get(inspector.inspectTaskInputs(target, {}, {}, false), id), () => new Cause.NoSuchElementError(`${id} has no hash plan`));
+        }).pipe(Effect.scoped, Effect.runPromise);
     }
-
-    // --- [EXECUTION]
-
+    targetOptions<S extends Schema.Constraint>(schema: S, task: Task) {
+        return Schema.decodeUnknownPromise(Schema.toEncoded(schema))(readTargetOptions(scheduled(task).task.target, this.context(task)));
+    }
     context({ graph, project, target, configuration }: Task): ExecutorContext {
         return {
             root: this.root,
@@ -353,28 +270,21 @@ class Workspace {
             targetName: target,
             ...(configuration !== undefined && { configurationName: configuration }),
             projectGraph: graph,
-            ...(target in (graph.nodes[project]?.data.targets ?? {}) && { taskGraph: Workspace.taskGraph({ graph, projects: [project], targets: [target], configuration }) }),
+            ...(target in (graph.nodes[project]?.data.targets ?? {}) && { taskGraph: createTaskGraph(graph, {}, [project], [target], configuration, {}) }),
             projectsConfigurations: readProjectsConfigurationFromProjectGraph(graph),
             nxJsonConfiguration: readNxJsonFromDisk(this.root),
         };
     }
     execute<O, R>(executor: (options: O, context: ExecutorContext) => Promise<R> | AsyncIterable<R>, task: Task, overrides: object = {}): Promise<R> {
         const context = this.context(task);
-        const ran = executor({ ...readTargetOptions<O>(Workspace.#task(task).task.target, context), ...overrides }, context);
+        const ran = executor({ ...readTargetOptions<O>(scheduled(task).task.target, context), ...overrides }, context);
         return Symbol.asyncIterator in ran ? getLastValueFromAsyncIterableIterator(ran) : ran;
     }
     batch<R>(executor: (...args: Parameters<TaskGraphExecutor<object>>) => AsyncIterable<{ readonly task: string; readonly result: R }>, { graph, projects, target }: { readonly graph: ProjectGraph; readonly projects: Array.NonEmptyReadonlyArray<string>; readonly target: string }, overrides: object = {}) {
         const context = this.context({ graph, project: Array.headNonEmpty(projects), target });
-        const tasks = Workspace.taskGraph({ graph, projects, targets: [target] });
+        const tasks = createTaskGraph(graph, {}, [...projects], [target], undefined, {});
         const options = Record.map(tasks.tasks, (each) => ({ ...readTargetOptions<object>(each.target, context), ...overrides }));
         return globalThis.Array.fromAsync(executor(tasks, options, {}, context), ({ task, result }): readonly [string, R] => [task, result]).then(Record.fromEntries);
-    }
-    static taskTimes(from: number, to: number): unknown {
-        const instant = Schema.Finite.check(Schema.isBetween({ minimum: from, maximum: to }));
-        return expect.schemaMatching(Schema.toStandardSchemaV1(Schema.Struct({ startTime: instant, endTime: instant }).check(Schema.makeFilter(({ startTime, endTime }) => startTime <= endTime || `ends at ${endTime} before it starts at ${startTime}`))));
-    }
-    run(task: Task) {
-        return this.execute(runCommandsExecutor, task);
     }
 
     // --- [RELEASE]

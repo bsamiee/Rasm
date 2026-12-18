@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Presigned } from '@rasm/object-storage/presigned';
-import { Served } from '@rasm/testing/web/served';
+import { startApp } from '@rasm/testing/web/start-app';
 import { App } from '@rasm/web-hosting/app';
 import { Identity } from '@rasm/web-hosting/auth/identity';
 import { Effect, FileSystem, Function, Schema } from 'effect';
@@ -76,12 +76,11 @@ const Published = {
         );
         const [stored, identityEnv] = yield* Effect.all([Effect.promise(() => storage.ready), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [OWNER[FORWARDED.email]])]);
         const database = join(state, 'portfolio.sqlite');
-        const { origin } = yield* Served.start({
+        const { origin } = yield* startApp({
             product: '@rasm/portfolio',
             entry: join(App.bundle.environment, `${App.bundle.entry}.js`),
             readiness: App.probes.readiness,
             env: { DB: database, BUCKET: STORAGE.bucket, AWS_ENDPOINT_URL_S3: new URL(CorePaths.R2_S3, stored).href, AWS_REGION: 'auto', AWS_ACCESS_KEY_ID: STORAGE.accessKeyId, AWS_SECRET_ACCESS_KEY: STORAGE.secretAccessKey, ...identityEnv },
-            timeout: '20 seconds',
         });
         const reset = Effect.gen(function* () {
             const held = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));

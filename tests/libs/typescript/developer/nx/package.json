@@ -8,11 +8,9 @@
         "@nx/js": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
-        "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",
-        "vite": "catalog:",
         "vitest": "catalog:"
     }
 }

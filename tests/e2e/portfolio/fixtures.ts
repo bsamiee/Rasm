@@ -1,6 +1,7 @@
+import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
+import { layer } from '@effect/platform-node/NodeServices';
 import { type Page, test } from '@playwright/test';
-import { Served } from '@rasm/testing/web/served';
-import { Effect } from 'effect';
+import { Effect, Layer } from 'effect';
 import { Published } from '#/served';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -8,8 +9,8 @@ import { Published } from '#/served';
 const portfolio = test.extend<{ readonly owner: Page }, { readonly site: { readonly origin: string; readonly publish: (shown: Published) => Promise<void>; readonly reset: () => Promise<void> } }>({
     site: [
         ({}, use) =>
-            Effect.provide(Published.serve, Served.platform).pipe(
-                Effect.flatMap(({ origin, reset }) => Effect.promise(() => use({ origin, publish: (shown: Published) => Published.publish(origin, shown).pipe(Effect.provide(Served.platform), Effect.runPromise), reset: () => Effect.runPromise(reset) }))),
+            Effect.provide(Published.serve, Layer.merge(layerNodeHttp, layer)).pipe(
+                Effect.flatMap(({ origin, reset }) => Effect.promise(() => use({ origin, publish: (shown: Published) => Published.publish(origin, shown).pipe(Effect.provide(layerNodeHttp), Effect.runPromise), reset: () => Effect.runPromise(reset) }))),
                 Effect.scoped,
                 Effect.runPromise,
             ),

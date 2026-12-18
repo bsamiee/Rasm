@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-swift';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
@@ -45,7 +45,7 @@ const test = it
     .extend('swift', ({ workspace }, { onCleanup }) => {
         const folder = `${workspace.root}-swift`;
         const shim = (stamp: string) => {
-            Workspace.prependPath(folder, { swift: `# ${stamp}\nprintf '%s\\n' "$*" >> ${folder}/calls.log\nPATH="\${PATH#*:}"\nexec swift "$@"` });
+            workspace.commands({ swift: `# ${stamp}\nprintf '%s\\n' "$*" >> ${folder}/calls.log\nPATH="\${PATH#*:}"\nexec swift "$@"` }, { folder });
         };
         shim('first');
         onCleanup(() => {
@@ -89,7 +89,7 @@ describe('graph cache', () => {
         workspace.write({ 'proj/Package.swift': PACKAGE, 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n', 'other/Package.swift': `${Fixture.TOOLS}let package = Package(name: "Other", targets: [.target(name: "Kept")])\n`, 'other/Sources/Kept/Kept.swift': 'public let kept = 1\n' });
 
         const whole = await workspace.graph(plugin);
-        const deleted = await workspace.remove('other/Package.swift').graph(plugin);
+        const deleted = await workspace.write({ 'other/Package.swift': null }).graph(plugin);
 
         expect({ whole: Record.keys(whole.nodes).toSorted(), deleted: Record.keys(deleted.nodes).toSorted() }).toStrictEqual({ whole: ['Kept', 'Lib', 'Other', 'Proj'], deleted: ['Lib', 'Proj'] });
     });
@@ -105,11 +105,10 @@ describe('graph cache', () => {
             .write({ 'apps/Viewer/Configs/Signing.xcconfig': 'CODE_SIGN_ENTITLEMENTS = Support/$(TARGET_NAME).entitlements\nSPARKLE_FEED_URL = https:/$()/updates.example.com/Viewer/appcast.xml\n', 'apps/Viewer/Support/Info.plist': Fixture.FEED_PLIST })
             .graph(plugin, { outputPath: 'dist' });
 
-        expect({ dumpsAfterFirst, dumpsAfterUnrelated, stableNodes: Record.keys(second.nodes).toSorted(), firstNodes: Record.keys(first.nodes).toSorted(), updatedFeed: afterXcconfig.nodes['Viewer']?.data.release?.version?.versionActionsOptions, described: swift.described().length }).toStrictEqual({
+        expect({ dumpsAfterFirst, dumpsAfterUnrelated, stableNodes: Record.keys(second.nodes).toSorted(), updatedFeed: afterXcconfig.nodes['Viewer']?.data.release?.version?.versionActionsOptions, described: swift.described().length }).toStrictEqual({
             dumpsAfterFirst: 2,
             dumpsAfterUnrelated: 2,
             stableNodes: Record.keys(first.nodes).toSorted(),
-            firstNodes: Record.keys(first.nodes).toSorted(),
             updatedFeed: { manifest: 'Viewer.xcodeproj/project.xcproj', feed: 'https://updates.example.com/Viewer/appcast.xml' },
             described: 0,
         });
@@ -155,8 +154,8 @@ describe('graph cache', () => {
         workspace.write({ 'broken/Package.swift': `${Fixture.TOOLS}let package = Package(name: \n` });
         const refusal = /^swift package --package-path broken .*dump-package exited 1/v;
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(refusal));
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(refusal));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(refusal));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(refusal));
         expect(swift.calls().filter((call) => call.includes(' dump-package'))).toHaveLength(2);
     });
 });
@@ -168,7 +167,7 @@ describe('Xcode containers the pure TypeScript parser cannot read', () => {
     ])('refuses $case, naming the container', async ({ files, refusal }, { workspace }) => {
         workspace.write(files);
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(refusal));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(refusal));
     });
 });
 
@@ -179,14 +178,14 @@ describe('hosts lacking a tool the plugin reads', () => {
         workspace.write({ 'App.xcodeproj/project.xcproj': project('App'), 'version.plist': '<plist/>', 'Developer/usr/bin/marker': '' });
         symlinkSync('xcodebuild', join(workspace.root, 'Developer/usr/bin/xcodebuild'));
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/eloop|too many levels of symbolic links/iv));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(/eloop|too many levels of symbolic links/iv));
     });
 
     test('presents no project and warns once where swift is absent', async ({ workspace, warned }) => {
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         vi.stubEnv('npm_config_user_agent', undefined);
         workspace.write({ 'proj/Package.swift': PACKAGE, 'other/Package.swift': PACKAGE.replace('"Proj"', '"Other"') });
-        Workspace.replacePath(join(workspace.root, 'empty'), {});
+        workspace.commands({}, { folder: 'empty', path: '' });
 
         const graph = await workspace.graph(plugin);
 
@@ -194,7 +193,7 @@ describe('hosts lacking a tool the plugin reads', () => {
     });
 
     test('keeps the Swift targets of each project and warns once where xcodebuild is absent', async ({ workspace, warned, scratch }) => {
-        Workspace.prependPath(scratch('swift-'), { swift: `export DEVELOPER_DIR='${execFileSync('xcode-select', ['--print-path'], { encoding: 'utf-8' }).trim()}'\nPATH="\${PATH#*:}"\nexec swift "$@"` });
+        workspace.commands({ swift: `export DEVELOPER_DIR='${execFileSync('xcode-select', ['--print-path'], { encoding: 'utf-8' }).trim()}'\nPATH="\${PATH#*:}"\nexec swift "$@"` }, { folder: scratch('swift-') });
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         vi.stubEnv('DEVELOPER_DIR', join(workspace.root, 'Developer'));
         workspace.write({ ...APPS, 'version.plist': '<plist/>', 'Developer/usr/bin/marker': '' });
@@ -211,6 +210,6 @@ describe('hosts lacking a tool the plugin reads', () => {
 
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', 'true');
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/xcodebuild absent/v));
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(/xcodebuild absent/v));
     });
 });

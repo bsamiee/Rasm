@@ -1,7 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright';
 import { expect, type Frame, type Page } from '@playwright/test';
 import { Color } from '@rasm/color/color';
-import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { Accessibility } from '@rasm/testing/web/accessibility';
 import { Result, Schema, Struct } from 'effect';
 import { it } from '#/fixtures';
@@ -126,7 +125,7 @@ const auditOverlayAndFrame = async (page: Page, frame: Frame, translucent: reado
     }),
 );
 
-it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors, and RTL without axe violations', async ({ page, origins, openSite, openOverlay, monolith }) => {
+it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors, and RTL without axe violations', async ({ context, page, origins, openSite, openOverlay, monolith }) => {
     await openSite('https://rtl.example/ar', 'Arabic Layout Sample');
     await page.goto(origins.url('/'));
     await page.bringToFront();
@@ -137,7 +136,9 @@ it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(panel.locator('.card').first()).toHaveCSS('transition-duration', '0s');
 
-    await PageActions.emulateReducedTransparency(page, true);
+    const sessions = await Promise.all([page, panel].map((target) => context.newCDPSession(target)));
+    const emulate = (value: '' | 'reduce') => Promise.all(sessions.map((session) => session.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value }] })));
+    await emulate('reduce');
     await expect.poll(appearance).toMatchObject({ opaque: true, backdropFilter: 'none' });
     await expect
         .poll(() =>
@@ -147,7 +148,8 @@ it('honors reduced-motion, reduced-transparency, prefers-contrast, forced-colors
                 .evaluate((el) => getComputedStyle(el, '::before').backdropFilter),
         )
         .toBe('none');
-    await PageActions.emulateReducedTransparency(page, false);
+    await emulate('');
+    await Promise.all(sessions.map((session) => session.detach()));
 
     await page.emulateMedia({ contrast: 'more' });
     await expect.poll(appearance).toMatchObject({ opaque: true, borderStyle: 'solid', backdropFilter: 'none' });

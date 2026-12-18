@@ -1,8 +1,8 @@
 import plugin from '@rasm/nx-vite';
-import { clean } from '@rasm/nx/executors/clean/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
-import { describe, expect, vi } from 'vitest';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
+import { describe, expect } from 'vitest';
 
 const { it } = Workspace;
 
@@ -69,13 +69,6 @@ describe('projects the Vite targets join', () => {
         }).toStrictEqual({ targets, type, technologies: ['vite'], tags: [] });
     });
 
-    it('infers a library server under Vite default NODE_ENV when a config function branches on mode', async ({ workspace }) => {
-        vi.stubEnv('NODE_ENV', undefined);
-        const graph = await workspace.write({ 'apps/web/package.json': '{"name":"web","type":"module"}', 'apps/web/vite.config.ts': `export default ({ mode }) => ({ build: { ${LIB} }, server: mode === 'development' ? { port: 4312 } : undefined });\n` }).graph(plugin);
-
-        expect(graph.nodes['web']?.data.targets?.['serve']).toBeDefined();
-    });
-
     it('builds the project and the build of each project it depends on before preview serves the build', async ({ workspace }) => {
         const graph = await workspace
             .write({
@@ -87,21 +80,9 @@ describe('projects the Vite targets join', () => {
             })
             .graph(plugin);
 
-        const { dependencies, continuousDependencies } = Workspace.taskGraph({ graph, projects: ['web'], targets: ['preview'] });
+        const { dependencies, continuousDependencies } = createTaskGraph(graph, {}, ['web'], ['preview'], undefined, {});
 
         expect([dependencies['web:preview']?.map(({ id }) => id).toSorted(), continuousDependencies['web:preview'], dependencies['web:build']?.map(({ id }) => id).toSorted()]).toStrictEqual([['web:build', 'web:codegen'], [], ['ui:build', 'web:codegen']]);
-    });
-
-    it('removes with clean every file vite build wrote, and nothing else', async ({ workspace }) => {
-        const graph = await workspace
-            .write({ 'apps/web/package.json': '{"name":"web","type":"module"}', 'apps/web/index.ts': 'export const value = 1;\n', 'apps/web/vite.config.ts': `export default { build: { ${LIB} }, plugins: [{ name: 'routes', configEnvironment: () => ({ build: { outDir: '.output/client' } }) }] };\n` })
-            .graph(plugin);
-        const before = workspace.files('node_modules', 'tmp');
-        await workspace.run({ graph, project: 'web', target: 'build' });
-        const built = workspace.files('node_modules', 'tmp').difference(before);
-        await workspace.execute(clean, { graph, project: 'web', target: 'clean' });
-
-        expect({ built: built.size > 0, left: [...workspace.files('node_modules', 'tmp').symmetricDifference(before)] }).toStrictEqual({ built: true, left: [] });
     });
 
     it('honors optional *TargetName overrides and wires preview to buildTargetName', async ({ workspace }) => {

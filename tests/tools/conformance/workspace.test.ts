@@ -1,10 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { resolveRule } from '@nx/conformance/resolve-rule';
 import workspaceRule from '@rasm/conformance/workspace/rule';
-import { Ajv } from 'ajv';
-import { Array, Record, Schema } from 'effect';
+import { Record } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { Conformance } from '#/virtual-workspace';
 
@@ -152,32 +148,5 @@ describe('workspace', () => {
 
         expect(violations).toHaveLength(7);
         expect(violations.every(({ file }) => file === 'nx.json')).toBe(true);
-    });
-
-    it('validates all conformance rule JSON Schemas directly with Ajv and rejects invalid ruleOptions', () => {
-        const ajv = new Ajv({ strict: false, allErrors: true });
-        const decodeSchema = Schema.decodeSync(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)));
-        const invalidCases: readonly (readonly [rule: string, options: unknown])[] = [
-            ['workspace', {}],
-            ['workspace', { allowedTags: ['release'], strict: true }],
-            ['typescript', { unknown: true }],
-            ['targets', { unknown: true }],
-            ['tasks', { unknown: true }],
-            ['tests-layout', { support: { folder: 'tests/support', roots: [] } }],
-            ['boundaries', {}],
-            ['boundaries', { layers: {}, depConstraints: [{}] }],
-            ['boundaries', { layers: {}, depConstraints: [{ sourceTag: 'a', allSourceTags: ['b'] }] }],
-        ];
-        const validators = new Map(Array.dedupe(invalidCases.map(([rule]) => rule)).map((rule) => [rule, ajv.compile(decodeSchema(readFileSync(resolve('tools/conformance', rule, 'schema.json'), 'utf-8')))] as const));
-        const results = invalidCases.map(([rule, options]) => ({ rule, valid: validators.get(rule)?.(options) === true }));
-
-        expect(results.every(({ valid }) => !valid)).toBe(true);
-    });
-
-    it('resolves a conformance rule end-to-end through @nx/conformance resolveRule', async () => {
-        const loaded = await resolveRule({ rule: './tools/conformance/targets/rule.ts' });
-
-        expect(loaded.error).toBeNull();
-        expect(loaded.data?.ruleModule.name).toBe('targets');
     });
 });

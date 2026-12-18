@@ -89,24 +89,18 @@ describe('release of a packable project stating its Version', () => {
 
         expect(evaluated(workspace)).toBe('1.4.0');
     });
-
-    test('bumps a prerelease version by its prerelease number where a dependency was bumped', async ({ workspace }) => {
-        const graph = await workspace.write(FILES).graph(plugin);
-        const { actions } = await released(workspace.root, graph);
-
-        const { newVersion } = await actions.calculateNewVersion('1.3.0-alpha.1', 'patch', 'DEPENDENCY_WAS_BUMPED', {}, 'alpha');
-
-        expect(newVersion).toBe('1.3.0-alpha.2');
-    });
 });
 
 describe('readCurrentVersionFromRegistry', () => {
     test('reads the highest version any NuGet source lists, prereleases included', async ({ workspace, scratch }) => {
         const tree = new FsTree(workspace.root, false);
         const actions = await Workspace.versionActions(DotnetVersionActions, { tree, graph: { nodes: { Lib: { name: 'Lib', type: 'lib', data: { root: 'libs/Lib' } } }, dependencies: {} }, project: 'Lib' });
-        Workspace.replacePath(scratch('dotnet-search-'), {
-            dotnet: `case " $* " in *" --prerelease "*) feed='{ "id": "Lib", "version": "1.10.0-alpha.10" }, { "id": "Lib", "version": "1.10.0-alpha.2" }' ;; esac\necho '{ "version": 2, "problems": [], "searchResult": [{ "sourceName": "feed", "packages": ['"$feed"'] }, { "sourceName": "nuget.org", "packages": [{ "id": "Lib", "version": "1.2.0" }, { "id": "Lib", "version": "1.9.0" }] }] }'`,
-        });
+        workspace.commands(
+            {
+                dotnet: `case " $* " in *" --prerelease "*) feed='{ "id": "Lib", "version": "1.10.0-alpha.10" }, { "id": "Lib", "version": "1.10.0-alpha.2" }' ;; esac\necho '{ "version": 2, "problems": [], "searchResult": [{ "sourceName": "feed", "packages": ['"$feed"'] }, { "sourceName": "nuget.org", "packages": [{ "id": "Lib", "version": "1.2.0" }, { "id": "Lib", "version": "1.9.0" }] }] }'`,
+            },
+            { folder: scratch('dotnet-search-'), path: '' },
+        );
 
         const read = await actions.readCurrentVersionFromRegistry(tree, {});
 

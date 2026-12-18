@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { output } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { assert, describe, expect, vi } from 'vitest';
@@ -31,7 +31,7 @@ describe('workspace root checks', () => {
     });
 
     it('refuses the graph when the jscpd configuration file is malformed, naming it', async ({ workspace }) => {
-        await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(refused(/^\.jscpd\.json: undecodable/v));
+        await expect(workspace.write({ ...ROOT, '.jscpd.json': '{not json' }).graph(plugin, { jscpdConfig: '.jscpd.json' })).rejects.toSatisfy(matchError(/^\.jscpd\.json: undecodable/v));
     });
 
     it('hashes the files Knip reads and prunes nonexistent framework config globs', async ({ workspace }) => {

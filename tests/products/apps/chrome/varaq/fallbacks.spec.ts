@@ -1,14 +1,12 @@
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { expect } from '@playwright/test';
-import { Messages } from '@rasm/testing/playwright/extension/messages';
-import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { Effect } from 'effect';
 import { it } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('falls back to direct MRU switch without mounting overlay when host document lacks focus', async ({ context, page, origins, extension, openSite }) => {
+it('falls back to direct MRU switch without mounting overlay when host document lacks focus', async ({ context, page, origins, extension, openSite, hostTraffic }) => {
     await page.goto(origins.url('/'));
     await page.bringToFront();
 
@@ -19,8 +17,7 @@ it('falls back to direct MRU switch without mounting overlay when host document 
     await openSite('https://mru-target.example/', 'MRU Target');
 
     await expect.poll(() => page.evaluate(() => document.hasFocus())).toBe(false);
-    await Messages.watch(extension);
-    await Messages.clear(extension);
+    const traffic = await hostTraffic();
 
     await worker.evaluate(async (tabId) => {
         const tab = await browser.tabs.get(tabId);
@@ -28,7 +25,7 @@ it('falls back to direct MRU switch without mounting overlay when host document 
         return typeof dispatch === 'function' ? Promise.resolve<unknown>(Reflect.apply(dispatch, browser.commands.onCommand, ['cycle-forward', tab])) : Promise.reject(new TypeError('browser.commands.onCommand.dispatch is unavailable'));
     }, firstTabId);
 
-    await Messages.waitFor(extension, { kind: 'port-in', channel: 'varaq-host', tag: 'Blurred' });
+    await expect.poll(() => traffic().then(({ received }) => received)).toContainEqual(expect.objectContaining({ _tag: 'Blurred' }));
     await expect(page.locator('varaq-switcher')).toHaveCount(0);
     await expect.poll(() => worker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => tab?.url ?? ''))).toBe('https://mru-target.example/');
     await cdp.detach();
@@ -104,7 +101,7 @@ it('falls back cleanly on /svg and /xml documents and mounts cleanly over /csp-s
             Effect.gen(function* () {
                 yield* Effect.promise(() => page.goto(origins.url(path)));
                 yield* Effect.promise(() => page.bringToFront());
-                yield* Effect.promise(() => PageActions.command(extension, 'cycle-forward', page));
+                yield* Effect.promise(() => extension.command('cycle-forward', page));
                 yield* Effect.promise(() => expect.poll(activeTabUrl).toBe('https://safe.example/'));
                 yield* Effect.promise(() => expect(page.locator('varaq-switcher')).toHaveCount(0));
             }),
@@ -153,10 +150,10 @@ it('sets data-incognito and tolerates unavailable sessions in split Incognito', 
     await incognito.bringToFront();
     await expect.poll(() => incognitoWorker.evaluate(() => browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([tab]) => (tab?.id === undefined ? 'missing' : browser.action.getPopup({ tabId: tab.id }))))).toBe('');
 
-    await PageActions.act(extension, incognito);
+    await extension.act(incognito);
     const panel = await waitOverlay(incognito);
     await expect(panel.locator('html')).toHaveAttribute('data-incognito', '');
-    expect(await PageActions.evaluate(extension, incognito, "(() => { const host = document.querySelector('varaq-switcher'); const root = host && browser.dom.openOrClosedShadowRoot(host); return root?.querySelector('[popover]')?.hasAttribute('data-incognito') ?? false; })()")).toBe(true);
+    expect(await extension.evaluate(incognito, "(() => { const host = document.querySelector('varaq-switcher'); const root = host && browser.dom.openOrClosedShadowRoot(host); return root?.querySelector('[popover]')?.hasAttribute('data-incognito') ?? false; })()")).toBe(true);
     const query = panel.getByRole('combobox');
     await query.click();
     await incognito.keyboard.type('/c');

@@ -1,8 +1,10 @@
 import { createHmac, hash } from 'node:crypto';
 import { join } from 'node:path';
+import { layerNodeHttp } from '@effect/platform-node/NodeHttpClient';
+import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
-import { Served } from '@rasm/testing/web/served';
+import { startApp } from '@rasm/testing/web/start-app';
 import { App } from '@rasm/web-hosting/app';
 import { Cause, DateTime, Effect, FileSystem, Layer, Schedule, Schema } from 'effect';
 import { HttpBody, HttpClient } from 'effect/http';
@@ -34,10 +36,10 @@ const added = Effect.fnUntraced(function* <A, E, R>(post: Effect.Effect<A, E, R>
 const receiver = Layer.unwrap(
     Effect.gen(function* () {
         const filename = join(yield* FileSystem.FileSystem.use((files) => files.makeTempDirectoryScoped()), 'hooks.sqlite');
-        const { client } = yield* Served.start({ product: '@rasm/hooks', entry: join(App.bundle.environment, `${App.bundle.entry}.js`), readiness: App.probes.readiness, env: { QUEUE: filename, TAILSCALE_WEBHOOK_SECRET: sender.secret } });
+        const { client } = yield* startApp({ product: '@rasm/hooks', entry: join(App.bundle.environment, `${App.bundle.entry}.js`), readiness: App.probes.readiness, env: { QUEUE: filename, TAILSCALE_WEBHOOK_SECRET: sender.secret } });
         return client.pipe(Layer.succeed(HttpClient.HttpClient), Layer.merge(SqliteNode.layer({ filename })));
     }),
-).pipe(Layer.provide(Served.platform));
+).pipe(Layer.provide(Layer.merge(layerNodeHttp, layer)));
 
 it.layer(receiver, { excludeTestServices: true })('webhook receiver', (methods) => {
     methods.effect.each([

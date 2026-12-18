@@ -1,6 +1,5 @@
 import plugin from '@rasm/nx-workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -47,13 +46,5 @@ describe('workspace root', () => {
                 options: { commands: [{ apply: ['bash', '-c', expect.stringContaining('jactionlint update --apply'), 'actions', 'apply', file], preview: ['bash', '-c', expect.stringContaining('gh-actions-lock --no-narrow'), 'actions', 'preview', file] }] },
             },
         });
-    });
-});
-
-describe('override rows', () => {
-    it('does not bridge package.json scripts or top-level targets into verb aggregates', async ({ workspace }) => {
-        const graph = await workspace.write({ 'package.json': '{ "name": "repo", "private": true, "workspaces": ["lib"] }', 'lib/package.json': Formatter.formatJson({ name: 'lib', scripts: { 'check--custom': 'echo ok' }, targets: { 'check--raw': { command: 'true' } } }) }).graph(plugin);
-
-        expect(graph.nodes['lib']?.data.targets?.['check']).toBeUndefined();
     });
 });

@@ -8,6 +8,7 @@
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",
+        "nx": "catalog:",
         "vitest": "catalog:"
     },
     "nx": {

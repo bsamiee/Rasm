@@ -30,7 +30,7 @@ const test = Workspace.it
         'released',
         ({ workspace, baseGraph }) =>
             (files: Readonly<Record<string, string>>, tags: readonly string[], { release = { projects: ['*'], projectsRelationship: 'independent' }, lookup = `printf '%s\\n' '${releaseJson('marker@1.2.4')}'` }: { readonly release?: object | undefined; readonly lookup?: string } = {}) => {
-                Workspace.prependPath(join(workspace.root, '.bin'), { gh: String.raw`[ "$1 $2 $3 $4" = 'api graphql --paginate --slurp' ] && { ${lookup}; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
+                workspace.commands({ gh: String.raw`[ "$1 $2 $3 $4" = 'api graphql --paginate --slurp' ] && { ${lookup}; exit; }; printf '%s\n' "$@" > "$(dirname "$0")/../gh.txt"` });
                 const git = workspace.write({ '.gitignore': '.bin\n.artifacts\n*.yak\n*.txt\n', 'nx.json': Formatter.formatJson({ release }), ...files }).committed(...tags);
                 return { graph: baseGraph, git, recorded: (file: string) => (existsSync(join(workspace.root, file)) ? readFileSync(join(workspace.root, file), 'utf-8').trim().split('\n') : []) };
             },

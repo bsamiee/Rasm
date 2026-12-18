@@ -77,6 +77,48 @@ const XCODE = {
 };
 
 const INSTALLED = [import.meta.resolve('@rasm/nx-swift/package.json'), import.meta.resolve('@rasm/nx/package.json')] as const;
+const BENCHMARK_PACKAGE = 'tests/benchmarks/swift';
+const BENCHMARKS = {
+    '.gitignore': '.cache/\n.nx/\nnode_modules/\nswift-args.log\n',
+    'packages/core/Package.swift': `${TOOLS}let package = Package(
+    name: "CorePkg",
+    platforms: [.macOS(.v27)],
+    products: [.library(name: "Core", targets: ["Core"])],
+    targets: [.target(name: "Core")]
+)\n`,
+    'packages/core/Sources/Core/Core.swift': 'public let coreValue = 42\n',
+    'packages/bench-plugin/Package.swift': `${TOOLS}let package = Package(
+    name: "BenchmarkSupport",
+    platforms: [.macOS(.v27)],
+    products: [.plugin(name: "BenchmarkPlugin", targets: ["BenchmarkPlugin"])],
+    targets: [.plugin(name: "BenchmarkPlugin", capability: .buildTool(), path: "Plugins/BenchmarkPlugin")]
+)\n`,
+    'packages/bench-plugin/Plugins/BenchmarkPlugin/Plugin.swift': 'import PackagePlugin\n@main struct BenchmarkPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
+    [`${BENCHMARK_PACKAGE}/Package.swift`]: `${TOOLS}let package = Package(
+    name: "swift-benchmarks",
+    platforms: [.macOS(.v27)],
+    products: [.executable(name: "SmoothnessHost", targets: ["SmoothnessHost"])],
+    dependencies: [
+        .package(path: "../../../packages/core"),
+        .package(path: "../../../packages/bench-plugin"),
+    ],
+    targets: [
+        .executableTarget(
+            name: "CoreBenchmarks",
+            dependencies: [.product(name: "Core", package: "core")],
+            path: "Benchmarks/CoreBenchmarks",
+            plugins: [.plugin(name: "BenchmarkPlugin", package: "bench-plugin")]
+        ),
+        .executableTarget(
+            name: "SmoothnessHost",
+            dependencies: [.product(name: "Core", package: "core")],
+            path: "Sources/SmoothnessHost"
+        ),
+    ]
+)\n`,
+    [`${BENCHMARK_PACKAGE}/Benchmarks/CoreBenchmarks/main.swift`]: 'import Core\nprint(coreValue)\n',
+    [`${BENCHMARK_PACKAGE}/Sources/SmoothnessHost/main.swift`]: 'import Core\nprint(coreValue)\n',
+} as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -94,6 +136,8 @@ const Fixture = {
     XCODE,
     PLAN: '{\n  "configurations": [ { "id": "8A3D0F1B-5EE1-4F75-A629-83045EAA2BD4", "name": "Test Scheme Action", "options": {} } ],\n  "defaultOptions": {},\n  "testTargets": [ { "target": { "containerPath": "container:", "identifier": "CoreTests", "name": "CoreTests" } } ],\n  "version": 1\n}\n',
     INSTALLED,
+    BENCHMARK_PACKAGE,
+    BENCHMARKS,
     modular: (workspace: Workspace, nested: Record.ReadonlyRecord<string, string>) => workspace.install(...INSTALLED).write({ '.gitignore': '.build\n', ...Record.filter(PACKAGES, (_, at) => !at.startsWith('packages/') && !at.startsWith(SHELL)), ...XCODE, ...nested }),
     serve: (listener: RequestListener) => {
         const server = createServer(listener).listen(0, '127.0.0.1');

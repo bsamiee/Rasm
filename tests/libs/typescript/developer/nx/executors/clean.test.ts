@@ -2,7 +2,7 @@ import { chmodSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { clean } from '@rasm/nx/executors/clean/executor';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -101,7 +101,7 @@ describe('clean executor', () => {
             chmodSync(packed, 0o755);
         });
 
-        await expect(cleaned).rejects.toSatisfy(refused(/^.*lib\/packed\/lib\.tgz.*$/v));
+        await expect(cleaned).rejects.toSatisfy(matchError(/^.*lib\/packed\/lib\.tgz.*$/v));
         expect(['lib/packed/lib.tgz', 'lib/staged/built.txt'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);
     });
 
@@ -166,7 +166,7 @@ describe('clean executor', () => {
             workspace.context({ graph, project: 'lib', target: 'clean' }),
         );
 
-        await expect(cleaned).rejects.toSatisfy(refused(/ exited 1$/v));
+        await expect(cleaned).rejects.toSatisfy(matchError(/ exited 1$/v));
         expect(['lib/cleaned.txt', 'lib/packed/lib.tgz'].filter((file) => existsSync(join(workspace.root, file)))).toStrictEqual(['lib/packed/lib.tgz']);
     });
 });

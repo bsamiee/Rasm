@@ -6,7 +6,7 @@ import { ExitError } from '@rasm/process/errors';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
 import { SshError } from '@rasm/ssh/errors';
-import { containers } from '@rasm/testing/containers';
+import { containerImages } from '@rasm/testing/container-images';
 import { Array, Cause, Context, Deferred, Effect, Fiber, FileSystem, Formatter, Layer, Match, Option, Path, pipe, Record, Schema, Stream, String } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner } from 'effect/process';
@@ -110,7 +110,7 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         yield* fs.rename(`${files.certified}-cert.pub`, files.certificate);
         const readPublicKey = (file: string) => Effect.map(fs.readFileString(`${file}.pub`), String.trim);
         const [trusted, signer, authorized] = yield* Effect.all([readPublicKey(files.server), readPublicKey(files.authority), readPublicKey(files.client)]);
-        const defined = new GenericContainer(containers.sshd)
+        const defined = new GenericContainer(containerImages.sshd)
             .withExposedPorts(served, ...spare)
             .withTmpFs({ '/tmp': 'rw' })
             .withCopyFilesToContainer([

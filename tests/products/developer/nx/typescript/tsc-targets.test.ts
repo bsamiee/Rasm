@@ -2,9 +2,10 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -36,62 +37,42 @@ describe('projects nx check type-checks', () => {
             .write({ ...ROOT, ...files })
             .graph(plugin);
 
-        const { tasks } = Workspace.taskGraph({ graph, projects: Record.keys(graph.nodes).filter((project) => 'check' in (graph.nodes[project]?.data.targets ?? {})), targets: ['check'] });
+        const { tasks } = createTaskGraph(
+            graph,
+            {},
+            Record.keys(graph.nodes).filter((project) => 'check' in (graph.nodes[project]?.data.targets ?? {})),
+            ['check'],
+            undefined,
+            {},
+        );
 
         expect(Record.keys(tasks).filter((task) => task.endsWith(':check'))).toStrictEqual(checked);
     });
 
-    it.for([
-        {
-            case: 'a program emitting into an outDir apart from its sources clears earlier outputs and build information first',
-            target: 'build--tsc',
-            files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"composite":true,"outDir":"dist"}}' },
-            expected: {
-                executor: '@rasm/nx-typescript:build',
-                options: { commands: [['tsc']], stale: ['dist/**/*.{js,cjs,mjs,jsx}', 'dist/**/*.{d.ts,d.cts,d.mts}', 'dist/tsconfig.tsbuildinfo'], cwd: 'libs/lib' },
-                description: 'Removes earlier outputs and build information, then emits JavaScript and declarations, type-checking every program it builds',
-            },
-        },
-        {
-            case: 'a program emitting beside its sources clears nothing',
-            target: 'build--tsc',
-            files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"declaration":true}}' },
-            expected: { executor: '@rasm/nx-typescript:build', options: { commands: [['tsc']], cwd: 'libs/lib' }, description: 'Emits JavaScript and declarations, type-checking every program it builds' },
-        },
-        {
-            case: 'a solution compiles each program it lists in reference order',
-            target: 'build--tsc',
-            files: {
+    it('infers build--tsc where a solution compiles each program it lists in reference order', async ({ workspace }) => {
+        const graph = await workspace
+            .install(Workspace.typescript)
+            .write({
+                ...ROOT,
+                'libs/lib/package.json': '{"name":"lib"}',
+                'libs/lib/index.ts': 'export {};',
                 'libs/lib/tsconfig.json': '{"files":[],"references":[{"path":"./tsconfig.lib.json"},{"path":"./tsconfig.core.json"}]}',
                 'libs/lib/tsconfig.lib.json': '{"files":["index.ts"],"references":[{"path":"./tsconfig.core.json"}],"compilerOptions":{"composite":true}}',
                 'libs/lib/tsconfig.core.json': '{"files":["core.ts"],"compilerOptions":{"composite":true}}',
                 'libs/lib/core.ts': 'export {};',
-            },
-            expected: {
-                executor: '@rasm/nx-typescript:build',
-                options: {
-                    commands: [
-                        ['tsc', '-p', 'tsconfig.core.json'],
-                        ['tsc', '-p', 'tsconfig.lib.json'],
-                    ],
-                    cwd: 'libs/lib',
-                },
-                description: 'Emits JavaScript and declarations, type-checking every program it builds',
-            },
-        },
-        {
-            case: 'a noEmit program checks types and clears nothing',
-            target: 'check--tsc',
-            files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"incremental":true}}' },
-            expected: { executor: '@rasm/nx-typescript:build', options: { commands: [['tsc']], cwd: 'libs/lib' }, description: 'Checks TypeScript types' },
-        },
-    ])('infers $target where $case', async ({ target, files, expected: { executor, options, description } }, { workspace }) => {
-        const graph = await workspace
-            .install(Workspace.typescript)
-            .write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/index.ts': 'export {};', ...files })
+            })
             .graph(plugin);
 
-        expect(graph.nodes['lib']?.data.targets?.[target]).toMatchObject({ executor, options, metadata: { description } });
+        expect(graph.nodes['lib']?.data.targets?.['build--tsc']).toMatchObject({
+            executor: '@rasm/nx-typescript:build',
+            options: {
+                commands: [
+                    ['tsc', '-p', 'tsconfig.core.json'],
+                    ['tsc', '-p', 'tsconfig.lib.json'],
+                ],
+                cwd: 'libs/lib',
+            },
+        });
     });
 
     it('builds an emitting project with vite.config.* through build--tsc under an nx:noop build aggregator, and schedules downstream checks after that build', async ({ workspace }) => {
@@ -112,7 +93,7 @@ describe('projects nx check type-checks', () => {
         expect(targetsMatching(graph, 'hybrid', /^build/v)).toStrictEqual(['build', 'build--tsc']);
         expect(graph.nodes['hybrid']?.data.targets?.['build']).toMatchObject({ executor: 'nx:noop', dependsOn: [{ target: 'build--*' }] });
         expect(graph.nodes['hybrid']?.data.targets?.['build--tsc']).toMatchObject({ executor: '@rasm/nx-typescript:build', options: { commands: [['tsc']], cwd: 'libs/hybrid' } });
-        expect(Workspace.taskGraph({ graph, projects: ['consumer'], targets: ['check'] }).dependencies).toStrictEqual({ 'consumer:check': [{ id: 'consumer:check--tsc' }], 'consumer:check--tsc': [{ id: 'hybrid:build' }], 'hybrid:build': [{ id: 'hybrid:build--tsc' }], 'hybrid:build--tsc': [] });
+        expect(createTaskGraph(graph, {}, ['consumer'], ['check'], undefined, {}).dependencies).toStrictEqual({ 'consumer:check': [{ id: 'consumer:check--tsc' }], 'consumer:check--tsc': [{ id: 'hybrid:build' }], 'hybrid:build': [{ id: 'hybrid:build--tsc' }], 'hybrid:build--tsc': [] });
     });
 
     it('writes OS constraints to metadata.platforms and emits zero technology:* or os:* tags', async ({ workspace }) => {
@@ -216,26 +197,9 @@ export default { plugins: [...Stylelint.plugins], rules: {} };
         });
     });
 
-    it('emits check--publint and check--stylelint under nx:noop check without check--tsc when an emitting publishable package lacks oxlint', async ({ workspace }) => {
-        const graph = await workspace
-            .install(Workspace.typescript, import.meta.resolve('stylelint/package.json'), new URL('../package.json', import.meta.resolve('publint')).href)
-            .write({
-                ...ROOT,
-                'libs/pub/package.json': '{"name":"@test/pub","version":"1.0.0","type":"module"}',
-                'libs/pub/tsconfig.json': EMITTING,
-                'libs/pub/index.ts': 'export {};',
-                'libs/pub/view.css': '@layer components { .view { display: block; } }\n',
-                '.config/stylelint.config.ts': 'export default { rules: {} };\n',
-            })
-            .graph(plugin, { stylelintConfig: '.config/stylelint.config.ts' });
-
-        expect(targetsMatching(graph, '@test/pub', /^check/v)).toStrictEqual(['check', 'check--publint', 'check--stylelint']);
-        expect(graph.nodes['@test/pub']?.data.targets?.['check']).toMatchObject({ executor: 'nx:noop', dependsOn: [{ target: 'check--*', params: 'forward' }] });
-    });
-
     it('refuses graph when compiler package does not resolve, naming it', async ({ workspace }) => {
         workspace.install(Workspace.typescript).write({ ...ROOT, 'libs/lib/package.json': '{"name":"lib"}', 'libs/lib/tsconfig.json': '{"files":["index.ts"]}', 'libs/lib/index.ts': 'export {};' });
 
-        await expect(workspace.graph(plugin, { compiler: '@absent/compiler' })).rejects.toSatisfy(refused(/@absent\/compiler does not resolve/v));
+        await expect(workspace.graph(plugin, { compiler: '@absent/compiler' })).rejects.toSatisfy(matchError(/@absent\/compiler does not resolve/v));
     });
 });

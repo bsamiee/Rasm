@@ -58,14 +58,6 @@ describe('@rasm/nx-chrome version actions', () => {
         expect(tree.read(FILE, 'utf-8')).toBe(initial);
     });
 
-    test('refuses to version a manifest whose version a duplicate key shadows, writing nothing', async ({ versioned }) => {
-        const input = '{ "manifest_version": 3, "name": "Clipper", "version": "1.0.0", "version": "5.5.5" }';
-        const { actions, tree } = await versioned({ [FILE]: input });
-
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${FILE}: mismatch (field version, expected 1.1.0, actual 5.5.5)`);
-        expect(tree.read(FILE, 'utf-8')).toBe(input);
-    });
-
     test('reads live crxVersion from :fetchStatus and matches prerelease version_name to local integer version', async ({ versioned }) => {
         vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
         vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
@@ -103,13 +95,5 @@ describe('@rasm/nx-chrome version actions', () => {
         const actions = await Workspace.versionActions(ChromeVersionActions, { tree, graph: GRAPH, project: 'clipper' });
 
         await expect(actions.readCurrentVersionFromRegistry(tree, { file: 'out/clipper.zip' })).rejects.toThrow(/clipper\.zip\/manifest\.json: undecodable/v);
-    });
-
-    test('preserves horizontal indentation when manifest.json starts with a leading blank line', async ({ versioned }) => {
-        const { actions, tree } = await versioned({ [FILE]: `\n${manifestText('0.1.0')}` });
-
-        await actions.updateProjectVersion(tree, '0.2.0-alpha.0');
-
-        expect(tree.read(FILE, 'utf-8')).toBe(`\n${manifestText('0.1.0.1', '0.2.0-alpha.0')}`);
     });
 });

@@ -2,7 +2,7 @@ import { runInNewContext } from 'node:vm';
 import { assert, describe, it } from '@effect/vitest';
 import { ExtendScript } from '@rasm/extendscript/script';
 import { ObjectModelError } from '@rasm/object-model/errors';
-import { ScriptVm } from '@rasm/testing/adobe/script-vm';
+import { runEs5 } from '@rasm/testing/adobe/run-es5';
 import { parse } from 'acorn';
 import { Array, Cause, Effect, Match, Option, Predicate, Schema, Struct } from 'effect';
 
@@ -62,8 +62,8 @@ describe(ExtendScript.lower, () => {
         Effect.fnUntraced(function* ({ code, expected }) {
             const { code: lowered } = yield* ExtendScript.lower(code, 'body.js');
             yield* Effect.try({ try: () => parse(lowered, ES3), catch: (cause) => new Cause.UnknownError(cause, lowered) });
-            assert.strictEqual((yield* ScriptVm.run(code)).result, expected);
-            assert.strictEqual((yield* ScriptVm.run(lowered, { es5: true })).result, expected);
+            assert.strictEqual(runInNewContext(code), expected);
+            assert.strictEqual(runEs5(lowered), expected);
         }),
     );
 
@@ -97,7 +97,7 @@ describe(ExtendScript.lower, () => {
             assert.include(modern, 'const preset');
             assert.include(modern, 'preset.default');
             assert.include(modern, 'ink || true && false');
-            assert.strictEqual((yield* ScriptVm.run(modern)).result, 'paper');
+            assert.strictEqual(runInNewContext(modern), 'paper');
         }),
     );
 

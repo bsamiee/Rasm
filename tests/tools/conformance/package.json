@@ -10,7 +10,6 @@
         "@nx/conformance": "catalog:",
         "@rasm/conformance": "workspace:*",
         "@types/node": "catalog:",
-        "ajv": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
     }

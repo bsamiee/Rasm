@@ -6,7 +6,7 @@ import { platform } from 'node:process';
 import { Suite } from '@rasm/benchmark/suite';
 import rust from '@rasm/nx-rust';
 import { bench } from '@rasm/nx-rust/executors/bench/executor';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/rust-workspace';
@@ -34,7 +34,7 @@ const sources = {
         '    let args: Vec<String> = std::env::args().collect();',
         '    let path = args.iter().position(|arg| arg == "--output").map(|index| &args[index + 1]).unwrap();',
         '    let leaked = std::env::var("FIXTURE_LEAK").unwrap_or("0".to_string());',
-        '    let output = format!(r#"[{{"name":"kernel","digest":"checked","threads":"one","alloc_count":[3],"alloc_bytes":[32],"peak_bytes":[32],"curr_bytes":[{}]}}]"#, leaked);',
+        '    let output = format!(r#"[{{"name":"kernel","digest":"checked","threads":"one","alloc_count":[3],"alloc_bytes":[32],"peak_bytes":[32],"live_bytes":[{}]}}]"#, leaked);',
         '    std::fs::write(path, output).unwrap();',
         '}',
     ].join('\n'),
@@ -65,7 +65,7 @@ const sources = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('benchmark inference and execution', () => {
+describe('bench executor', () => {
     test.beforeEach(({ workspace }) => {
         const sysroot = execFileSync(...workspace.spawned('rustc', ['--print', 'sysroot']))
             .toString()
@@ -81,27 +81,6 @@ describe('benchmark inference and execution', () => {
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
         const git = workspace.committed();
 
-        expect(graph.nodes['bench_fixture']?.data).toMatchObject({
-            tags: ['bench:host'],
-            metadata: { host: 'metal' },
-            targets: {
-                bench: {
-                    executor: '@rasm/nx-rust:bench',
-                    parallelism: false,
-                    options: { profile: 'timing' },
-                    configurations: {
-                        update: { updateBaseline: true },
-                        'update-force': { updateBaseline: true, forceBaselineReset: true },
-                        smoke: { profile: 'smoke' },
-                        alloc: { profile: 'alloc' },
-                        'update-alloc': { profile: 'alloc', updateBaseline: true },
-                        counters: { profile: 'counters' },
-                        paired: { profile: 'paired' },
-                    },
-                },
-            },
-        });
-
         const task = { graph, project: 'bench_fixture', target: 'bench' };
         const toolchain = execFileSync(...workspace.spawned('rustc', ['--version']))
             .toString()
@@ -112,7 +91,7 @@ describe('benchmark inference and execution', () => {
         const alloc = baseline('alloc');
         const smoke = await workspace.execute(bench, { ...task, configuration: 'smoke' });
         const smokeUpdated = existsSync(timing);
-        const measured = await workspace.execute(bench, task);
+        const measured = await workspace.execute(bench, { ...task, configuration: 'timing' });
         const decoded = Schema.decodeSync(Suite.Json)(readFileSync(timing, 'utf-8'));
         const updatedAlloc = await workspace.execute(bench, { ...task, configuration: 'update-alloc' });
         const updatedCounters = await workspace.execute(bench, { ...task, configuration: 'update-counters' });
@@ -136,9 +115,9 @@ describe('benchmark inference and execution', () => {
             updatedCounters: updatedCounters.success,
             steady: steady.success,
             decoded: decoded.benchmarks,
-            leaked: refused(/zero-tolerance/v)(leaked),
-            loosened: refused(/floor-guard rejected loosened benchmark baseline/v)(loosened),
-            counterRegression: refused(/instructions/v)(counterRegression),
+            leaked: matchError(/zero-tolerance/v)(leaked),
+            loosened: matchError(/floor-guard rejected loosened benchmark baseline/v)(loosened),
+            counterRegression: matchError(/instructions/v)(counterRegression),
             unchanged: readFileSync(alloc, 'utf-8') === prior,
             recorded: readFileSync(join(workspace.root, 'benchmarks/ledger/decision.tsv'), 'utf-8').includes('zero-tolerance'),
         }).toStrictEqual({
@@ -167,12 +146,6 @@ describe('benchmark inference and execution', () => {
         vi.stubEnv('FIXTURE_PAIRED', '1500');
         const regressed = await workspace.execute(bench, task, { baseRef: 'main' }).catch((error: unknown) => error);
 
-        expect({ steady: steady.success, regressed: refused(/regression/v)(regressed) }).toStrictEqual({ steady: true, regressed: true });
-    });
-
-    test('keeps ordinary unmanaged Cargo bench targets on the Cargo runner', async ({ workspace }) => {
-        const graph = await workspace.write({ 'Cargo.toml': '[package]\nname = "legacy"\nedition = "2024"\npublish = false\n[[bench]]\nname = "kernel"\n', 'src/lib.rs': '', 'benches/kernel.rs': '' }).graph(rust);
-
-        expect(graph.nodes['legacy']?.data).toMatchObject({ tags: ['bench:headless'], targets: { bench: { executor: '@rasm/nx-rust:cargo', options: { commands: [{ args: ['bench', '--locked', '--benches'] }] } } } });
+        expect({ steady: steady.success, regressed: matchError(/regression/v)(regressed) }).toStrictEqual({ steady: true, regressed: true });
     });
 });

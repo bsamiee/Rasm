@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { runCommandsExecutor } from '@nx/devkit/internal';
 import python from '@rasm/nx-python';
 import { Array } from 'effect';
 import { describe, expect } from 'vitest';
@@ -29,7 +30,7 @@ describe('python build', () => {
         const graph = await workspace.graph(python, options);
         const before = workspace.files('tmp');
 
-        const result = await workspace.run({ graph, project: 'my-lib', target: 'build' });
+        const result = await workspace.execute(runCommandsExecutor, { graph, project: 'my-lib', target: 'build' });
 
         const written = workspace.files('tmp').difference(before);
 
@@ -49,7 +50,7 @@ describe('python build', () => {
         uv.lock(workspace, MEMBER);
         const graph = await workspace.graph(python);
         const sources = workspace.files();
-        await workspace.run({ graph, project: 'my-lib', target: 'build' });
+        await workspace.execute(runCommandsExecutor, { graph, project: 'my-lib', target: 'build' });
         const packed = execFileSync(...workspace.spawned('tar', ['-tzf', join(workspace.root, 'dist/my_lib-0.1.0.tar.gz')], { encoding: 'utf-8' }))
             .split('\n')
             .map((entry) => entry.replace('my_lib-0.1.0/', 'proj/my-lib/'))

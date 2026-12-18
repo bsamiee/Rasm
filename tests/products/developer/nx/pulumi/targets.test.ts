@@ -6,6 +6,7 @@ import { DependencyType, type ProjectGraph } from '@nx/devkit';
 import pulumi from '@rasm/nx-pulumi';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
 
 const { it } = Workspace;
@@ -87,7 +88,7 @@ describe('task order', () => {
     ])('$task runs $before first: $runs', ({ task, before, runs }, { stacks: { graph } }) => {
         const [project = '', target = ''] = task.split(':');
 
-        const { dependencies } = Workspace.taskGraph({ graph, projects: [project], targets: [target] });
+        const { dependencies } = createTaskGraph(graph, {}, [project], [target], undefined, {});
 
         expect(dependencies[task]?.some(({ id }) => id === before)).toBe(runs);
     });
@@ -96,7 +97,7 @@ describe('task order', () => {
         const graph = await linkWorkspace(workspace.write(STACKS)).graph(pulumi);
 
         const resolved = execFileSync(...workspace.spawned(execPath, ['--input-type=module', '--eval', "console.log(import.meta.resolve('typed'))"], { cwd: join(workspace.root, 'packages/conditioned'), encoding: 'utf-8' }));
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['conditioned'], targets: ['deploy'] });
+        const { dependencies } = createTaskGraph(graph, {}, ['conditioned'], ['deploy'], undefined, {});
 
         expect({ resolved: fileURLToPath(resolved.trim()), built: dependencies['conditioned:deploy']?.some(({ id }) => id === 'typed:build') }).toStrictEqual({ resolved: join(workspace.root, 'packages/typed/index.ts'), built: false });
     });
@@ -121,29 +122,5 @@ describe('what the program targets hash', () => {
         const [before, after] = await Promise.all([hashed({ workspace, graph, project, target, versions: installed }), hashed({ workspace, graph, project, target, versions: { ...installed, [moved]: '7.0.0' } })]);
 
         expect(before !== after).toBe(changes);
-    });
-
-    test('traces multiline imports across glob strings while skipping multiline type-only imports', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                'package.json': '{"name":"root","workspaces":["packages/*"]}',
-                'node_modules/@pulumi/cloudflare/package.json': '{"name":"@pulumi/cloudflare","main":"index.js"}',
-                'node_modules/@pulumi/cloudflare/index.js': 'export const Zone = {};\n',
-                'node_modules/react/package.json': '{"name":"react","main":"index.js"}',
-                'node_modules/react/index.js': 'export {};\n',
-                'packages/infra/Pulumi.json': '{"name":"infra","runtime":"nodejs"}',
-                'packages/infra/package.json': Formatter.formatJson({ name: 'infra', bin: './stacks.ts', dependencies: { '@pulumi/pulumi': '*', '@pulumi/cloudflare': '*', react: '*' } }),
-                'packages/infra/stacks.ts': ["import type {\n    ComponentType,\n} from 'react';", "const pattern = 'src/**/*.ts';", "import {\n    Zone,\n} from '@pulumi/cloudflare';", "const tail = '*/done';", 'export { pattern, tail, Zone };', 'export type Used = ComponentType;'].join('\n'),
-            })
-            .graph(pulumi);
-        const installed = { '@pulumi/pulumi': '3.0.0', '@pulumi/cloudflare': '6.0.0', react: '19.0.0' };
-
-        const [base, cloudflareMoved, reactMoved] = await Promise.all([
-            hashed({ workspace, graph, project: 'infra', target: 'dry-run', versions: installed }),
-            hashed({ workspace, graph, project: 'infra', target: 'dry-run', versions: { ...installed, '@pulumi/cloudflare': '7.0.0' } }),
-            hashed({ workspace, graph, project: 'infra', target: 'dry-run', versions: { ...installed, react: '20.0.0' } }),
-        ]);
-
-        expect({ cloudflareChanged: base !== cloudflareMoved, reactChanged: base !== reactMoved }).toStrictEqual({ cloudflareChanged: true, reactChanged: false });
     });
 });

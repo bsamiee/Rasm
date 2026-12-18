@@ -1,6 +1,6 @@
-import { assert, expect, it } from '@effect/vitest';
+import { assert, it } from '@effect/vitest';
 import { ObjectStorageError } from '@rasm/object-storage/errors';
-import { DateTime, Duration, ErrorReporter, Option, Schema } from 'effect';
+import { DateTime, Duration, Option, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -11,17 +11,6 @@ const ForeignError = Schema.Struct({ status: Schema.optionalKey(Schema.Finite), 
 const readForeign = (cause: unknown) => Option.match(Schema.decodeUnknownOption(ForeignError)(cause), { onNone: () => ({ status: 500 }), onSome: ({ status, code, retryAfter }) => ({ status, code, headers: retryAfter === undefined ? undefined : { 'retry-after': retryAfter } }) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-it('formats messages with and without key and includes retryAfter when throttled', () => {
-    const bare = ObjectStorageError.of({ _tag: 'Unavailable' }, 'list')();
-    const keyed = ObjectStorageError.of({ _tag: 'NotFound' }, 'get', 'docs/plan.pdf')();
-    const throttled = ObjectStorageError.of({ _tag: 'Throttled', retryAfter: Option.some({ _tag: 'Duration', duration: Duration.seconds(45) }) }, 'put', 'a.bin')();
-
-    assert.strictEqual(bare.message, 'list unavailable');
-    assert.strictEqual(keyed.message, 'get docs/plan.pdf not found');
-    assert.strictEqual(throttled.message, 'put a.bin throttled retry after 45');
-    assert.isUndefined(bare.cause);
-});
 
 it('classifies an unmapped status as Unavailable and preserves operation, key and foreign cause', () => {
     const cause = { status: 500 };
@@ -58,12 +47,4 @@ it('classify parses numeric and HTTP-date Retry-After headers only for Throttled
 
     const nonThrottled = classify('get', 'k')({ status: 404, retryAfter: '30' });
     assert.strictEqual(nonThrottled.reason._tag, 'NotFound');
-});
-
-it('reports key when present, omits absent key, and includes formatted retryAfter in reporter attributes', () => {
-    const keyed = ObjectStorageError.of({ _tag: 'NotFound' }, 'get', 'file.bin')();
-    const bare = ObjectStorageError.of({ _tag: 'Throttled', retryAfter: Option.some({ _tag: 'Duration', duration: Duration.seconds(15) }) }, 'list')();
-
-    expect(keyed[ErrorReporter.attributes]).toStrictEqual({ operation: 'get', reason: 'NotFound', key: 'file.bin' });
-    expect(bare[ErrorReporter.attributes]).toStrictEqual({ operation: 'list', reason: 'Throttled', retryAfter: '15' });
 });

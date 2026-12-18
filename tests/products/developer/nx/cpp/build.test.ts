@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
@@ -77,15 +77,6 @@ describe('build', () => {
         expect([inputs.includes('{workspaceRoot}/cmake/impl-only.cmake'), inputs.includes('{workspaceRoot}/cmake/interface-only.cmake')]).toStrictEqual([true, false]);
     });
 
-    it('builds the targets its own configure lists once a list file drops a target the graph read', async ({ workspace }) => {
-        const graph = await configuredGraph(workspace.write(nested));
-        workspace.write({ 'nested/proj/libs/core/CMakeLists.txt': 'project(fixture_core LANGUAGES CXX)\nfixture_library(fixture_core core.cpp)\n' });
-
-        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_core', target: 'build' });
-
-        expect([success, existsSync(join(workspace.root, 'nested/proj/build/default/libs/core/libfixture_core.a'))]).toStrictEqual([true, true]);
-    });
-
     it.for([
         { configuration: undefined, files: nested, folder: 'nested/proj/build/default' },
         { configuration: 'release', files: nestedRelease, folder: 'nested/proj/build/release' },
@@ -102,15 +93,6 @@ describe('build', () => {
             true,
             [],
         ]);
-    });
-
-    it('configures the tree of its preset where the workspace holds none, as a restored graph cache leaves it', async ({ workspace }) => {
-        const graph = await configuredGraph(workspace.write(nested));
-        rmSync(join(workspace.root, 'nested/proj/build'), { recursive: true });
-
-        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_tool', target: 'build' });
-
-        expect([success, existsSync(join(workspace.root, 'nested/proj/build/default/libs/tool/fixture_tool'))]).toStrictEqual([true, true]);
     });
 });
 

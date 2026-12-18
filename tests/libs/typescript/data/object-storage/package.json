@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/object-storage suites over an R2 binding and an S3 server, covering ranges, preconditions, and presigned S3 requests",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@aws-sdk/client-s3": "catalog:",
         "@azure/storage-blob": "catalog:",

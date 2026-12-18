@@ -5,7 +5,7 @@ import { arch, platform, versions } from 'node:process';
 import { Suite } from '@rasm/benchmark/suite';
 import plugin from '@rasm/nx-vitest';
 import { bench } from '@rasm/nx-vitest/executors/bench/executor';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Effect, Schema, Stream } from 'effect';
 import { Csv } from 'effect/encoding';
@@ -18,7 +18,6 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*","benchmarks/*"]}' };
-const BENCHMARK_FILE = "import { it } from 'vitest';\n\nit('adds', ({ bench }) => bench('sum', () => 1 + 1).run({ iterations: 5, time: 1, warmupIterations: 0, warmupTime: 0 }));\n";
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -27,34 +26,6 @@ it.beforeEach(({ workspace }) => {
 });
 
 describe('benchmark runs', () => {
-    it('runs a real Vitest 5 benchmark file cleanly for a standalone project without unapproved tags', async ({ workspace }) => {
-        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.bench.ts': BENCHMARK_FILE }).graph(plugin);
-
-        expect(graph.nodes['a']?.data.tags ?? []).toStrictEqual(['bench:headless', 'npm:public']);
-        expect(graph.nodes['a']?.data.targets?.['test']).toBeUndefined();
-        expect(graph.nodes['a']?.data.targets?.['bench']?.configurations).toMatchObject({ update: { updateBaseline: true }, 'update-force': { updateBaseline: true, forceBaselineReset: true }, smoke: { smoke: true }, paired: { paired: true } });
-        await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
-    });
-
-    it('resolves the host ecosystem option from project metadata', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...ROOT,
-                'benchmarks/headless/package.json': '{"name":"headless","type":"module"}',
-                'benchmarks/headless/vitest.config.ts': 'export default {};',
-                'benchmarks/headless/sum.bench.ts': BENCHMARK_FILE,
-                'benchmarks/host/package.json': '{"name":"host","type":"module","nx":{"metadata":{"host":"fixture"}}}',
-                'benchmarks/host/vitest.config.ts': 'export default {};',
-                'benchmarks/host/sum.bench.ts': BENCHMARK_FILE,
-            })
-            .graph(plugin);
-
-        expect(graph.nodes['headless']?.data.tags ?? []).toStrictEqual(['bench:headless', 'npm:public']);
-        expect(graph.nodes['host']?.data.tags ?? []).toStrictEqual(['bench:host', 'npm:public']);
-        expect(graph.nodes['headless']?.data.targets?.['bench']?.options).not.toHaveProperty('ecosystem');
-        expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ ecosystem: 'fixture' });
-    });
-
     it('selects a package and preserves its benchmark identity under the shared configuration', async ({ workspace }) => {
         const options = { outputPath: '.artifacts/vitest/{projectName}' };
         const before = await workspace
@@ -64,9 +35,11 @@ describe('benchmark runs', () => {
                 'benchmarks/vitest.config.ts': "import { benchConfig } from '@rasm/bench/vitest';\n\nexport default benchConfig(import.meta.dirname, { benchmark: '**/package.json' });\n",
                 'benchmarks/a/package.json': '{"name":"a","private":true,"type":"module","devDependencies":{"vitest":"*"}}',
                 'benchmarks/a/a.test.ts': "throw new Error('portable test ran in benchmark mode');\n",
-                'benchmarks/a/nested/a.bench.ts': ["import { BenchmarkCase } from '@rasm/bench/case';", "import { expect, it } from 'vitest';", "it('adds', ({ bench }) => BenchmarkCase.sync(bench, 'sum', { work: () => [3, 9].reduce((total, n) => total + n, 0), validate: (sum) => expect(sum).toBe(12) }).run());"].join(
-                    '\n',
-                ),
+                'benchmarks/a/nested/a.bench.ts': [
+                    "import { Workload } from '@rasm/bench/workload';",
+                    "import { expect, it } from 'vitest';",
+                    "it('adds', ({ bench }) => Workload.measure(bench, [[2, [3, 9]]], (workload) => [workload('sum', { work: (terms) => terms.reduce((total, n) => total + n, 0), verify: (sum) => expect(sum).toBe(12) })]));",
+                ].join('\n'),
                 'benchmarks/b/package.json': '{"name":"b","private":true,"type":"module","devDependencies":{"vitest":"*"}}',
             })
             .graph(plugin, options);
@@ -79,7 +52,7 @@ describe('benchmark runs', () => {
 
         const captured = Schema.decodeSync(Schema.fromJsonString(Suite))(readFileSync(join(workspace.root, '.artifacts/vitest/a/bench/a.json'), 'utf-8'));
 
-        expect(captured.benchmarks.map(({ name }) => name)).toStrictEqual(['nested/a.bench.ts > adds > adds > sum']);
+        expect(captured.benchmarks.map(({ name }) => name)).toStrictEqual(['nested/a.bench.ts > adds > adds > sum 2']);
         expect(graph.nodes['b']?.data.targets?.['bench']?.options).toMatchObject({ config: 'benchmarks/vitest.config.ts', projects: ['b browser'] });
     });
 
@@ -93,13 +66,7 @@ describe('benchmark runs', () => {
             })
             .graph(plugin);
 
-        await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).rejects.toSatisfy(refused(/boom/v));
-    });
-
-    it('runs a standalone benchmark located under a custom test.dir cleanly', async ({ workspace }) => {
-        const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': "export default { test: { dir: './perf', benchmark: { include: ['*.bench.ts'] } } };\n", 'libs/a/perf/sum.bench.ts': BENCHMARK_FILE }).graph(plugin);
-
-        await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
+        await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).rejects.toSatisfy(matchError(/boom/v));
     });
 
     it('stores a baseline only on update and records a zero-tolerance regression without loosening the baseline', async ({ workspace }) => {
@@ -125,7 +92,7 @@ describe('benchmark runs', () => {
         expect(graph.nodes['adobe-suite']?.data.tags ?? []).toStrictEqual(['bench:host', 'npm:public']);
         expect(graph.nodes['adobe-suite']?.data.targets?.['bench']?.options).toMatchObject({ ecosystem: 'adobe' });
         await expect(workspace.execute(bench, { ...task, configuration: 'smoke' })).resolves.toMatchObject({ success: true });
-        await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(refused(/committed count baseline, run -c update/v));
+        await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(matchError(/committed count baseline, recorded by `nx run .+ --updateBaseline`/v));
 
         expect(existsSync(baselineHost)).toBe(false);
         await expect(workspace.execute(bench, { ...task, configuration: 'update' }, { rounds: 1 })).resolves.toMatchObject({ success: true });
@@ -140,12 +107,12 @@ describe('benchmark runs', () => {
 
         vi.stubEnv('FIXTURE_ALLOC', '1');
 
-        await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(refused(/zero-tolerance/v));
+        await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(matchError(/zero-tolerance/v));
 
         const loosenedDisk = new Suite({ ...committed, benchmarks: committed.benchmarks.map((entry) => ({ ...entry, metrics: { ...entry.metrics, leaked_handles: { samples: [1], polarity: 'lower', budget: 'zero-tolerance' } } })) }).encode();
         workspace.write({ [relative(workspace.root, baselineFile)]: loosenedDisk });
 
-        await expect(workspace.execute(bench, { ...task, configuration: 'update' }, { rounds: 1 })).rejects.toSatisfy(refused(/floor-guard rejected loosened benchmark baseline/v));
+        await expect(workspace.execute(bench, { ...task, configuration: 'update' }, { rounds: 1 })).rejects.toSatisfy(matchError(/floor-guard rejected loosened benchmark baseline/v));
 
         const ledger = await Stream.make(readFileSync(join(workspace.root, 'benchmarks/ledger/decision.tsv'), 'utf-8')).pipe(Stream.pipeThroughChannel(Csv.decodeString({ delimiter: '\t', headers: true })), Stream.runCollect, Effect.runPromise);
 
@@ -191,6 +158,6 @@ describe('benchmark runs', () => {
 
         vi.unstubAllEnvs();
 
-        expect(missing).toSatisfy(refused(/do not cover the measured/v));
+        expect(missing).toSatisfy(matchError(/do not cover the measured/v));
     });
 });

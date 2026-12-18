@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import process from 'node:process';
 import plugin from '@rasm/nx-vitest';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { applyDaemonEnvFromClient } from 'nx/src/daemon/client/daemon-environment';
@@ -48,7 +48,7 @@ describe('a root configuration listing projects', () => {
     it('refuses a root configuration whose inline project roots in a folder no project holds', async ({ workspace }) => {
         const graphed = workspace.write({ ...ROOT, 'vitest.config.ts': "export default { test: { projects: [{ test: { name: 'suite', root: 'tools/suite' } }] } };\n", 'tools/suite/a.test.ts': '' }).graph(plugin);
 
-        await expect(graphed).rejects.toSatisfy(refused(/^vitest\.config\.ts declares a project under tools\/suite, which no project root holds$/v));
+        await expect(graphed).rejects.toSatisfy(matchError(/^vitest\.config\.ts declares a project under tools\/suite, which no project root holds$/v));
     });
 });
 
@@ -190,5 +190,24 @@ describe('benchmark inference', () => {
         ).toStrictEqual(['test', 'test--vitest']);
         expect(graph.nodes['hybrid']?.data.targets?.['test']).toMatchObject({ executor: 'nx:noop', dependsOn: [{ target: 'test--*', params: 'forward' }] });
         expect(graph.nodes['hybrid']?.data.targets?.['test--vitest']).toMatchObject({ executor: '@rasm/nx-vitest:test', options: { config: 'libs/hybrid/vitest.config.ts', projects: [''] } });
+    });
+
+    it('resolves the host ecosystem option from project metadata', async ({ workspace }) => {
+        const graph = await workspace
+            .write({
+                'package.json': '{"name":"repo","type":"module","workspaces":["libs/*","packages/*","benchmarks/*"]}',
+                'benchmarks/headless/package.json': '{"name":"headless","type":"module"}',
+                'benchmarks/headless/vitest.config.ts': 'export default {};',
+                'benchmarks/headless/sum.bench.ts': '',
+                'benchmarks/host/package.json': '{"name":"host","type":"module","nx":{"metadata":{"host":"fixture"}}}',
+                'benchmarks/host/vitest.config.ts': 'export default {};',
+                'benchmarks/host/sum.bench.ts': '',
+            })
+            .graph(plugin);
+
+        expect(graph.nodes['headless']?.data.tags ?? []).toStrictEqual(['bench:headless', 'npm:public']);
+        expect(graph.nodes['host']?.data.tags ?? []).toStrictEqual(['bench:host', 'npm:public']);
+        expect(graph.nodes['headless']?.data.targets?.['bench']?.options).not.toHaveProperty('ecosystem');
+        expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ ecosystem: 'fixture' });
     });
 });

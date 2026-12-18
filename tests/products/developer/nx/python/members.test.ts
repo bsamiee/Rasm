@@ -136,11 +136,11 @@ describe('uv workspace members', () => {
     ])('rebuilds over the cached graph the dependency of a member that the source mapping of the root manifest $case', async ({ before, after, edges }, { workspace }) => {
         uv.lock(workspace, { ...WORDS, ...sourced(before) }, 'vendor/words');
         uv.lock(workspace, {});
-        const first = await workspace.built(python);
+        const first = await workspace.graph(python);
 
         uv.lock(workspace, sourced(after));
-        const second = await workspace.built(python, undefined, first.projectFileMapCache);
+        const second = await workspace.graph(python, undefined, first);
 
-        expect([first, second].map(({ projectGraph }) => (projectGraph.dependencies['library'] ?? []).map(Struct.get('target')).toSorted())).toStrictEqual(edges);
+        expect([first, second].map(({ dependencies }) => (dependencies['library'] ?? []).map(Struct.get('target')).toSorted())).toStrictEqual(edges);
     });
 });

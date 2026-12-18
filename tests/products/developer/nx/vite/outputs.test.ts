@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { runCommandsExecutor } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-vite';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
@@ -34,7 +35,7 @@ describe('declared outputs of build', () => {
         const absent = await workspace.graph(plugin);
         const added = await workspace.write({ [file]: 'VITE_RASM_FIXTURE_OUT_DIR=first\n' }).graph(plugin);
         const edited = await workspace.write({ [file]: 'VITE_RASM_FIXTURE_OUT_DIR=second\n' }).graph(plugin);
-        const deleted = await workspace.remove(file).graph(plugin);
+        const deleted = await workspace.write({ [file]: null }).graph(plugin);
 
         expect([absent, added, edited, deleted].map((graph) => graph.nodes['web']?.data.targets?.['build']?.outputs)).toStrictEqual([['{workspaceRoot}/apps/web/dist'], ['{workspaceRoot}/apps/web/first'], ['{workspaceRoot}/apps/web/second'], ['{workspaceRoot}/apps/web/dist']]);
     });
@@ -58,7 +59,7 @@ describe('declared outputs of build', () => {
         const graph = await workspace.write({ ...files, 'apps/web/vite.config.ts': config }).graph(plugin, options);
         const before = workspace.files('node_modules', 'tmp');
 
-        const { success } = await workspace.run({ graph, project: 'web', target: 'build' });
+        const { success } = await workspace.execute(runCommandsExecutor, { graph, project: 'web', target: 'build' });
 
         const written = workspace.files('node_modules', 'tmp').difference(before);
 
@@ -70,7 +71,7 @@ describe('declared outputs of build', () => {
     it('empties the outputPath folder of files an earlier build left before writing', async ({ workspace }) => {
         const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { build: { ${lib} } };\n`, '.artifacts/vite/web/stale.js': 'export {};\n' }).graph(plugin, { outputPath: '.artifacts/vite/{projectName}' });
 
-        const { success } = await workspace.run({ graph, project: 'web', target: 'build' });
+        const { success } = await workspace.execute(runCommandsExecutor, { graph, project: 'web', target: 'build' });
 
         expect({ success, stale: existsSync(join(workspace.root, '.artifacts/vite/web/stale.js')) }).toStrictEqual({ success: true, stale: false });
     });

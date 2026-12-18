@@ -1,10 +1,9 @@
 {
     "name": "@rasm/test-vite",
     "private": true,
-    "description": "@rasm/vite suites over Rolldown warnings that fail a build",
+    "description": "@rasm/vite suites over refused warnings, emitted files, macros, Nx ready signals, and single executables",
     "type": "module",
     "devDependencies": {
-        "@effect/platform-node": "catalog:",
         "@rasm/vite": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:",

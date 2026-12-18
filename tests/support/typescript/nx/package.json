@@ -1,17 +1,12 @@
 {
     "name": "@rasm/testing-nx",
     "private": true,
-    "description": "Nx plugin test harness: scratch workspaces, graph and executor runs, invalidation probes, and refusal matchers",
+    "description": "Nx plugin test harness: scratch workspaces, graph and executor runs, Win32 path mocks, and error matchers",
     "type": "module",
     "sideEffects": false,
-    "imports": {
-        "#/*": "./*.ts"
-    },
     "exports": {
-        "./invalidation": "./invalidation.ts",
-        "./probe": "./probe.ts",
-        "./refused": "./refused.ts",
-        "./windows-path": "./windows-path.ts",
+        "./match-error": "./match-error.ts",
+        "./win32-path": "./win32-path.ts",
         "./workspace": "./workspace.ts",
         "./package.json": "./package.json"
     },

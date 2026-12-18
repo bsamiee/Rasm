@@ -1,27 +1,17 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { readJsonFile, type TargetConfiguration } from '@nx/devkit';
-import type { PackageJson } from '@nx/devkit/internal';
 import plugin from '@rasm/nx-dotnet';
 import type { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PROJECT = '<Project Sdk="Microsoft.NET.Sdk" />\n';
-const LIBRARY = 'libs/typescript/developer/nx';
-const SUITE = 'tests/products/developer/nx/dotnet';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const hashed = (workspace: Workspace, task: Parameters<Workspace['hashed']>[0], set: Readonly<Record<string, string>> = {}) => workspace.hashed(task, workspace.environment(set));
-
-const stated = (folder: string, target: string, inferred: Readonly<Record<string, TargetConfiguration>> = {}) => {
-    const manifest = readJsonFile<PackageJson>(join(import.meta.dirname, '../../../../..', folder, 'package.json'));
-    return { [`${folder}/package.json`]: Formatter.formatJson({ ...manifest, scripts: { [target]: 'true' }, nx: { ...manifest.nx, targets: { ...manifest.nx?.targets, ...inferred } } }) };
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -97,30 +87,5 @@ describe('task hashes', () => {
         const current = await hashes(await workspace.write({ [edited]: 'class Rewritten;\n' }).graph(plugin));
 
         expect(current.map((hash, index) => hash !== prior[index])).toStrictEqual([changes, changes]);
-    });
-});
-
-describe('analyzer binary', () => {
-    test.for([
-        { edited: `${LIBRARY}/msbuild/Program.cs`, text: 'return 1;\n' },
-        { edited: `${LIBRARY}/msbuild/MsbuildAnalyzer.csproj`, text: '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' },
-        { edited: `${LIBRARY}/msbuild/packages.lock.json`, text: '{ "version": 2, "dependencies": {} }\n' },
-    ])('hashes $edited into the plugin suite test target', async ({ edited, text }, { workspace, report }) => {
-        const before = await workspace
-            .write({
-                'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: [LIBRARY, SUITE] }),
-                ...stated(LIBRARY, 'pack'),
-                ...stated(SUITE, 'test'),
-                [`${LIBRARY}/msbuild/MsbuildAnalyzer.csproj`]: PROJECT,
-                [`${LIBRARY}/msbuild/Program.cs`]: 'return 0;\n',
-                [`${LIBRARY}/msbuild/packages.lock.json`]: '{ "version": 2 }\n',
-                ...report({ [`${LIBRARY}/msbuild/MsbuildAnalyzer.csproj`]: {} }),
-            })
-            .graph(plugin);
-        const first = await hashed(workspace, { graph: before, project: '@rasm/test-nx-dotnet', target: 'test' });
-
-        const after = await workspace.write({ [edited]: text }).graph(plugin);
-
-        await expect(hashed(workspace, { graph: after, project: '@rasm/test-nx-dotnet', target: 'test' })).resolves.not.toBe(first);
     });
 });

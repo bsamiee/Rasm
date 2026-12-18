@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { runCommandsExecutor } from '@nx/devkit/internal';
 import pulumi from '@rasm/nx-pulumi';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter } from 'effect';
@@ -35,7 +36,7 @@ describe('program runs', () => {
     ])('$case runs the program of packages/$program in packages/$cwd with $argv', async ({ files, project, target, program, cwd, argv }, { workspace }) => {
         const graph = await workspace.write(files).graph(pulumi);
 
-        const { success } = await workspace.run({ graph, project, target });
+        const { success } = await workspace.execute(runCommandsExecutor, { graph, project, target });
 
         expect(success).toBe(true);
         expect(readFileSync(join(workspace.root, 'packages', program, 'ran.json'), 'utf-8')).toBe(Formatter.formatJson({ cwd: join(workspace.root, 'packages', cwd), argv }));

@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { ExtendScriptHost } from '@rasm/extendscript/host.es5';
 import { AlertSuppression } from '@rasm/illustrator/scripting/alert-suppression.es5';
-import { ScriptVm } from '@rasm/testing/adobe/script-vm';
+import { runEs5 } from '@rasm/testing/adobe/run-es5';
 import { Effect, Schema } from 'effect';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -21,7 +21,7 @@ describe('ExtendScript alert suppression', () => {
             } catch (error) { outcome = error.message; }
             ({ during: during, outcome: outcome, after: target.app.userInteractionLevel });
         `;
-            const { result } = yield* ScriptVm.decode(source, Schema.Struct({ during: Schema.String, outcome: Schema.String, after: Schema.String }), { sandbox: { host: ExtendScriptHost }, es5: true });
+            const result = yield* Schema.decodeUnknownEffect(Schema.Struct({ during: Schema.String, outcome: Schema.String, after: Schema.String }))(runEs5(source, { host: ExtendScriptHost }));
             assert.deepStrictEqual(result, { during: 'silent', outcome: 'body failed', after: 'interactive' });
         }),
     );

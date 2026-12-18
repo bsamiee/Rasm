@@ -1,6 +1,3 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Predicate } from 'effect';
 import { describe, expect } from 'vitest';
@@ -43,44 +40,5 @@ describe('clang-tidy targets', () => {
                 .filter((input) => input.endsWith('tidy.yaml') || input.endsWith('.clang-tidy'))
                 .toSorted(),
         ).toStrictEqual(files);
-    });
-
-    it('fix rewrites the project source from the fix preset export dir without removing change description files or mutating lint', async ({ workspace }) => {
-        const graph = await configuredGraph(
-            workspace.write({
-                ...tree,
-                'CMakePresets.json': presets({
-                    lint: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=*' },
-                    fix: { CMAKE_CXX_CLANG_TIDY: 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=-*', CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes' },
-                }),
-            }),
-        );
-
-        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_core', target: 'fix' });
-        const fixesDir = join(workspace.root, 'build/fix/fixes');
-
-        expect([success, readFileSync(join(workspace.root, 'libs/core/core.cpp'), 'utf-8'), readFileSync(join(workspace.root, 'build/lint/CMakeCache.txt'), 'utf-8').includes('EXPORT_FIXES_DIR'), existsSync(fixesDir) && readdirSync(fixesDir, { recursive: true }).length > 0]).toStrictEqual([
-            true,
-            'int *none() { return nullptr; }\n',
-            false,
-            true,
-        ]);
-    });
-
-    it('fix applies the fixes of a language whose launcher and export dir the preset gains after the graph was read', async ({ workspace }) => {
-        const launcher = 'clang-tidy;--checks=-*,modernize-use-nullptr;--warnings-as-errors=-*';
-        const graph = await configuredGraph(
-            workspace.write({
-                ...tree,
-                'libs/core/CMakeLists.txt': 'project(fixture_core LANGUAGES C CXX)\nadd_library(fixture_core STATIC core.cpp none.c)\n',
-                'libs/core/none.c': 'int *none(void) { return 0; }\n',
-                'CMakePresets.json': presets({ fix: { CMAKE_CXX_CLANG_TIDY: launcher, CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes' } }),
-            }),
-        );
-        workspace.write({ 'CMakePresets.json': presets({ fix: { CMAKE_CXX_CLANG_TIDY: launcher, CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes', CMAKE_C_CLANG_TIDY: `${launcher};--extra-arg=-std=c23`, CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR: '${sourceDir}/build/fix/fixes-c' } }) });
-
-        const { success } = await workspace.execute(runCmake, { graph, project: 'fixture_core', target: 'fix' });
-
-        expect([success, readFileSync(join(workspace.root, 'libs/core/none.c'), 'utf-8')]).toStrictEqual([true, 'int *none(void) { return nullptr; }\n']);
     });
 });

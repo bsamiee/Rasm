@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { stdout } from 'node:process';
 import rust from '@rasm/nx-rust';
 import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
-import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/rust-workspace';
@@ -92,7 +91,7 @@ describe('cargo batch', () => {
 
         const after = vi.getRealSystemTime();
 
-        expect(results).toStrictEqual({ 'two:build': Workspace.taskTimes(before, after), 'app:build': Workspace.taskTimes(before, after) });
+        expect(Record.map(results, ({ startTime = 0, endTime = 0 }) => [before, startTime, endTime, after].filter((at, index, times) => at < (times[index - 1] ?? at)))).toStrictEqual({ 'two:build': [], 'app:build': [] });
         expect((results['app:build']?.endTime ?? 0) - (results['two:build']?.endTime ?? 0)).toBeGreaterThan(0);
     });
 
@@ -152,7 +151,7 @@ describe('test batch', () => {
 
         const after = vi.getRealSystemTime();
 
-        expect(results).toStrictEqual({ 'two:test': Workspace.taskTimes(before, after), 'app:test': Workspace.taskTimes(before, after) });
+        expect(Record.map(results, ({ startTime = 0, endTime = 0 }) => [before, startTime, endTime, after].filter((at, index, times) => at < (times[index - 1] ?? at)))).toStrictEqual({ 'two:test': [], 'app:test': [] });
         expect(['two', 'app'].filter((crate) => (results[`${crate}:test`]?.endTime ?? 0) < Number(readFileSync(join(workspace.root, 'crates', crate, 'ran'), 'utf-8')))).toStrictEqual([]);
     });
 });

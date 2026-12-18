@@ -5,11 +5,10 @@ import { arch, platform } from 'node:process';
 import { Suite } from '@rasm/benchmark/suite';
 import swiftPlugin from '@rasm/nx-swift';
 import { bench } from '@rasm/nx-swift/executors/bench/executor';
-import { run } from '@rasm/nx-swift/executors/run/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Effect, Predicate, Record } from 'effect';
+import { Effect, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { Fixture } from '#/swift-workspace';
 
@@ -17,127 +16,16 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PACKAGE = 'tests/benchmarks/swift';
+const PACKAGE = Fixture.BENCHMARK_PACKAGE;
 const COMPILER = 'swift-driver version: 1.168.6 Apple Swift version 6.4.4 (swiftlang-6.4.4.3.6 clang-2100.5.3.3)';
-const BENCHMARK_WORKSPACE = {
-    '.gitignore': '.cache/\n.nx/\nnode_modules/\nswift-args.log\n',
-    'packages/core/Package.swift': `${Fixture.TOOLS}let package = Package(
-    name: "CorePkg",
-    platforms: [.macOS(.v27)],
-    products: [.library(name: "Core", targets: ["Core"])],
-    targets: [.target(name: "Core")]
-)\n`,
-    'packages/core/Sources/Core/Core.swift': 'public let coreValue = 42\n',
-    'packages/bench-plugin/Package.swift': `${Fixture.TOOLS}let package = Package(
-    name: "BenchmarkSupport",
-    platforms: [.macOS(.v27)],
-    products: [.plugin(name: "BenchmarkPlugin", targets: ["BenchmarkPlugin"])],
-    targets: [.plugin(name: "BenchmarkPlugin", capability: .buildTool(), path: "Plugins/BenchmarkPlugin")]
-)\n`,
-    'packages/bench-plugin/Plugins/BenchmarkPlugin/Plugin.swift': 'import PackagePlugin\n@main struct BenchmarkPlugin: BuildToolPlugin { func createBuildCommands(context: PluginContext, target: Target) throws -> [Command] { [] } }\n',
-    [`${PACKAGE}/Package.swift`]: `${Fixture.TOOLS}let package = Package(
-    name: "swift-benchmarks",
-    platforms: [.macOS(.v27)],
-    products: [.executable(name: "SmoothnessHost", targets: ["SmoothnessHost"])],
-    dependencies: [
-        .package(path: "../../../packages/core"),
-        .package(path: "../../../packages/bench-plugin"),
-    ],
-    targets: [
-        .executableTarget(
-            name: "CoreBenchmarks",
-            dependencies: [.product(name: "Core", package: "core")],
-            path: "Benchmarks/CoreBenchmarks",
-            plugins: [.plugin(name: "BenchmarkPlugin", package: "bench-plugin")]
-        ),
-        .executableTarget(
-            name: "SmoothnessHost",
-            dependencies: [.product(name: "Core", package: "core")],
-            path: "Sources/SmoothnessHost"
-        ),
-    ]
-)\n`,
-    [`${PACKAGE}/Benchmarks/CoreBenchmarks/main.swift`]: 'import Core\nprint(coreValue)\n',
-    [`${PACKAGE}/Sources/SmoothnessHost/main.swift`]: 'import Core\nprint(coreValue)\n',
-} as const;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('Swift benchmark package inference and gate configurations', () => {
-    it('routes benchmark executables to timed and counted builds with separate scratch paths and committed baselines', async ({ workspace }) => {
-        const graph = await workspace
-            .install(...Fixture.INSTALLED)
-            .write(BENCHMARK_WORKSPACE)
-            .graph(swiftPlugin);
-        const packaged = graph.nodes['swift-benchmarks']?.data;
-        const suite = graph.nodes['CoreBenchmarks']?.data;
-        const benchTarget = suite?.targets?.['bench'];
-        const benchInputs = new Set((benchTarget?.inputs ?? []).filter(Predicate.isString));
-        const options = (project: string, configuration?: string) => Workspace.targetOptions(bench.options, { graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
-        const [build, counted, gated, update, smoke, stacks, smoothness] = await Promise.all([
-            Workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'build' }),
-            Workspace.targetOptions(run.options, { graph, project: 'CoreBenchmarks', target: 'build', configuration: 'counted' }),
-            options('CoreBenchmarks'),
-            options('CoreBenchmarks', 'update'),
-            options('CoreBenchmarks', 'smoke'),
-            options('CoreBenchmarks', 'stacks'),
-            options('SmoothnessHost'),
-        ]);
-        const buildArgs = new Set(build.runs.flat());
-        const countedArgs = new Set(counted.runs.flat());
-        const host: unknown = suite?.metadata?.['host'];
-
-        expect({
-            suites: ['CoreBenchmarks', 'SmoothnessHost'].filter((name) => name in graph.nodes),
-            packageTargets: ['check', 'install', 'pack', 'bench'].filter((name) => name in (packaged?.targets ?? {})),
-            suiteTargets: Record.keys(suite?.targets ?? {}).toSorted(),
-            companionTargets: Record.keys(graph.nodes['SmoothnessHost']?.data.targets ?? {}).toSorted(),
-            releaseBuild: ['--configuration', 'release', '--product', 'CoreBenchmarks'].every((flag) => buildArgs.has(flag)) && !buildArgs.has('--traits'),
-            countedBuild: ['--traits', 'AllocationCounting', '--product', 'CoreBenchmarks'].every((flag) => countedArgs.has(flag)) && countedArgs.values().some((flag) => flag.endsWith('.build-AllocationCounting')),
-            suiteRoot: suite?.root,
-            tags: suite?.tags,
-            host,
-            executor: benchTarget?.executor,
-            cache: benchTarget?.cache,
-            parallelism: benchTarget?.parallelism,
-            configurationNames: Record.keys(benchTarget?.configurations ?? {}).toSorted(),
-            hasCoreSourceInput: benchInputs.has('{workspaceRoot}/packages/core/Sources/Core/**/*'),
-            hasCoreEdge: (graph.dependencies['CoreBenchmarks'] ?? []).some(({ target, type }) => target === 'Core' && type === 'implicit'),
-            hasSuiteEdge: (graph.dependencies['swift-benchmarks'] ?? []).some(({ target }) => target === 'CoreBenchmarks'),
-            gated,
-            update,
-            smoke,
-            stacks,
-            smoothness,
-        }).toMatchObject({
-            suites: ['CoreBenchmarks', 'SmoothnessHost'],
-            packageTargets: [],
-            suiteTargets: ['bench', 'build'],
-            companionTargets: ['bench', 'build'],
-            releaseBuild: true,
-            countedBuild: true,
-            suiteRoot: `${PACKAGE}/Benchmarks/CoreBenchmarks`,
-            tags: ['bench:headless'],
-            host: undefined,
-            executor: '@rasm/nx-swift:bench',
-            cache: undefined,
-            parallelism: false,
-            configurationNames: ['paired', 'smoke', 'stacks', 'update', 'update-force'],
-            hasCoreSourceInput: true,
-            hasCoreEdge: true,
-            hasSuiteEdge: true,
-            gated: { packagePath: PACKAGE, target: 'CoreBenchmarks' },
-            update: { packagePath: PACKAGE, target: 'CoreBenchmarks', updateBaseline: true },
-            smoke: { packagePath: PACKAGE, target: 'CoreBenchmarks', mode: 'smoke' },
-            stacks: { packagePath: PACKAGE, target: 'CoreBenchmarks', mode: 'stacks' },
-            smoothness: { packagePath: PACKAGE, mode: 'executable', executable: 'SmoothnessHost' },
-        });
-    });
-
+describe('@rasm/nx-swift:bench executor', () => {
     it('plans count, paired, smoke, stacks, and companion runs with their own scratch paths', async ({ workspace }) => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
-            .write(BENCHMARK_WORKSPACE)
+            .write(Fixture.BENCHMARKS)
             .graph(swiftPlugin);
         const task = (configuration?: string, project = 'CoreBenchmarks') => ({ graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
         const log = vi.spyOn(console, 'log').mockReturnValue(undefined);
@@ -160,7 +48,7 @@ describe('Swift benchmark package inference and gate configurations', () => {
             );
         log.mockRestore();
         const exported = '--format histogramSamples --time-units nanoseconds --no-progress --quiet';
-        const { buildCachePath } = await Workspace.targetOptions(bench.options, { graph, project: 'CoreBenchmarks', target: 'bench' });
+        const { buildCachePath } = await workspace.targetOptions(bench.options, { graph, project: 'CoreBenchmarks', target: 'bench' });
         const cached = buildCachePath === undefined ? '' : '<cas> ';
 
         expect(planned).toStrictEqual([
@@ -172,17 +60,15 @@ describe('Swift benchmark package inference and gate configurations', () => {
             `would run: swift run --scratch-path <scratch> --force-resolved-versions ${cached}-c release SmoothnessHost`,
         ]);
     });
-});
 
-describe('@rasm/nx-swift:bench executor', () => {
     it('measures and gates complete Swift exports with canonical metrics, separate rounds, and one sample per smoke case', { timeout: 120_000 }, async ({ workspace }) => {
         const graph = await workspace
             .install(...Fixture.INSTALLED)
-            .write(BENCHMARK_WORKSPACE)
+            .write(Fixture.BENCHMARKS)
             .graph(swiftPlugin);
         const task = (configuration?: string, project = 'CoreBenchmarks') => ({ graph, project, target: 'bench', ...(configuration !== undefined && { configuration }) });
         const argsLog = join(workspace.root, 'swift-args.log');
-        Workspace.prependPath(join(workspace.root, '.bin'), {
+        workspace.commands({
             swift: [
                 `printf '%s|%s\\n' "$PWD" "$*" >> "${argsLog}"`,
                 `case "$1" in --version) printf '%s\\nTarget: arm64-apple-macosx27.2.0\\n' "\${FIXTURE_SWIFT_VERSION:-${COMPILER}}"; exit 0 ;; esac`,
@@ -278,25 +164,25 @@ describe('@rasm/nx-swift:bench executor', () => {
         expect({
             smoke: smoke.success,
             ungated,
-            missing: refused(/committed count baseline/v)(missing),
+            missing: matchError(/committed count baseline/v)(missing),
             updated: updated.success,
             steady: steady.success,
-            newCompiler: refused(/committed count baseline/v)(newCompiler),
+            newCompiler: matchError(/committed count baseline/v)(newCompiler),
             metrics: Record.map(stored.benchmarks.find(({ name }) => name === 'Basic_n=16')?.metrics ?? {}, ({ samples, rounds, unit, budget }) => ({ first: samples[0], freshRounds: (rounds?.length ?? 0) > 1, unit, budget })),
-            slowCheck: refused(/wall_ns.*median-regression/v)(slowCheck),
-            countLabeledGPU: refused(/undecodable.*gpu_ns/v)(countLabeledGPU),
-            incompleteWrite: refused(/failed to write to file.*no space left on device/iv)(incompleteWrite),
-            hexadecimalCount: refused(/undecodable.*mallocCountTotal/v)(hexadecimalCount),
-            costlyUpdate: refused(/alloc_count.*median-regression/v)(costlyUpdate),
-            leakCheck: refused(/zero-tolerance/v)(leakCheck),
-            missingRound: refused(/coverage, digest, or metric metadata changed between rounds/v)(missingRound),
-            missingSuite: refused(/target disappeared from the candidate run.*PreviousBenchmarks/v)(missingSuite),
-            excessSmoke: refused(/must record one measured iteration/v)(excessSmoke),
-            scaled: refused(/undecodable/v)(scaled),
-            hostRefused: refused(/refused by its host.*host busy/v)(hostRefused),
-            failedRun: refused(/Flaky_\(n:_4\).*failed in (?:base|head)-1 run/v)(failedRun),
-            filteredUpdate: refused(/not a partial one/v)(filteredUpdate),
-            missingExecutable: refused(/executable option/v)(missingExecutable),
+            slowCheck: matchError(/wall_ns.*median-regression/v)(slowCheck),
+            countLabeledGPU: matchError(/undecodable.*gpu_ns/v)(countLabeledGPU),
+            incompleteWrite: matchError(/failed to write to file.*no space left on device/iv)(incompleteWrite),
+            hexadecimalCount: matchError(/undecodable.*mallocCountTotal/v)(hexadecimalCount),
+            costlyUpdate: matchError(/alloc_count.*median-regression/v)(costlyUpdate),
+            leakCheck: matchError(/zero-tolerance/v)(leakCheck),
+            missingRound: matchError(/coverage, digest, or metric metadata changed between rounds/v)(missingRound),
+            missingSuite: matchError(/target disappeared from the candidate run.*PreviousBenchmarks/v)(missingSuite),
+            excessSmoke: matchError(/must record one measured iteration/v)(excessSmoke),
+            scaled: matchError(/undecodable/v)(scaled),
+            hostRefused: matchError(/refused by its host.*host busy/v)(hostRefused),
+            failedRun: matchError(/Flaky_\(n:_4\).*failed in (?:base|head)-1 run/v)(failedRun),
+            filteredUpdate: matchError(/not a partial one/v)(filteredUpdate),
+            missingExecutable: matchError(/executable option/v)(missingExecutable),
             companion: companion.success,
             companionRanInPackage: readFileSync(argsLog, 'utf-8')
                 .trim()

@@ -1,10 +1,11 @@
 import uxp from '@rasm/nx-uxp';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Predicate, Record, String } from 'effect';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -15,7 +16,7 @@ const SINGLE_HOST = '{ "manifestVersion": 5, "id": "com.example.panel", "name": 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-uxp discovery and hashing', () => {
+describe('@rasm/nx-uxp discovery', () => {
     it('infers no project from Chrome Manifest V3 extension', async ({ workspace }) => {
         const graph = await workspace.write({ 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }' }).graph(uxp);
 
@@ -61,18 +62,15 @@ describe('@rasm/nx-uxp discovery and hashing', () => {
     it('refuses a malformed UXP manifest naming the file', async ({ workspace }) => {
         const broken = workspace.write({ 'panel/manifest.json': '{ "manifestVersion": 5, "host": {} }' }).graph(uxp);
 
-        await expect(broken).rejects.toSatisfy(refused(/^panel\/manifest\.json: undecodable/v));
+        await expect(broken).rejects.toSatisfy(matchError(/^panel\/manifest\.json: undecodable/v));
     });
 
-    it.for([
-        { case: 'source file edit under production input', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"], "production": ["default", "!{projectRoot}/**/*.spec.js"] } }' }, edited: { 'panel/main.js': 'export const main = 2;\n' }, changes: true },
-        { case: 'spec file edit excluded by production input', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"], "production": ["default", "!{projectRoot}/**/*.spec.js"] } }' }, edited: { 'panel/main.spec.js': 'main();\n' }, changes: false },
-        { case: 'spec file edit without production named input', base: { 'nx.json': '{ "namedInputs": { "default": ["{projectRoot}/**/*"] } }' }, edited: { 'panel/main.spec.js': 'main();\n' }, changes: true },
-    ])('pack hash changes ($changes) on $case', async ({ base, edited, changes }, { workspace }) => {
-        const files = { ...base, 'panel/manifest.json': SINGLE_HOST, 'panel/main.js': 'export const main = 1;\n', 'panel/main.spec.js': 'main;\n' };
-        const before = await workspace.hashed({ graph: await workspace.write(files).graph(uxp), project: 'com.example.panel', target: 'pack' });
-        const after = await workspace.hashed({ graph: await workspace.write(edited).graph(uxp), project: 'com.example.panel', target: 'pack' });
+    it('installs after build without packing into .ccx', async ({ workspace }) => {
+        const graph = await workspace
+            .write({ '.gitignore': '.artifacts\n', 'panel/manifest.json': SINGLE_HOST, 'panel/main.js': 'module.exports = 1;\n', 'panel/project.json': '{ "name": "com.example.panel", "targets": { "build": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/.artifacts/vite/panel"] } } }' })
+            .graph(uxp);
+        const { dependencies } = createTaskGraph(graph, {}, ['com.example.panel'], ['install'], undefined, {});
 
-        expect(before === after).toBe(!changes);
+        expect(dependencies['com.example.panel:install']?.map(({ id }) => id)).toStrictEqual(['com.example.panel:build']);
     });
 });

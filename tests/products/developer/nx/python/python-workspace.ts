@@ -18,7 +18,7 @@ const test = it
     .extend(
         'check',
         ({ workspace }) =>
-            (task: Parameters<typeof workspace.run>[0]) =>
+            (task: Parameters<typeof workspace.context>[0]) =>
                 workspace
                     .execute(runCommands, task)
                     .then(() => true)

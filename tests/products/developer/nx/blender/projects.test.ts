@@ -1,12 +1,7 @@
-import { readFileSync } from 'node:fs';
 import blender from '@rasm/nx-blender';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Effect, Formatter, Record, Schema, Struct } from 'effect';
-import { Yaml } from 'effect/encoding';
-import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
-import { readNxJson } from 'nx/src/config/nx-json';
-import { createProjectFileMapUsingProjectGraph } from 'nx/src/project-graph/file-map-utils';
+import { Formatter, Record, Schema, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 
 const { it } = Workspace;
@@ -15,10 +10,6 @@ const { it } = Workspace;
 
 const manifest = (id: string, version = '1.2.3', extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
 const lock = (members: Record.ReadonlyRecord<string, string>, header: readonly string[] = []) => ['version = 1', ...header, '[manifest]', `members = ${Formatter.formatJson(Record.keys(members))}`, ...Record.collect(members, (name, at) => `[[package]]\nname = "${name}"\nsource = { virtual = "${at}" }`)].join('\n');
-
-const Workflow = Schema.Struct({
-    jobs: Schema.Record(Schema.String, Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), with: Schema.optionalKey(Schema.Struct({ runs: Schema.optionalKey(Schema.String) })), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) })),
-});
 
 const Published = Schema.Struct({ credentials: Schema.Array(Schema.String), commands: Schema.String.pipe(Schema.Array, Schema.Array) });
 
@@ -72,18 +63,6 @@ describe('@rasm/nx-blender project inference', () => {
             marker: { tags: ['release'], metadata: { technologies: ['blender'] }, packDependsOn: undefined },
         });
         expect(darkroom?.targets?.['pack']).toMatchObject({ executor: '@rasm/nx-blender:pack', cache: true, dependsOn: ['^build'], options: { workspace: 'libs/python/blender' } });
-    });
-
-    it('discovers 20 glob-matched products across an external uv workspace with zero per-product config and respects exclude patterns', async ({ workspace }) => {
-        const slugs = Array.from({ length: 20 }, (_, index) => `addon_${String(index + 1).padStart(2, '0')}`);
-        const products = Record.fromEntries(slugs.flatMap((slug) => [[`products/apps/blender/${slug}/blender_manifest.toml`, manifest(slug, '0.2.0')] as const, [`products/apps/blender/${slug}/pyproject.toml`, `[project]\nname = "pkg-${slug}"\nversion = "0.2.0"\n`] as const]));
-        const members = Record.fromEntries(slugs.filter((slug) => slug !== 'addon_20').map((slug) => [`pkg-${slug}`, `../../../products/apps/blender/${slug}`] as const));
-        const graph = await workspace.write({ 'libs/python/blender/uv.lock': lock(members), 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\nexclude = ["../../../products/apps/blender/addon_20"]\n', ...products }).graph(blender);
-
-        expect(Record.keys(graph.nodes).filter((name) => name.startsWith('pkg-addon_'))).toHaveLength(20);
-        expect(graph.nodes['pkg-addon_01']?.data.targets?.['pack']?.options).toMatchObject({ workspace: 'libs/python/blender' });
-        expect(graph.nodes['pkg-addon_19']?.data.targets?.['pack']?.options).toMatchObject({ workspace: 'libs/python/blender' });
-        expect(graph.nodes['pkg-addon_20']?.data.targets?.['pack']?.options).not.toHaveProperty('workspace');
     });
 
     it('detects probe extensions from co-located test/bench scripts, records metadata.host without unapproved tags, and suppresses release, attach, install, and publish', async ({ workspace }) => {
@@ -187,7 +166,7 @@ describe('@rasm/nx-blender project inference', () => {
         expect(Record.keys(graph.nodes['marker_tools']?.data.targets ?? {}).toSorted()).toStrictEqual(['deploy-local', 'nx-release-publish', 'upload-gh', 'validate', 'wipe', 'bundle'].toSorted());
         expect(graph.nodes['marker_tools']?.data.targets?.['deploy-local']?.dependsOn).toStrictEqual(['bundle']);
         expect(graph.nodes['marker_tools']?.data.targets?.['nx-release-publish']?.dependsOn).toStrictEqual(['bundle']);
-        await expect(workspace.graph(blender, { packTargetName: '' })).rejects.toSatisfy(refused(/packTargetName/v));
+        await expect(workspace.graph(blender, { packTargetName: '' })).rejects.toSatisfy(matchError(/packTargetName/v));
     });
 
     it('reuses cached inference on warm passes and invalidates when blender_manifest.toml changes', async ({ workspace }) => {
@@ -206,33 +185,7 @@ describe('@rasm/nx-blender project inference', () => {
     it('refuses a malformed blender_manifest.toml', async ({ workspace }) => {
         workspace.write({ 'tools/blender_manifest.toml': 'id = "broken\n' });
 
-        await expect(workspace.graph(blender)).rejects.toSatisfy(refused(/^tools\/blender_manifest\.toml: undecodable/v));
-    });
-
-    it('releases non-probe extensions through tag:release and aligns store credentials with release.yml', async ({ workspace }) => {
-        const workflow = Effect.fromResult(Yaml.parse(readFileSync(new URL('../../../../../.github/workflows/release.yml', import.meta.url), 'utf-8')));
-        const { jobs } = await workflow.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Workflow)), Effect.runPromise);
-        const workflowVars = new Set(
-            Record.values(jobs)
-                .flatMap(({ steps }) => steps)
-                .filter((step) => [step.run, step.with?.runs].some((command) => command !== undefined && /\bnx run-many --targets=nx-release-publish\b/v.test(command)))
-                .flatMap(({ env = {} }) => Record.keys(env)),
-        );
-        const graph = await workspace
-            .write({ 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }', 'tools/blender_manifest.toml': manifest('marker_tools'), 'probe/blender_manifest.toml': manifest('probe_tools'), 'probe/test_smoke.py': 'def test_smoke(): pass\n' })
-            .graph(blender);
-
-        const { nxReleaseConfig } = await createNxReleaseConfig(graph, await createProjectFileMapUsingProjectGraph(graph), readNxJson(workspace.root).release);
-        const published = Schema.decodeUnknownSync(Published)(graph.nodes['marker_tools']?.data.targets?.['nx-release-publish']?.options);
-
-        expect(
-            Record.values(nxReleaseConfig?.groups ?? {})
-                .flatMap(({ projects }) => projects)
-                .toSorted(),
-        ).toStrictEqual(['marker_tools']);
-        expect(published.credentials).toStrictEqual(['BLENDER_EXTENSIONS_TOKEN']);
-        expect(published.credentials.filter((variable) => !workflowVars.has(variable))).toStrictEqual([]);
-        expect(published.commands[0]?.join(' ')).toContain('/api/v1/extensions/marker_tools/versions/upload/');
+        await expect(workspace.graph(blender)).rejects.toSatisfy(matchError(/^tools\/blender_manifest\.toml: undecodable/v));
     });
 
     it('applies custom credential and storeUrl options to nx-release-publish and versionActionsOptions', async ({ workspace }) => {

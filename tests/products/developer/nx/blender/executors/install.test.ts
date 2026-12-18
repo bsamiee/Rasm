@@ -23,7 +23,7 @@ describe('@rasm/nx-blender:install', () => {
     it.for(['Installed', 'Reinstalled'])('installs and enables the matching host-platform archive in a single Blender call when blender reports STATUS %s', async (status, { workspace }) => {
         const log = join(workspace.root, 'blender-args.log');
         const calls = join(workspace.root, 'blender-calls.log');
-        Workspace.prependPath(join(workspace.root, '.bin'), { blender: [`printf 'call\\n' >> "${calls}"`, `printf '%s\\n' "$@" > "${log}"`, `printf 'STATUS ${status} "marker_tools"\\n'`].join('\n') });
+        workspace.commands({ blender: [`printf 'call\\n' >> "${calls}"`, `printf '%s\\n' "$@" > "${log}"`, `printf 'STATUS ${status} "marker_tools"\\n'`].join('\n') });
         workspace.install(PLUGIN_MANIFEST).write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n', 'tools/blender_manifest.toml': `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\ntype = "add-on"\nplatforms = ["${FOREIGN}", "${HOST}"]\n` });
         const archive = `.artifacts/blender/marker_tools/marker_tools-1.2.3-${HOST.replace('-', '_')}.zip`;
         await workspace.zip(`.artifacts/blender/marker_tools/marker_tools-1.2.3-${FOREIGN.replace('-', '_')}.zip`, { 'blender_manifest.toml': `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\ntype = "add-on"\nplatforms = ["${FOREIGN}"]\n` });
@@ -40,7 +40,7 @@ describe('@rasm/nx-blender:install', () => {
     it('prefers explicit blenderBin and falls back to BLENDER_BIN environment variable', async ({ workspace }) => {
         const envLog = join(workspace.root, 'env-bin.log');
         const optLog = join(workspace.root, 'opt-bin.log');
-        Workspace.prependPath(join(workspace.root, '.bin'), { 'env-blender': `printf 'env' > "${envLog}"\nprintf 'STATUS Installed "marker_tools"\\n'`, 'opt-blender': `printf 'opt' > "${optLog}"\nprintf 'STATUS Installed "marker_tools"\\n'` });
+        workspace.commands({ 'env-blender': `printf 'env' > "${envLog}"\nprintf 'STATUS Installed "marker_tools"\\n'`, 'opt-blender': `printf 'opt' > "${optLog}"\nprintf 'STATUS Installed "marker_tools"\\n'` });
         vi.stubEnv('BLENDER_BIN', 'env-blender');
         workspace.install(PLUGIN_MANIFEST).write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n', 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n' });
         await workspace.zip('.artifacts/blender/marker_tools/marker_tools-1.2.3.zip', { 'blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n' });
@@ -54,7 +54,7 @@ describe('@rasm/nx-blender:install', () => {
     });
 
     it('refuses when blender exits 0 without reporting STATUS Installed or Reinstalled', async ({ workspace }) => {
-        Workspace.prependPath(join(workspace.root, '.bin'), { blender: 'echo "quiet noop"' });
+        workspace.commands({ blender: 'echo "quiet noop"' });
         workspace.install(PLUGIN_MANIFEST).write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n', 'tools/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n' });
         await workspace.zip('.artifacts/blender/marker_tools/marker_tools-1.2.3.zip', { 'blender_manifest.toml': 'schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\n' });
         const graph = await workspace.graph(blender, SETTINGS);
@@ -63,7 +63,7 @@ describe('@rasm/nx-blender:install', () => {
     });
 
     it('refuses when only foreign-platform or wrong-version archives exist', async ({ workspace }) => {
-        Workspace.prependPath(join(workspace.root, '.bin'), { blender: 'exit 0' });
+        workspace.commands({ blender: 'exit 0' });
         workspace.install(PLUGIN_MANIFEST).write({ '.gitignore': 'node_modules\n.bin\n.artifacts\n', 'tools/blender_manifest.toml': `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["${FOREIGN}", "${HOST}"]\n` });
         await workspace.zip(`.artifacts/blender/marker_tools/marker_tools-1.2.3-${FOREIGN.replace('-', '_')}.zip`, { 'blender_manifest.toml': `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.3"\nplatforms = ["${FOREIGN}"]\n` });
         await workspace.zip(`.artifacts/blender/marker_tools/marker_tools-1.2.2-${HOST.replace('-', '_')}.zip`, { 'blender_manifest.toml': `schema_version = "1.0.0"\nid = "marker_tools"\nversion = "1.2.2"\nplatforms = ["${HOST}"]\n` });

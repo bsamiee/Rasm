@@ -1,9 +1,10 @@
 import { BoundSocket } from 'node:net';
 import process from 'node:process';
-import { assert } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
 import { Forward } from '@rasm/ssh/forward';
-import { Cause, Effect, Exit, FileSystem, Option, Path, Schema, Scope } from 'effect';
-import { ChildProcess } from 'effect/process';
+import { Cause, Effect, Exit, FileSystem, Option, Path, Predicate, Result, Schema, Scope } from 'effect';
+import { ChildProcess, ChildProcessSpawner } from 'effect/process';
 import { PeerRequest } from '#/second-client';
 import { Sshd } from '#/sshd';
 
@@ -83,6 +84,26 @@ Sshd.describe('forwarding', (methods) => {
             yield* peer.kill({ killSignal: 'SIGKILL' });
             yield* Effect.timeoutOrElse(open.closed, { duration: '10 seconds', orElse: () => Effect.fail(new Cause.UnknownError(undefined, 'a connection the killed process forwarded stays open')) });
             assert.deepStrictEqual([readBanner(open.first), yield* Sshd.probe(at)], [Option.some(banner), Option.none()]);
+        }),
+    );
+});
+
+it.layer(layer, { excludeTestServices: true })('forward schema', (methods) => {
+    methods.effect.each([
+        { flag: '-R', ends: ['127.0.0.1:0', '127.0.0.1:22'], accepted: true },
+        { flag: '-L', ends: ['127.0.0.1:0', '127.0.0.1:22'], accepted: false },
+        { flag: '-L', ends: ['127.0.0.1:1', '127.0.0.1:22'], accepted: true },
+        { flag: '-L', ends: ['127.0.0.1:4022', '127.0.0.1:0'], accepted: false },
+        { flag: '-R', ends: ['127.0.0.1:4022', '127.0.0.1:0'], accepted: false },
+        { flag: '-D', ends: ['127.0.0.1:0'], accepted: false },
+        { flag: '-D', ends: ['127.0.0.1:1'], accepted: true },
+    ] as const)(
+        'decides the forward %j as the OpenSSH client does, which takes port 0 only for a remote bind',
+        Effect.fnUntraced(function* ({ flag, ends: [bind, connect], accepted }) {
+            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+            const taken = yield* spawner.exitCode(ChildProcess.make('ssh', ['-F', 'none', '-G', flag, [bind, connect].filter(Predicate.isNotUndefined).join(':'), 'somehost'], { stdin: 'ignore' }));
+            const decoded = Schema.decodeUnknownResult(Forward)({ _tag: { '-L': 'Local', '-R': 'Remote', '-D': 'Dynamic' }[flag], bind, connect });
+            assert.deepStrictEqual([taken === 0, Result.isSuccess(decoded)], [accepted, accepted]);
         }),
     );
 });

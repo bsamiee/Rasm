@@ -100,10 +100,7 @@ describe('test inference reused across graph runs', () => {
         const edited = await workspace.write({ [LOADS]: '', 'libs/lib/fast.bench.ts': 'export const updated = 1;\n' }).graph(plugin);
         const loadsOnEdit = loads(workspace.root);
 
-        const removed = await workspace
-            .write({ [LOADS]: '' })
-            .remove('libs/lib/fast.bench.ts')
-            .graph(plugin);
+        const removed = await workspace.write({ [LOADS]: '', 'libs/lib/fast.bench.ts': null }).graph(plugin);
         const loadsOnRemove = loads(workspace.root);
 
         expect({ added: added.nodes['lib']?.data.targets?.['bench'] !== undefined, loadsOnAdd, edited: edited.nodes['lib']?.data.targets?.['bench'] !== undefined, loadsOnEdit, removed: removed.nodes['lib']?.data.targets?.['bench'] !== undefined, loadsOnRemove }).toStrictEqual({

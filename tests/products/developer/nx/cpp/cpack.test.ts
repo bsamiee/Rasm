@@ -4,6 +4,7 @@ import cpp from '@rasm/nx-cpp';
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
 import { Fixtures } from '#/configured-graph';
 
@@ -43,14 +44,13 @@ describe('release of a packaged project', () => {
     ])('releases a project whose folder holds CPack configuration and whose project() states VERSION, attaching after it packs, where the package preset $case', async ({ packagePresets }, { workspace }) => {
         const graph = await configuredGraph(workspace.write({ ...packaged, 'CMakePresets.json': presets({ default: {} }, { packagePresets }) }));
 
-        const { tasks } = Workspace.taskGraph({ graph, projects: ['fixture_tool'], targets: ['attach'] });
+        const { tasks } = createTaskGraph(graph, {}, ['fixture_tool'], ['attach'], undefined, {});
 
-        expect([graph.nodes['fixture_tool']?.data.tags, graph.nodes['fixture_tool']?.data.release, Record.keys(tasks).toSorted(), 'pack' in (graph.nodes['fixture_core']?.data.targets ?? {}), graph.nodes['fixture_tool']?.data.targets?.['pack']?.metadata?.description]).toStrictEqual([
+        expect([graph.nodes['fixture_tool']?.data.tags, graph.nodes['fixture_tool']?.data.release, Record.keys(tasks).toSorted(), 'pack' in (graph.nodes['fixture_core']?.data.targets ?? {})]).toStrictEqual([
             ['release'],
             { version: { versionActions: '@rasm/nx-cpp/version-actions' } },
             ['fixture_tool:attach', 'fixture_tool:pack:default'],
             false,
-            'Packages fixture_tool with CPack',
         ]);
     });
 

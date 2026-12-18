@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import process from 'node:process';
 import rust from '@rasm/nx-rust';
 import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
-import { Workspace } from '@rasm/testing-nx/workspace';
 import { Predicate } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/rust-workspace';
@@ -98,8 +97,8 @@ describe('check', () => {
         vi.spyOn(process, 'platform', 'get').mockReturnValue(platform);
         const graph = await workspace.write(lintWorkspace).graph(rust);
 
-        const checkOptions = await Workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'check' });
-        const fixOptions = await Workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'fix' });
+        const checkOptions = await workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'check' });
+        const fixOptions = await workspace.targetOptions(runCargo.options, { graph, project: 'kit', target: 'fix' });
         const hasRuntime = (graph.nodes['kit']?.data.targets?.['check']?.inputs ?? []).some((input) => Predicate.hasProperty(input, 'runtime') && input.runtime === 'cargo dylint --version');
 
         expect([checkOptions.commands.map(({ args }) => args[0]), fixOptions.commands.map(({ args }) => args[0]), hasRuntime]).toStrictEqual([check, fix, hasDylintInput]);

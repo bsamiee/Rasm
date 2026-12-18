@@ -37,7 +37,7 @@ describe(pack, () => {
             vi.stubEnv(key, undefined);
         });
         workspace.write({ ...ARCHIVE, '.config/xcode/ExportOptions.plist': '<plist version="1.0"><dict><key>method</key><string>developer-id</string></dict></plist>\n' });
-        Workspace.prependPath(join(workspace.root, '.bin'), {
+        workspace.commands({
             xcodebuild: String.raw`
 export_path=""
 plist_path=""

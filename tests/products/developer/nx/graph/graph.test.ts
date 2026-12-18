@@ -5,7 +5,6 @@ import { execPath } from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { workspaceRoot } from '@nx/devkit';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { vitestConfig } from '@rasm/testing/vitest';
 import { Schema } from 'effect';
 import { nxProjectGraph } from 'nx/src/project-graph/nx-deps-cache';
 import { expect } from 'vitest';
@@ -26,7 +25,7 @@ const graph = (workspace: Workspace, options: NodeJS.ProcessEnv = {}) => execFil
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it('starts no process or thread, reads or writes no files, and imports no heavy runtime from plugin code once warm', { timeout: vitestConfig.long.testTimeout }, ({ scratch, workspace }) => {
+it('starts no process or thread, reads or writes no files, and imports no heavy runtime from plugin code once warm', ({ scratch, workspace }) => {
     graph(workspace);
     const trace = join(scratch('nx-graph-'), 'trace.jsonl');
     graph(workspace, { ...OWNERS, NODE_OPTIONS: `--import=${TRACER}`, GRAPH_TRACE: trace });

@@ -20,7 +20,7 @@ describe('@rasm/nx-claude-code:install', () => {
         mkdirSync(installDir, { recursive: true });
         writeFileSync(join(installDir, 'stale.txt'), 'old');
         writeFileSync(join(installDir, '.in_use'), 'session-1\n');
-        Workspace.prependPath(join(workspace.root, '.bin'), {
+        workspace.commands({
             claude: [`printf '%s\\n' "$*" >> "${log}"`, 'case "$2" in', `  install) printf '%s\\n' '${Formatter.formatJson({ pluginId: 'delegate@rasm', scope: 'user' })}' ;;`, `  list) printf '%s\\n' '${Formatter.formatJson([{ id: 'delegate@rasm', scope: 'user', installPath: installDir }])}' ;;`, 'esac'].join('\n'),
         });
         const graph = await workspace

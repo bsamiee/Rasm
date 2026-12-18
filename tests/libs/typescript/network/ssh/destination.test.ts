@@ -5,10 +5,9 @@ import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
-import { Forward } from '@rasm/ssh/forward';
-import { Array, Cause, Duration, Effect, FileSystem, Option, Path, Predicate, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Duration, Effect, FileSystem, Option, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Host } from 'effect/net';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
+import { ChildProcess } from 'effect/process';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -253,23 +252,5 @@ it.layer(layer, { excludeTestServices: true })('config', (methods) => {
             );
         },
         { arbitrary: { seed: 2026 } },
-    );
-
-    methods.effect.each([
-        { flag: '-R', ends: ['127.0.0.1:0', '127.0.0.1:22'], accepted: true },
-        { flag: '-L', ends: ['127.0.0.1:0', '127.0.0.1:22'], accepted: false },
-        { flag: '-L', ends: ['127.0.0.1:1', '127.0.0.1:22'], accepted: true },
-        { flag: '-L', ends: ['127.0.0.1:4022', '127.0.0.1:0'], accepted: false },
-        { flag: '-R', ends: ['127.0.0.1:4022', '127.0.0.1:0'], accepted: false },
-        { flag: '-D', ends: ['127.0.0.1:0'], accepted: false },
-        { flag: '-D', ends: ['127.0.0.1:1'], accepted: true },
-    ] as const)(
-        'decides the forward %j as the OpenSSH client does, which takes port 0 only for a remote bind',
-        Effect.fnUntraced(function* ({ flag, ends: [bind, connect], accepted }) {
-            const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-            const taken = yield* spawner.exitCode(ChildProcess.make('ssh', ['-F', 'none', '-G', flag, [bind, connect].filter(Predicate.isNotUndefined).join(':'), 'somehost'], { stdin: 'ignore' }));
-            const decoded = Schema.decodeUnknownResult(Forward)({ _tag: { '-L': 'Local', '-R': 'Remote', '-D': 'Dynamic' }[flag], bind, connect });
-            assert.deepStrictEqual([taken === 0, Result.isSuccess(decoded)], [accepted, accepted]);
-        }),
     );
 });

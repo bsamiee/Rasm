@@ -11,7 +11,7 @@ it.effect('registers, emits, and removes listeners for every project and sequenc
     return host.run(
         Effect.gen(function* () {
             const first = yield* events.pipe(Stream.runHead, Effect.forkScoped);
-            yield* host.ready;
+            yield* host.emitter.ready;
             assert.sameMembers(
                 Array.map(host.listeners.addGlobalEventListener.mock.calls, ([registered]) => registered),
                 ['projectOpened', 'projectActivated', 'projectClosed', 'sequenceActivated', 'sequenceClosed'],
@@ -29,7 +29,7 @@ it.effect('stringifies a numeric host event name without changing its registrati
     return host.run(
         Effect.gen(function* () {
             const first = yield* events.pipe(Stream.runHead, Effect.forkScoped);
-            yield* host.ready;
+            yield* host.emitter.ready;
             assert.sameMembers(
                 Array.map(host.listeners.addGlobalEventListener.mock.calls, ([registered]) => registered),
                 [13, 29, 31, 47, 53],

@@ -60,7 +60,7 @@ describe('tsc inference reused across graph runs', () => {
         workspace.install(Workspace.typescript).write(WORKSPACE);
         const fresh = targets(await workspace.graph(plugin));
 
-        const cached = targets(await workspace.write({ 'libs/lib/src/index.ts': 'export const edited = 1;\n' }).remove('node_modules/typescript').graph(plugin));
+        const cached = targets(await workspace.write({ 'libs/lib/src/index.ts': 'export const edited = 1;\n', 'node_modules/typescript': null }).graph(plugin));
 
         expect([fresh['app']?.['check--tsc'], fresh['lib']?.['check--tsc']]).not.toContain(undefined);
         expect(cached).toStrictEqual(fresh);

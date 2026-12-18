@@ -1,7 +1,7 @@
 import { runCmake } from '@rasm/nx-cpp/executors/cmake/executor';
-import { refused } from '@rasm/testing-nx/refused';
-import { Workspace } from '@rasm/testing-nx/workspace';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Record } from 'effect';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
 import { Fixtures } from '#/configured-graph';
 
@@ -20,7 +20,7 @@ const test = Fixtures.withConfigured({
 
 describe('test', () => {
     test('runs for each project holding tests after that project builds, building no other project', ({ configured: { graph } }) => {
-        const { tasks } = Workspace.taskGraph({ graph, projects: ['passing'], targets: ['test'] });
+        const { tasks } = createTaskGraph(graph, {}, ['passing'], ['test'], undefined, {});
 
         expect([Record.keys(tasks).toSorted(), Record.keys(graph.nodes).filter((name) => 'test' in (graph.nodes[name]?.data.targets ?? {}))].map((names) => names.toSorted())).toStrictEqual([
             ['passing:build:default', 'passing:test:default'],
@@ -37,6 +37,6 @@ describe('test', () => {
     test('refuses with exit of ctest built project holding failing test', async ({ configured: { workspace, graph } }) => {
         await workspace.execute(runCmake, { graph, project: 'failing', target: 'build' });
 
-        await expect(workspace.execute(runCmake, { graph, project: 'failing', target: 'test' })).rejects.toSatisfy(refused(/^ctest --preset default .*exited/v));
+        await expect(workspace.execute(runCmake, { graph, project: 'failing', target: 'test' })).rejects.toSatisfy(matchError(/^ctest --preset default .*exited/v));
     });
 });

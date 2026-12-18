@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { symlinkSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import python from '@rasm/nx-python';
-import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/python-workspace';
@@ -28,7 +27,7 @@ describe('python task hashing', () => {
         const task = { graph: await workspace.graph(python), project: 'library', target: 'check' };
         const before = await workspace.hashed(task);
 
-        Workspace.prependPath(join(workspace.root, 'tmp', 'bin'), { python: 'exit 1' });
+        workspace.commands({ python: 'exit 1' }, { folder: join('tmp', 'bin') });
 
         await expect(workspace.hashed(task)).resolves.toBe(before);
     });
@@ -107,7 +106,7 @@ describe('python task hashing', () => {
 
         const graph = await workspace.graph(python);
 
-        const options = await Promise.all(Record.keys(ranges).map((name) => Workspace.targetOptions(BatchedCommands, { graph, project: name, target: 'check' })));
+        const options = await Promise.all(Record.keys(ranges).map((name) => workspace.targetOptions(BatchedCommands, { graph, project: name, target: 'check' })));
         const floors = Iterator.zip([Record.keys(ranges), options])
             .map(([name, { commands }]) => {
                 const words = commands[0]?.command ?? [];

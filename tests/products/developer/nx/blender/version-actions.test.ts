@@ -101,7 +101,7 @@ describe('@rasm/nx-blender/version-actions', () => {
 
     test('integrates with @rasm/nx:release-publish to skip published archives, upload unpublished ones, and gate on HEAD tags and credentials', async ({ workspace, store, log }) => {
         const curlLog = join(workspace.root, 'curl.log');
-        Workspace.prependPath(join(workspace.root, '.bin'), { curl: `printf '%s\\n' "$*" >> "${curlLog}"` });
+        workspace.commands({ curl: `printf '%s\\n' "$*" >> "${curlLog}"` });
         vi.stubEnv('BLENDER_EXTENSIONS_TOKEN', 'secret-token');
         workspace
             .install(import.meta.resolve('@rasm/nx-blender/package.json'))

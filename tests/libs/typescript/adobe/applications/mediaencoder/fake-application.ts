@@ -1,16 +1,13 @@
 import { MediaEncoder } from '@rasm/mediaencoder/scripting/application';
 import { Specifier } from '@rasm/object-model/specifier';
-import { Uxp } from '@rasm/testing/adobe/uxp';
-import { Deferred, Effect, Record, Struct } from 'effect';
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type ObservedEmitter = EventTarget & { readonly subscribeToEvent: (name: string) => boolean; readonly listenerCount: (name?: string) => number };
+import { HostEmitter } from '@rasm/testing/adobe/host-emitter';
+import { hostRequire } from '@rasm/testing/adobe/host-require';
+import { Effect, Record, Struct } from 'effect';
+import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const EVENTS = { status: 'RenderQueueStatusEvent', next: 'RenderNextJobEvent', created: 'RenderMediaInfoCreatedEvent', complete: 'RenderQueueEncodeCompleteEvent', watched: 'WatchFolderStatusEvent' } as const;
-const QUEUE_EVENTS = Record.values(Struct.omit(EVENTS, ['watched']));
 const GROUP = { id: 'g1', getOutputCount: () => 1 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -34,27 +31,13 @@ class RenderJob {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Fixture = {
-    hosted: ({ accepts = true, getJob, categories, presets }: { readonly accepts?: boolean | ((event: string) => boolean); readonly getJob?: (id: string) => unknown; readonly categories?: unknown; readonly presets?: (format: string) => unknown } = {}) => {
+    hosted: ({ accepts, getJob, categories, presets }: { readonly accepts?: (event: string) => boolean; readonly getJob?: (id: string) => unknown; readonly categories?: unknown; readonly presets?: (format: string) => unknown } = {}) => {
         const job = new RenderJob('j1', GROUP);
         const progressItem = { referenceId: 71, getProgressState: () => 'encoding' };
         const category = { id: 'p2', getProgressItems: () => ({ length: 2, 0: { referenceId: 42, getProgressState: () => 'pending' }, 1: progressItem }) };
         const preset = { getID: () => 'pr2', getFormatName: () => 'QuickTime', getSummaryJSON: () => '{}' };
-        const queueReady = Deferred.makeUnsafe<void>();
-        const folderReady = Deferred.makeUnsafe<void>();
-        const queue: ObservedEmitter = Uxp.makeEmitter({
-            accepts,
-            onAdd: () => {
-                if (QUEUE_EVENTS.every((name) => queue.listenerCount(name) > 0)) {
-                    Deferred.doneUnsafe(queueReady, Effect.void);
-                }
-            },
-        });
-        const folder: ObservedEmitter = Uxp.makeEmitter({
-            accepts,
-            onAdd: () => {
-                Deferred.doneUnsafe(folderReady, Effect.void);
-            },
-        });
+        const queue = new HostEmitter(Record.values(Struct.omit(EVENTS, ['watched'])), accepts);
+        const folder = new HostEmitter([EVENTS.watched], accepts);
         const RenderQueue = Object.assign(() => undefined, {
             RENDER_QUEUE_STATUS_CHANGED: EVENTS.status,
             NEXT_JOB_ENCODING_EVENT: EVENTS.next,
@@ -68,15 +51,8 @@ const Fixture = {
         const ProgressCategoryContainer = Object.assign(() => undefined, { getContainer: () => ({ getAllProgressCategories: () => categories ?? { length: 2, 0: { id: 'p1', getProgressItems: () => ({ length: 0 }) }, 1: category } }) });
         const PresetManager = Object.assign(() => undefined, { getFormatNameList: () => ['H.264', 'QuickTime'], getPresetsForFormat: presets ?? ((format: string) => (format === 'QuickTime' ? [preset] : [{ getID: () => 'pr1', getFormatName: () => 'H.264', getSummaryJSON: () => '{}' }])) });
         const module = { RenderQueue, WatchFolder, ProgressCategoryContainer, PresetManager };
-        return {
-            queue,
-            folder,
-            ready: Effect.all([Deferred.await(queueReady), Deferred.await(folderReady)], { discard: true }),
-            job,
-            progressItem,
-            preset,
-            run: <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provideServiceEffect(MediaEncoder, MediaEncoder.make), Uxp.withRequire({ mediaencoder: module })),
-        };
+        vi.stubGlobal('require', hostRequire({ mediaencoder: module }));
+        return { queue, folder, ready: Effect.all([queue.ready, folder.ready], { discard: true }), job, progressItem, preset, run: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.provideServiceEffect(effect, MediaEncoder, MediaEncoder.make) };
     },
     JOB: '/renderJobGroup[@id="g1"]/renderJob[@batchItemID="j1"]',
     requested: Specifier.parse,

@@ -1,3 +1,4 @@
+import { runCommandsExecutor } from '@nx/devkit/internal';
 import python from '@rasm/nx-python';
 import { clean } from '@rasm/nx/executors/clean/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
@@ -17,7 +18,7 @@ describe('python clean', () => {
         await workspace.execute(runCommands, { graph, project: 'application', target: 'check' });
         const sibling = caches();
         const checked = await workspace.execute(runCommands, { graph, project: 'library', target: 'check' });
-        const tested = await workspace.run({ graph, project: 'library', target: 'test' });
+        const tested = await workspace.execute(runCommandsExecutor, { graph, project: 'library', target: 'test' });
         const written = caches().difference(sibling);
 
         await workspace.execute(clean, { graph, project: 'library', target: 'clean' });

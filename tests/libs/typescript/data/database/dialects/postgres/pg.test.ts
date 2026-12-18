@@ -3,7 +3,7 @@ import { assert } from '@effect/vitest';
 import { Catalog } from '@rasm/database/catalog';
 import { Pg } from '@rasm/database/dialects/postgres/pg';
 import { Table } from '@rasm/database/schema/table';
-import { containers } from '@rasm/testing/containers';
+import { containerImages } from '@rasm/testing/container-images';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { Array, Cause, Config, Context, Deferred, Effect, Fiber, Layer, Number, Option, Predicate, Redacted, Ref, Schedule, Schema, Stream, Struct } from 'effect';
 import { SqlClient, SqlError, SqlResolver, type Statement } from 'effect/sql';
@@ -31,7 +31,7 @@ class Database extends Context.Service<Database, { readonly connected: (username
 class Postgres extends Context.Service<Postgres, { readonly container: StartedPostgreSqlContainer; readonly admin: SqlClient.SqlClient; readonly created: Ref.Ref<number> }>()('@rasm/test-database/dialects/postgres/pg.test/Postgres') {}
 
 const layer = Effect.gen(function* () {
-    const container = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containers.postgres).withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()));
+    const container = yield* Effect.acquireDisposable(Effect.promise(() => new PostgreSqlContainer(containerImages.postgres).withCommand(['postgres', '-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off']).withTmpFs({ '/var/lib/postgresql': 'rw' }).start()));
     const admin = Context.get(yield* Layer.build(PgClient.layer({ url: Redacted.make(container.getConnectionUri()) })), SqlClient.SqlClient);
     return { container, admin, created: yield* Ref.make(0) };
 }).pipe(Layer.effect(Postgres));

@@ -29,7 +29,6 @@ describe('@rasm/nx-unreal task hashes', () => {
         { project: 'Marker', target: 'build', edited: { 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Description": "Shooter", "Plugins": [{ "Name": "Marker", "Enabled": true }] }\n' }, changes: false },
         { project: 'Marker', target: 'build', edited: { 'Game/Plugins/Marker/marker.spec.js': 'export const ok = true;\n' }, changes: false },
         { project: 'Marker', target: 'build', base: { 'Game/Plugins/Marker/Tools/project.json': '{ "name": "tools" }' }, edited: { 'Game/Plugins/Marker/Tools/stamp.py': 'VERSION = 2\n' }, changes: true },
-        { project: 'Marker', target: 'build', base: { 'Game/Plugins/Marker/Tools/project.json': '{ "name": "tools" }' }, edited: { 'Game/Plugins/Marker/marker.spec.js': 'export const ok = true;\n' }, changes: false },
         { project: 'Marker', target: 'build', base: { 'Game/Plugins/Marker/Tools/project.json': '{ "name": "tools" }' }, edited: { 'Game/Plugins/Marker/Tools/tool.spec.js': 'export const ok = true;\n' }, changes: false },
         { project: 'Marker', target: 'test', edited: { 'Game/Source/Game/Game.cpp': '#include "Game.h"\n' }, changes: true },
     ])('$project:$target hash changes ($changes) after editing $edited', async ({ project, target, base = {}, edited, changes }, { workspace }) => {

@@ -1,8 +1,9 @@
 import { assert, it } from '@effect/vitest';
 import { PremierePro } from '@rasm/premierepro/scripting/application';
 import { SearchError } from '@rasm/search/errors';
-import { Uxp } from '@rasm/testing/adobe/uxp';
+import { hostRequire } from '@rasm/testing/adobe/host-require';
 import { Effect, Option, Schema } from 'effect';
+import { vi } from 'vitest';
 import { Fixture } from '#/fake-application';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -29,7 +30,8 @@ it.effect('exposes no sequences and refuses project resolution when no project i
 
 it.effect('rejects a host module missing a member', () =>
     Effect.gen(function* () {
-        const failed = yield* Effect.flip(PremierePro.pipe(Effect.provideServiceEffect(PremierePro, PremierePro.make), Uxp.withRequire({ premierepro: { Project: {}, Exporter: {}, EventManager: {} } })));
+        vi.stubGlobal('require', hostRequire({ premierepro: { Project: {}, Exporter: {}, EventManager: {} } }));
+        const failed = yield* Effect.flip(PremierePro.make);
         assert.instanceOf(failed, Schema.SchemaError);
     }),
 );

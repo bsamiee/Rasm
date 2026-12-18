@@ -3,9 +3,8 @@ import { join } from 'node:path';
 import plugin from '@rasm/nx-dotnet';
 import { build } from '@rasm/nx-dotnet/executors/build/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import { Workspace } from '@rasm/testing-nx/workspace';
-import { vitestConfig } from '@rasm/testing/vitest';
 import { Schema } from 'effect';
+import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { describe, expect } from 'vitest';
 import { test } from '#/analyzer';
 
@@ -27,7 +26,7 @@ const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('format project', { timeout: vitestConfig.long.testTimeout }, () => {
+describe('format project', () => {
     test('reports unused imports and implicit locals through the build that check depends on, and lets fix run on a failing project', async ({ workspace }) => {
         const graph = await workspace
             .write({
@@ -37,7 +36,7 @@ describe('format project', { timeout: vitestConfig.long.testTimeout }, () => {
                 'a/Imports.cs': 'using System.IO;\n\nnamespace A;\n\ninternal static class Example { internal static int Read() { var number = 1; return number; } }\n',
             })
             .graph(plugin);
-        const tasks = (target: string) => Object.keys(Workspace.taskGraph({ graph, projects: ['a'], targets: [target] }).tasks);
+        const tasks = (target: string) => Object.keys(createTaskGraph(graph, {}, ['a'], [target], undefined, {}).tasks);
         const compile = () => workspace.execute(build, { graph, project: 'a', target: 'build' }).then(({ result }) => result);
         const before = await compile();
 

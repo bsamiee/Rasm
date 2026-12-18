@@ -1,5 +1,5 @@
 import plugin from '@rasm/nx-unreal';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -78,14 +78,14 @@ describe('@rasm/nx-unreal projects and metadata', () => {
         expect(first.nodes['Marker']?.data.targets?.['build']?.outputs).toStrictEqual([String.raw`{workspaceRoot}/games\[1\]/Plugins/Marker/Saved/package`]);
         expect(first.nodes['Marker']?.data.targets?.['build']?.inputs).not.toContain(String.raw`{workspaceRoot}/games\[1\]/Plugins/Marker/**/*`);
         expect(second.nodes['Marker']?.data.targets?.['install']?.options).toMatchObject({ users: ['games[1]/Game/Game.uproject', 'games[2]/Other/Other.uproject'] });
-        await expect(workspace.graph(plugin, { outputPath: '' })).rejects.toSatisfy(refused(/outputPath/v));
-        await expect(workspace.graph(plugin, { buildTargetName: '' })).rejects.toSatisfy(refused(/buildTargetName/v));
+        await expect(workspace.graph(plugin, { outputPath: '' })).rejects.toSatisfy(matchError(/outputPath/v));
+        await expect(workspace.graph(plugin, { buildTargetName: '' })).rejects.toSatisfy(matchError(/buildTargetName/v));
     });
 
     it('refuses a malformed descriptor, naming the file', async ({ workspace }) => {
         const pending = workspace.write({ 'Broken/Broken.uplugin': '{ bad' }).graph(plugin);
 
-        await expect(pending).rejects.toSatisfy(refused(/^Broken\/Broken\.uplugin: undecodable/v));
+        await expect(pending).rejects.toSatisfy(matchError(/^Broken\/Broken\.uplugin: undecodable/v));
     });
 
     it('handles {workspaceRoot} outputPath without double-prefixing, empty platforms for Windows-only plugins, and non-releasable empty VersionName', async ({ workspace }) => {
@@ -101,5 +101,11 @@ describe('@rasm/nx-unreal projects and metadata', () => {
         expect(graph.nodes['WinOnly']?.data.targets?.['attach']).toBeUndefined();
         expect(graph.nodes['WinOnly']?.data.targets?.['build']?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/unreal/WinOnly/package']);
         expect(graph.nodes['WinOnly']?.data.targets?.['build']?.options).toMatchObject({ package: '.artifacts/unreal/WinOnly/package' });
+    });
+
+    it('caches binaries written in AdditionalPluginDirectories beside its own Binaries folder', async ({ workspace }) => {
+        const graph = await workspace.write({ 'games/Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "AdditionalPluginDirectories": ["../Shared"] }', 'games/Game/Binaries/Mac/Game.dylib': 'library', 'games/Shared/Lights/Binaries/Mac/Lights.dylib': 'library' }).graph(plugin);
+
+        expect([...workspace.cached({ graph, project: 'Game', target: 'build' })].toSorted()).toStrictEqual(['games/Game/Binaries/Mac/Game.dylib', 'games/Shared/Lights/Binaries/Mac/Lights.dylib']);
     });
 });

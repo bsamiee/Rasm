@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-typography",
     "private": true,
-    "description": "@rasm/typography suites over WOFF2 and opentype patches, binary tables, names, bidi, scripts, breaks, shaping, kerning, and composition",
+    "description": "@rasm/typography suites over binary tables, names, bidi, scripts, breaks, shaping, kerning, and composition",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
@@ -15,10 +15,8 @@
         "@rasm/typography": "workspace:*",
         "@rasm/vector": "workspace:*",
         "@types/node": "catalog:",
-        "@types/opentype.js": "catalog:",
         "effect": "catalog:",
         "harfbuzzjs": "catalog:",
-        "opentype.js": "catalog:",
         "vitest": "catalog:",
         "woff-lib": "catalog:"
     }

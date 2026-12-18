@@ -1,5 +1,5 @@
 import plugin from '@rasm/nx-claude-code';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
 import { describe, expect } from 'vitest';
@@ -57,7 +57,7 @@ describe('@rasm/nx-claude-code inference', () => {
     it('refuses a malformed plugin manifest, naming the file', async ({ workspace }) => {
         const pending = workspace.write({ 'plugins/claude/broken/.claude-plugin/plugin.json': '{ invalid' }).graph(plugin);
 
-        await expect(pending).rejects.toSatisfy(refused(/^plugins\/claude\/broken\/\.claude-plugin\/plugin\.json: undecodable/v));
+        await expect(pending).rejects.toSatisfy(matchError(/^plugins\/claude\/broken\/\.claude-plugin\/plugin\.json: undecodable/v));
     });
 
     it('tolerates null nx fields in package.json and prioritizes project.json name when resolving outputPath', async ({ workspace }) => {

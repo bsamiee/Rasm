@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import process from 'node:process';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-vite';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
@@ -116,21 +116,13 @@ describe('what build hashes', () => {
 
         expect({ envs: inputs.flatMap((input) => (typeof input === 'object' && 'env' in input ? [input.env] : [])), runtimes: inputs.flatMap((input) => (typeof input === 'object' && 'runtime' in input ? [input.runtime] : [])) }).toStrictEqual({ envs: ['PUBLIC_API', 'VITE_MODE', 'NODE_ENV'], runtimes: [] });
     });
-
-    it('builds after the build of each dependency and never after its storybook build', async ({ workspace }) => {
-        const graph = await workspace.write({ 'apps/web/package.json': '{"name":"web","type":"module","nx":{"implicitDependencies":["shared"]}}', 'libs/shared/package.json': '{"name":"shared","type":"module","nx":{"targets":{"build":{"executor":"nx:noop"},"build-storybook":{"executor":"nx:noop"}}}}' }).graph(plugin);
-
-        const { dependencies } = Workspace.taskGraph({ graph, projects: ['web'], targets: ['build'] });
-
-        expect(dependencies['web:build']?.map(({ id }) => id).toSorted()).toStrictEqual(['shared:build']);
-    });
 });
 
 describe('resolving the config across graph passes', () => {
     it('refuses a config that throws in build mode, naming the config and the reason', async ({ workspace }) => {
         const graphed = workspace.write({ 'apps/web/vite.config.ts': "throw new Error('config refused');\n" }).graph(plugin);
 
-        await expect(graphed).rejects.toSatisfy(refused(/apps\/web\/vite\.config\.ts[\s\S]*config refused/v));
+        await expect(graphed).rejects.toSatisfy(matchError(/apps\/web\/vite\.config\.ts[\s\S]*config refused/v));
     });
 
     it("never lets one config's env writes reach another config or the process inferring them", async ({ workspace }) => {

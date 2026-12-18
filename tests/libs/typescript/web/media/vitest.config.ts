@@ -3,4 +3,4 @@ import { ingest } from '@rasm/web-media/ingest/vite.node';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-export default vitestConfig.withBrowser(import.meta.dirname, { plugins: [ingest] });
+export default vitestConfig(import.meta.dirname, { browser: { plugins: [ingest] } });

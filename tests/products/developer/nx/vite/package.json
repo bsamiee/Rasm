@@ -5,7 +5,6 @@
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@rasm/nx": "workspace:*",
         "@rasm/nx-vite": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",

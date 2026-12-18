@@ -139,7 +139,7 @@ Portfolio publishes architectural projects and studies as one server-rendered `e
 - `siteAssets` (`@rasm/web-hosting/vite/site-assets.node`) reads `icons/mark.svg` and `theme.config.ts` to emit ICO, touch icon, SVG, and theme meta
 - `server/documents.ts` serves production CSP merging storage origin into `connect-src` for allowed sessions via `ResponsePolicy.mergeContentSecurity`
 - `Renderer.render` sets `script-src` nonces; `style-src-elem` nonces apply only when `styleNonce: true` (`documents.ts` uses `'unsafe-inline'`)
-- Unit and browser suites run via Vitest (`tests/products/web/portfolio`) verifying SSR (`assertValidHtml`) and WCAG 2.2 AA (`Accessibility`)
+- Unit and browser suites run via Vitest (`tests/products/web/portfolio`) verifying SSR (`validateHtml`) and WCAG 2.2 AA (`Accessibility`)
 - UI suites use `TestHost` and `Locator` (`effect/ui/testing`) with `HtmlPlay`, `HtmlLocator`, and `BrowserCase` (`effect/ui/html/testing`)
 - `tests/e2e/portfolio` (`@rasm/e2e-portfolio`) runs Vitest and Playwright under `test` against the `@rasm/portfolio` build
 

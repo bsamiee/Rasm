@@ -20,7 +20,7 @@ const test = it.extend('graph', { scope: 'file' }, ({ fileWorkspace }) =>
 
 describe('live SwiftPM build and workspace scheme test execution', () => {
     test('writes each declared output of build where swift build puts the product, checking a pure Swift package by that build', async ({ graph, fileWorkspace }) => {
-        const { runs } = await Workspace.targetOptions(run.options, { graph, project: 'Signer', target: 'build' });
+        const { runs } = await fileWorkspace.targetOptions(run.options, { graph, project: 'Signer', target: 'build' });
         const written = runs.flat().filter((_, index, words) => ['--scratch-path', '--build-cache-path'].includes(words[index - 1] ?? ''));
         const sources = () => fileWorkspace.files('tmp', ...written);
         const before = sources();
@@ -47,7 +47,7 @@ describe('live SwiftPM build and workspace scheme test execution', () => {
 
         expect(build.success).toBe(true);
 
-        fileWorkspace.remove('Fixture.xcworkspace/contents.xcworkspacedata', 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme');
+        fileWorkspace.write({ 'Fixture.xcworkspace/contents.xcworkspacedata': null, 'Fixture.xcworkspace/xcshareddata/xcschemes/Fixture-Package.xcscheme': null });
 
         const result = await fileWorkspace.execute(run, { graph, project, target: 'test' });
 

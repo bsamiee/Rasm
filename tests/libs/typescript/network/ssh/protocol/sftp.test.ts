@@ -1,7 +1,9 @@
 import { hash } from 'node:crypto';
-import { assert } from '@effect/vitest';
+import { layer } from '@effect/platform-node/NodeServices';
+import { assert, it } from '@effect/vitest';
 import { SshError } from '@rasm/ssh/errors';
-import { Bytes, ByteSize, DateTime, Effect, FileSystem, Option, Path, PlatformError, Schema, Sink, Stream } from 'effect';
+import { Array, Bytes, ByteSize, DateTime, Effect, FileSystem, Option, Path, PlatformError, Schema, Sink, Stream } from 'effect';
+import { MuxPeer } from '#/protocol/mux-peer';
 import { Sshd } from '#/sshd';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -272,6 +274,93 @@ Sshd.describe('sftp', (methods) => {
             yield* Effect.flatMap(ssh.sftp(host), (session) => session.upload(source, `${made}/up`)).pipe(Effect.scoped);
             const up = yield* ssh.run(host, ['sh', '-c', `cd ${made}/up && find . -type f | sort | xargs sha256sum`]);
             assert.deepStrictEqual(up.trim().split('\n'), [`${digests.top}  ./copy`, `${digests.top}  ./copy-sym`, `${digests.nested}  ./subdir-sym/copy`, `${digests.nested}  ./subdir/copy`]);
+        }),
+    );
+});
+
+it.layer(layer, { excludeTestServices: true, concurrent: true })('sftp protocol state machine (in-process Unix socket)', (methods) => {
+    methods.effect(
+        'negotiates SFTP v3 limits, reassembles short reads, maps SFTP status codes to PlatformError, and enforces FileSystem guards',
+        Effect.fnUntraced(function* () {
+            const fileContent = Uint8Array.from({ length: 2500 }, (_, index) => (index * 13 + 7) & 0xff);
+            const sftpState: { buffer: Uint8Array } = { buffer: new Uint8Array() };
+            const sftpHandlers: Record<number, (body: ReturnType<typeof MuxPeer.readerOf>, sendSftp: (payload: Uint8Array) => void) => void> = {
+                [MuxPeer.wire.sftpInit]: (_body, sendSftp) => sendSftp(MuxPeer.sftpFrame(MuxPeer.wire.sftpVersion, MuxPeer.u32(3), MuxPeer.str('limits@openssh.com'), MuxPeer.str('1'))),
+                [MuxPeer.wire.sftpExtended]: (body, sendSftp) => sendSftp(MuxPeer.sftpFrame(MuxPeer.wire.sftpExtendedReply, MuxPeer.u32(body.u32()), MuxPeer.u64(4096n), MuxPeer.u64(64n), MuxPeer.u64(64n), MuxPeer.u64(16n))),
+                [MuxPeer.wire.sftpOpen]: (body, sendSftp) => sendSftp(MuxPeer.sftpFrame(MuxPeer.wire.sftpHandle, MuxPeer.u32(body.u32()), MuxPeer.str('h1'))),
+                [MuxPeer.wire.sftpFstat]: (body, sendSftp) => sendSftp(MuxPeer.sftpFrame(MuxPeer.wire.sftpAttrs, MuxPeer.u32(body.u32()), MuxPeer.u32(0x01), MuxPeer.u64(BigInt(fileContent.length)))),
+                [MuxPeer.wire.sftpRead]: (body, sendSftp) => {
+                    const id = body.u32();
+                    body.text();
+                    const offset = Number(body.u64());
+                    const length = body.u32();
+                    const part = fileContent.subarray(offset, offset + Math.min(length, 300));
+                    sendSftp(part.length === 0 ? MuxPeer.sftpFrame(MuxPeer.wire.sftpStatus, MuxPeer.u32(id), MuxPeer.u32(1), MuxPeer.str('eof'), MuxPeer.str('')) : MuxPeer.sftpFrame(MuxPeer.wire.sftpData, MuxPeer.u32(id), MuxPeer.blob(part)));
+                },
+                [MuxPeer.wire.sftpClose]: (body, sendSftp) => sendSftp(MuxPeer.sftpFrame(MuxPeer.wire.sftpStatus, MuxPeer.u32(body.u32()), MuxPeer.u32(0), MuxPeer.str('ok'), MuxPeer.str(''))),
+                [MuxPeer.wire.sftpStat]: (body, sendSftp) => {
+                    const id = body.u32();
+                    const code = Number(body.text().slice('/status/'.length));
+                    sendSftp(MuxPeer.sftpFrame(MuxPeer.wire.sftpStatus, MuxPeer.u32(id), MuxPeer.u32(code), MuxPeer.str(`code-${code}`), MuxPeer.str('')));
+                },
+            };
+            const { ssh, host } = yield* MuxPeer.serve({
+                onOpen: ({ send }) => send(MuxPeer.channelFrame(MuxPeer.wire.confirm, 0, MuxPeer.u32(7), MuxPeer.u32(256 * 1024), MuxPeer.u32(32_768))),
+                onRequest: (_request, { send }) => send(MuxPeer.channelFrame(MuxPeer.wire.success, 0)),
+                onData: (chunk, { send }) => {
+                    const drained = MuxPeer.drainFrames(Bytes.concat([sftpState.buffer, chunk]));
+                    sftpState.buffer = drained.rest;
+                    drained.frames.forEach((sftpPacket) => {
+                        const body = MuxPeer.readerOf(sftpPacket);
+                        sftpHandlers[body.u8()]?.(body, (payload) => send(MuxPeer.channelFrame(MuxPeer.wire.data, 0, MuxPeer.blob(payload))));
+                    });
+                },
+            });
+            const sftp = yield* ssh.sftp(host);
+            assert.deepStrictEqual(sftp.limits, { maxPacketLength: 32_768, maxReadLength: 1024, maxWriteLength: 1024, maxOpenHandles: 16 });
+            assert.deepStrictEqual(yield* sftp.readFile('/short.bin'), fileContent);
+            const remoteFs = sftp.toFileSystem();
+            const statusCases = [
+                { code: 2, expected: 'NotFound' },
+                { code: 3, expected: 'PermissionDenied' },
+                { code: 4, expected: 'Unknown' },
+                { code: 5, expected: 'InvalidData' },
+                { code: 9, expected: 'BadResource' },
+                { code: 11, expected: 'AlreadyExists' },
+                { code: 17, expected: 'Busy' },
+                { code: 18, expected: 'DirectoryNotEmpty' },
+            ] as const;
+            const actualTags = yield* Effect.forEach(statusCases, ({ code }) =>
+                remoteFs.stat(`/status/${code}`).pipe(
+                    Effect.flip,
+                    Effect.map((error) => error.reason._tag),
+                ),
+            );
+            assert.deepStrictEqual(
+                actualTags,
+                Array.map(statusCases, ({ expected }) => expected),
+            );
+            const [watchErr, noFollow, negSeekErr, negTruncErr, negReadErr] = yield* Effect.all([
+                remoteFs.watch('/tmp').pipe(Stream.runDrain, Effect.flip),
+                remoteFs.open('/short.bin', { noFollow: true }).pipe(Effect.flip),
+                remoteFs.open('/short.bin', { flag: 'r' }).pipe(
+                    Effect.flatMap((file) => Effect.flip(file.seek(-1n, 'start'))),
+                    Effect.scoped,
+                ),
+                remoteFs.open('/short.bin', { flag: 'r' }).pipe(
+                    Effect.flatMap((file) => Effect.flip(file.truncate(-1))),
+                    Effect.scoped,
+                ),
+                remoteFs.open('/short.bin', { flag: 'r' }).pipe(
+                    Effect.flatMap((file) => Effect.flip(file.readAlloc(4, { position: -1n }))),
+                    Effect.scoped,
+                ),
+            ]);
+            assert.isTrue(PlatformError.isPlatformError(watchErr) && watchErr.reason._tag === 'BadArgument');
+            assert.isTrue(PlatformError.isPlatformError(noFollow) && noFollow.reason._tag === 'BadArgument');
+            assert.isTrue(PlatformError.isPlatformError(negSeekErr) && negSeekErr.reason._tag === 'BadArgument');
+            assert.isTrue(PlatformError.isPlatformError(negTruncErr) && negTruncErr.reason._tag === 'BadArgument');
+            assert.isTrue(PlatformError.isPlatformError(negReadErr) && negReadErr.reason._tag === 'BadArgument');
         }),
     );
 });

@@ -141,10 +141,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
     });
 
     it('infers no pack where no file matches the testMatch of the project under outputPath, and runs test', async ({ workspace }) => {
-        const graph = await workspace
-            .remove('apps/e2e/store.media.js')
-            .write({ 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media') })
-            .graph(plugin, routed);
+        const graph = await workspace.write({ 'apps/e2e/store.media.js': null, 'apps/e2e/playwright.config.js': config('../../.artifacts/playwright/e2e/media') }).graph(plugin, routed);
 
         const { success } = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'test' });
 
@@ -163,7 +160,7 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
     });
 
     it('infers no test where every project of config writes under outputPath, and draws images with pack only', async ({ workspace }) => {
-        const graph = await workspace.remove('apps/e2e/smoke.spec.js').write({ 'apps/e2e/playwright.config.js': "module.exports = { reporter: [['list']], projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n" }).graph(plugin, routed);
+        const graph = await workspace.write({ 'apps/e2e/smoke.spec.js': null, 'apps/e2e/playwright.config.js': "module.exports = { reporter: [['list']], projects: [{ name: 'media', testMatch: '**/*.media.js', outputDir: '../../.artifacts/playwright/e2e/media' }] };\n" }).graph(plugin, routed);
 
         const { success } = await PlaywrightFixture.run(workspace, { graph, project: 'e2e', target: 'pack' });
 

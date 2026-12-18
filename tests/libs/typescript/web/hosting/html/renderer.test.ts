@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { ResponsePolicy } from '@rasm/http/policy/response';
-import { assertValidHtml } from '@rasm/testing/web/html';
+import { validateHtml } from '@rasm/testing/web/validate-html';
 import { Renderer } from '@rasm/web-hosting/html/renderer';
 import { Array, Duration, Effect, FileSystem, Layer, Option, Path, pipe, PlatformError, Record, Schema, String } from 'effect';
 import { SecureRandom } from 'effect/crypto';
@@ -42,7 +42,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const { headers, html } = yield* renderPage({ title: '</script><script>alert(1)</script>', sheet: 'Sheet A-101' });
         const head = html.slice(html.indexOf('<head>'), html.indexOf('</head>'));
-        yield* assertValidHtml(html);
+        yield* validateHtml(html);
         assert.deepStrictEqual(
             {
                 type: headers.get('content-type'),

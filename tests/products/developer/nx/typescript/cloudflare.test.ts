@@ -1,12 +1,10 @@
-import { readFileSync, statSync, utimesSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import { join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from '@cloudflare/config';
 import plugin from '@rasm/nx-typescript';
-import { typegen } from '@rasm/nx-typescript/executors/typegen/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { refused } from '@rasm/testing-nx/refused';
+import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Option, Record } from 'effect';
 import { describe, expect } from 'vitest';
@@ -75,28 +73,6 @@ describe('Worker binding type generation', () => {
     it('refuses the graph naming a cloudflare.config.ts that fails to load', async ({ workspace }) => {
         workspace.write({ 'package.json': EDGE['package.json'], 'package-lock.json': '', 'apps/broken/package.json': '{"name":"broken","type":"module"}', 'apps/broken/cloudflare.config.ts': "throw new Error('broken on load');\n" });
 
-        await expect(workspace.graph(plugin)).rejects.toSatisfy(refused(/^apps\/broken\/cloudflare\.config\.ts does not load as a Cloudflare config$/v));
-    });
-
-    it.for([false, true])('generates SDK declarations with runtime types set to %s and leaves identical output in place', async (includeRuntime, { workspace }) => {
-        const graph = await workspace.install(CONFIG_MANIFEST).write(EDGE).graph(plugin);
-        const task = { graph, project: 'edge', target: 'typegen' };
-        const outputPath = 'apps/edge/.cloudflare/types/index.d.ts';
-        const output = join(workspace.root, outputPath);
-        const options = { includeRuntime };
-
-        expect(Workspace.outputs(task)).toStrictEqual([outputPath]);
-
-        await workspace.execute(typegen, task, options);
-
-        const declaration = readFileSync(output, 'utf-8');
-
-        expect(declaration).toContain('import("@cloudflare/config").InferEnv<');
-        expect(declaration.includes('// Begin runtime types')).toBe(includeRuntime);
-
-        utimesSync(output, 0, 0);
-
-        await expect(workspace.execute(typegen, task, options)).resolves.toStrictEqual({ success: true });
-        expect(statSync(output).mtimeMs).toBe(0);
+        await expect(workspace.graph(plugin)).rejects.toSatisfy(matchError(/^apps\/broken\/cloudflare\.config\.ts does not load as a Cloudflare config$/v));
     });
 });

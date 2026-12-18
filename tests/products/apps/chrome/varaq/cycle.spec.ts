@@ -1,6 +1,4 @@
 import { expect } from '@playwright/test';
-import { Messages } from '@rasm/testing/playwright/extension/messages';
-import { PageActions } from '@rasm/testing/playwright/extension/page-actions';
 import { it } from '#/fixtures';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -47,7 +45,7 @@ it('opens latched when the toolbar action wakes a stopped service worker and aga
     await expect.poll(actionPopup).toBe('');
     await extension.stop();
 
-    await PageActions.act(extension, page);
+    await extension.act(page);
     const woken = await waitOverlay(page);
     await expect(woken.locator('.monolith')).toHaveAttribute('data-latched', 'true');
     await expect(woken.locator('.card[aria-selected="true"] .card-title')).toHaveText('Wake Peer');
@@ -82,18 +80,17 @@ it('steps once per press through tabs in visit order when tab switches and press
     await expect(panel.locator('.card-title').filter({ hasNotText: 'about:blank' })).toHaveText(['Origin', 'Tab Two', 'Tab One', 'Tab Three']);
     await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab One');
 
-    await PageActions.command(extension, 'cycle-forward', page);
+    await extension.command('cycle-forward', page);
     await expect(panel.locator('.card[aria-selected="true"] .card-title')).toHaveText('Tab Three');
     await dismissOverlay(page);
 });
 
-it('switches straight to the previous tab without revealing the panel when the modifier is released before it draws', async ({ page, origins, extension, openSite, activeTabUrl }) => {
+it('switches straight to the previous tab without revealing the panel when the modifier is released before it draws', async ({ page, origins, extension, openSite, hostTraffic, activeTabUrl }) => {
     await openSite('https://previous.example/', 'Previous Tab');
     await page.goto(origins.url('/'));
     await page.bringToFront();
 
-    await Messages.watch(extension);
-    await Messages.clear(extension);
+    const traffic = await hostTraffic();
     await page.evaluate(() => {
         const mounted = new MutationObserver(() => {
             if (document.querySelector('varaq-switcher') !== null) {
@@ -103,11 +100,11 @@ it('switches straight to the previous tab without revealing the panel when the m
         });
         mounted.observe(document.documentElement, { childList: true });
     });
-    await PageActions.command(extension, 'cycle-forward', page);
+    await extension.command('cycle-forward', page);
 
     await expect.poll(activeTabUrl).toBe('https://previous.example/');
-    const told = await Messages.list(extension);
-    expect(told.flatMap(({ kind, channel, payload }) => (kind === 'port-out' && channel === 'varaq-host' ? [payload] : []))).toStrictEqual([expect.objectContaining({ _tag: 'Open', reveal: false }), expect.objectContaining({ _tag: 'Close' })]);
+    const { sent } = await traffic();
+    expect(sent).toStrictEqual([expect.objectContaining({ _tag: 'Open', reveal: false }), expect.objectContaining({ _tag: 'Close' })]);
 });
 
 it('transitions Hold to Latched on typing, stays Latched with focus on delete-all, cancels on 1 Escape, and unlatches on Alt+Tab', async ({ page, origins, openSite, openOverlay, dismissOverlay, waitClosed, activeTabUrl }) => {

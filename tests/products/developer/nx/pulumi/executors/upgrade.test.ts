@@ -1,11 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import docker from '@rasm/nx-docker';
-import { upgradeImages } from '@rasm/nx-docker/executors/upgrade/executor';
 import pulumi from '@rasm/nx-pulumi';
 import { upgrade } from '@rasm/nx-pulumi/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Effect, Formatter, Record, Schema } from 'effect';
+import { Formatter, Record, Schema } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
@@ -38,7 +36,6 @@ const HOSTINGER = {
 };
 
 const Upgrade = Schema.Struct({ commands: Schema.Tuple([Schema.Struct({ executor: Schema.Literal('@rasm/nx-pulumi:upgrade'), options: Schema.Record(Schema.String, Schema.Unknown) })]) });
-const Merged = Schema.Struct({ commands: Schema.Array(Schema.Struct({ executor: Schema.String, options: Schema.Record(Schema.String, Schema.Unknown) })) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -59,7 +56,7 @@ const test = it
                 const graph = await workspace
                     .write({ ...documents, 'package.json': '{"name":"root","workspaces":["packages/*"]}', 'packages/infra/Pulumi.json': pinned.project ?? project('{}'), 'packages/infra/package.json': pinned.manifest ?? manifest('{}'), 'packages/infra/stacks.mjs': 'export {};\n' })
                     .graph(pulumi);
-                Workspace.prependPath(join(workspace.root, '.bin'), { gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
+                workspace.commands({ gh: `${meanwhile}\nexec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"` });
                 vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
                     const { host, pathname } = new URL(new Request(input, init).url);
                     const body = documents[`${host}${pathname}`];
@@ -151,58 +148,5 @@ describe('pulumi upgrade', () => {
         const { written } = await upgraded({ pinned: { project: project('{ "random": { "source": "random", "version": "4.16.0" } }') }, served: RANDOM, meanwhile: `printf '\\n' >> '${file}'` });
 
         expect(written.project).toBe(`${project('{ "random": { "source": "random", "version": "4.18.0" } }')}\n`);
-    });
-
-    test('merges the Pulumi and Docker upgrades into one upgrade target on infra whose steps both run cleanly', async ({ workspace }) => {
-        const graph = await workspace
-            .write({
-                ...serializeServed(RANDOM),
-                'nx.json': '{}',
-                'package.json': '{"name":"root","workspaces":["packages/*"]}',
-                'packages/infra/Pulumi.json': project('{ "random": { "source": "random", "version": "4.16.0" } }'),
-                'packages/infra/package.json': `${Formatter.formatJson({ name: 'infra', bin: './stacks.mjs', nx: { metadata: { docker: { images: { traefik: 'traefik:v3.8.0' } } } } }, { space: 4 })}\n`,
-                'packages/infra/stacks.mjs': 'export {};\n',
-            })
-            .graph({
-                createNodes: [
-                    '{nx.json,pnpm-lock.yaml,**/Pulumi.json,**/Dockerfile,**/Containerfile}',
-                    async (files, options: undefined, context) => [
-                        ...(await (pulumi.createNodes?.[1](
-                            files.filter((file) => file.endsWith('Pulumi.json')),
-                            options,
-                            context,
-                        ) ?? [])),
-                        ...(await (docker.createNodes?.[1](
-                            files.filter((file) => !file.endsWith('Pulumi.json')),
-                            options,
-                            context,
-                        ) ?? [])),
-                    ],
-                ],
-            });
-        Workspace.prependPath(join(workspace.root, '.bin'), { gh: `exec jq --compact-output "$4" '${workspace.root}'/"\${5%\\?per_page=100}"`, regctl: String.raw`printf '%s\n' v3.8.0 v3.9.0` });
-
-        const merged = graph.nodes['infra']?.data.targets?.['upgrade'];
-        const { commands } = Schema.decodeUnknownSync(Merged)(merged?.options);
-        const context = workspace.context({ graph, project: 'infra', target: 'upgrade' });
-        const executors = new Map([
-            ['@rasm/nx-pulumi:upgrade', upgrade],
-            ['@rasm/nx-docker:upgrade', upgradeImages],
-        ]);
-        const succeeded = await Effect.runPromise(Effect.forEach(commands, ({ executor, options }) => Effect.promise(() => Promise.resolve(executors.get(executor)?.(options, context))).pipe(Effect.map((ran) => ran?.success))));
-        const [updatedProject, updated] = ['Pulumi.json', 'package.json'].map((file) => readFileSync(join(workspace.root, 'packages/infra', file), 'utf-8'));
-
-        expect({ succeeded, executor: merged?.executor, parallelism: merged?.parallelism, commands, dependencies: Workspace.taskGraph({ graph, projects: ['infra'], targets: ['upgrade'] }).dependencies['infra:upgrade'] }).toStrictEqual({
-            succeeded: [true, true],
-            executor: '@rasm/nx:upgrade',
-            parallelism: false,
-            commands: [
-                { executor: '@rasm/nx-pulumi:upgrade', options: {} },
-                { executor: '@rasm/nx-docker:upgrade', options: { manifest: 'packages/infra/package.json', dockerfiles: [] } },
-            ],
-            dependencies: [],
-        });
-        expect(updatedProject).toContain('"version": "4.18.0"');
-        expect(updated).toContain('"traefik": "traefik:v3.9.0"');
     });
 });

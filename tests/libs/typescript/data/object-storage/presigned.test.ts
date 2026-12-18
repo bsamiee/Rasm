@@ -3,7 +3,7 @@ import { assert, layer } from '@effect/vitest';
 import { Presigned } from '@rasm/object-storage/presigned';
 import { S3 } from '@rasm/object-storage/providers/s3';
 import { ObjectStorage } from '@rasm/object-storage/storage';
-import { containers } from '@rasm/testing/containers';
+import { containerImages } from '@rasm/testing/container-images';
 import { ByteSize, ConfigProvider, Effect, Layer, Option, Record, Schema, Struct } from 'effect';
 import { FetchHttpClient, Headers, HttpClient, HttpClientRequest } from 'effect/http';
 import { GenericContainer, Wait } from 'testcontainers';
@@ -38,7 +38,7 @@ const served = Layer.unwrap(
     Effect.gen(function* () {
         const container = yield* Effect.acquireDisposable(
             Effect.promise(() =>
-                new GenericContainer(containers.rustfs)
+                new GenericContainer(containerImages.rustfs)
                     .withEnvironment({ RUSTFS_ACCESS_KEY: credentials.accessKeyId, RUSTFS_SECRET_KEY: credentials.secretAccessKey, RUSTFS_CONSOLE_ENABLE: 'false' })
                     .withTmpFs(Struct.Record(['/data', '/logs'], 'rw,uid=10001,gid=10001,mode=0700'))
                     .withExposedPorts(port)

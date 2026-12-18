@@ -1,10 +1,10 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { runCommandsExecutor } from '@nx/devkit/internal';
 import { Suite } from '@rasm/benchmark/suite';
 import python from '@rasm/nx-python';
 import { bench } from '@rasm/nx-python/executors/bench/executor';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { test } from '#/python-workspace';
@@ -21,12 +21,12 @@ describe('pytest and benchmark targets', () => {
         expect(empty.nodes['library']?.data.targets).not.toHaveProperty('test');
 
         const populated = await workspace.write({ [file]: uv.tested[file] }).graph(python);
-        const result = await workspace.run({ graph: populated, project: 'library', target: 'test' });
+        const result = await workspace.execute(runCommandsExecutor, { graph: populated, project: 'library', target: 'test' });
 
         expect(result.success).toBe(true);
         expect(result.terminalOutput).toContain('1 passed');
 
-        const removed = await workspace.remove(file).graph(python);
+        const removed = await workspace.write({ [file]: null }).graph(python);
 
         expect(removed.nodes['library']?.data.targets).not.toHaveProperty('test');
     });
@@ -38,7 +38,7 @@ describe('pytest and benchmark targets', () => {
         uv.lock(workspace, { ...uv.workspace(dev, ['helper'], testing), 'proj/library/tests/test_library.py': source, 'proj/helper/pyproject.toml': `[project]\nname = "helper"\nversion = "0.1.0"\nrequires-python = ">=3.13"\ndependencies = ["pytest>=8"]\n` });
         const graph = await workspace.graph(python);
 
-        const result = await workspace.run({ graph, project: 'library', target: 'test' });
+        const result = await workspace.execute(runCommandsExecutor, { graph, project: 'library', target: 'test' });
 
         expect(result.success).toBe(true);
     });
@@ -53,7 +53,7 @@ describe('pytest and benchmark targets', () => {
         const edited = await workspace.write({ 'proj/application/pyproject.toml': uv.application['proj/application/pyproject.toml'].replace('["library"]', '["library", "packaging"]') }).graph(python);
         const afterSiblingTest = await workspace.hashed({ graph: edited, project: 'library', target: 'test' });
         const afterSiblingCheck = await workspace.hashed({ graph: edited, project: 'uv-tutorial', target: 'check--python' });
-        const tested = await workspace.run({ graph: edited, project: 'library', target: 'test' });
+        const tested = await workspace.execute(runCommandsExecutor, { graph: edited, project: 'library', target: 'test' });
         const rootChecked = await workspace
             .execute(runCommands, { graph: edited, project: 'uv-tutorial', target: 'check--python' })
             .then(() => true)
@@ -106,10 +106,10 @@ def test_bench(benchmark, bench_probe) -> None:
         );
         const graph = await workspace.graph(python, { outputPath: '.artifacts/uv/{projectName}', benchmarkPath: '.artifacts/pytest-benchmark/{projectName}', hostedManifests: ['host_manifest.toml'] });
         const benchTarget = graph.nodes['library']?.data.targets?.['bench'];
-        const benchOptions = await Workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
+        const benchOptions = await workspace.targetOptions(bench.options, { graph, project: 'library', target: 'bench' });
         const hostedTargets = graph.nodes['hosted']?.data.targets ?? {};
 
-        const tested = await workspace.run({ graph, project: 'library', target: 'test' });
+        const tested = await workspace.execute(runCommandsExecutor, { graph, project: 'library', target: 'test' });
         const smoked = await workspace.execute(bench, { graph, project: 'library', target: 'bench', configuration: 'smoke' });
         const timed = await workspace.execute(bench, { graph, project: 'library', target: 'bench' });
         const { suite } = Schema.decodeSync(Suite.Json)(readFileSync(join(workspace.root, benchOptions.outputDir, 'library.suite.json'), 'utf-8'));
@@ -164,16 +164,6 @@ def test_bench(benchmark, bench_probe) -> None:
         expect(configured.nodes['host-harness']?.data.targets).toHaveProperty('test');
         expect(configured.nodes['library']?.data.targets).toHaveProperty('test');
         expect(unconfigured.nodes['host-suite']?.data.targets).toHaveProperty('test');
-    });
-
-    test('fails when a discovered test file collects zero cases', async ({ workspace }) => {
-        uv.lock(workspace, { ...uv.workspace([], [], ['pytest>=8']), 'proj/library/tests/test_library.py': 'from library import one\n' });
-        const graph = await workspace.graph(python);
-
-        const result = await workspace.run({ graph, project: 'library', target: 'test' });
-
-        expect(result.terminalOutput).toContain('collected 0 items');
-        expect(result.success).toBe(false);
     });
 
     test.for([

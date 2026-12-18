@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import rust from '@rasm/nx-rust';
 import { runCargo } from '@rasm/nx-rust/executors/cargo/executor';
-import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
 import { test } from '#/rust-workspace';
 
@@ -22,7 +21,7 @@ const crates = {
 describe('install', () => {
     test('installs every binary of the crate into bin of the Cargo install root, built in the release profile', async ({ workspace }) => {
         vi.stubEnv('CARGO_INSTALL_ROOT', join(workspace.root, '.install'));
-        Workspace.prependPath(join(workspace.root, '.install/bin'), {});
+        workspace.commands({}, { folder: '.install/bin' });
         const graph = await workspace.write(crates).graph(rust);
         execFileSync(...workspace.spawned('cargo', ['generate-lockfile']));
 

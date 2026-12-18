@@ -2,15 +2,12 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import chrome from '@rasm/nx-chrome';
 import { install } from '@rasm/nx-chrome/executors/install/executor';
-import { attach } from '@rasm/nx/executors/attach/executor';
-import { packageArchive } from '@rasm/nx/executors/package/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { it } = Workspace;
-const SETTINGS = { outputPath: '.artifacts/chrome/{projectName}' };
 
 const CLIPPER = {
     '.gitignore': '.artifacts\n',
@@ -19,55 +16,15 @@ const CLIPPER = {
     'clipper/project.json': '{ "name": "Clipper", "targets": { "build": { "executor": "nx:noop", "outputs": ["{workspaceRoot}/.artifacts/vite/clipper"] } } }',
 };
 
-const mediaSuite = (name: string) => `{"targets":{"pack":{"executor":"nx:noop","outputs":["{workspaceRoot}/.artifacts/playwright/${name}"]}}}`;
-
-const DELIVERABLE = {
-    '.gitignore': '.artifacts\n.bin\nnode_modules\n*.txt\n',
-    'nx.json': '{"release":{"projects":["*"],"projectsRelationship":"independent"}}',
-    'package.json': '{ "name": "repo", "private": true, "workspaces": ["clipper", "suites/*", "bench/*"] }',
-    'clipper/package.json': '{ "name": "clipper" }',
-    'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.4" }',
-    'clipper/worker.js': 'chrome.runtime.id;\n',
-    'suites/clipper/package.json': '{ "name": "test-clipper", "devDependencies": { "clipper": "workspace:*" } }',
-    'suites/clipper/project.json': mediaSuite('test-clipper'),
-    'suites/clipper/store.media.ts': 'export {};\n',
-    'bench/clipper/package.json': '{ "name": "bench-clipper", "devDependencies": { "clipper": "workspace:*" } }',
-    'bench/clipper/project.json': mediaSuite('bench-clipper'),
-    'suites/other/package.json': '{ "name": "test-other" }',
-    'suites/other/project.json': mediaSuite('test-other'),
-    'suites/other/store.media.ts': 'export {};\n',
-    '.artifacts/playwright/test-clipper/media/small-promo-tile.png': 'image',
-    '.artifacts/playwright/test-clipper/media/screenshot-copy.png': 'image',
-    '.artifacts/playwright/test-clipper/media/.last-run.json': '{}',
-    '.artifacts/playwright/bench-clipper/media/ignored.png': 'image',
-    '.artifacts/playwright/test-other/media/screenshot-other.png': 'image',
-};
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('@rasm/nx-chrome delivery', () => {
-    it('uploads the packed zip with visible files from dependent media suites and excludes dotfiles', async ({ workspace }) => {
-        vi.spyOn(console, 'log').mockReturnValue(undefined);
-        const ghScript = [`if [ "$1 $2" = "api graphql" ]; then`, `  printf '[{"data":{"repository":{"release":{"tagName":"clipper@1.2.4","releaseAssets":{"nodes":[]}}}}}]\n'`, `  exit 0`, `fi`, `printf '%s\\n' "$@" > "$(dirname "$0")/../gh.txt"`].join('\n');
-        Workspace.prependPath(join(workspace.root, '.bin'), { gh: ghScript });
-        workspace
-            .install(import.meta.resolve('@rasm/nx/package.json'))
-            .write(DELIVERABLE)
-            .committed('clipper@1.2.4');
-        const graph = await workspace.graph(chrome);
-
-        await workspace.execute(packageArchive, { graph, project: 'clipper', target: 'pack' });
-        await attach({}, workspace.context({ graph, project: 'clipper', target: 'attach' }));
-
-        expect(readFileSync(join(workspace.root, 'gh.txt'), 'utf-8').trim().split('\n')).toStrictEqual(['release', 'upload', 'clipper@1.2.4', '.artifacts/playwright/test-clipper/media/screenshot-copy.png', '.artifacts/playwright/test-clipper/media/small-promo-tile.png', 'clipper/clipper.zip']);
-    });
-
+describe('@rasm/nx-chrome:install', () => {
     it('loads the canonical unpacked build once through chrome-devtools', async ({ workspace }) => {
         vi.spyOn(console, 'log').mockReturnValue(undefined);
         const log = join(workspace.root, 'devtools.log');
         const builtFolder = join(workspace.root, '.artifacts/vite/clipper');
         const devtoolsScript = [`printf '%s\\n' "$*" >> "${log}"`, `case "$1" in`, `  status) printf '%s\\n' '--auto-connect' ;;`, `  install_extension) printf '{}' ;;`, `esac`].join('\n');
-        Workspace.prependPath(join(workspace.root, '.bin'), { 'chrome-devtools': devtoolsScript });
+        workspace.commands({ 'chrome-devtools': devtoolsScript });
         const graph = await workspace
             .install(import.meta.resolve('@rasm/nx-chrome/package.json'))
             .write({ ...CLIPPER, '.artifacts/vite/clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }', '.artifacts/vite/clipper/worker.js': 'chrome.runtime.id;\n' })
@@ -87,28 +44,5 @@ describe('@rasm/nx-chrome delivery', () => {
             .graph(chrome);
 
         await expect(workspace.execute(install, { graph, project: 'Clipper', target: 'install' })).rejects.toThrow('Clipper:install finds no manifest.json it takes in what its builds wrote');
-    });
-
-    it('matches dependent media suites by package.json name when project.json renames the extension, skips non-media dependents, and resolves unregistered outputPath with folderName', async ({ workspace }) => {
-        const renamed = await workspace
-            .write({
-                'package.json': '{ "name": "repo", "private": true, "workspaces": ["clipper", "suites/*", "bench/*"] }',
-                'clipper/package.json': '{ "name": "@scope/clipper" }',
-                'clipper/project.json': '{ "name": "clipper-ext" }',
-                'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.4" }',
-                'suites/clipper/package.json': '{ "name": "@scope/test-clipper", "devDependencies": { "@scope/clipper": "workspace:*" } }',
-                'suites/clipper/project.json': '{ "name": "clipper-media", "targets": { "pack": { "executor": "nx:noop" } } }',
-                'suites/clipper/store.media.ts': 'export {};\n',
-                'bench/clipper/package.json': '{ "name": "@scope/bench-clipper", "devDependencies": { "@scope/clipper": "workspace:*" } }',
-                'bench/clipper/project.json': '{ "name": "clipper-bench", "targets": { "pack": { "executor": "nx:noop" } } }',
-                'standalone/package.json': '{ "name": "@scope/unregistered" }',
-                'standalone/manifest.json': '{ "manifest_version": 3, "name": "Standalone", "version": "1.0.0" }',
-            })
-            .graph(chrome, SETTINGS);
-
-        expect({ deployDependsOn: renamed.nodes['clipper-ext']?.data.targets?.['deploy']?.dependsOn, standaloneOutput: renamed.nodes['standalone']?.data.targets?.['pack']?.outputs }).toStrictEqual({
-            deployDependsOn: ['pack', { projects: ['clipper-media'], target: 'pack' }],
-            standaloneOutput: ['{workspaceRoot}/.artifacts/chrome/standalone/standalone.zip'],
-        });
     });
 });

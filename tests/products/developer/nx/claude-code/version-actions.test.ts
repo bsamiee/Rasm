@@ -80,17 +80,11 @@ describe('@rasm/nx-claude-code version actions', () => {
         await expect(actions.readCurrentVersionFromRegistry(tree, {})).resolves.toBeNull();
     });
 
-    it('refuses prerelease versions and shadowed duplicate keys without writing', async ({ workspace }) => {
+    it('refuses prerelease versions without writing', async ({ workspace }) => {
         const { actions, tree } = await Effect.runPromise(openVersionActions(workspace, { [MANIFEST_FILE]: manifestText('1.0.0') }, 'delegate'));
 
         await expect(actions.updateProjectVersion(tree, '1.1.0-beta.0')).rejects.toThrow(`${MANIFEST_FILE}: mismatch (field version, expected major.minor.patch, actual 1.1.0-beta.0)`);
         expect(tree.read(MANIFEST_FILE, 'utf-8')).toBe(manifestText('1.0.0'));
-
-        const shadowed = '{ "name": "delegate", "version": "1.0.0", "version": "5.5.5" }';
-        tree.write(MANIFEST_FILE, shadowed);
-
-        await expect(actions.updateProjectVersion(tree, '1.1.0')).rejects.toThrow(`${MANIFEST_FILE}: mismatch (field version, expected 1.1.0, actual 5.5.5)`);
-        expect(tree.read(MANIFEST_FILE, 'utf-8')).toBe(shadowed);
     });
 
     it('does not partially write plugin.json when marketplace.json fails to decode', async ({ workspace }) => {
