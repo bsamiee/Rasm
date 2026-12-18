@@ -50,6 +50,7 @@ Rasm/
 ├── Workspace.slnx            # .NET workspace
 ├── global.json               # .NET
 ├── Directory.Packages.props  # .NET central package catalog
+├── Directory.Solution.props  # .NET solution restore
 ├── Directory.Build.props     # .NET
 ├── Directory.Build.targets   # .NET
 ├── NuGet.config              # .NET

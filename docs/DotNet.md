@@ -11,44 +11,45 @@ Files of the .NET workspace and the change each owns:
 |  [01]   | `global.json`                                              | `dotnet test` runner mode alone, never an SDK                              |
 |  [02]   | `NuGet.config`                                             | Feeds, package source mapping, package folder, push destination            |
 |  [03]   | `Workspace.slnx`                                           | Solution membership, folders, configuration mapping of hosted suites       |
-|  [04]   | `Directory.Build.props`                                    | Properties every project reads, `RhinoSdkLine`, `DotNetRuntimeLine`        |
-|  [05]   | `Directory.Build.targets`                                  | Properties and items reading SDK results or project items, imports         |
-|  [06]   | `Directory.Packages.props`                                 | Central package switches and every package version                         |
-|  [07]   | `.config/dotnet/.globalconfig`                             | Analyzer severities of every C# file                                       |
-|  [08]   | `.editorconfig` `[*.{cs,csx}]` and path sections           | C# style options, line width, naming, severities of one path               |
-|  [09]   | `.editorconfig` `[*.{csproj,props,targets}]`               | BuildCheck severities (`build_check.*`)                                    |
-|  [10]   | `.config/dotnet/ClangSharp.targets`                        | C header bindings generated at build                                       |
-|  [11]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`               | Native library resolver of projects binding a `LibraryPath` header         |
-|  [12]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
-|  [13]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes and lists, banned symbols, file-based apps       |
-|  [14]   | `PolySharp` in projects declaring `closed` or `union`      | `IsClosedTypeAttribute`, `UnionAttribute`, `IUnion` on `net10.0`           |
-|  [15]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license root props name for each project referencing ImageSharp |
-|  [16]   | `libs/dotnet/Directory.Build.props`                        | Libraries packable, `PackageTags` from category folder                     |
-|  [17]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost` on Rhino SDK libraries                                         |
-|  [18]   | `products/apps/rhino/Directory.Build.{props,targets}`      | Plug-ins: `.rhp`, publishable, shell and toolbar imports, Yak folder       |
-|  [19]   | `products/developer/roslyn/taraz/Directory.Build.*`        | Roslyn props, packability, linked engine, rule pages, package folders      |
-|  [20]   | `tests/Directory.Build.{props,targets}`                    | Kind from name, runner packages and arguments, Verify, plug-in bodies      |
-|  [21]   | `tests/benchmarks/dotnet/Directory.Build.props`            | BenchmarkDotNet references, portable PDBs, generated-project settings      |
-|  [22]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}` | Rhino host harness                                                         |
-|  [23]   | `tests/support/dotnet/MacOSHost/MacOSHost.{props,targets}` | App harness on macOS, unhosted library on other SDK hosts                  |
-|  [24]   | Hosted suite or benchmark folder `Directory.Build.props`   | Parent import, then harness import                                         |
-|  [25]   | Debugger fixture folder `Directory.Build.props`            | `Debug` configuration of debugger fixtures                                 |
-|  [26]   | `libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/`      | Plug-in layout, icons, Yak manifest, `Rasm.RhinoCommon.globalconfig`       |
-|  [27]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`      | Grasshopper 2 shell of plug-ins referencing it                             |
-|  [28]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`         | Metal library compile, embed, and `AnalyzeMetal`                           |
-|  [29]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/` | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics          |
-|  [30]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`               | Plug-in shell generator `Rasm.RhinoCommon` packs under `analyzers/`        |
-|  [31]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`     | Released and unreleased rules of each analyzer package                     |
-|  [32]   | `<project>/<Name>.csproj`                                  | `Version`, `Description`, references, settings of one project              |
-|  [33]   | `<project>/packages.lock.json`                             | Resolved package graph, written by restore alone                           |
-|  [34]   | `libs/typescript/developer/nx/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx/msbuild` for both plugins              |
-|  [35]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
-|  [36]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
-|  [37]   | `libs/dotnet/data/Rasm.Data/`                              | Storage operations, codecs, memory, folders and remote stores              |
-|  [38]   | `libs/dotnet/data/Rasm.Data.Sqlite/`                       | SQLite files and in-memory databases, full-text and vector search          |
-|  [39]   | `libs/dotnet/data/Rasm.Data.S3/`                           | Bucket objects, conditional writes and staged file sets                    |
-|  [40]   | `libs/dotnet/data/Rasm.Data.Server/`                       | PostgreSQL, ClickHouse, Valkey and tiered caches                           |
-|  [41]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Documents/`            | Document sessions, edits, undo, archives and Rhino store addresses         |
+|  [04]   | `Directory.Solution.props`                                 | Static-graph restore of solution restores                                  |
+|  [05]   | `Directory.Build.props`                                    | Properties every project reads, runtime lines, runtime identifiers         |
+|  [06]   | `Directory.Build.targets`                                  | SDK-result properties and items, package asset rules, imports              |
+|  [07]   | `Directory.Packages.props`                                 | Central package switches and every package version                         |
+|  [08]   | `.config/dotnet/.globalconfig`                             | Analyzer severities of every C# file                                       |
+|  [09]   | `.editorconfig` `[*.{cs,csx}]` and path sections           | C# style options, line width, naming, severities of one path               |
+|  [10]   | `.editorconfig` `[*.{csproj,props,targets}]`               | BuildCheck severities (`build_check.*`)                                    |
+|  [11]   | `.config/dotnet/ClangSharp.targets`                        | C header bindings generated at build                                       |
+|  [12]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`               | Native library resolver of projects binding a `LibraryPath` header         |
+|  [13]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
+|  [14]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes and lists, banned symbols, file-based apps       |
+|  [15]   | `PolySharp` in projects declaring `closed` or `union`      | `IsClosedTypeAttribute`, `UnionAttribute`, `IUnion` on `net10.0`           |
+|  [16]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license root props name for each project referencing ImageSharp |
+|  [17]   | `libs/dotnet/Directory.Build.props`                        | Libraries packable, `PackageTags` from category folder                     |
+|  [18]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost` on Rhino SDK libraries                                         |
+|  [19]   | `products/apps/rhino/Directory.Build.{props,targets}`      | Plug-ins: `.rhp`, publishable, shell and toolbar imports, Yak folder       |
+|  [20]   | `products/developer/roslyn/taraz/Directory.Build.*`        | Roslyn props, packability, linked engine, rule pages, package folders      |
+|  [21]   | `tests/Directory.Build.{props,targets}`                    | Kind from name, runner packages and arguments, Verify, plug-in bodies      |
+|  [22]   | `tests/benchmarks/dotnet/Directory.Build.props`            | BenchmarkDotNet references, portable PDBs, generated-project settings      |
+|  [23]   | `tests/support/dotnet/RhinoHost/RhinoHost.{props,targets}` | Rhino host harness                                                         |
+|  [24]   | `tests/support/dotnet/MacOSHost/MacOSHost.{props,targets}` | App harness on macOS, unhosted library on other SDK hosts                  |
+|  [25]   | Hosted suite or benchmark folder `Directory.Build.props`   | Parent import, then harness import                                         |
+|  [26]   | Debugger fixture folder `Directory.Build.props`            | `Debug` configuration of debugger fixtures                                 |
+|  [27]   | `libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/`      | Plug-in layout, icons, Yak manifest, `Rasm.RhinoCommon.globalconfig`       |
+|  [28]   | `libs/dotnet/rhino/Rasm.Grasshopper/buildTransitive/`      | Grasshopper 2 shell of plug-ins referencing it                             |
+|  [29]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`         | Metal library compile, embed, and `AnalyzeMetal`                           |
+|  [30]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/` | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics          |
+|  [31]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`               | Plug-in shell generator `Rasm.RhinoCommon` packs under `analyzers/`        |
+|  [32]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`     | Released and unreleased rules of each analyzer package                     |
+|  [33]   | `<project>/<Name>.csproj`                                  | `Version`, `Description`, references, settings of one project              |
+|  [34]   | `<project>/packages.lock.json`                             | Resolved package graph, written by restore alone                           |
+|  [35]   | `libs/typescript/developer/nx/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx/msbuild` for both plugins              |
+|  [36]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
+|  [37]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
+|  [38]   | `libs/dotnet/data/Rasm.Data/`                              | Storage operations, codecs, memory, folders and remote stores              |
+|  [39]   | `libs/dotnet/data/Rasm.Data.Sqlite/`                       | SQLite files and in-memory databases, full-text and vector search          |
+|  [40]   | `libs/dotnet/data/Rasm.Data.S3/`                           | Bucket objects, conditional writes and staged file sets                    |
+|  [41]   | `libs/dotnet/data/Rasm.Data.Server/`                       | PostgreSQL, ClickHouse, Valkey and tiered caches                           |
+|  [42]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Documents/`            | Document sessions, edits, undo, archives and Rhino store addresses         |
 
 Storage and document lifetimes:
 - Pass an `IO<Instant>` clock and a body to `StoreAddress.Use` for automatic disposal, or dispose a store from `Open` with `await using`
@@ -181,7 +182,8 @@ Catalog rules (`Directory.Packages.props`):
 - `Version="$(DotNetRuntimeVersion)"` reads the .NET runtime patch on rows that release includes, as does the targeting pack of macOS apps
 - `Rhino SDK` rows hold compile references, `Rhino Host` rows hold Rhino.Inside, and `Platform References` rows hold reference packs
 - `assets/sdks/rhino/` holds the daily's API XML and untracked host DLLs to read, as `RhinoCommon` and `Grasshopper2` restore as packages
-- `Runtime Line` rows hold packages of each .NET major at `DotNetRuntimeLineMinimum` on earlier frameworks, as a range caps newer consumers
+- `Runtime Line` rows hold packages of each .NET major at `DotNetRuntimeLineMinimum` on frameworks before `ToolTargetFramework`, as a range caps newer consumers
+- `Directory.Solution.props` repeats `RestoreUseStaticGraphEvaluation`, as solution restores never read `Directory.Build.props`
 - `Transitive Pinning` rows hold packages no project names, pinned in every project but Roslyn components
 - Feeds other than nuget.org need a `packageSourceMapping` pattern in `NuGet.config`, as nuget.org's `*` pattern otherwise wins
 - Source `local` maps RhinoCommon, Grasshopper, Grasshopper2, and LanguageExt.Core to `NUGET_LOCAL_SOURCE`
@@ -217,7 +219,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [09]   | `ImplicitUsings`                                                 | Root props      | SDK global usings                                 |
 |  [10]   | `Frozen` and `Immutable` usings in place of `Generic`            | Root targets    | Immutable collections by default                  |
 |  [11]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`               | Root props      | Local restores write locks, CI matches them       |
-|  [12]   | `RestoreUseStaticGraphEvaluation`, `RestoreEnableAnalyzerAssets` | Root props      | Static-graph project restores, analyzers in locks |
+|  [12]   | `RestoreUseStaticGraphEvaluation`, `RestoreEnableAnalyzerAssets` | Root props      | Static-graph restores, analyzers in locks         |
 |  [13]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`       | Root props      | No framework fallback, no audit fetch             |
 |  [14]   | `CentralPackageVersionOverrideEnabled` `false`                   | Catalog         | One version per package                           |
 |  [15]   | `CentralPackageTransitivePinningEnabled`                         | Catalog         | Pins in every project but Roslyn components       |
