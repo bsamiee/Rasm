@@ -38,7 +38,7 @@ public sealed class MutatedInputRule() : CompilationStartAnalyzer(Descriptors.Mu
             DataFlow flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
             IOperation? Forward(IOperation held)
                 => held switch {
-                    IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var items } } when !Among(Stripped(items).Type, copied) => items,
+                    IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var items } } when !IsOneOf(SkipConversions(items).Type, copied) => items,
                     IArrayElementReferenceOperation { ArrayReference: var items } => flow.Before(held, stored => stored is ISimpleAssignmentOperation { Target: var target }
                             && target != held && OperationShape.Equivalent(target, held)) switch {
                                 (_, true) => items,
@@ -46,19 +46,19 @@ public sealed class MutatedInputRule() : CompilationStartAnalyzer(Descriptors.Mu
                                 _ => null,
                             },
                     IPropertyReferenceOperation { Instance: { } items, Property: var property }
-                        when Among(property.Type, rhino.Components) || Among(property, elements) || Fulfilled(property).Any(member => Among(member, views)) => items,
-                    IInvocationOperation { Instance: { } items, TargetMethod: var method } when Fulfilled(method).Any(member => Among(member, views)) => items,
+                        when IsOneOf(property.Type, rhino.Components) || IsOneOf(property, elements) || OverriddenOrImplementedMembers(property).Any(member => IsOneOf(member, views)) => items,
+                    IInvocationOperation { Instance: { } items, TargetMethod: var method } when OverriddenOrImplementedMembers(method).Any(member => IsOneOf(member, views)) => items,
                     _ => null,
                 };
 
             IMethodSymbol? source = flow.ReachingDefinitions(receiver, Forward).Select(origin => origin switch {
                 IArgumentOperation { Parameter.RefKind: RefKind.Out, Parent: IInvocationOperation { TargetMethod: var read } }
-                    when Fulfilled(read).Any(member => Among(member, reads)) => read,
-                IInvocationOperation { TargetMethod: var made } when Among(made, morphs) => made,
+                    when OverriddenOrImplementedMembers(read).Any(member => IsOneOf(member, reads)) => read,
+                IInvocationOperation { TargetMethod: var made } when IsOneOf(made, morphs) => made,
                 _ => null,
             }).FirstOrDefault(static method => method is not null);
             if (source is not null)
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.MutatedInput, Named(operation), edited, source.Name));
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.MutatedInput, NameLocation(operation), edited, source.Name));
         }
 
         return [
@@ -68,8 +68,8 @@ public sealed class MutatedInputRule() : CompilationStartAnalyzer(Descriptors.Mu
             }),
             new AnalyzerAction.Operation([OperationKind.PropertyReference], (found, analysis) => {
                 if (found is IPropertyReferenceOperation { Instance: { } receiver, Property: var property }
-                    && InAssemblyOf(property, geometry) && Written(found)
-                    && (Derives(receiver.Type, geometry) || Among(property.ContainingType, rhino.Components) || (morph is not null && Derives(receiver.Type, morph))))
+                    && InAssemblyOf(property, geometry) && IsWrite(found)
+                    && (InheritsFrom(receiver.Type, geometry) || IsOneOf(property.ContainingType, rhino.Components) || (morph is not null && InheritsFrom(receiver.Type, morph))))
                     Report(found, receiver, property.IsIndexer ? property.ContainingType.Name : property.Name, analysis);
             }),
         ];
@@ -92,7 +92,7 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
         ConcurrentDictionary<IParameterSymbol, Layout> layouts = new(SymbolEqualityComparer.Default);
 
         Layout Declared(IParameterSymbol adder, ImmutableArray<ISymbol> callers, CancellationToken cancel)
-            => Among(adder, callers) || adder.ContainingSymbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancel) is not { } syntax
+            => IsOneOf(adder, callers) || adder.ContainingSymbol.DeclaringSyntaxReferences.FirstOrDefault()?.GetSyntax(cancel) is not { } syntax
                 || host.Operation(syntax, cancel) is not IMethodBodyOperation { Parent: null } body
                 ? Layout.s_open
                 : layouts.GetOrAdd(adder, held => Read(held, body, callers.Add(held), cancel));
@@ -100,39 +100,39 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
         Layout Read(IParameterSymbol adder, IMethodBodyOperation body, ImmutableArray<ISymbol> callers, CancellationToken cancel) {
             DataFlow flow = host.Flow(body, ControlFlowGraph.Create(body, cancel), cancel);
             ImmutableArray<IOperation> Origins(IOperation value)
-                => flow.ReachingDefinitions(value, held => held is IInvocationOperation { Instance: { } set, TargetMethod: var method } && Among(method, fluent) ? set : null);
-            bool Received(IOperation value) => flow.ReachingDefinitions(value) is { IsEmpty: false } origins && origins.All(origin => Same(Variable(origin), adder));
+                => flow.ReachingDefinitions(value, held => held is IInvocationOperation { Instance: { } set, TargetMethod: var method } && IsOneOf(method, fluent) ? set : null);
+            bool Received(IOperation value) => flow.ReachingDefinitions(value) is { IsEmpty: false } origins && origins.All(origin => IsSame(Variable(origin), adder));
 
             ImmutableArray<(IOperation Step, ImmutableArray<IOperation> Adders)> steps = [
-                .. body.Descendants().Where(held => Same(held.Type, adder.Type)).Select(static held => (Held: held, User: Consumer(held)))
+                .. body.Descendants().Where(held => IsSame(held.Type, adder.Type)).Select(static held => (Held: held, User: ExplicitParent(held)))
                     .Where(static use => use.User is not (IVariableInitializerOperation or IPropertyReferenceOperation))
                     .GroupBy(static use => (use.User is IArgumentOperation { Parent: { } call } ? call : use.User) ?? use.Held, static use => use.Held)
                     .OrderBy(static group => group.Key.Syntax.Span.End).Select(static group => (group.Key, group.ToImmutableArray())),
             ];
             ImmutableDictionary<SyntaxNode, IInvocationOperation> added = steps.Select(static step => step.Step).OfType<IInvocationOperation>()
-                .Where(call => Same(call.TargetMethod.ContainingType, adder.Type) && call.TargetMethod is { MethodKind: MethodKind.Ordinary, IsStatic: false })
-                .SelectMany(call => call.Arguments.Where(argument => Same(argument.Parameter?.Type, sdk.Parameter)).SelectMany(argument => Origins(argument.Value)).Prepend(call)
+                .Where(call => IsSame(call.TargetMethod.ContainingType, adder.Type) && call.TargetMethod is { MethodKind: MethodKind.Ordinary, IsStatic: false })
+                .SelectMany(call => call.Arguments.Where(argument => IsSame(argument.Parameter?.Type, sdk.Parameter)).SelectMany(argument => Origins(argument.Value)).Prepend(call)
                     .Select(made => (made.Syntax, Call: call)))
                 .GroupBy(static made => made.Syntax).ToImmutableDictionary(static group => group.Key, static group => group.First().Call);
             ImmutableArray<(ImmutableArray<IOperation> Origins, IOperation Value)> varied = [
                 .. from assignment in body.Descendants().OfType<ISimpleAssignmentOperation>()
-                   where assignment.Target is IPropertyReferenceOperation && Among(Target(assignment.Target), sdk.Variability)
+                   where assignment.Target is IPropertyReferenceOperation && IsOneOf(TargetSymbol(assignment.Target), sdk.Variability)
                    let holder = (assignment.Target as IPropertyReferenceOperation)?.Instance
                    select (holder is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ImplicitReceiver }
-                       ? [.. Chain(assignment.Parent, static held => held.Parent).OfType<IObjectCreationOperation>().Take(1)]
+                       ? [.. Iterate(assignment.Parent, static held => held.Parent).OfType<IObjectCreationOperation>().Take(1)]
                        : holder is null ? [] : Origins(holder), assignment.Value),
             ];
-            if (steps.Any(static step => Inside<IAnonymousFunctionOperation>(step.Step) || Inside<ILocalFunctionOperation>(step.Step))
-                || body.Descendants().Any(held => Among(Target(held), overrides))
+            if (steps.Any(static step => IsInside<IAnonymousFunctionOperation>(step.Step) || IsInside<ILocalFunctionOperation>(step.Step))
+                || body.Descendants().Any(held => IsOneOf(TargetSymbol(held), overrides))
                 || varied.Any(write => write.Origins.IsEmpty || write.Origins.Any(origin => !added.ContainsKey(origin.Syntax))))
                 return Layout.s_open;
 
             ImmutableArray<ISymbol> Admitted(IInvocationOperation call) {
-                IObjectCreationOperation? made = call.Arguments.Where(argument => Same(argument.Parameter?.Type, sdk.Parameter))
+                IObjectCreationOperation? made = call.Arguments.Where(argument => IsSame(argument.Parameter?.Type, sdk.Parameter))
                     .SelectMany(argument => Origins(argument.Value)).ToImmutableArray() is [IObjectCreationOperation creation] && InAssemblyOf(creation.Constructor, sdk.Parameter)
                     ? creation : null;
-                ImmutableArray<ISymbol> declared = Among(call.TargetMethod, topological) ? tree
-                    : (made?.Arguments ?? call.Arguments).FirstOrDefault(argument => Same(argument.Parameter?.Type, accessType))?.Value.ConstantValue is { HasValue: true, Value: { } mode }
+                ImmutableArray<ISymbol> declared = IsOneOf(call.TargetMethod, topological) ? tree
+                    : (made?.Arguments ?? call.Arguments).FirstOrDefault(argument => IsSame(argument.Parameter?.Type, accessType))?.Value.ConstantValue is { HasValue: true, Value: { } mode }
                         ? [.. sdk.Reads.Select(static read => read.Access).Where(access => access is IFieldSymbol { ConstantValue: { } value } && value.Equals(mode))]
                         : [];
                 return varied.RemoveAll(write => !write.Origins.Any(origin => added[origin.Syntax] == call)) switch {
@@ -148,14 +148,14 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
             }
 
             ITypeSymbol? Item(IInvocationOperation call)
-                => Bases((call.Arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, sdk.Parameter))?.Value is { } given ? Stripped(given) : call).Type)
-                    .OfType<INamedTypeSymbol>().FirstOrDefault(held => Same(held, typed))?.TypeArguments[0];
+                => BaseTypesAndSelf((call.Arguments.FirstOrDefault(argument => IsSame(argument.Parameter?.Type, sdk.Parameter))?.Value is { } given ? SkipConversions(given) : call).Type)
+                    .OfType<INamedTypeSymbol>().FirstOrDefault(held => IsSame(held, typed))?.TypeArguments[0];
 
             Layout Segment(IOperation step, ImmutableArray<IOperation> adders)
                 => step is not IInvocationOperation call || !adders.All(Received) ? Layout.s_open
                     : added.ContainsKey(call.Syntax) ? new([(Admitted(call), Item(call))], Closed: true)
                     : call is { IsVirtual: false, Arguments: var given }
-                        && given.RemoveAll(argument => !Same(argument.Value.Type, adder.Type)) is [{ Parameter.OriginalDefinition: var forwarded }]
+                        && given.RemoveAll(argument => !IsSame(argument.Value.Type, adder.Type)) is [{ Parameter.OriginalDefinition: var forwarded }]
                         ? Declared(forwarded, callers, cancel)
                     : Layout.s_open;
 
@@ -191,24 +191,24 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
                 .ToLookup(static row => row.Member, static row => row.Access, SymbolEqualityComparer.Default);
             return new AnalyzerAction.MemberReference([.. accepted.Select(static group => group.Key)], (found, analysis) => {
                 if (found is not IInvocationOperation { Instance: { } receiver } call || Argument(call, 0) is not { ConstantValue: { HasValue: true, Value: int and >= 0 and var index } }
-                    || analysis.ContainingSymbol is not IMethodSymbol method || !Overridden(method).Any(held => Among(held, sdk.Processes))
-                    || method.Parameters.FirstOrDefault(parameter => Same(parameter.Type, data)) is not { } input
-                    || Fulfilled(call.TargetMethod).Select(Declaration).FirstOrDefault(accepted.Contains) is not { } used
-                    || Bases(method.ContainingType).SelectMany(type => declarations.SelectMany(declaration => type.GetMembers(declaration.Name))).OfType<IMethodSymbol>()
-                        .FirstOrDefault(held => Overridden(held).Any(member => Among(member, declarations))) is not { Parameters: [var adder] })
+                    || analysis.ContainingSymbol is not IMethodSymbol method || !OverriddenMembersAndSelf(method).Any(held => IsOneOf(held, sdk.Processes))
+                    || method.Parameters.FirstOrDefault(parameter => IsSame(parameter.Type, data)) is not { } input
+                    || OverriddenOrImplementedMembers(call.TargetMethod).Select(OriginalDeclaration).FirstOrDefault(accepted.Contains) is not { } used
+                    || BaseTypesAndSelf(method.ContainingType).SelectMany(type => declarations.SelectMany(declaration => type.GetMembers(declaration.Name))).OfType<IMethodSymbol>()
+                        .FirstOrDefault(held => OverriddenMembersAndSelf(held).Any(member => IsOneOf(member, declarations))) is not { Parameters: [var adder] })
                     return;
 
                 (ImmutableArray<ISymbol> admitted, ITypeSymbol? item) = Declared(adder.OriginalDefinition, [], analysis.CancellationToken).Slots.ElementAtOrDefault(index);
                 ISymbol? refused = admitted.IsDefault ? null : admitted.FirstOrDefault(access => !accepted[used].Contains(access, SymbolEqualityComparer.Default));
                 Diagnostic? finding = refused is not null
-                    ? !Root(call).Descendants().Any(held => Among(Target(held), queries))
-                        && (admitted.Length is 1 ? rows.FirstOrDefault(row => Same(row.Access, refused)).Fitted : query) is { } fitted
-                        ? Diagnostic.Create(Descriptors.MismatchedAccess, Named(call), call.TargetMethod.Name, index, refused.Name, fitted.Name) : null
-                    : Same(used, sdk.Reads[0].Fitted) && call.TargetMethod.TypeArguments is [var read] && item is not null && Unreadable(item, read)
-                        ? Diagnostic.Create(Descriptors.MismatchedItem, Named(call), read.ToDisplayString(s_shown), index, item.ToDisplayString(s_shown)) : null;
+                    ? !Root(call).Descendants().Any(held => IsOneOf(TargetSymbol(held), queries))
+                        && (admitted.Length is 1 ? rows.FirstOrDefault(row => IsSame(row.Access, refused)).Fitted : query) is { } fitted
+                        ? Diagnostic.Create(Descriptors.MismatchedAccess, NameLocation(call), call.TargetMethod.Name, index, refused.Name, fitted.Name) : null
+                    : IsSame(used, sdk.Reads[0].Fitted) && call.TargetMethod.TypeArguments is [var read] && item is not null && Unreadable(item, read)
+                        ? Diagnostic.Create(Descriptors.MismatchedItem, NameLocation(call), read.ToDisplayString(s_displayFormat), index, item.ToDisplayString(s_displayFormat)) : null;
                 if (finding is not null
                     && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(receiver) is { IsEmpty: false } origins
-                    && origins.All(origin => Same(Variable(origin), input)))
+                    && origins.All(origin => IsSame(Variable(origin), input)))
                     analysis.ReportDiagnostic(finding);
             });
         }

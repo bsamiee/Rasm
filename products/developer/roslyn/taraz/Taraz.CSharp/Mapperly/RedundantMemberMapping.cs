@@ -16,11 +16,11 @@ public sealed class RedundantMemberMappingRule() : CompilationStartAnalyzer(Desc
         ISymbol? MemberOf(INamedTypeSymbol owner, string name, StringComparer comparer)
             => owner.GetMembers().Where(member => !member.IsStatic && member is IFieldSymbol or IPropertySymbol { IsIndexer: false }
                     && comparer.Equals(member.Name, name)).Take(2).ToImmutableArray()
-                is [var member] && Marked(member, mappers.Ignore) is null && Marked(member, obsolete) is null ? member : null;
+                is [var member] && FindAttribute(member, mappers.Ignore) is null && FindAttribute(member, obsolete) is null ? member : null;
         bool Snake(INamedTypeSymbol owner, string input, string output, ISymbol? strategy)
-            => (Same(strategy, mappers.SnakeCase) || Same(strategy, mappers.UpperSnakeCase))
+            => (IsSame(strategy, mappers.SnakeCase) || IsSame(strategy, mappers.UpperSnakeCase))
             && output.Split('_') is { Length: > 1 } words
-            && words.All(word => word.Length > 0 && word.All(letter => Same(strategy, mappers.SnakeCase) ? letter is >= 'a' and <= 'z' : letter is >= 'A' and <= 'Z'))
+            && words.All(word => word.Length > 0 && word.All(letter => IsSame(strategy, mappers.SnakeCase) ? letter is >= 'a' and <= 'z' : letter is >= 'A' and <= 'Z'))
             && input.SequenceEqual(words.SelectMany(static word => word.Select(static (letter, at) => at is 0 ? char.ToUpperInvariant(letter) : char.ToLowerInvariant(letter))))
             && owner.GetMembers().All(member => string.Equals(member.Name, input, StringComparison.Ordinal)
                 || (!string.Equals(member.Name, output, StringComparison.Ordinal)
@@ -30,9 +30,9 @@ public sealed class RedundantMemberMappingRule() : CompilationStartAnalyzer(Desc
             new AnalyzerAction.Symbol([SymbolKind.NamedType], (symbol, analysis) => {
                 foreach ((IMethodSymbol mapping, AttributeData mark) in
                     from method in mappers.Mapper(symbol) is null ? [] : ((INamedTypeSymbol)symbol).GetMembers().OfType<IMethodSymbol>()
-                    where method is { IsPartialDefinition: true, IsGenericMethod: false } && Marked(method, mappers.Include) is null
+                    where method is { IsPartialDefinition: true, IsGenericMethod: false } && FindAttribute(method, mappers.Include) is null
                     from attribute in method.GetAttributes()
-                    where Same(attribute.AttributeClass, mappers.Property) && attribute.NamedArguments.IsEmpty
+                    where IsSame(attribute.AttributeClass, mappers.Property) && attribute.NamedArguments.IsEmpty
                     select (method, attribute))
                     if (mark.ApplicationSyntaxReference?.GetSyntax(analysis.CancellationToken) is AttributeSyntax written
                         && host.Operation(written, analysis.CancellationToken) is IAttributeOperation {
@@ -44,16 +44,16 @@ public sealed class RedundantMemberMappingRule() : CompilationStartAnalyzer(Desc
                         && mappers.Mapper(symbol) is { } mapper
                         && source.BaseType?.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType
                         && target.BaseType?.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType
-                        && !Same(source, target)
+                        && !IsSame(source, target)
                         && !mappers.Widened(mapper)
                         && mappers.Naming(mapper) is var strategy
                         && target.InstanceConstructors.Where(static made => made.DeclaredAccessibility is Accessibility.Public or Accessibility.Internal)
                             .SelectMany(static made => made.Parameters).ToImmutableArray() is var parameters
-                        && (Same(strategy, mappers.CaseInsensitive) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal) is var comparer
+                        && (IsSame(strategy, mappers.CaseInsensitive) ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal) is var comparer
                         && (comparer.Equals(fromName, toName) || (parameters.IsEmpty && Snake(source, fromName, toName, strategy)))
                         && !mapping.GetAttributes().Any(other => other.ConstructorArguments is [{ Value: string ignored }, ..]
-                            && ((Same(other.AttributeClass, mappers.IgnoreSource) && comparer.Equals(ignored, fromName))
-                                || (Same(other.AttributeClass, mappers.IgnoreTarget) && comparer.Equals(ignored, toName))))
+                            && ((IsSame(other.AttributeClass, mappers.IgnoreSource) && comparer.Equals(ignored, fromName))
+                                || (IsSame(other.AttributeClass, mappers.IgnoreTarget) && comparer.Equals(ignored, toName))))
                         && MemberOf(source, fromName, parameters.IsEmpty ? comparer : StringComparer.OrdinalIgnoreCase) is { } input
                         && input is IFieldSymbol { DeclaredAccessibility: Accessibility.Public }
                             or IPropertySymbol { GetMethod.DeclaredAccessibility: Accessibility.Public }
@@ -72,8 +72,8 @@ public sealed class RedundantMemberMappingRule() : CompilationStartAnalyzer(Desc
     private static bool Names(IOperation operation, ISymbol member)
         => operation is not INameOfOperation name
         || name.Argument switch {
-            IPropertyReferenceOperation property => Same(member, property.Property),
-            IFieldReferenceOperation field => Same(member, field.Field),
+            IPropertyReferenceOperation property => IsSame(member, property.Property),
+            IFieldReferenceOperation field => IsSame(member, field.Field),
             _ => false,
         };
 }

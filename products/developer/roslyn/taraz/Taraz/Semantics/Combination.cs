@@ -7,7 +7,7 @@ namespace Taraz;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record Combination(BinaryOperatorKind Family, double Factor, ImmutableArray<(IOperation Term, bool Inverse)> Terms) {
-    internal bool Commutes => Terms.All(static term => Pure(term.Term));
+    internal bool Commutes => Terms.All(static term => IsSideEffectFree(term.Term));
 
     internal static Combination? Of(IOperation operation) {
         if (FamilyOf(operation) is not { } family) return null;
@@ -49,7 +49,7 @@ internal sealed record Combination(BinaryOperatorKind Family, double Factor, Imm
         };
 
     private static IEnumerable<(IOperation Term, bool Inverse)> Flattened(IOperation operation, BinaryOperatorKind family, bool inverse)
-        => Stripped(operation) is { ConstantValue.HasValue: false } held && FamilyOf(held) == family && SymbolEqualityComparer.Default.Equals(held.Type, operation.Type)
+        => SkipConversions(operation) is { ConstantValue.HasValue: false } held && FamilyOf(held) == family && SymbolEqualityComparer.Default.Equals(held.Type, operation.Type)
             ? held switch {
                 IBinaryOperation binary => Flattened(binary.LeftOperand, family, inverse)
                     .Concat(Flattened(binary.RightOperand, family, inverse ^ binary.OperatorKind is BinaryOperatorKind.Subtract or BinaryOperatorKind.Divide)),

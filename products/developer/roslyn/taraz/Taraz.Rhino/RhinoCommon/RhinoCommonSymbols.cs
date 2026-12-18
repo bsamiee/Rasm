@@ -200,7 +200,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
                 "O:Rhino.Input.RhinoGet.GetPointOnMesh", "O:Rhino.Render.RenderContentType.NewContentFromTypeId").OfType<IMethodSymbol>()
             from stated in active.ContainingType.GetMembers(active.Name).OfType<IMethodSymbol>()
             where stated.Parameters.Length == active.Parameters.Length + 1 && stated.Parameters.Any(document =>
-                (document.Type.SpecialType is SpecialType.System_UInt32 || Same(document.Type, Document))
+                (document.Type.SpecialType is SpecialType.System_UInt32 || IsSame(document.Type, Document))
                 && stated.Arity == active.Arity && stated.IsStatic == active.IsStatic
                 && SymbolEqualityComparer.Default.Equals(stated.ReturnType, active.ReturnType)
                 && stated.Parameters.Where(parameter => parameter.Ordinal != document.Ordinal)
@@ -242,9 +242,9 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             "T:Rhino.DocObjects.Material", "T:Rhino.DocObjects.PhysicallyBasedMaterial", "T:Rhino.Display.DisplayMaterial", "T:Rhino.Display.DisplayAttributeMaterial")
             .OfType<INamedTypeSymbol>()
         from read in owner.GetMembers().OfType<IMethodSymbol>()
-        where read.Name.StartsWith("Get", StringComparison.Ordinal) && Same(read.ReturnType is IArrayTypeSymbol { ElementType: var element } ? element : read.ReturnType, texture)
+        where read.Name.StartsWith("Get", StringComparison.Ordinal) && IsSame(read.ReturnType is IArrayTypeSymbol { ElementType: var element } ? element : read.ReturnType, texture)
         from write in owner.GetMembers($"Set{read.Name[3..].TrimEnd('s')}").OfType<IMethodSymbol>()
-        where write.Parameters is [{ Type: var given }, ..] && Same(given, texture)
+        where write.Parameters is [{ Type: var given }, ..] && IsSame(given, texture)
         select ((ISymbol)read, (ISymbol)write));
 
     // --- [COMMANDS]
@@ -469,7 +469,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         .. from encoder in host.Members("T:Metal.IMTLCommandEncoder")
            from owner in host.Members("T:Metal.IMTLCommandBuffer", "T:Metal.IMTLParallelRenderCommandEncoder", "T:Metal.MTLCommandBuffer_Extensions").OfType<INamedTypeSymbol>()
            from made in owner.GetMembers()
-           where made is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary } && Typed(made)?.AllInterfaces.Any(face => Same(face, encoder)) is true
+           where made is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary } && MemberType(made)?.AllInterfaces.Any(face => IsSame(face, encoder)) is true
            select made,
     ];
 
@@ -494,7 +494,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
     internal ImmutableArray<ISymbol> Unsets { get; } = [
         .. host.Members("F:Rhino.RhinoMath.UnsetValue", "F:Rhino.RhinoMath.UnsetSingle", "F:Rhino.RhinoMath.UnsetIntIndex"),
         .. host.Type("T:Rhino.Geometry.Point3d")?.ContainingNamespace.GetTypeMembers().Where(static type => type.TypeKind is TypeKind.Struct)
-            .SelectMany(static type => type.GetMembers("Unset").Where(member => member.IsStatic && Same(type, Typed(member)))) ?? [],
+            .SelectMany(static type => type.GetMembers("Unset").Where(member => member.IsStatic && IsSame(type, MemberType(member)))) ?? [],
     ];
 
     internal ImmutableArray<ISymbol> UnsetResults { get; } = host.Members(
@@ -526,7 +526,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     internal ImmutableArray<ISymbol> LegacySweeper { get; } = host.Members("P:Rhino.Geometry.SweepTwoRail.UseLegacySweeper");
 
-    internal ImmutableArray<ISymbol> RailSweeps => field.IsDefault ? field = [.. Sweeps.Where(sweep => LegacySweeper.Any(legacy => Same(legacy.ContainingType, sweep.ContainingType)))] : field;
+    internal ImmutableArray<ISymbol> RailSweeps => field.IsDefault ? field = [.. Sweeps.Where(sweep => LegacySweeper.Any(legacy => IsSame(legacy.ContainingType, sweep.ContainingType)))] : field;
 
     internal ImmutableArray<(ImmutableArray<ISymbol> Outputs, ImmutableArray<ISymbol> Requests)> Requested { get; } = [
         (host.Members("P:Rhino.Geometry.MeshSplitOptions.OpenCutEnds"), host.Members("P:Rhino.Geometry.MeshSplitOptions.RequestOpenCutEnds")),
@@ -562,11 +562,12 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
 
     // --- [OPERATIONS]
 
-    internal bool EtoMember(ISymbol member) => Control is { } control && !member.IsStatic && Derives(member.ContainingType, control);
+    internal bool EtoMember(ISymbol member) => Control is { } control && !member.IsStatic && InheritsFrom(member.ContainingType, control);
 
-    internal bool Bound(ISymbol member) => EtoMember(member) || Among(member, ThreadBound);
+    internal bool Bound(ISymbol member) => EtoMember(member) || IsOneOf(member, ThreadBound);
 
-    internal bool InterfaceType(ITypeSymbol? type) => type?.ContainingNamespace is { } space && Containers(host.Compilation.GetCompilationNamespace(space)).Any(held => Same(held, _interface));
+    internal bool InterfaceType(ITypeSymbol? type)
+        => type?.ContainingNamespace is { } space && ContainingSymbols(host.Compilation.GetCompilationNamespace(space)).Any(held => IsSame(held, _interface));
 
     private static ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Pairs(IEnumerable<(ISymbol Key, ISymbol Value)> rows)
         => rows.GroupBy(static row => row.Key, static row => row.Value, SymbolEqualityComparer.Default)
@@ -584,7 +585,7 @@ internal sealed class EffectSdk(CompilationStart host) {
     internal ImmutableArray<ISymbol> Sequences { get; } = [
         .. from lower in new[] { host.Type("T:LanguageExt.Lower") }
            from method in host.Members("O:LanguageExt.IOExtensions.op_RightShift").OfType<IMethodSymbol>()
-           where method.Parameters is [_, { Type: var next }] && !Same(next, lower)
+           where method.Parameters is [_, { Type: var next }] && !IsSame(next, lower)
            select method,
     ];
 
@@ -604,6 +605,6 @@ internal sealed class EffectSdk(CompilationStart host) {
     ];
 
     internal bool Releasing(IInvocationOperation call, IParameterSymbol parameter)
-        => (Among(call.TargetMethod, Uses) && parameter.Ordinal is 1)
-        || (Among(call.TargetMethod, Releases) && parameter.Ordinal == call.TargetMethod.Parameters.Length - 1);
+        => (IsOneOf(call.TargetMethod, Uses) && parameter.Ordinal is 1)
+        || (IsOneOf(call.TargetMethod, Releases) && parameter.Ordinal == call.TargetMethod.Parameters.Length - 1);
 }

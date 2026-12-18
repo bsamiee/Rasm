@@ -13,10 +13,10 @@ namespace Taraz.CSharp;
 internal static class Views {
     internal static IOperation? Source(IOperation operation, ImmutableArray<ISymbol> views)
         => operation switch {
-            IInvocationOperation { Instance: { } instance, TargetMethod: var method } when Among(method, views) => instance,
-            IImplicitIndexerReferenceOperation { IndexerSymbol: var slice, Instance: var instance } when Among(slice, views) => instance,
-            IPropertyReferenceOperation { Instance: { } instance, Property: var property } when Among(property, views) => instance,
-            IConversionOperation { OperatorMethod: { } method, Operand: var operand } when Among(method, views) => operand,
+            IInvocationOperation { Instance: { } instance, TargetMethod: var method } when IsOneOf(method, views) => instance,
+            IImplicitIndexerReferenceOperation { IndexerSymbol: var slice, Instance: var instance } when IsOneOf(slice, views) => instance,
+            IPropertyReferenceOperation { Instance: { } instance, Property: var property } when IsOneOf(property, views) => instance,
+            IConversionOperation { OperatorMethod: { } method, Operand: var operand } when IsOneOf(method, views) => operand,
             _ => null,
         };
 }
@@ -37,15 +37,15 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
 
     private static bool Alike(IOperation origin, IOperation resource)
         => (origin.Syntax == resource.Syntax && origin.Kind == resource.Kind)
-        || (origin is IParameterReferenceOperation { Parameter: var parameter } && Same(Variable(resource), parameter));
+        || (origin is IParameterReferenceOperation { Parameter: var parameter } && IsSame(Variable(resource), parameter));
 
     private static bool Outlives(IOperation found, SyntaxNode scope, DataFlow flow)
         => found switch {
             IReturnOperation or ISimpleAssignmentOperation { Target: IParameterReferenceOperation { Parameter.RefKind: RefKind.Out or RefKind.Ref } } => true,
             ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation }
-                => flow.Reads(found).Any(read => !scope.Span.Contains(read.Syntax.Span) && Consumer(read) is not (IIsPatternOperation or IBinaryOperation)),
+                => flow.Reads(found).Any(read => !scope.Span.Contains(read.Syntax.Span) && ExplicitParent(read) is not (IIsPatternOperation or IBinaryOperation)),
             ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } target }
-                => Backed(target.Member) && !Root(found).Descendants().Any(held => held.Syntax != target.Syntax && Same(Holder(held), target.Member) && Written(held)),
+                => HasBackingField(target.Member) && !Root(found).Descendants().Any(held => held.Syntax != target.Syntax && IsSame(ReferencedSymbol(held), target.Member) && IsWrite(held)),
             _ => false,
         };
 
@@ -94,7 +94,8 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
         }
 
         private bool Lost(IOperation value, ImmutableArray<(IOperation Resource, ISymbol? Variable, SyntaxNode Scope)> scopes, DataFlow flow)
-            => Stripped(value) is IConditionalOperation { Condition: var tested, WhenTrue: var chosen, WhenFalse: { } otherwise } && scopes.Any(scope => Chosen(scope.Resource, tested) is not null)
+            => SkipConversions(value) is IConditionalOperation { Condition: var tested, WhenTrue: var chosen, WhenFalse: { } otherwise }
+                && scopes.Any(scope => Chosen(scope.Resource, tested) is not null)
                 ? Lost(chosen, [.. scopes.Select(scope => Chosen(scope.Resource, tested) is { WhenTrue: var arm } ? (arm, scope.Variable, scope.Scope) : scope)], flow)
                     && Lost(otherwise, [.. scopes.Select(scope => Chosen(scope.Resource, tested) is { WhenFalse: { } arm } ? (arm, scope.Variable, scope.Scope) : scope)], flow)
                 : Aliases(value, scopes, flow) || (flow.ReachingDefinitions(value, view => Views.Source(view, _narrowed)) is { IsEmpty: false } origins
@@ -103,34 +104,34 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
                     && origins.All(origin => Released(origin, released)
                         || (Owner(origin) is { } owner && (Aliases(owner, scopes, flow)
                             || (flow.ReachingDefinitions(owner) is { IsEmpty: false } sources && sources.All(source => Released(source, released)))))
-                        || Deferred(origin).Any(function => function.Descendants().Any(read => Variable(read) is { } variable && scopes.Any(scope => Same(scope.Variable, variable))))));
+                        || Deferred(origin).Any(function => function.Descendants().Any(read => Variable(read) is { } variable && scopes.Any(scope => IsSame(scope.Variable, variable))))));
 
         private static bool Released(IOperation origin, ImmutableArray<IOperation> released) => released.Any(resource => Alike(origin, resource));
 
         private static IConditionalOperation? Chosen(IOperation resource, IOperation tested)
-            => Stripped(resource) is IConditionalOperation { Condition: var condition } choice && SameValue(Stripped(condition), Stripped(tested)) ? choice : null;
+            => SkipConversions(resource) is IConditionalOperation { Condition: var condition } choice && IsSameValue(SkipConversions(condition), SkipConversions(tested)) ? choice : null;
 
         private static bool Aliases(IOperation value, ImmutableArray<(IOperation Resource, ISymbol? Variable, SyntaxNode Scope)> scopes, DataFlow flow)
-            => Reached([Stripped(value)], held => flow.Definitions(held) is [var write] ? write switch {
-                IVariableDeclaratorOperation { Initializer.Value: var given } => [Stripped(given)],
-                ISimpleAssignmentOperation { Value: var given } => [Stripped(given)],
+            => TraverseBreadthFirst([SkipConversions(value)], held => flow.Definitions(held) is [var write] ? write switch {
+                IVariableDeclaratorOperation { Initializer.Value: var given } => [SkipConversions(given)],
+                ISimpleAssignmentOperation { Value: var given } => [SkipConversions(given)],
                 _ => [],
-            } : []).Any(held => Variable(held) is { } variable && scopes.Any(scope => Same(scope.Variable, variable)));
+            } : []).Any(held => Variable(held) is { } variable && scopes.Any(scope => IsSame(scope.Variable, variable)));
 
         // --- [SCOPES]
 
         private IEnumerable<(IOperation Resource, ISymbol? Variable, SyntaxNode Scope)> Scopes(IOperation site)
-            => Chain(site.Parent, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+            => Iterate(site.Parent, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
                 .SelectMany(held => Scoped(held, site.Syntax.Span));
 
         private IEnumerable<(IOperation Resource, ISymbol? Variable, SyntaxNode Scope)> Scoped(IOperation held, TextSpan site)
             => held switch {
                 IUsingOperation { Resources: IVariableDeclarationGroupOperation group } => Declared(group, held.Syntax),
-                IUsingOperation { Resources: var resource } => [(resource, Variable(Stripped(resource)), held.Syntax)],
+                IUsingOperation { Resources: var resource } => [(resource, Variable(SkipConversions(resource)), held.Syntax)],
                 IBlockOperation { Operations: var steps } => steps.TakeWhile(step => step.Syntax.SpanStart < site.Start).OfType<IUsingDeclarationOperation>()
                     .SelectMany(step => Declared(step.DeclarationGroup, held.Syntax)),
                 ITryOperation { Finally: { Operations: var steps } cleanup } when !cleanup.Syntax.Span.Contains(site)
-                    => steps.Select(Disposed).OfType<IOperation>().Select(resource => (resource, Variable(Stripped(resource)), held.Syntax)),
+                    => steps.Select(Disposed).OfType<IOperation>().Select(resource => (resource, Variable(SkipConversions(resource)), held.Syntax)),
                 _ => [],
             };
 
@@ -149,20 +150,20 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
             => origin switch {
                 IPropertyReferenceOperation { Instance: { Type: { } owner } instance, Property: var property } when Lends(property, property.Type, owner) => instance,
                 IInvocationOperation { Instance: { Type: { } owner } instance, TargetMethod: var method }
-                    when Lends(method, method.ReturnType, owner) && !method.Parameters.Any(parameter => parameter.Type is IArrayTypeSymbol || Among(parameter.Type, _views)) => instance,
+                    when Lends(method, method.ReturnType, owner) && !method.Parameters.Any(parameter => parameter.Type is IArrayTypeSymbol || IsOneOf(parameter.Type, _views)) => instance,
                 _ => null,
             };
 
         private bool Lends(ISymbol member, ITypeSymbol view, ITypeSymbol owner)
-            => Fulfilled(member).Any(held => Among(held, _contracts))
-            || (!IsInSource(member) && (Among(view, _lent) || (Among(view, _views) && (Among(owner, _lenders) || owner.AllInterfaces.Any(face => Among(face, _lenders))))));
+            => OverriddenOrImplementedMembers(member).Any(held => IsOneOf(held, _contracts))
+            || (!IsInSource(member) && (IsOneOf(view, _lent) || (IsOneOf(view, _views) && (IsOneOf(owner, _lenders) || owner.AllInterfaces.Any(face => IsOneOf(face, _lenders))))));
 
         private IEnumerable<IAnonymousFunctionOperation> Deferred(IOperation origin)
             => origin switch {
                 IAnonymousFunctionOperation function => [function],
                 IDelegateCreationOperation { Target: var target } => Deferred(target),
-                IInvocationOperation { TargetMethod: var method, Arguments: var given } when Among(method, _deferred)
-                    => given.SelectMany(argument => Deferred(Stripped(argument.Value))),
+                IInvocationOperation { TargetMethod: var method, Arguments: var given } when IsOneOf(method, _deferred)
+                    => given.SelectMany(argument => Deferred(SkipConversions(argument.Value))),
                 _ => [],
             };
     }
@@ -181,13 +182,13 @@ public sealed class AdvancedBufferViewRule() : CompilationStartAnalyzer(Descript
         ImmutableArray<ISymbol> narrowed = host.Members(
             $"O:{span}.{nameof(Span<>.Slice)}", $"O:{memory}.{nameof(Memory<>.Slice)}", $"P:{memory}.{nameof(Memory<>.Span)}", $"P:{span}.Item(System.Int32)");
         bool Commits(IInvocationOperation call, IOperation receiver, IOperation scope, DataFlow flow)
-            => call.Instance is { } committed && Fulfilled(call.TargetMethod).Any(member => Among(member, advances))
+            => call.Instance is { } committed && OverriddenOrImplementedMembers(call.TargetMethod).Any(member => IsOneOf(member, advances))
             && (Shared(receiver, committed, scope)
                 || (receiver.Type?.IsReferenceType is true && committed.Type?.IsReferenceType is true
                     && flow.ReachingDefinitions(receiver) is [var acquired] && flow.ReachingDefinitions(committed) is [var advanced] && Shared(acquired, advanced, scope)));
         bool Advanced(IOperation view, IOperation use, DataFlow flow)
             => flow.ReachingDefinitions(view, held => Views.Source(held, narrowed)) is [IInvocationOperation { Instance: { } receiver } acquired, ..] origins
-            && origins.All(origin => origin.Syntax == acquired.Syntax) && Fulfilled(acquired.TargetMethod).Any(member => Among(member, acquisitions))
+            && origins.All(origin => origin.Syntax == acquired.Syntax) && OverriddenOrImplementedMembers(acquired.TargetMethod).Any(member => IsOneOf(member, acquisitions))
             && Root(use) is var scope
             && flow.Before(use, held => held is IInvocationOperation call && (call.Syntax == acquired.Syntax || Commits(call, receiver, scope, flow)))
                 .Nearest.Any(held => held.Syntax != acquired.Syntax && flow.Reaches(held, use, step => step.Syntax == acquired.Syntax));
@@ -212,7 +213,7 @@ public sealed class AdvancedBufferViewRule() : CompilationStartAnalyzer(Descript
     private static IOperation? View(IOperation found, ISymbol owner, ImmutableArray<ISymbol> writable)
         => found switch {
             IReturnOperation { ReturnedValue: { } result } when owner is IMethodSymbol { ReturnsByRef: true } && Indexed(result, writable) is { } view => view,
-            IReturnOperation { ReturnedValue: { } result } when Among(result.Type, writable) => result,
+            IReturnOperation { ReturnedValue: { } result } when IsOneOf(result.Type, writable) => result,
             ISimpleAssignmentOperation { IsRef: true } => null,
             IAssignmentOperation { Target: var target } => Indexed(target, writable),
             IIncrementOrDecrementOperation { Target: var target } => Indexed(target, writable),
@@ -221,8 +222,8 @@ public sealed class AdvancedBufferViewRule() : CompilationStartAnalyzer(Descript
 
     private static IOperation? Indexed(IOperation target, ImmutableArray<ISymbol> writable)
         => target switch {
-            IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } when Among(instance.Type, writable) => instance,
-            IImplicitIndexerReferenceOperation { Instance: { } instance } when Among(instance.Type, writable) => instance,
+            IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } instance } when IsOneOf(instance.Type, writable) => instance,
+            IImplicitIndexerReferenceOperation { Instance: { } instance } when IsOneOf(instance.Type, writable) => instance,
             ILocalReferenceOperation { Local.RefKind: RefKind.Ref } local => local,
             _ => null,
         };
@@ -232,15 +233,15 @@ public sealed class AdvancedBufferViewRule() : CompilationStartAnalyzer(Descript
             (IConversionOperation { Conversion: { IsIdentity: true } or { IsReference: true }, Operand: var operand }, _) => Shared(operand, right, body),
             (_, IConversionOperation { Conversion: { IsIdentity: true } or { IsReference: true }, Operand: var operand }) => Shared(left, operand, body),
             (IFieldReferenceOperation { Field: { IsReadOnly: true, RefKind: RefKind.None, Type.IsReferenceType: true } field, Instance: var first },
-                IFieldReferenceOperation { Field: var other, Instance: var second }) when Same(field, other)
-                && !body.DescendantsAndSelf().OfType<IFieldReferenceOperation>().Any(reference => Same(reference.Field, field) && Written(reference))
+                IFieldReferenceOperation { Field: var other, Instance: var second }) when IsSame(field, other)
+                && !body.DescendantsAndSelf().OfType<IFieldReferenceOperation>().Any(reference => IsSame(reference.Field, field) && IsWrite(reference))
                 => Shared(first, second, body),
             (IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
                 IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }) => true,
             (null, null) => true,
             ( { } first, { } second) when Variable(first) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol { RefKind: RefKind.None }) and var variable
-                && Same(variable, Variable(second))
-                => !References(body, variable).Any(static held => Written(held)
+                && IsSame(variable, Variable(second))
+                => !References(body, variable).Any(static held => IsWrite(held)
                     || held.Parent is IAddressOfOperation or ISimpleAssignmentOperation { IsRef: true }
                         or IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.IsRef: true } }),
             _ => false,
@@ -261,9 +262,9 @@ public sealed class CachedCompilationRule() : CompilationStartAnalyzer(Descripto
             new AnalyzerAction.MemberReference(
                 host.Members($"{Providers}.Select", $"{Providers}.SelectMany", $"{Syntax}.CreateSyntaxProvider", $"{Syntax}.ForAttributeWithMetadataName"), (found, analysis) => {
                     if (found is IInvocationOperation { Type: INamedTypeSymbol { TypeArguments: [var cached] } }
-                        && Reached<ITypeSymbol>([cached], held => Parts(held, analysis.CancellationToken), SymbolEqualityComparer.Default)
-                            .FirstOrDefault(held => Bases(held).Concat(held.AllInterfaces).Any(type => Among(type, owned))) is { } run)
-                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.CachedCompilation, Named(found), cached.ToDisplayString(s_shown), run.ToDisplayString(s_shown)));
+                        && TraverseBreadthFirst<ITypeSymbol>([cached], held => Parts(held, analysis.CancellationToken), SymbolEqualityComparer.Default)
+                            .FirstOrDefault(held => BaseTypesAndSelf(held).Concat(held.AllInterfaces).Any(type => IsOneOf(type, owned))) is { } run)
+                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.CachedCompilation, NameLocation(found), cached.ToDisplayString(s_displayFormat), run.ToDisplayString(s_displayFormat)));
                 }),
         ];
     }
@@ -275,7 +276,8 @@ public sealed class CachedCompilationRule() : CompilationStartAnalyzer(Descripto
             INamedTypeSymbol { TypeKind: not TypeKind.Delegate } type => [
                 .. type.TypeKind is TypeKind.Class or TypeKind.Struct || type.AllInterfaces.Any(static face => face.SpecialType is SpecialType.System_Collections_IEnumerable)
                     ? type.TypeArguments : [],
-                .. Bases(type.OriginalDefinition).SelectMany(static owner => owner.GetMembers()).OfType<IFieldSymbol>().Where(static field => !field.IsStatic).Select(static field => field.Type),
+                .. BaseTypesAndSelf(type.OriginalDefinition).SelectMany(static owner => owner.GetMembers()).OfType<IFieldSymbol>()
+                    .Where(static field => !field.IsStatic).Select(static field => field.Type),
                 .. type.IsClosed ? type.GetClosedDerivedTypeInfo(token).ClosedDerivedTypes.CastArray<ITypeSymbol>() : [],
             ],
             _ => [],

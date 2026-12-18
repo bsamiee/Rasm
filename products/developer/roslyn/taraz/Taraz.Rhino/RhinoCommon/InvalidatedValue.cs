@@ -13,8 +13,8 @@ public sealed class LocationBeforeTwoPointRule() : CompilationStartAnalyzer(Desc
         RhinoCommonSymbols sdk = host.Table(static held => new RhinoCommonSymbols(held));
         bool Unrestored(DataFlow flow, IInvocationOperation projection, IOperation camera) {
             bool Locates(IOperation held)
-                => held is IInvocationOperation { Instance: { } aimed } call && Among(call.TargetMethod, sdk.CameraLocations)
-                && flow.SameOrigin(camera, aimed, property => Among(property, sdk.MainViewport));
+                => held is IInvocationOperation { Instance: { } aimed } call && IsOneOf(call.TargetMethod, sdk.CameraLocations)
+                && flow.SameOrigin(camera, aimed, property => IsOneOf(property, sdk.MainViewport));
 
             return flow.Before(projection, Locates) is ( { IsEmpty: false }, false) && flow.Exits(projection, Locates);
         }
@@ -37,7 +37,7 @@ public sealed class StaleComponentIndexRule() : CompilationStartAnalyzer(Descrip
 
         IOperation? Whole(DataFlow flow, IOperation collection)
             => flow.ReachingDefinitions(collection) switch {
-                [IPropertyReferenceOperation { Property.IsIndexer: false, Instance: { } shape } list] when !Among(list.Type, shapes) && Among(shape.Type, shapes) => shape,
+                [IPropertyReferenceOperation { Property.IsIndexer: false, Instance: { } shape } list] when !IsOneOf(list.Type, shapes) && IsOneOf(shape.Type, shapes) => shape,
                 [var table] => table,
                 _ => null,
             };
@@ -55,23 +55,24 @@ public sealed class StaleComponentIndexRule() : CompilationStartAnalyzer(Descrip
 
         bool Above(DataFlow flow, IInvocationOperation removal, IOperation index) {
             bool Saved(IOperation value) => flow.ReachingDefinitions(value) is [var origin] && origin.Syntax == index.Syntax;
-            return Among(removal.TargetMethod, sdk.Removals) && Argument(removal, 0) is { } removed
+            return IsOneOf(removal.TargetMethod, sdk.Removals) && Argument(removal, 0) is { } removed
                 && ((flow.ReachingDefinitions(removed) is [IBinaryOperation {
                     OperatorMethod: null, OperatorKind: BinaryOperatorKind.Add, LeftOperand: var start, RightOperand.ConstantValue: { HasValue: true, Value: int and > 0 },
                 }] && Saved(start))
-                    || flow.Guarded(removal, (condition, outcome) => Stripped(condition) is IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand: var right } test
+                    || flow.Guarded(removal, (condition, outcome) => SkipConversions(condition) is IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand: var right } test
                         && (test.OperatorKind, outcome) switch {
                             (BinaryOperatorKind.GreaterThan, true) or (BinaryOperatorKind.LessThanOrEqual, false) => Removed(left) && Saved(right),
                             (BinaryOperatorKind.LessThan, true) or (BinaryOperatorKind.GreaterThanOrEqual, false) => Saved(left) && Removed(right),
                             _ => false,
                         }));
 
-            bool Removed(IOperation value) => SameValue(Stripped(value), Stripped(removed)) && flow.Definitions(Stripped(value)).SequenceEqual(flow.Definitions(Stripped(removed)));
+            bool Removed(IOperation value)
+                => IsSameValue(SkipConversions(value), SkipConversions(removed)) && flow.Definitions(SkipConversions(value)).SequenceEqual(flow.Definitions(SkipConversions(removed)));
         }
 
         bool Invalidates(DataFlow flow, IOperation read, IOperation index, ImmutableArray<object> identity, IInvocationOperation edit)
-            => Among(edit.TargetMethod, sdk.Renumbering[Declaration(Target(index)!)])
-            && !(Among(edit.TargetMethod, sdk.OptionalCompactions)
+            => IsOneOf(edit.TargetMethod, sdk.Renumbering[OriginalDeclaration(TargetSymbol(index)!)])
+            && !(IsOneOf(edit.TargetMethod, sdk.OptionalCompactions)
                 && Argument(edit, edit.TargetMethod.Parameters.Length - 1) is { ConstantValue: { HasValue: true, Value: false } })
             && edit.Instance is { } receiver && Whole(flow, receiver) is { } edited && DataFlow.SameIdentity(identity, flow.Identity(edited))
             && !Above(flow, edit, index)
@@ -80,19 +81,19 @@ public sealed class StaleComponentIndexRule() : CompilationStartAnalyzer(Descrip
 
         return sdk.Renumbering.IsEmpty ? [] : [
             new AnalyzerAction.MemberReference([.. sdk.Renumbering.Keys], (found, analysis) => {
-                if ((found is IPropertyReferenceOperation || (found is IInvocationOperation call && !Discarded(call)))
+                if ((found is IPropertyReferenceOperation || (found is IInvocationOperation call && !IsResultDiscarded(call)))
                     && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     && Collection(flow, found) is { } collection && Whole(flow, collection) is { } whole && flow.Identity(whole) is { IsEmpty: false } identity)
                     foreach (Diagnostic finding in
                         from value in flow.Copies(found)
                         where flow.ReachingDefinitions(value) is [var held] && held.Syntax == found.Syntax
-                        from read in Consumer(value) is IArgumentOperation { Parent: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } list } subscript }
+                        from read in ExplicitParent(value) is IArgumentOperation { Parent: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } list } subscript }
                             && DataFlow.SameIdentity(flow.Identity(collection), flow.Identity(list))
                             ? new[] { (Use: subscript, Owner: Whole(flow, list) ?? list) } : []
                         from edit in flow.Before(read.Use, step => step is IInvocationOperation change && Invalidates(flow, read.Use, found, identity, change))
                             .Nearest.OfType<IInvocationOperation>().Take(1)
                         select Diagnostic.Create(
-                            Descriptors.StaleComponentIndex, value.Syntax.GetLocation(), value.Syntax, Label(edit.TargetMethod), read.Owner.Syntax))
+                            Descriptors.StaleComponentIndex, value.Syntax.GetLocation(), value.Syntax, DisplayName(edit.TargetMethod), read.Owner.Syntax))
                         analysis.ReportDiagnostic(finding);
             }),
         ];

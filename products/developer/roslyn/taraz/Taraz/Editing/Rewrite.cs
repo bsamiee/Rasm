@@ -78,7 +78,7 @@ internal readonly ref struct Rewrite(int literalLength, int formattedCount) {
     }
 
     private void Passed(IArgumentOperation argument, IParameterSymbol? target) {
-        if (argument.Syntax is not ArgumentSyntax { NameColon: { } name } written || target is null || Same(argument.Parameter, target)) {
+        if (argument.Syntax is not ArgumentSyntax { NameColon: { } name } written || target is null || IsSame(argument.Parameter, target)) {
             Copy(argument.Syntax is ArgumentSyntax ? argument.Syntax.GetLocation() : argument.Value.Syntax.GetLocation());
             return;
         }
@@ -197,7 +197,7 @@ internal sealed record Site(Draft Draft, Edit Edit, ImmutableArray<(SyntaxNode H
     internal Cost Written
         => Edit.Text is "" || Bound is null
             ? default
-            : Cost.Of(Path[0].Written, Bound, [.. Edit.Members.OfType<ITypeSymbol>().SelectMany(static type => Chain(type, static held => held.ContainingType))], Draft.Token)
+            : Cost.Of(Path[0].Written, Bound, [.. Edit.Members.OfType<ITypeSymbol>().SelectMany(static type => Iterate(type, static held => held.ContainingType))], Draft.Token)
                 with { Depth = Draft.Level(Path[0].Written) };
 
     internal bool Binds
@@ -271,13 +271,13 @@ internal sealed record Site(Draft Draft, Edit Edit, ImmutableArray<(SyntaxNode H
                 .Select(name => (name, bound.GetSymbolInfo(name, Draft.Token).Symbol, Draft.Origin(name.SpanStart))),
         ];
         return names.All(name => name.Symbol is not IErrorTypeSymbol && (name.Origin is { } origin
-            ? Alike(Named(origin), name.Symbol) || Edit.Rebound.Any(member => Same(member, name.Symbol))
+            ? Alike(Named(origin), name.Symbol) || Edit.Rebound.Any(member => IsSame(member, name.Symbol))
             : name.Symbol is not null || bound.GetOperation(name.Name.Parent!, Draft.Token) is INameOfOperation))
             && Edit.Members.All(member => names.Any(name => name.Origin is null && name.Symbol is { } resolved && (member switch {
                 IParameterSymbol parameter when resolved is IParameterSymbol target
-                    => Same(parameter, target) || (name.Name.Parent is not NameColonSyntax && parameter.Ordinal == target.Ordinal
+                    => IsSame(parameter, target) || (name.Name.Parent is not NameColonSyntax && parameter.Ordinal == target.Ordinal
                         && target.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.AnonymousFunction }),
-                { IsDefinition: true } => Same(member, resolved) || Alike(member, resolved),
+                { IsDefinition: true } => IsSame(member, resolved) || Alike(member, resolved),
                 _ => Alike(member, resolved),
             })));
     }
@@ -337,14 +337,14 @@ internal static class Edits {
         Edit? Substituted(SyntaxNode node)
             => (node, model.GetSymbolInfo(node, token).Symbol) switch {
                 (ThisExpressionSyntax, _) when receiver is { } held => Replace(node, $"{held}"),
-                (IdentifierNameSyntax, IParameterSymbol parameter) when Same(parameter.ContainingSymbol, member) => read is IMethodReferenceOperation
+                (IdentifierNameSyntax, IParameterSymbol parameter) when IsSame(parameter.ContainingSymbol, member) => read is IMethodReferenceOperation
                     ? Replace(node, $"{parameter}")
                     : arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == parameter.Ordinal) is { Value: var value } ? Replace(node, $"{value}") : null,
-                (IdentifierNameSyntax, ITypeParameterSymbol type) when member is IMethodSymbol method && Same(type.ContainingSymbol, method)
+                (IdentifierNameSyntax, ITypeParameterSymbol type) when member is IMethodSymbol method && IsSame(type.ContainingSymbol, method)
                     => Replace(node, $"{method.TypeArguments[type.Ordinal]}"),
                 (SimpleNameSyntax name, { IsStatic: false, Kind: SymbolKind.Field or SymbolKind.Property or SymbolKind.Method or SymbolKind.Event, ContainingType: { } owner })
                     when receiver is { } held && !(name.Parent is MemberAccessExpressionSyntax access && access.Name == name)
-                    && name.Parent is not (MemberBindingExpressionSyntax or NameColonSyntax) && Derives(member?.ContainingType, owner) => Replace(node, $"{held}.{node}"),
+                    && name.Parent is not (MemberBindingExpressionSyntax or NameColonSyntax) && InheritsFrom(member?.ContainingType, owner) => Replace(node, $"{held}.{node}"),
                 _ => null,
             };
         return [

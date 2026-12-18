@@ -44,11 +44,11 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.Nes
     private protected override bool Suppresses(Diagnostic diagnostic, CompilationStart host, SuppressionAnalysisContext context)
         => Declared(diagnostic, context) is INamedTypeSymbol { ContainingType: { } owner } nested
         && host.Table(static held => new ThinktectureSymbols(held)) is var generated
-        && (((Derives(nested, owner) || nested.AllInterfaces.Any(face => Same(face, owner))) && (owner.IsClosed || generated.RegularUnion(owner)
+        && (((InheritsFrom(nested, owner) || nested.AllInterfaces.Any(face => IsSame(face, owner))) && (owner.IsClosed || generated.RegularUnion(owner)
             || owner.GetMembers().Any(static member => member.IsAbstract && member.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal)
             || (owner.IsAbstract && owner.InstanceConstructors.All(constructor => constructor.DeclaredAccessibility is Accessibility.Private
-                || (constructor is { IsImplicitlyDeclared: true, Parameters: [{ Type: INamedTypeSymbol copied }] } && Same(copied, owner))))))
-        || (generated.AdHoc is { } adHoc && generated.Closed(owner)?.AttributeClass is { } mark && Derives(mark, adHoc) && Among(nested, generated.Cases(owner))));
+                || (constructor is { IsImplicitlyDeclared: true, Parameters: [{ Type: INamedTypeSymbol copied }] } && IsSame(copied, owner))))))
+        || (generated.AdHoc is { } adHoc && generated.Closed(owner)?.AttributeClass is { } mark && InheritsFrom(mark, adHoc) && IsOneOf(nested, generated.Cases(owner))));
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -69,8 +69,8 @@ public sealed class GeneratedStaticSuppressor() : RuleSuppressor(Descriptors.Gen
         && host.Table(static held => new ThinktectureSymbols(held)) is var generated
         && ((generated.Emitted(member) && (generated.Closed(owner) ?? generated.ValueObject(owner)) is not null)
             || (member is IMethodSymbol method && generated.ValidationError is { } contract
-                && owner.AllInterfaces.Where(face => Same(face, contract) && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], owner))
-                    .SelectMany(static face => face.GetMembers()).Any(required => required is { IsAbstract: true, IsStatic: true } && Implements(method, required))));
+                && owner.AllInterfaces.Where(face => IsSame(face, contract) && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], owner))
+                    .SelectMany(static face => face.GetMembers()).Any(required => required is { IsAbstract: true, IsStatic: true } && IsOrImplements(method, required))));
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -99,14 +99,14 @@ public sealed class ForeignNullSuppressor() : RuleSuppressor(Descriptors.Foreign
             is { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } forgiven
         && context.GetSemanticModel(forgiven.SyntaxTree) is var model
         && model.GetEnclosingSymbol(forgiven.SpanStart, context.CancellationToken) is IMethodSymbol { IsAsync: false } within
-        && Chain<SyntaxNode>(forgiven, Outer).Last() is var value
+        && Iterate<SyntaxNode>(forgiven, Outer).Last() is var value
         && value.Parent switch {
             ReturnStatementSyntax or ArrowExpressionClauseSyntax or LambdaExpressionSyntax => within.MethodKind is MethodKind.AnonymousFunction
                 ? value.Ancestors().OfType<AnonymousFunctionExpressionSyntax>().FirstOrDefault() is { } handler && Handled(model, handler, context)
-                : Fulfilled(within).OfType<IMethodSymbol>().Any(signature => Refused(signature.OriginalDefinition, signature.OriginalDefinition.ReturnType, context)),
+                : OverriddenOrImplementedMembers(within).OfType<IMethodSymbol>().Any(signature => Refused(signature.OriginalDefinition, signature.OriginalDefinition.ReturnType, context)),
             AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression, Left: var target }
                 when model.GetSymbolInfo(target, context.CancellationToken).Symbol is IParameterSymbol { RefKind: RefKind.Out, Ordinal: var ordinal, ContainingSymbol: IMethodSymbol owner }
-                => Fulfilled(owner).OfType<IMethodSymbol>()
+                => OverriddenOrImplementedMembers(owner).OfType<IMethodSymbol>()
                     .Any(signature => Refused(signature.OriginalDefinition, signature.OriginalDefinition.Parameters[ordinal].Type, context)),
             _ => false,
         };
@@ -125,7 +125,7 @@ public sealed class ForeignNullSuppressor() : RuleSuppressor(Descriptors.Foreign
                     is INamedTypeSymbol { OriginalDefinition: { DelegateInvokeMethod.ReturnType: not ITypeParameterSymbol and var result } declared }
                 && Refused(declared, result, context))
             || (model.GetOperation(handler, context.CancellationToken) is IAnonymousFunctionOperation { Symbol: var function } held
-                && Ancestor<IArgumentOperation>(held, argument => Same(Lambda(argument.Value)?.Symbol, function))
+                && FirstAncestor<IArgumentOperation>(held, argument => IsSame(Lambda(argument.Value)?.Symbol, function))
                     is { Parameter.OriginalDefinition: { Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: not ITypeParameterSymbol and var stated } } parameter }
                 && Refused(parameter, stated, context));
 

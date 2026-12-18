@@ -30,7 +30,7 @@ internal sealed class CallGraph(CompilationStart host) {
     private ILookup<ISymbol, Edge> Edges => field ??= _rows.ToLookup(static row => row.Caller, static row => row.Edge, SymbolEqualityComparer.Default);
 
     internal void See(IOperation found, OperationAnalysisContext analysis) {
-        if ((found is not IEventAssignmentOperation && Target(found) is null) || _seen.TryGetValue(found, out _) || Inside<INameOfOperation>(found)) return;
+        if ((found is not IEventAssignmentOperation && TargetSymbol(found) is null) || _seen.TryGetValue(found, out _) || IsInside<INameOfOperation>(found)) return;
         object claim = new();
         if (!ReferenceEquals(_seen.GetValue(found, _ => claim), claim)) return;
 
@@ -44,7 +44,7 @@ internal sealed class CallGraph(CompilationStart host) {
         IEnumerable<ISymbol> roots, Func<ISymbol, bool> target, Func<ISymbol, bool> stops, Func<Edge, bool>? skip = null)
         => from root in roots.Distinct(SymbolEqualityComparer.Default)
            from site in (
-               from body in SymbolFacts.Reached([Node(root)], held => Leaving(held, stops, skip).SelectMany(static edge => edge.Bodies), SymbolEqualityComparer.Default)
+               from body in SymbolFacts.TraverseBreadthFirst([Node(root)], held => Leaving(held, stops, skip).SelectMany(static edge => edge.Bodies), SymbolEqualityComparer.Default)
                from edge in Leaving(body, stops, skip)
                where target(edge.Member)
                select edge).ToLookup(static edge => edge.Site)
@@ -62,15 +62,15 @@ internal sealed class CallGraph(CompilationStart host) {
         => [
             .. from type in _types.Value
                from method in entry.ContainingType?.TypeKind is TypeKind.Interface
-                   ? type.AllInterfaces.Where(face => Same(face, entry.ContainingType)).SelectMany(face => face.GetMembers(entry.Name))
-                       .Where(contract => Same(contract, entry)).Select(type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>()
-                   : Bases(type).TakeWhile(held => !Same(held, entry.ContainingType)).SelectMany(held => held.GetMembers(entry.Name)).OfType<IMethodSymbol>()
-                       .Where(held => Overridden(held).Any(overridden => Same(overridden, entry))).Take(1)
+                   ? type.AllInterfaces.Where(face => IsSame(face, entry.ContainingType)).SelectMany(face => face.GetMembers(entry.Name))
+                       .Where(contract => IsSame(contract, entry)).Select(type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>()
+                   : BaseTypesAndSelf(type).TakeWhile(held => !IsSame(held, entry.ContainingType)).SelectMany(held => held.GetMembers(entry.Name)).OfType<IMethodSymbol>()
+                       .Where(held => OverriddenMembersAndSelf(held).Any(overridden => IsSame(overridden, entry))).Take(1)
                select (type, method),
         ];
 
     internal IEnumerable<IMethodSymbol> Targets(IOperation value, OperationAnalysisContext analysis)
-        => Stripped(value) switch {
+        => SkipConversions(value) switch {
             var held when Handled(held) is { } body => [body],
             var held => host.Flow(held, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(held).Select(Handled).OfType<IMethodSymbol>(),
         };
@@ -90,20 +90,20 @@ internal sealed class CallGraph(CompilationStart host) {
     // --- [NODES]
 
     internal static ISymbol Node(ISymbol symbol)
-        => Declaration(symbol) switch {
+        => OriginalDeclaration(symbol) switch {
             IMethodSymbol { PartialImplementationPart: { } body } => body,
             var held => held,
         };
 
     internal static ISymbol Caller(IOperation found, OperationAnalysisContext analysis)
-        => Node(Ancestor<IOperation>(found, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
+        => Node(FirstAncestor<IOperation>(found, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
             IAnonymousFunctionOperation function => function.Symbol,
             ILocalFunctionOperation function => function.Symbol,
             _ when analysis.ContainingSymbol is { IsStatic: false, ContainingType: { } made } and (IFieldSymbol or IPropertySymbol or IEventSymbol) => made,
             _ => analysis.ContainingSymbol,
         });
 
-    private static ImmutableArray<ISymbol> Bodies(IMethodSymbol method) => IsInSource(method) && FixedDispatch(method) ? [Node(method)] : [];
+    private static ImmutableArray<ISymbol> Bodies(IMethodSymbol method) => IsInSource(method) && IsNonVirtual(method) ? [Node(method)] : [];
 
     internal IEnumerable<Edge> Leaving(ISymbol body, Func<ISymbol, bool> stops, Func<Edge, bool>? skip)
         => stops(body)
@@ -119,29 +119,29 @@ internal sealed class CallGraph(CompilationStart host) {
             IEventAssignmentOperation { Adds: true, EventReference: IEventReferenceOperation { Event: var raised }, HandlerValue: var handler }
                 => Handed([handler], raised, analysis),
             IInvocationOperation { TargetMethod: { MethodKind: MethodKind.DelegateInvoke } method, Instance: { } held } call => [
-                .. Targets(held, analysis).Select(body => new Edge(Declaration(body), Bodies(body), Taker: null, site)),
+                .. Targets(held, analysis).Select(body => new Edge(OriginalDeclaration(body), Bodies(body), Taker: null, site)),
                 .. Handed(call.Arguments.SelectMany(Passed), method, analysis),
             ],
             IInvocationOperation { TargetMethod: var method } call => [
-                new(Declaration(method), !call.IsVirtual && IsInSource(method) ? [Node(method)] : Bodies(method), Taker: null, site),
-                .. Handed(call.Arguments.SelectMany(Passed), method, analysis, Consumer(call) is { } outer ? Target(outer) : null),
+                new(OriginalDeclaration(method), !call.IsVirtual && IsInSource(method) ? [Node(method)] : Bodies(method), Taker: null, site),
+                .. Handed(call.Arguments.SelectMany(Passed), method, analysis, ExplicitParent(call) is { } outer ? TargetSymbol(outer) : null),
             ],
             IObjectCreationOperation { Constructor: { } made } creation => [
-                new(Declaration(made), Bodies(made), Taker: null, site),
+                new(OriginalDeclaration(made), Bodies(made), Taker: null, site),
                 .. Handed(creation.Arguments.SelectMany(Passed), made, analysis),
             ],
             IPropertyReferenceOperation { Property: var property, Instance: var receiver } reference => [
                 new(
-                    Declaration(property),
-                    [.. Accessors(reference).Where(accessor => IsInSource(accessor) && (receiver?.Syntax is BaseExpressionSyntax || FixedDispatch(accessor))).Select(Node)],
+                    OriginalDeclaration(property),
+                    [.. Accessors(reference).Where(accessor => IsInSource(accessor) && (receiver?.Syntax is BaseExpressionSyntax || IsNonVirtual(accessor))).Select(Node)],
                     Taker: null,
                     site),
             ],
             IEventReferenceOperation { Event: var raised, Parent: var parent } => [
-                new(Declaration(raised), parent is IEventAssignmentOperation assignment && (assignment.Adds ? raised.AddMethod : raised.RemoveMethod) is { } accessor
+                new(OriginalDeclaration(raised), parent is IEventAssignmentOperation assignment && (assignment.Adds ? raised.AddMethod : raised.RemoveMethod) is { } accessor
                     ? Bodies(accessor) : [], Taker: null, site),
             ],
-            _ when Target(found) is IMethodSymbol method => [new(Declaration(method), Bodies(method), Taker: null, site)],
+            _ when TargetSymbol(found) is IMethodSymbol method => [new(OriginalDeclaration(method), Bodies(method), Taker: null, site)],
             _ => [],
         };
 
@@ -150,10 +150,10 @@ internal sealed class CallGraph(CompilationStart host) {
            where value.Type?.TypeKind is TypeKind.Delegate
            let site = value.Syntax.GetReference()
            from body in Targets(value, analysis)
-           select new Edge(Declaration(body), Bodies(body), Declaration(taker), site, consumer);
+           select new Edge(OriginalDeclaration(body), Bodies(body), OriginalDeclaration(taker), site, consumer);
 
     private static IEnumerable<IOperation> Passed(IArgumentOperation argument)
-        => Stripped(argument.Value) switch {
+        => SkipConversions(argument.Value) switch {
             IArrayCreationOperation { Initializer.ElementValues: var values } => values,
             ICollectionExpressionOperation { Elements: var elements } => elements,
             var value => [value],
@@ -161,7 +161,7 @@ internal sealed class CallGraph(CompilationStart host) {
 
     private static IEnumerable<IMethodSymbol> Accessors(IPropertyReferenceOperation reference)
         => [
-            .. !Overwritten(reference) && reference.Property.GetMethod is { } get ? [get] : Array.Empty<IMethodSymbol>(),
-            .. Written(reference) && reference.Property.SetMethod is { } set ? [set] : Array.Empty<IMethodSymbol>(),
+            .. !IsWriteOnly(reference) && reference.Property.GetMethod is { } get ? [get] : Array.Empty<IMethodSymbol>(),
+            .. IsWrite(reference) && reference.Property.SetMethod is { } set ? [set] : Array.Empty<IMethodSymbol>(),
         ];
 }

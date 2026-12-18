@@ -81,7 +81,7 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
         ];
         ConcurrentDictionary<IMethodSymbol, (string Name, ISymbol? Public, Func<IInvocationOperation, bool>? When)> accessors = new(SymbolEqualityComparer.Default);
 
-        string? Named(AttributeData mark, ISymbol? option)
+        string? NameLocation(AttributeData mark, ISymbol? option)
             => option is null ? null : mark.NamedArguments.FirstOrDefault(held => string.Equals(held.Key, option.Name, StringComparison.Ordinal)).Value.Value as string;
         ISymbol? Selection(string name)
             => selections is not null && Qualified(name) is ("Commands.ViewModels.NamedSelectionsViewModel", var reference, var assembly)
@@ -91,28 +91,28 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                 : null;
         (string Name, ISymbol? Public, Func<IInvocationOperation, bool>? When) Bound(IMethodSymbol method)
             => method is { IsExtern: true, IsStatic: true, Parameters: [var carrier, ..] }
-                && Marked(method, accessor) is { ConstructorArguments: [{ Value: { } value }] } mark && kinds.TryGetValue(value, out (SymbolKind Kind, bool Static) shape)
-                && (Marked(carrier, typed) is { ConstructorArguments: [{ Value: string stated }] }
+                && FindAttribute(method, accessor) is { ConstructorArguments: [{ Value: { } value }] } mark && kinds.TryGetValue(value, out (SymbolKind Kind, bool Static) shape)
+                && (FindAttribute(carrier, typed) is { ConstructorArguments: [{ Value: string stated }] }
                     ? Qualified(stated) is (var metadata, var reference, _)
                         ? host.Compilation.GetTypesByMetadataName(metadata)
                             .FirstOrDefault(type => AssemblyIdentityComparer.Default.ReferenceMatchesDefinition(reference, type.ContainingAssembly.Identity))
                         : null
                     : carrier.Type as INamedTypeSymbol) is { } receiver && !IsInSource(receiver)
-                && (Named(mark, nameOption) ?? method.Name) is var name
+                && (NameLocation(mark, nameOption) ?? method.Name) is var name
                 && receiver.GetDocumentationCommentId() is { } declaration
                 && DocumentationCommentId.GetFirstSymbolForDeclarationId(declaration, host.Whole) is INamedTypeSymbol imported
-                && Bases(imported).SelectMany(owner => owner.GetMembers(name)).FirstOrDefault(candidate
+                && BaseTypesAndSelf(imported).SelectMany(owner => owner.GetMembers(name)).FirstOrDefault(candidate
                     => candidate.DeclaredAccessibility is not Accessibility.Public && candidate.Kind == shape.Kind && candidate.IsStatic == shape.Static
-                        && CrossType(Typed(candidate), method.ReturnType) && candidate switch {
+                        && CrossType(MemberType(candidate), method.ReturnType) && candidate switch {
                             IFieldSymbol => method.Parameters.Length is 1 && method.ReturnsByRef,
                             IMethodSymbol hidden => hidden.RefKind == method.RefKind && Signature(hidden.Parameters, method.Parameters.RemoveAt(0)),
                             _ => false,
                         }) is { } target
                     ? target switch {
                         IFieldSymbol
-                            => (name, Replacement(target, id), static call => !Written(call) && Consumer(call) is IBinaryOperation or IUnaryOperation or IConversionOperation),
+                            => (name, Replacement(target, id), static call => !IsWrite(call) && ExplicitParent(call) is IBinaryOperation or IUnaryOperation or IConversionOperation),
                         IMethodSymbol { RefKind: RefKind.None, Parameters: var inputs } when !target.IsStatic
-                            && pointers[name].Where(row => Derives(receiver, row.Receiver) && (row.When is null
+                            && pointers[name].Where(row => InheritsFrom(receiver, row.Receiver) && (row.When is null
                                 ? inputs.IsEmpty
                                 : inputs is [{ RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Boolean }])).Take(2).ToImmutableArray() is [var pointer]
                             => (name, pointer.Public, pointer.When),
@@ -120,33 +120,33 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
                     }
                     : (method.Name, null, null);
         ISymbol? Reflected(IInvocationOperation read, IInvocationOperation lookup, ITypeSymbol type, string name, SymbolKind kind)
-            => lookup.Arguments.FirstOrDefault(argument => Same(argument.Parameter?.Type, flags))?.Value.ConstantValue is { HasValue: true, Value: int bits }
+            => lookup.Arguments.FirstOrDefault(argument => IsSame(argument.Parameter?.Type, flags))?.Value.ConstantValue is { HasValue: true, Value: int bits }
                 && (BindingFlags)bits is var entered && entered.HasFlag(BindingFlags.NonPublic)
                 && type.OriginalDefinition.GetDocumentationCommentId() is { } declaration
                 && DocumentationCommentId.GetFirstSymbolForDeclarationId(declaration, host.Whole) is INamedTypeSymbol imported
-                && (entered.HasFlag(BindingFlags.DeclaredOnly) ? Enumerable.Repeat<ITypeSymbol>(imported, 1) : Bases(imported))
+                && (entered.HasFlag(BindingFlags.DeclaredOnly) ? Enumerable.Repeat<ITypeSymbol>(imported, 1) : BaseTypesAndSelf(imported))
                     .SelectMany(owner => entered.HasFlag(BindingFlags.IgnoreCase)
                         ? owner.GetMembers().Where(member => string.Equals(member.Name, name, StringComparison.OrdinalIgnoreCase))
                         : owner.GetMembers(name))
                     .Where(member => member.Kind == kind
                         && entered.HasFlag(member.IsStatic ? BindingFlags.Static : BindingFlags.Instance)
-                        && (Same(member.ContainingType, imported) || (!member.IsStatic && member.DeclaredAccessibility is not Accessibility.Private)))
+                        && (IsSame(member.ContainingType, imported) || (!member.IsStatic && member.DeclaredAccessibility is not Accessibility.Private)))
                     .Take(2).ToImmutableArray() is [var selected]
                 && selected.DeclaredAccessibility is not Accessibility.Public
-                && (selected.IsStatic || (Argument(read, 0) is { } operand && Bases(Stripped(operand).Type).Any(receiver => CrossType(type, receiver))))
+                && (selected.IsStatic || (Argument(read, 0) is { } operand && BaseTypesAndSelf(SkipConversions(operand).Type).Any(receiver => CrossType(type, receiver))))
                     ? Replacement(selected, id) : null;
         IEnumerable<(Location? Site, string? Name, ISymbol? Public)> Declared(IMethodSymbol method, CancellationToken cancelled)
             => new (Location? Site, string? Name, ISymbol? Public)[] {
                 method is { IsStatic: true, IsExtern: true, ReturnsByRef: false, ReturnsByRefReadonly: false }
                     && accessors.GetOrAdd(method, Bound) is (var hidden, var alternate, null) ? (method.Locations[0], hidden, alternate) : default,
                 (method.GetDllImportData() is { ModuleName: { } module } native ? (Module: module, Entry: native.EntryPointName)
-                    : Marked(method, library) is { ConstructorArguments: [{ Value: string file }] } mark ? (Module: file, Entry: Named(mark, entryOption))
+                    : FindAttribute(method, library) is { ConstructorArguments: [{ Value: string file }] } mark ? (Module: file, Entry: NameLocation(mark, entryOption))
                     : default) is { Module: { } imported } import
                     && string.Equals(Path.GetFileNameWithoutExtension(imported), "rhcommon_c", StringComparison.OrdinalIgnoreCase)
                     && (import.Entry ?? method.Name) is var entry && imports.TryGetValue(entry, out ISymbol? member) ? (method.Locations[0], entry, member) : default,
             }.Concat(
                 from attribute in method.Parameters.SelectMany(static parameter => parameter.GetAttributes()).Concat(method.GetReturnTypeAttributes())
-                where Same(attribute.AttributeClass, typed)
+                where IsSame(attribute.AttributeClass, typed)
                 from name in attribute.ConstructorArguments.Select(static argument => argument.Value).OfType<string>()
                 from given in (attribute.ApplicationSyntaxReference?.GetSyntax(cancelled) as AttributeSyntax)?.ArgumentList?.Arguments.Take(1) ?? []
                 select ((Location?)given.GetLocation(), (string?)name, Selection(name)));
@@ -155,28 +155,28 @@ public sealed class PrivatePointerRule() : CompilationStartAnalyzer(Descriptors.
             new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, analysis) => {
                 foreach ((Location? site, string? name, ISymbol? counterpart) in symbol is IMethodSymbol method ? Declared(method, analysis.CancellationToken) : [])
                     if (counterpart is not null)
-                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, site, name, Label(counterpart)));
+                        analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, site, name, DisplayName(counterpart)));
             }),
             new AnalyzerAction.Operation([OperationKind.Invocation], (found, analysis) => {
                 if (found is IInvocationOperation { TargetMethod: { IsExtern: true } method } call
                     && accessors.GetOrAdd(method.OriginalDefinition, Bound) is (var privateName, { } alternate, { } applies) && applies(call))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, call.Syntax.GetLocation(), privateName, Label(alternate)));
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, call.Syntax.GetLocation(), privateName, DisplayName(alternate)));
             }),
             new AnalyzerAction.MemberReference(types, (found, analysis) => {
                 if (found is IInvocationOperation call && Argument(call, 0) is { ConstantValue: { HasValue: true, Value: string name } } given
                     && call.Arguments.All(static argument => argument.Parameter?.Type.TypeKind is not TypeKind.Delegate
                         || argument.Value.ConstantValue is { HasValue: true, Value: null })
-                    && !Quoted(call, host) && Selection(name) is { } alternate)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, given.Syntax.GetLocation(), name, Label(alternate)));
+                    && !IsCapturedAsSyntax(call, host) && Selection(name) is { } alternate)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, given.Syntax.GetLocation(), name, DisplayName(alternate)));
             }),
             new AnalyzerAction.MemberReference(values, (found, analysis) => {
-                if (found is IInvocationOperation { Instance: { } instance } read && !Quoted(read, host)
+                if (found is IInvocationOperation { Instance: { } instance } read && !IsCapturedAsSyntax(read, host)
                     && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(instance) is [IInvocationOperation lookup]
                     && lookup.Instance is ITypeOfOperation { TypeOperand: var target }
-                    && lookups.TryGetValue(Declaration(lookup.TargetMethod), out SymbolKind kind)
+                    && lookups.TryGetValue(OriginalDeclaration(lookup.TargetMethod), out SymbolKind kind)
                     && Argument(lookup, 0) is { ConstantValue: { HasValue: true, Value: string name } } given
                     && Reflected(read, lookup, target, name, kind) is { } alternate)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, given.Syntax.GetLocation(), name, Label(alternate)));
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PrivatePointer, given.Syntax.GetLocation(), name, DisplayName(alternate)));
             }),
         ];
     }

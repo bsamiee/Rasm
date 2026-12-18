@@ -26,7 +26,7 @@ internal static class Depth {
     }
 
     private static IEnumerable<SyntaxNode> Holders(SyntaxNode scope)
-        => Chain(scope, static held => held.Parent)
+        => Iterate(scope, static held => held.Parent)
             .Where(held => held.Parent is { } owner && (Calls(owner) || Opens(owner)) && !Guards(owner, held, scope.Span)).Select(static held => held.Parent!);
 
     private static bool Loops(SyntaxNode node) => node is ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax;

@@ -21,7 +21,7 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
         ImmutableDictionary<string, (string Target, bool Reads, bool Prompts)> commands = sdk.ScriptedCommands
             .Where(static row => !row.Value.IsEmpty)
             .ToImmutableDictionary(static row => row.Key, static row => (
-                string.Join("` or `", row.Value.Select(Label).Distinct(StringComparer.Ordinal)),
+                string.Join("` or `", row.Value.Select(DisplayName).Distinct(StringComparer.Ordinal)),
                 row.Value.Any(static member => member is IMethodSymbol { Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] }),
                 row.Value.All(static member => member is IMethodSymbol { Parameters.IsEmpty: false })), sdk.ScriptedCommands.KeyComparer);
         int length = commands.Keys.Select(static name => name.Count(char.IsWhiteSpace) + 1).DefaultIfEmpty().Max();
@@ -47,7 +47,7 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
                         .OrderBy(static argument => argument.Parameter?.Ordinal).ToImmutableArray() is [{ Value: var script }, .. var history]
                     && history.All(static argument => argument.Value.ConstantValue is { HasValue: true, Value: "" })
                     && Whole([.. s_token.Matches(string.Concat(Pieces(script))).Cast<Match>().Select(static match => match.Value)]) is ({ } name, { } target))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.ScriptedMember, script.Syntax.GetLocation(), Label(call.TargetMethod), name, target));
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.ScriptedMember, script.Syntax.GetLocation(), DisplayName(call.TargetMethod), name, target));
             }),
         ];
     }
@@ -55,7 +55,7 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
     private static bool Names(string word) => word is ['"', _, .., '"'] || (word.Contains('.') && !word.Contains(Unknown) && word[0] is not ('_' or '-'));
 
     private static IEnumerable<string> Pieces(IOperation script)
-        => Stripped(script) switch {
+        => SkipConversions(script) switch {
             { ConstantValue: { HasValue: true, Value: string text } } => [text],
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null, Type.SpecialType: SpecialType.System_String } concat
                 => Pieces(concat.LeftOperand).Concat(Pieces(concat.RightOperand)),

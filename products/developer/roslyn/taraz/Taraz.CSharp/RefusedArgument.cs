@@ -22,16 +22,16 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
                 ? ((member as IMethodSymbol ?? (member as IPropertySymbol)?.SetMethod)?.Parameters ?? [])
                     .Where(parameter => string.Equals(parameter.Name, row[1], StringComparison.Ordinal)).Select(static parameter => parameter.Ordinal)
                 : [0]
-            select (Member: Declaration(member), Slot: slot, Name: row[1], Refused: refused, Effect: row[3]))
+            select (Member: OriginalDeclaration(member), Slot: slot, Name: row[1], Refused: refused, Effect: row[3]))
             .ToLookup(static row => row.Member, static row => (row.Slot, row.Name, row.Refused, row.Effect), SymbolEqualityComparer.Default);
         ImmutableArray<ISymbol> members = [.. contracts.Select(static row => row.Key)];
         void Find(IOperation found, OperationAnalysisContext analysis) {
-            if ((found is IConversionOperation { OperatorMethod: null, Operand.Type: var source } ? source : Target(found)) is not { } member
-                || !contracts.Contains(Declaration(member)) || Inputs(found) is not { IsEmpty: false } inputs) return;
+            if ((found is IConversionOperation { OperatorMethod: null, Operand.Type: var source } ? source : TargetSymbol(found)) is not { } member
+                || !contracts.Contains(OriginalDeclaration(member)) || Inputs(found) is not { IsEmpty: false } inputs) return;
 
             DataFlow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
             foreach (Diagnostic finding in
-                from contract in contracts[Declaration(member)]
+                from contract in contracts[OriginalDeclaration(member)]
                 from input in inputs
                 where (member is ITypeSymbol
                         ? string.Equals(found.Type?.ToDisplayString(), contract.Name, StringComparison.Ordinal)
@@ -41,7 +41,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
                 group input by (input.Site, Name: input.Parameter?.Name ?? contract.Name, contract.Effect) into reports
                 select Diagnostic.Create(
                     Descriptors.RefusedArgument, reports.Key.Site.GetLocation(),
-                    member is ITypeSymbol ? member.Name : Label(member), reports.Key.Site, reports.Key.Name, reports.Key.Effect))
+                    member is ITypeSymbol ? member.Name : DisplayName(member), reports.Key.Site, reports.Key.Name, reports.Key.Effect))
                 analysis.ReportDiagnostic(finding);
         }
 
@@ -69,14 +69,14 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
 
     private static ImmutableArray<IOperation> Values(IOperation input, DataFlow flow)
         => [
-            .. flow.ReachingDefinitions(input).Select(value => Chain(
+            .. flow.ReachingDefinitions(input).Select(value => Iterate(
                 value, held => held != input && held.Parent is IConversionOperation { OperatorMethod: null, Type.IsValueType: true } converted ? converted : null).Last()),
         ];
 
-    private static IOperation Unconverted(IOperation value) => Chain(value, static held => held is IConversionOperation { OperatorMethod: null, Operand: var operand } ? operand : null).Last();
+    private static IOperation Unconverted(IOperation value) => Iterate(value, static held => held is IConversionOperation { OperatorMethod: null, Operand: var operand } ? operand : null).Last();
 
     private static IEnumerable<ITypeSymbol> Types(IOperation value, IOperation input)
-        => Chain(value, static held => held.Parent as IConversionOperation).Append(Stripped(input)).Select(static held => held.Type).OfType<ITypeSymbol>();
+        => Iterate(value, static held => held.Parent as IConversionOperation).Append(SkipConversions(input)).Select(static held => held.Type).OfType<ITypeSymbol>();
 
     private static IEnumerable<IOperation> Elements(IOperation made)
         => made switch {
@@ -102,7 +102,8 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
             ["direct"] => given.Call is IInvocationOperation { Instance: { } receiver, TargetMethod: var called }
                 && given.Flow.ReachingDefinitions(receiver) is { IsEmpty: false } owners && owners.All(owner =>
                     owner is IObjectCreationOperation or { Syntax: BaseExpressionSyntax } or { Type.IsSealed: true }
-                    && !Bases(owner.Type).SelectMany(type => type.GetMembers(called.Name)).Any(held => held.IsOverride && Overridden(held).Any(member => Same(member, called)))),
+                    && !BaseTypesAndSelf(owner.Type).SelectMany(type => type.GetMembers(called.Name)).Any(held => held.IsOverride
+                        && OverriddenMembersAndSelf(held).Any(member => IsSame(member, called)))),
             ["exact"] => given.Value is IObjectCreationOperation or IArrayCreationOperation or ILiteralOperation { ConstantValue: { HasValue: true, Value: not null } }
                 || Types(given.Value, given.Input).Any(static type => type is {
                     IsValueType: true, TypeKind: not TypeKind.TypeParameter, OriginalDefinition.SpecialType: not SpecialType.System_Nullable_T,
@@ -110,7 +111,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
             ["static"] => given.Value switch {
                 IFieldReferenceOperation { Field: { IsStatic: true, IsReadOnly: true } } => true,
                 IPropertyReferenceOperation { Property: { IsStatic: true, SetMethod: null } property }
-                    => property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property)),
+                    => property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => IsSame(field.AssociatedSymbol, property)),
                 _ => false,
             },
             ["matches", var pattern] => given.Value.ConstantValue is { HasValue: true, Value: string text }
@@ -124,11 +125,11 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
                 _ => false,
             },
             ["after", var id] => host.Members(id) is { IsEmpty: false } earlier
-                ? given.Flow.Before(given.Call, held => held is IInvocationOperation { Instance: { } instance } call && Among(call.TargetMethod, earlier)
+                ? given.Flow.Before(given.Call, held => held is IInvocationOperation { Instance: { } instance } call && IsOneOf(call.TargetMethod, earlier)
                     && given.Flow.SameOrigin(instance, given.Input, static _ => false)) is ( { IsEmpty: false }, false)
                 : null,
             ["each", var element] => given.Flow.Copies(given.Value).Skip(1)
-                    .All(copy => copy.Syntax == Stripped(given.Input).Syntax || Consumer(copy) is IVariableInitializerOperation)
+                    .All(copy => copy.Syntax == SkipConversions(given.Input).Syntax || ExplicitParent(copy) is IVariableInitializerOperation)
                 && (Elements(given.Value).Any(item => Every(element, item, given, host) is true)
                     || (element is "=null" && given.Value is IArrayCreationOperation {
                         Initializer: null, DimensionSizes: [{ ConstantValue: { HasValue: true, Value: int and > 0 } }],
@@ -149,19 +150,19 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
             [['T', ':', .. var name] id] => (name.EndsWith("[]", StringComparison.Ordinal)
                     ? DocumentationCommentId.GetFirstSymbolForReferenceId(name, host.Compilation) as ITypeSymbol
                     : host.Type(id)) is { } type
-                ? Types(given.Value, given.Input).Any(held => Bases(held).Concat(held.AllInterfaces).Any(root => Same(root, type)))
+                ? Types(given.Value, given.Input).Any(held => BaseTypesAndSelf(held).Concat(held.AllInterfaces).Any(root => IsSame(root, type)))
                 : null,
             [[_, ':', ..] id] => host.Members(id) is { IsEmpty: false } members
-                ? Among(Target(Forwarded(given.Value)), members)
+                ? IsOneOf(TargetSymbol(Forwarded(given.Value)), members)
                     || (given.Value.ConstantValue is { HasValue: true, Value: { } constant } && members.OfType<IFieldSymbol>().Any(field =>
-                        field.HasConstantValue && Equals(field.ConstantValue, constant) && Same(field.Type, given.Value.Type)))
+                        field.HasConstantValue && Equals(field.ConstantValue, constant) && IsSame(field.Type, given.Value.Type)))
                 : null,
             _ => null,
         };
 
     private static IOperation Forwarded(IOperation value)
-        => value is IAnonymousFunctionOperation { Symbol.Parameters: var taken, Body: var body } && Sole(body) is IInvocationOperation { Arguments: var passed } call
-            && taken.Length == passed.Length && taken.All(parameter => passed.Any(argument => Same(Variable(Stripped(argument.Value)), parameter)))
+        => value is IAnonymousFunctionOperation { Symbol.Parameters: var taken, Body: var body } && SingleOperation(body) is IInvocationOperation { Arguments: var passed } call
+            && taken.Length == passed.Length && taken.All(parameter => passed.Any(argument => IsSame(Variable(SkipConversions(argument.Value)), parameter)))
             ? call
             : value;
 

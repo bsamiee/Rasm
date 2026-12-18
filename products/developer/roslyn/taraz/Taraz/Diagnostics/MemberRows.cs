@@ -44,5 +44,5 @@ internal sealed partial class CompilationStart {
 
     internal bool Defined(IMethodSymbol method, CancellationToken token)
         => LazyInitializer.EnsureInitialized(ref _defined, () => Members([.. Listed("DefinedOutputs", token).Select(static row => row[0])])
-            .ToImmutableHashSet(DeclarationComparer.s_shared)) is { IsEmpty: false } methods && Fulfilled(method).Any(methods.Contains);
+            .ToImmutableHashSet(DeclarationComparer.s_shared)) is { IsEmpty: false } methods && OverriddenOrImplementedMembers(method).Any(methods.Contains);
 }

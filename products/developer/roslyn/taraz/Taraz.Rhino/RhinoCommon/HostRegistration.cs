@@ -14,9 +14,9 @@ public sealed class ConstructedPlugInRule() : CompilationStartAnalyzer(Descripto
         if (host.Table(static host => new RhinoCommonSymbols(host)).PlugIn is not { } plugIn) return [];
 
         bool PlugIn(ITypeSymbol? made)
-            => made is not null && Reached<ITypeSymbol>([made], static held
+            => made is not null && TraverseBreadthFirst<ITypeSymbol>([made], static held
                 => held is ITypeParameterSymbol parameter ? parameter.ConstraintTypes : [], SymbolEqualityComparer.Default)
-                .Any(held => Derives(held, plugIn));
+                .Any(held => InheritsFrom(held, plugIn));
 
         return [
             new AnalyzerAction.Operation([OperationKind.ObjectCreation, OperationKind.TypeParameterObjectCreation], (found, analysis) => {
@@ -26,7 +26,7 @@ public sealed class ConstructedPlugInRule() : CompilationStartAnalyzer(Descripto
             new AnalyzerAction.MemberReference(host.Members($"O:{typeof(Activator).FullName}.{nameof(Activator.CreateInstance)}"), (found, analysis) => {
                 if (found is IInvocationOperation call
                     && ((call.TargetMethod.TypeArguments is [var generic] && PlugIn(generic))
-                        || (Argument(call, 0) is { } given && (Stripped(given) is ITypeOfOperation stated
+                        || (Argument(call, 0) is { } given && (SkipConversions(given) is ITypeOfOperation stated
                             ? PlugIn(stated.TypeOperand)
                             : host.Flow(given, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(given) is
                                 [ITypeOfOperation { TypeOperand: var resolved }] && PlugIn(resolved)))))
@@ -62,69 +62,69 @@ public sealed class UnusableRegistrationRule() : CompilationStartAnalyzer(Descri
                 { IsUnboundGenericType: true } => "has unbound type parameters",
                 _ when !panel.InstanceConstructors.Any(made => made.DeclaredAccessibility is Accessibility.Public && made.Parameters switch {
                     [] => true,
-                    [{ RefKind: RefKind.None, Type: var only }] => Same(only, sdk.Document) || only.SpecialType is SpecialType.System_UInt32,
-                    [{ RefKind: RefKind.None, Type: var identity }, { RefKind: RefKind.None, Type: var document }] => Same(identity, guid) && Same(document, sdk.Document),
+                    [{ RefKind: RefKind.None, Type: var only }] => IsSame(only, sdk.Document) || only.SpecialType is SpecialType.System_UInt32,
+                    [{ RefKind: RefKind.None, Type: var identity }, { RefKind: RefKind.None, Type: var document }] => IsSame(identity, guid) && IsSame(document, sdk.Document),
                     _ => false,
                 }) => "has no public constructor taking a `Guid` and a `RhinoDoc`, a `RhinoDoc`, a `uint`, or nothing",
-                _ when identified is not null && Marked(panel, identified) is null => "has no `GuidAttribute`",
+                _ when identified is not null && FindAttribute(panel, identified) is null => "has no `GuidAttribute`",
                 _ => null,
             };
 
         return [
             new AnalyzerAction.MemberReference(panels, (found, analysis) => {
                 if (found is IInvocationOperation call && Argument(call, 1) is { } value)
-                    foreach (ITypeOfOperation given in Stripped(value) is ITypeOfOperation stated ? [stated]
+                    foreach (ITypeOfOperation given in SkipConversions(value) is ITypeOfOperation stated ? [stated]
                         : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value).OfType<ITypeOfOperation>())
                         if (given.TypeOperand is INamedTypeSymbol panel && Refusal(panel) is { } reason)
                             analysis.ReportDiagnostic(Diagnostic.Create(
                                 Descriptors.UnusableRegistration, value.Syntax.GetLocation(),
-                                    Label(call.TargetMethod), panel.Name, reason, "rejects or cannot create the panel"));
+                                    DisplayName(call.TargetMethod), panel.Name, reason, "rejects or cannot create the panel"));
             }),
             new AnalyzerAction.MemberReference(providers, (found, analysis) => {
                 if (found is not IInvocationOperation call || Argument(call, 0) is not { } given
                     || Argument(call, 1) is not { } owner
-                    || analysis.ContainingSymbol is not IMethodSymbol method || !Fulfills(method, held => Among(held, load))
-                    || Ancestor<IOperation>(call, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) is not null) return;
+                    || analysis.ContainingSymbol is not IMethodSymbol method || !OverridesOrImplements(method, held => IsOneOf(held, load))
+                    || FirstAncestor<IOperation>(call, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) is not null) return;
 
                 DataFlow flow = host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken);
                 if (flow.ReachingDefinitions(given) is not [IObjectCreationOperation { Type: INamedTypeSymbol provider } created]
                     || flow.ReachingDefinitions(owner) is not [IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }]
-                    || !Same(method.ContainingAssembly, provider.ContainingAssembly)
-                    || !Containers(provider).OfType<INamedTypeSymbol>().All(static type => type.DeclaredAccessibility is Accessibility.Public)
+                    || !IsSame(method.ContainingAssembly, provider.ContainingAssembly)
+                    || !ContainingSymbols(provider).OfType<INamedTypeSymbol>().All(static type => type.DeclaredAccessibility is Accessibility.Public)
                     || !provider.InstanceConstructors.Any(static made => made is { DeclaredAccessibility: Accessibility.Public, Parameters.IsEmpty: true })) return;
 
-                IOperation scope = Extent(call);
-                ILookup<bool, SyntaxNode> exits = scope.Descendants().OfType<IReturnOperation>().Where(exit => Extent(exit) == scope)
+                IOperation scope = ContainingBody(call);
+                ILookup<bool, SyntaxNode> exits = scope.Descendants().OfType<IReturnOperation>().Where(exit => ContainingBody(exit) == scope)
                     .Select(static exit => exit.ReturnedValue).OfType<IOperation>()
-                    .ToLookup(result => flow.ReachingDefinitions(result) is { IsEmpty: false } origins && origins.All(origin => Among(Target(origin), success)),
+                    .ToLookup(result => flow.ReachingDefinitions(result) is { IsEmpty: false } origins && origins.All(origin => IsOneOf(TargetSymbol(origin), success)),
                         static result => result.Syntax);
                 ImmutableHashSet<SyntaxNode> refused = [.. exits[false]];
                 if (exits.Contains(true)
                     && flow.Exits(call, held => refused.Contains(held.Syntax)
-                        || (held is IInvocationOperation release && Among(release.TargetMethod, disposal)
+                        || (held is IInvocationOperation release && IsOneOf(release.TargetMethod, disposal)
                             && release.Instance is { } item && flow.ReachingDefinitions(item).Any(origin => origin.Syntax == created.Syntax))))
                     analysis.ReportDiagnostic(Diagnostic.Create(
-                        Descriptors.UnusableRegistration, given.Syntax.GetLocation(), Label(call.TargetMethod), provider.Name,
+                        Descriptors.UnusableRegistration, given.Syntax.GetLocation(), DisplayName(call.TargetMethod), provider.Name,
                         "also qualifies for the plug-in assembly scan after `OnLoad` succeeds", "attempts a second registration"));
             }),
             new AnalyzerAction.MemberReference(description, (found, analysis) => {
                 if (found is IInvocationOperation { IsVirtual: false, Instance: IInstanceReferenceOperation } call
-                    && analysis.ContainingSymbol is IMethodSymbol { ContainingType: var made } method && Overridden(method).Any(held => Among(held, description))
-                    && customs.Any(custom => Derives(made, custom))
-                    && Ancestor<ITryOperation>(call, attempt => !attempt.Catches.IsEmpty && attempt.Body.Descendants().Contains(call)) is null
+                    && analysis.ContainingSymbol is IMethodSymbol { ContainingType: var made } method && OverriddenMembersAndSelf(method).Any(held => IsOneOf(held, description))
+                    && customs.Any(custom => InheritsFrom(made, custom))
+                    && FirstAncestor<ITryOperation>(call, attempt => !attempt.Catches.IsEmpty && attempt.Body.Descendants().Contains(call)) is null
                     && !host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).Guarded(call, static (_, _) => true))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnusableRegistration, call.Syntax.GetLocation(), $"{made.Name}.{method.Name}",
                         call.Syntax, "reads the document copy of the object", "cannot add it because it asks for the description first"));
             }),
             new AnalyzerAction.Operation([OperationKind.ObjectCreation], (found, analysis) => {
                 if (sdk.Conduit is not { } conduit || found is not IObjectCreationOperation { Constructor.IsImplicitlyDeclared: true , Type: INamedTypeSymbol made } creation
-                    || !Derives(made, conduit) || Consumer(creation) is not (IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation })
-                    || !Bases(made).TakeWhile(held => !Same(held, conduit)).OfType<INamedTypeSymbol>().All(static type => IsInSource(type)
+                    || !InheritsFrom(made, conduit) || ExplicitParent(creation) is not (IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation })
+                    || !BaseTypesAndSelf(made).TakeWhile(held => !IsSame(held, conduit)).OfType<INamedTypeSymbol>().All(static type => IsInSource(type)
                         && type.InstanceConstructors.All(static constructor => constructor.IsImplicitlyDeclared)
                         && type.GetMembers().All(static member => member.IsStatic || member is not (IFieldSymbol or IPropertySymbol or IEventSymbol)))
                     || (creation.Initializer is { } initializer && initializer.Initializers.Any(step
                         => step is not ISimpleAssignmentOperation { Target: IPropertyReferenceOperation property, Value.ConstantValue.Value: false }
-                        || !Among(property.Property, enabled)))) return;
+                        || !IsOneOf(property.Property, enabled)))) return;
 
                 analysis.ReportDiagnostic(Diagnostic.Create(
                     Descriptors.UnusableRegistration, creation.Syntax.GetLocation(), creation.Syntax, made.Name,

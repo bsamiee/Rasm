@@ -30,7 +30,7 @@ public sealed class SuppressionRule() : CompilationStartAnalyzer(Descriptors.Sup
                     Syntax: AttributeSyntax attribute, Operation: IObjectCreationOperation { Constructor.ContainingType: var type, Arguments: var arguments },
                 }
                     && (arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1)?.Value.ConstantValue is { HasValue: true, Value: string stated } ? stated : null) is var check
-                    && (Same(type, conditional) || (Same(type, unconditional) && check?.StartsWith("IL", StringComparison.Ordinal) is not true)))
+                    && (IsSame(type, conditional) || (IsSame(type, unconditional) && check?.StartsWith("IL", StringComparison.Ordinal) is not true)))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.Suppression, attribute.GetLocation(), attribute.Name, check is null ? "its check" : $"`{check}`"));
             }),
         ];

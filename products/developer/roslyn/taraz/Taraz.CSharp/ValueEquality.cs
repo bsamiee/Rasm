@@ -21,20 +21,20 @@ internal sealed class ComparerContracts(CompilationStart host) {
         "P:System.Collections.Generic.EqualityComparer`1.Default", "P:System.Collections.Generic.Comparer`1.Default", "P:System.StringComparer.Ordinal");
 
     internal IArgumentOperation? Supplied(IEnumerable<IArgumentOperation> arguments)
-        => arguments.FirstOrDefault(argument => Among(argument.Parameter?.Type, _contracts) && !Null(Stripped(argument.Value)));
+        => arguments.FirstOrDefault(argument => IsOneOf(argument.Parameter?.Type, _contracts) && !IsNullConstant(SkipConversions(argument.Value)));
 
-    internal bool Default(IOperation comparer) => Stripped(comparer) is IMemberReferenceOperation { Member: var member } && Among(member, _defaults);
+    internal bool Default(IOperation comparer) => SkipConversions(comparer) is IMemberReferenceOperation { Member: var member } && IsOneOf(member, _defaults);
 
     internal INamedTypeSymbol? Omitted(IMethodSymbol method, IEnumerable<IArgumentOperation> arguments)
-        => arguments.FirstOrDefault(argument => Among(argument.Parameter?.Type, _contracts)) switch {
-            { Value: var supplied, Parameter.OriginalDefinition.Type: INamedTypeSymbol stated } => Null(Stripped(supplied)) ? stated : null,
+        => arguments.FirstOrDefault(argument => IsOneOf(argument.Parameter?.Type, _contracts)) switch {
+            { Value: var supplied, Parameter.OriginalDefinition.Type: INamedTypeSymbol stated } => IsNullConstant(SkipConversions(supplied)) ? stated : null,
             _ => _overloads.GetOrAdd(method.OriginalDefinition, Overload),
         };
 
     internal static ITypeSymbol? Key(IMethodSymbol method, INamedTypeSymbol contract)
         => contract.TypeArguments[0] switch {
             ITypeParameterSymbol { DeclaringMethod: not null, Ordinal: var ordinal } => method.TypeArguments[ordinal],
-            ITypeParameterSymbol { DeclaringType: var owner, Ordinal: var ordinal } => Same(owner, method.ContainingType) ? method.ContainingType.TypeArguments[ordinal] : null,
+            ITypeParameterSymbol { DeclaringType: var owner, Ordinal: var ordinal } => IsSame(owner, method.ContainingType) ? method.ContainingType.TypeArguments[ordinal] : null,
             var stated => stated,
         };
 
@@ -42,10 +42,10 @@ internal sealed class ComparerContracts(CompilationStart host) {
         => method.ContainingType.GetMembers(method.Name).OfType<IMethodSymbol>()
             .Where(other => other.Arity == method.Arity && other.IsStatic == method.IsStatic && other.Parameters.Length == method.Parameters.Length + 1)
             .Select(other => other.Arity is 0 ? other : other.Construct([.. method.TypeParameters]))
-            .Where(other => other.Parameters.Select(static parameter => parameter.Type).Where(type => !Among(type, _contracts))
+            .Where(other => other.Parameters.Select(static parameter => parameter.Type).Where(type => !IsOneOf(type, _contracts))
                 .SequenceEqual(method.Parameters.Select(static parameter => parameter.Type), SymbolEqualityComparer.Default))
             .SelectMany(static other => other.Parameters).Select(static parameter => parameter.Type).OfType<INamedTypeSymbol>()
-            .FirstOrDefault(type => Among(type, _contracts));
+            .FirstOrDefault(type => IsOneOf(type, _contracts));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -68,8 +68,8 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
         ];
 
         private readonly ImmutableArray<ISymbol> _equals = [
-            .. Members(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals)),
-            .. Members(host.Type(typeof(IEquatable<>)), nameof(IEquatable<>.Equals)),
+            .. GetMethods(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals)),
+            .. GetMethods(host.Type(typeof(IEquatable<>)), nameof(IEquatable<>.Equals)),
         ];
 
         private readonly INamedTypeSymbol? _equatable = host.Type(typeof(IEquatable<>));
@@ -94,13 +94,13 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, OperatorMethod: not null } binary
                     => Values(binary.LeftOperand, binary.RightOperand),
                 ITupleBinaryOperation tuples => Values(tuples.LeftOperand, tuples.RightOperand),
-                IInvocationOperation { TargetMethod: var method } call when Fulfilled(method).Any(member => Among(member, _equals))
+                IInvocationOperation { TargetMethod: var method } call when OverriddenOrImplementedMembers(method).Any(member => IsOneOf(member, _equals))
                     => Values([.. call.Arguments.Select(static argument => argument.Value), .. call.Instance is { } held ? [held] : ImmutableArray<IOperation>.Empty]),
-                IInvocationOperation { Instance: IPropertyReferenceOperation { Property: var shared }, Arguments: var given } when Among(shared, _default)
+                IInvocationOperation { Instance: IPropertyReferenceOperation { Property: var shared }, Arguments: var given } when IsOneOf(shared, _default)
                     => Values([.. given.Select(static argument => argument.Value)]),
                 IInvocationOperation { Type: INamedTypeSymbol { TypeArguments: [var cached] } provided } call
-                    when Among(provided, _providers) && Makes(call.TargetMethod.OriginalDefinition) && !Configured(call) => [(cached, call)],
-                IInvocationOperation { Instance.Type: INamedTypeSymbol { TypeArguments: [var key, ..] } map } when Among(map, _keyed) => [(key, null)],
+                    when IsOneOf(provided, _providers) && Makes(call.TargetMethod.OriginalDefinition) && !Configured(call) => [(cached, call)],
+                IInvocationOperation { Instance.Type: INamedTypeSymbol { TypeArguments: [var key, ..] } map } when IsOneOf(map, _keyed) => [(key, null)],
                 IInvocationOperation call => [(Key(call.TargetMethod, call.Arguments), null)],
                 IObjectCreationOperation { Constructor: { } constructor } creation => [(Key(constructor, creation.Arguments), null)],
                 ICollectionExpressionOperation { ConstructMethod: { MethodKind: MethodKind.Constructor } constructor } collection
@@ -109,20 +109,20 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
             };
 
         private static IEnumerable<(ITypeSymbol? Type, IOperation? Output)> Values(params ImmutableArray<IOperation> operands)
-            => operands.Any(static operand => Null(Stripped(operand))) ? [] : operands.Select(static operand => (Uncast(operand).Type, (IOperation?)null));
+            => operands.Any(static operand => IsNullConstant(SkipConversions(operand))) ? [] : operands.Select(static operand => (Uncast(operand).Type, (IOperation?)null));
 
         private static IOperation Uncast(IOperation value) => value is IConversionOperation { OperatorMethod: null, Operand: var operand } ? Uncast(operand) : value;
 
         private ITypeSymbol? Key(IMethodSymbol method, ImmutableArray<IArgumentOperation> arguments)
-            => _comparers.Omitted(method, arguments) is { } contract && Same(contract, _comparer) ? ComparerContracts.Key(method, contract) : null;
+            => _comparers.Omitted(method, arguments) is { } contract && IsSame(contract, _comparer) ? ComparerContracts.Key(method, contract) : null;
 
         private bool Makes(IMethodSymbol method)
             => method.ReturnType is INamedTypeSymbol { TypeArguments: [ITypeParameterSymbol made] }
-            && !method.Parameters.Any(parameter => Among(parameter.Type, _providers) && Mentions(parameter.Type, made));
+            && !method.Parameters.Any(parameter => IsOneOf(parameter.Type, _providers) && ContainsTypeParameter(parameter.Type, made));
 
         private bool Configured(IOperation provider)
-            => Consumer(provider) switch {
-                IArgumentOperation { Parent: IInvocationOperation next } => Among(next.TargetMethod, _configured)
+            => ExplicitParent(provider) switch {
+                IArgumentOperation { Parent: IInvocationOperation next } => IsOneOf(next.TargetMethod, _configured)
                     || (SymbolEqualityComparer.Default.Equals(next.Type, provider.Type) && Configured(next)),
                 IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var held } } => References(provider, held).Any(Configured),
                 _ => false,
@@ -131,21 +131,21 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
         // --- [MEMBERS]
 
         internal IEnumerable<(ISymbol? Member, ITypeSymbol Type)> Referenced(ITypeSymbol compared, CancellationToken token)
-            => Reached<(ISymbol? Member, ITypeSymbol Type)>([(null, compared)], row => ByReference(row.Type) ? [] : row.Type switch {
+            => TraverseBreadthFirst<(ISymbol? Member, ITypeSymbol Type)>([(null, compared)], row => ByReference(row.Type) ? [] : row.Type switch {
                 INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => (row.Member, element.Type)),
                 INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var held] } => [(row.Member, held)],
                 INamedTypeSymbol { IsRecord: true, OriginalDefinition: var made } when IsInSource(made) => [
-                    .. Bases(made).Select(static owner => owner.OriginalDefinition).TakeWhile(Synthesized).SelectMany(static owner => owner.GetMembers())
+                    .. BaseTypesAndSelf(made).Select(static owner => owner.OriginalDefinition).TakeWhile(Synthesized).SelectMany(static owner => owner.GetMembers())
                         .OfType<IFieldSymbol>().Where(static field => !field.IsStatic).Select(static field => (field.AssociatedSymbol ?? field, field.Type)),
-                    .. (made.IsClosed ? made.GetClosedDerivedTypeInfo(token).ClosedDerivedTypes : made.GetTypeMembers().Where(nested => Derives(nested.BaseType, made)))
+                    .. (made.IsClosed ? made.GetClosedDerivedTypeInfo(token).ClosedDerivedTypes : made.GetTypeMembers().Where(nested => InheritsFrom(nested.BaseType, made)))
                         .Select(derived => (row.Member, (ITypeSymbol)derived)),
                 ],
-                INamedTypeSymbol held when Same(held, _option) || Structural(held)
+                INamedTypeSymbol held when IsSame(held, _option) || Structural(held)
                     => held.TypeArguments.Where(static argument => argument.IsRecord).Select(argument => (row.Member, argument)),
                 _ => [],
             }).Where(row => ByReference(row.Type));
 
-        private bool ByReference(ITypeSymbol type) => type is IArrayTypeSymbol || Among(type, _referenced);
+        private bool ByReference(ITypeSymbol type) => type is IArrayTypeSymbol || IsOneOf(type, _referenced);
 
         private static bool Synthesized(ITypeSymbol type)
             => type.IsRecord && type.GetMembers(nameof(Equals)).OfType<IMethodSymbol>().Any(member
@@ -153,7 +153,7 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
 
         private bool Structural(INamedTypeSymbol type)
             => type.AllInterfaces.Any(static face => face.OriginalDefinition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T)
-            && type.AllInterfaces.Any(face => Same(face, _equatable) && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], type));
+            && type.AllInterfaces.Any(face => IsSame(face, _equatable) && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], type));
     }
 
     private sealed class Comparisons(Equality known) : CompilationAnalyzer {
@@ -167,7 +167,7 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
         internal override void Analyze(IOperation found, OperationAnalysisContext analysis) {
             foreach ((ITypeSymbol? type, IOperation? output) in known.Compared(found))
                 if (type is not null && output is { Type: { } provided })
-                    _outputs.Enqueue((type, Named(output), provided.ToDisplayString(s_shown)));
+                    _outputs.Enqueue((type, NameLocation(output), provided.ToDisplayString(s_displayFormat)));
                 else if (type is INamedTypeSymbol { SpecialType: SpecialType.None, TypeKind: not TypeKind.Enum })
                     _compared.TryAdd(type, 0);
         }
@@ -176,10 +176,10 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
             foreach ((Location site, string name, ITypeSymbol held) in _compared.Keys.Select(static type => (Type: type, Site: (Location?)null, Name: ""))
                 .Concat(_outputs.Select(static row => (row.Type, Site: (Location?)row.Site, row.Name)))
                 .SelectMany(row => known.Referenced(row.Type, end.CancellationToken).Select(held => held.Member is { } member
-                    ? (Site: member.Locations.FirstOrDefault(), Name: Label(member), held.Type)
+                    ? (Site: member.Locations.FirstOrDefault(), Name: DisplayName(member), held.Type)
                     : (row.Site, row.Name, held.Type)))
                 .Where(static row => row.Site is { IsInSource: true }).GroupBy(static row => row.Site!).Select(static rows => (rows.Key, rows.First().Name, rows.First().Type)))
-                end.ReportDiagnostic(Diagnostic.Create(Descriptors.ValueEquality, site, name, held.ToDisplayString(s_shown)));
+                end.ReportDiagnostic(Diagnostic.Create(Descriptors.ValueEquality, site, name, held.ToDisplayString(s_displayFormat)));
         }
     }
 }
@@ -199,16 +199,16 @@ public sealed class DroppedComparerRule() : CompilationStartAnalyzer(Descriptors
                 _ => null,
             };
         static INamedTypeSymbol? Retained(ITypeSymbol? built, INamedTypeSymbol contract, ITypeSymbol key)
-            => Bases(built).SelectMany(static owner => owner.GetMembers()).OfType<IPropertySymbol>().Select(static property => property.Type).OfType<INamedTypeSymbol>()
-                .FirstOrDefault(type => Same(type, contract) && SymbolEqualityComparer.Default.Equals(type.TypeArguments[0], key));
+            => BaseTypesAndSelf(built).SelectMany(static owner => owner.GetMembers()).OfType<IPropertySymbol>().Select(static property => property.Type).OfType<INamedTypeSymbol>()
+                .FirstOrDefault(type => IsSame(type, contract) && SymbolEqualityComparer.Default.Equals(type.TypeArguments[0], key));
         bool Covered(ITypeSymbol key, IOperation found)
-            => (key.SpecialType is SpecialType.System_String && found is not ICollectionExpressionOperation) || Same(key, symbol) || key.AllInterfaces.Any(face => Same(face, symbol));
+            => (key.SpecialType is SpecialType.System_String && found is not ICollectionExpressionOperation) || IsSame(key, symbol) || key.AllInterfaces.Any(face => IsSame(face, symbol));
         bool KeepsKey(IArgumentOperation argument)
-            => Lambda(argument.Value) is { Symbol.Parameters: [var entry], Body: var body } && Sole(body) is { } returned
-            && Same(Variable(Stripped(returned is IPropertyReferenceOperation { Property: var property, Instance: { } pair } && Among(property, keys) ? pair : returned)), entry);
+            => Lambda(argument.Value) is { Symbol.Parameters: [var entry], Body: var body } && SingleOperation(body) is { } returned
+            && IsSame(Variable(SkipConversions(returned is IPropertyReferenceOperation { Property: var property, Instance: { } pair } && IsOneOf(property, keys) ? pair : returned)), entry);
         bool PassesElements(IInvocationOperation call, IOperation source)
             => !IsInSource(call.TargetMethod) && comparers.Supplied(call.Arguments) is null && comparers.Omitted(call.TargetMethod, call.Arguments) is null
-            && (SymbolEqualityComparer.Default.Equals(call.Type, Stripped(source).Type)
+            && (SymbolEqualityComparer.Default.Equals(call.Type, SkipConversions(source).Type)
                 || (call.TargetMethod.OriginalDefinition is {
                     ReturnType: INamedTypeSymbol { TypeArguments: [ITypeParameterSymbol made] }, Parameters: [{ Type: INamedTypeSymbol { TypeArguments: [ITypeParameterSymbol read] } }, ..],
                 } && SymbolEqualityComparer.Default.Equals(made, read)));
@@ -228,7 +228,7 @@ public sealed class DroppedComparerRule() : CompilationStartAnalyzer(Descriptors
                 VariableDeclaratorSyntax field => field.Initializer,
                 PropertyDeclarationSyntax property => property.Initializer,
                 _ => null,
-            }) is { Value: var written } && host.Operation(written, cancellation) is { } value && Comparer(Stripped(value)) is not null ? Stripped(value) : null;
+            }) is { Value: var written } && host.Operation(written, cancellation) is { } value && Comparer(SkipConversions(value)) is not null ? SkipConversions(value) : null;
         return [
             new AnalyzerAction.Operation([OperationKind.ObjectCreation, OperationKind.Invocation, OperationKind.CollectionExpression], (found, analysis) => {
                 if (Rebuilt(found) is (var method, var arguments, var source) && comparers.Omitted(method, arguments) is { } contract
@@ -241,7 +241,7 @@ public sealed class DroppedComparerRule() : CompilationStartAnalyzer(Descriptors
                             _ => null,
                         }).Where(origin => Retained(origin.Type, contract, key) is not null).Select(Comparer).OfType<IArgumentOperation>()
                         .FirstOrDefault(given => SymbolEqualityComparer.Default.Equals(given.Parameter?.Type, retained) && !comparers.Default(given.Value)) is { } dropped)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DroppedComparer, Named(found), Label(method), source.Syntax, dropped.Value.Syntax));
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DroppedComparer, NameLocation(found), DisplayName(method), source.Syntax, dropped.Value.Syntax));
             }),
         ];
     }

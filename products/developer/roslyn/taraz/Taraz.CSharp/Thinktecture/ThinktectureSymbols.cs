@@ -57,7 +57,7 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
 
     internal bool RegularUnion(ITypeSymbol type) => Mark(type) is { } mark && (Kind(mark, _regular) || Kind(mark, _union));
 
-    internal bool Emitted(ISymbol member) => Marked(member, _generated)?.ConstructorArguments is [{ Value: Generator }, _];
+    internal bool Emitted(ISymbol member) => FindAttribute(member, _generated)?.ConstructorArguments is [{ Value: Generator }, _];
 
     internal IMethodSymbol? ValidationHook(ISymbol symbol)
         => symbol is IMethodSymbol { Name: Hook, IsStatic: true, Parameters: [{ RefKind: RefKind.Ref }, ..] } method
@@ -91,16 +91,16 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
             null => [],
             { } mark when Kind(mark, AdHoc) => [.. type.GetMembers().OfType<IPropertySymbol>()
                 .Where(property => !property.IsStatic && property.Name.StartsWith("As", StringComparison.Ordinal) && Emitted(property)).Select(static property => property.Type)],
-            _ when SmartEnum(type) => [.. type.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && Same(item.Type, type))],
-            _ => [.. type.UnionCaseTypes, .. type.GetTypeMembers().Where(nested => !Same(nested, type) && Derives(nested, type))],
+            _ when SmartEnum(type) => [.. type.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && IsSame(item.Type, type))],
+            _ => [.. type.UnionCaseTypes, .. type.GetTypeMembers().Where(nested => !IsSame(nested, type) && InheritsFrom(nested, type))],
         });
 
     internal ImmutableArray<IMethodSymbol> Switches(INamedTypeSymbol owner)
         => Closed(owner) is null ? [] : _switches.GetOrAdd(owner, type => [
-            .. Members(type, "Switch", "SwitchPartially").Where(method => !method.IsStatic && Emitted(method)),
+            .. GetMethods(type, "Switch", "SwitchPartially").Where(method => !method.IsStatic && Emitted(method)),
         ]);
 
-    private static bool Kind(AttributeData mark, INamedTypeSymbol? kind) => kind is not null && Derives(mark.AttributeClass, kind);
+    private static bool Kind(AttributeData mark, INamedTypeSymbol? kind) => kind is not null && InheritsFrom(mark.AttributeClass, kind);
 
     private static bool Chosen(AttributeData mark, ISymbol? option, IFieldSymbol? item) => item is { ConstantValue: { } value } && value.Equals(mark.Option(option).Value);
 

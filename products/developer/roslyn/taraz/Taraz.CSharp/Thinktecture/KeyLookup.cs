@@ -14,32 +14,32 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         ThinktectureSymbols generated = host.Table(static held => new ThinktectureSymbols(held));
         Scans scans = host.Table(static held => new Scans(held, held.Table(static package => new LanguageExtSymbols(package))));
-        bool Listed(IPropertySymbol property) => property.IsStatic && Fulfilled(property).Any(contract => Among(contract, generated.Listings));
+        bool Listed(IPropertySymbol property) => property.IsStatic && OverriddenOrImplementedMembers(property).Any(contract => IsOneOf(contract, generated.Listings));
         IPropertyReferenceOperation? Items(IOperation source)
-            => Stripped(source) switch {
+            => SkipConversions(source) switch {
                 IPropertyReferenceOperation { Property: var property } listing when Listed(property) => listing,
-                IInvocationOperation { TargetMethod: var method, Arguments: [{ Value: var input }] } when Among(method, scans.Sequences)
-                    && Stripped(input) is IPropertyReferenceOperation { Property: var property } listing && Listed(property) => listing,
+                IInvocationOperation { TargetMethod: var method, Arguments: [{ Value: var input }] } when IsOneOf(method, scans.Sequences)
+                    && SkipConversions(input) is IPropertyReferenceOperation { Property: var property } listing && Listed(property) => listing,
                 _ => null,
             };
         bool ReadsKey(IOperation read, IParameterSymbol item, ITypeSymbol owner)
-            => Stripped(read) switch {
-                IMemberReferenceOperation { Instance: { } instance, Member: var member } => Same(Variable(Stripped(instance)), item) && generated.KeyMember(owner, member),
-                IInvocationOperation { Instance: { } instance, TargetMethod: var method } when Among(method, generated.Keys)
+            => SkipConversions(read) switch {
+                IMemberReferenceOperation { Instance: { } instance, Member: var member } => IsSame(Variable(SkipConversions(instance)), item) && generated.KeyMember(owner, member),
+                IInvocationOperation { Instance: { } instance, TargetMethod: var method } when IsOneOf(method, generated.Keys)
                     && owner is INamedTypeSymbol named && named.FindImplementationForInterfaceMember(method) is IMethodSymbol implementation && generated.Emitted(implementation)
-                    => Same(Variable(Stripped(instance is IConversionOperation { Conversion.IsReference: true, Operand: var operand } ? operand : instance)), item),
+                    => IsSame(Variable(SkipConversions(instance is IConversionOperation { Conversion.IsReference: true, Operand: var operand } ? operand : instance)), item),
                 _ => false,
             };
         bool Keyed(IOperation read, IOperation value, IParameterSymbol item, ITypeSymbol owner, StringComparison comparison)
-            => Stripped(read).Type is { } type && ReadsKey(read, item, owner)
-            && Stripped(value) is { } probe && SymbolEqualityComparer.Default.Equals(probe.Type, type)
+            => SkipConversions(read).Type is { } type && ReadsKey(read, item, owner)
+            && SkipConversions(value) is { } probe && SymbolEqualityComparer.Default.Equals(probe.Type, type)
             && (probe.ConstantValue.HasValue || (probe is ILocalReferenceOperation { Local.RefKind: RefKind.None }
                 or IParameterReferenceOperation { Parameter.RefKind: RefKind.None }
-                or IFieldReferenceOperation { Field.IsReadOnly: true, Instance: null or IInstanceReferenceOperation } && !Same(Variable(probe), item)))
-            && (type.SpecialType, Marked(owner, generated.KeyComparer)?.AttributeClass) switch {
+                or IFieldReferenceOperation { Field.IsReadOnly: true, Instance: null or IInstanceReferenceOperation } && !IsSame(Variable(probe), item)))
+            && (type.SpecialType, FindAttribute(owner, generated.KeyComparer)?.AttributeClass) switch {
                 (SpecialType.System_String, null) => comparison is StringComparison.OrdinalIgnoreCase,
-                (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, generated.OrdinalAccessor) => comparison is StringComparison.Ordinal,
-                (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, generated.OrdinalIgnoreCaseAccessor)
+                (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when IsSame(comparer, generated.OrdinalAccessor) => comparison is StringComparison.Ordinal,
+                (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when IsSame(comparer, generated.OrdinalIgnoreCaseAccessor)
                     => comparison is StringComparison.OrdinalIgnoreCase,
                 (_, null) => type.TypeKind is TypeKind.Enum || type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char
                     or SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_UInt16
@@ -49,17 +49,17 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
         (IOperation Left, IOperation Right, StringComparison Comparison)? Compared(IOperation? body)
             => body is IInvocationOperation call
                 ? (call, call.Arguments.Sort(static (first, second) => Nullable.Compare(first.Parameter?.Ordinal, second.Parameter?.Ordinal))) switch {
-                    ( { Instance: { } read, TargetMethod: var method }, [var right, { Value.ConstantValue.Value: int kind }]) when Among(method, scans.StringEquals)
+                    ( { Instance: { } read, TargetMethod: var method }, [var right, { Value.ConstantValue.Value: int kind }]) when IsOneOf(method, scans.StringEquals)
                         => (read, right.Value, (StringComparison)kind),
-                    ( { Instance: null, TargetMethod: var method }, [var left, var right, { Value.ConstantValue.Value: int kind }]) when Among(method, scans.StringEquals)
+                    ( { Instance: null, TargetMethod: var method }, [var left, var right, { Value.ConstantValue.Value: int kind }]) when IsOneOf(method, scans.StringEquals)
                         => (left.Value, right.Value, (StringComparison)kind),
                     ( { Instance: IPropertyReferenceOperation { Property: var comparer }, TargetMethod: var method }, [var left, var right])
-                        when Among(method, scans.ComparerEquals) && Among(comparer, scans.Ordinal) => (left.Value, right.Value, StringComparison.Ordinal),
+                        when IsOneOf(method, scans.ComparerEquals) && IsOneOf(comparer, scans.Ordinal) => (left.Value, right.Value, StringComparison.Ordinal),
                     ( { Instance: IPropertyReferenceOperation { Property: var comparer }, TargetMethod: var method }, [var left, var right])
-                        when Among(method, scans.ComparerEquals) && Among(comparer, scans.OrdinalIgnoreCase) => (left.Value, right.Value, StringComparison.OrdinalIgnoreCase),
-                    ( { Instance: { } read, TargetMethod: var method }, [var probe]) when Fulfills(method, held => Among(held, scans.OrdinaryEquals))
+                        when IsOneOf(method, scans.ComparerEquals) && IsOneOf(comparer, scans.OrdinalIgnoreCase) => (left.Value, right.Value, StringComparison.OrdinalIgnoreCase),
+                    ( { Instance: { } read, TargetMethod: var method }, [var probe]) when OverridesOrImplements(method, held => IsOneOf(held, scans.OrdinaryEquals))
                         => (read, probe.Value, StringComparison.Ordinal),
-                    ( { Instance: null, TargetMethod: var method }, [var left, var right]) when Fulfills(method, held => Among(held, scans.OrdinaryEquals))
+                    ( { Instance: null, TargetMethod: var method }, [var left, var right]) when OverridesOrImplements(method, held => IsOneOf(held, scans.OrdinaryEquals))
                         => (left.Value, right.Value, StringComparison.Ordinal),
                     _ => null,
                 }
@@ -69,23 +69,23 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
                     _ => null,
                 };
         ImmutableArray<Edit> Lookup(IInvocationOperation call, IPropertyReferenceOperation listing, IOperation key)
-            => (Among(call.TargetMethod, scans.Required), listing.Syntax, listing.Property.ContainingType) switch {
+            => (IsOneOf(call.TargetMethod, scans.Required), listing.Syntax, listing.Property.ContainingType) switch {
                 (true, MemberAccessExpressionSyntax, var owner) when Scans.Lookup(owner, generated.Gets) is { } get => [Edits.Replace(call.Syntax, $"{owner}.{get}({key})")],
                 (true, _, var owner) when Scans.Lookup(owner, generated.Gets) is { } get => [Edits.Replace(call.Syntax, $"{get}({key})")],
-                (false, MemberAccessExpressionSyntax, var owner) when Among(call.TargetMethod, scans.Present) && Scans.Lookup(owner, generated.TryGets) is { } find
+                (false, MemberAccessExpressionSyntax, var owner) when IsOneOf(call.TargetMethod, scans.Present) && Scans.Lookup(owner, generated.TryGets) is { } find
                     => [Edits.Replace(call.Syntax, $"{owner}.{find}({key}, out _)")],
-                (false, _, var owner) when Among(call.TargetMethod, scans.Present) && Scans.Lookup(owner, generated.TryGets) is { } find
+                (false, _, var owner) when IsOneOf(call.TargetMethod, scans.Present) && Scans.Lookup(owner, generated.TryGets) is { } find
                     => [Edits.Replace(call.Syntax, $"{find}({key}, out _)")],
                 _ => [],
             };
         return !generated.Present ? [] : [
             new AnalyzerAction.MemberReference([.. scans.Required, .. scans.Present, .. scans.Optional], (operation, analysis) => {
-                if (operation is IInvocationOperation call && !Quoted(call, host) && Receiver(call) is { } receiver
-                    && (Stripped(receiver) is IInvocationOperation { TargetMethod: var filter } filtered && Among(filter, scans.Filters)
-                        ? Parameterless(call) && Receiver(filtered) is { } input ? (Source: input, Predicate: Predicate(filtered, input)) : default
+                if (operation is IInvocationOperation call && !IsCapturedAsSyntax(call, host) && Receiver(call) is { } receiver
+                    && (SkipConversions(receiver) is IInvocationOperation { TargetMethod: var filter } filtered && IsOneOf(filter, scans.Filters)
+                        ? HasNoArguments(call) && Receiver(filtered) is { } input ? (Source: input, Predicate: Predicate(filtered, input)) : default
                         : (Source: receiver, Predicate: Predicate(call, receiver))) is ({ } source, { } predicate)
                     && Items(source) is { } listing
-                    && Lambda(predicate.Value) is { Symbol.Parameters: [var item] } function && Compared(Sole(function.Body)) is (var left, var right, var comparison)
+                    && Lambda(predicate.Value) is { Symbol.Parameters: [var item] } function && Compared(SingleOperation(function.Body)) is (var left, var right, var comparison)
                     && (Keyed(left, right, item, listing.Property.ContainingType, comparison) ? right
                         : Keyed(right, left, item, listing.Property.ContainingType, comparison) ? left
                         : null) is { } key)
@@ -114,9 +114,9 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
         internal ImmutableArray<IMethodSymbol> Optional { get; } = [.. Searched(host, nameof(Enumerable.FirstOrDefault), nameof(Enumerable.SingleOrDefault)),
             .. package.Methods("Find")];
 
-        internal ImmutableArray<IMethodSymbol> Filters { get; } = Members(host.Type(typeof(Enumerable)), nameof(Enumerable.Where));
+        internal ImmutableArray<IMethodSymbol> Filters { get; } = GetMethods(host.Type(typeof(Enumerable)), nameof(Enumerable.Where));
 
-        internal ImmutableArray<IMethodSymbol> Sequences { get; } = Members(package.Prelude, "toSeq");
+        internal ImmutableArray<IMethodSymbol> Sequences { get; } = GetMethods(package.Prelude, "toSeq");
 
         internal ImmutableArray<ISymbol> StringEquals { get; } = host.Members(
             "M:System.String.Equals(System.String,System.StringComparison)", "M:System.String.Equals(System.String,System.String,System.StringComparison)");
@@ -132,10 +132,10 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
         internal ImmutableArray<ISymbol> OrdinalIgnoreCase { get; } = host.Members("P:System.StringComparer.OrdinalIgnoreCase");
 
         internal static IMethodSymbol? Lookup(INamedTypeSymbol owner, ImmutableArray<ISymbol> contracts)
-            => owner.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(method => method.IsStatic && Fulfills(method, contract => Among(contract, contracts)));
+            => owner.GetMembers().OfType<IMethodSymbol>().FirstOrDefault(method => method.IsStatic && OverridesOrImplements(method, contract => IsOneOf(contract, contracts)));
 
         private static ImmutableArray<IMethodSymbol> Searched(CompilationStart host, params ImmutableArray<string> names)
-            => [.. Members(host.Type(typeof(Enumerable)), names), .. Members(host.Type(typeof(ImmutableArrayExtensions)), names)];
+            => [.. GetMethods(host.Type(typeof(Enumerable)), names), .. GetMethods(host.Type(typeof(ImmutableArrayExtensions)), names)];
     }
 }
 
@@ -155,11 +155,11 @@ public sealed class SpanKeyLookupRule() : CompilationStartAnalyzer(Descriptors.S
                         Instance: { Syntax: ExpressionSyntax span, Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } },
                         TargetMethod: var materialize,
                     } copy
-                    && Among(materialize, spans.Texts) && generated.SmartEnum(owner) && generated.Emitted(method) && spans.Shared(owner)
+                    && IsOneOf(materialize, spans.Texts) && generated.SmartEnum(owner) && generated.Emitted(method) && spans.Shared(owner)
                     && model.GetSpeculativeSymbolInfo(syntax.SpanStart, syntax.ReplaceNode(copy.Syntax, span), SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol {
                         ContainingType: var target, Parameters: [{ Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } key }, ..],
                     } candidate
-                    && Same(target, owner) && Same(key, spans.ReadOnlySpan) && generated.Emitted(candidate) && !Quoted(call, host)
+                    && IsSame(target, owner) && IsSame(key, spans.ReadOnlySpan) && generated.Emitted(candidate) && !IsCapturedAsSyntax(call, host)
                     && SymbolEqualityComparer.Default.Equals(method.ReturnType, candidate.ReturnType)
                     && method.Parameters.Length == candidate.Parameters.Length
                     && method.Parameters.Skip(1).Zip(candidate.Parameters.Skip(1), static (before, after) =>
@@ -167,7 +167,7 @@ public sealed class SpanKeyLookupRule() : CompilationStartAnalyzer(Descriptors.S
                     analysis.ReportDiagnostic(Descriptors.SpanKeyLookup.With(copy.Syntax.GetLocation(), model, [
                         Edits.Replace(syntax, $"{syntax.Expression}{syntax.ArgumentList}") with { Rebound = [candidate, .. candidate.Parameters] },
                         Edits.Replace(copy.Syntax, $"{span}"),
-                    ], analysis.CancellationToken, Label(method)));
+                    ], analysis.CancellationToken, DisplayName(method)));
             }),
         ];
     }
@@ -182,9 +182,9 @@ public sealed class SpanKeyLookupRule() : CompilationStartAnalyzer(Descriptors.S
         internal ImmutableArray<ISymbol> Texts { get; } = host.Members("M:System.ReadOnlySpan`1.ToString", "M:System.Span`1.ToString");
 
         internal bool Shared(INamedTypeSymbol owner)
-            => Marked(owner, _generated.KeyComparer) switch {
+            => FindAttribute(owner, _generated.KeyComparer) switch {
                 null => true,
-                { AttributeClass.TypeArguments: [INamedTypeSymbol { ContainingType: var enclosing }, _] } => Same(enclosing, _generated.Accessors),
+                { AttributeClass.TypeArguments: [INamedTypeSymbol { ContainingType: var enclosing }, _] } => IsSame(enclosing, _generated.Accessors),
                 _ => false,
             };
     }

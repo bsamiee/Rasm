@@ -65,7 +65,7 @@ public sealed class ArrowPlacementRule() : CompilationStartAnalyzer(Descriptors.
                             text.ToString(TextSpan.FromBounds(gap.Token.GetPreviousToken().Span.End, gap.Token.SpanStart)), gap.Whitespace, StringComparison.Ordinal))
                         .Select(static gap => Edits.Space(gap.Token, gap.Whitespace)),
                 ],
-                analysis.CancellationToken, Label(Member(declared)), (joined, width) switch {
+                analysis.CancellationToken, DisplayName(AssociatedMember(declared)), (joined, width) switch {
                     (true, var columns) => string.Format(CultureInfo.InvariantCulture, "joins its signature line, as both fit in {0} columns", columns),
                     (_, { } columns) when body == text.Lines.IndexOf(end.Span.End)
                         => string.Format(CultureInfo.InvariantCulture, "opens the line after its signature one indent deeper, as the joined line passes {0} columns", columns),

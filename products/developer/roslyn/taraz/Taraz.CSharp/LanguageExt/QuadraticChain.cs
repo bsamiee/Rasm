@@ -16,22 +16,22 @@ public sealed class QuadraticTraversalRule() : CompilationStartAnalyzer(Descript
         ImmutableArray<ISymbol> maps = host.Members("O:LanguageExt.Trampoline`1.Map", "O:LanguageExt.Trampoline`1.Select", "O:LanguageExt.Trampoline`1.SelectMany");
         ImmutableArray<ISymbol> pures = host.Members("O:LanguageExt.Trampoline.Pure");
         bool Sequential(IInvocationOperation call)
-            => Receiver(call) is { } items && Same(items.Type, package.Seq)
-            && (Same(call.Type, package.IO) || (call.Type is INamedTypeSymbol { TypeArguments: [var effect, _] } result
-                && Same(result, package.Kind) && Same(effect, package.IOModule)));
+            => Receiver(call) is { } items && IsSame(items.Type, package.Seq)
+            && (IsSame(call.Type, package.IO) || (call.Type is INamedTypeSymbol { TypeArguments: [var effect, _] } result
+                && IsSame(result, package.Kind) && IsSame(effect, package.IOModule)));
         bool Recursive(IInvocationOperation call, CancellationToken token)
-            => (Among(call.TargetMethod, maps) || (Among(call.TargetMethod, binds) && Argument(call, 0) is { } next && Lambda(next) is { Body: var body }
-                    && Sole(body) is IInvocationOperation { TargetMethod: var last } && Among(last, pures)))
-            && Containers(call.SemanticModel?.GetEnclosingSymbol(call.Syntax.SpanStart, token)).OfType<IMethodSymbol>()
-                .Where(method => method.MethodKind is not MethodKind.AnonymousFunction && Same(method.ReturnType, package.Trampoline)).ToImmutableArray() is { IsEmpty: false } recurring
-            && call.Instance is { } step && step.DescendantsAndSelf().Any(held => held is IInvocationOperation { TargetMethod: var called } && Among(called, recurring));
+            => (IsOneOf(call.TargetMethod, maps) || (IsOneOf(call.TargetMethod, binds) && Argument(call, 0) is { } next && Lambda(next) is { Body: var body }
+                    && SingleOperation(body) is IInvocationOperation { TargetMethod: var last } && IsOneOf(last, pures)))
+            && ContainingSymbols(call.SemanticModel?.GetEnclosingSymbol(call.Syntax.SpanStart, token)).OfType<IMethodSymbol>()
+                .Where(method => method.MethodKind is not MethodKind.AnonymousFunction && IsSame(method.ReturnType, package.Trampoline)).ToImmutableArray() is { IsEmpty: false } recurring
+            && call.Instance is { } step && step.DescendantsAndSelf().Any(held => held is IInvocationOperation { TargetMethod: var called } && IsOneOf(called, recurring));
         return package.Kind is null ? [] : [new AnalyzerAction.MemberReference([.. package.Methods("TraverseM"), .. binds, .. maps], (found, analysis) => {
             if (found is IInvocationOperation call
-                && (Same(call.TargetMethod.ContainingType, package.Trampoline)
+                && (IsSame(call.TargetMethod.ContainingType, package.Trampoline)
                     ? Recursive(call, analysis.CancellationToken) ? "return `Trampoline.More` from `Bind`, which unwinds each step on the heap" : null
                     : Sequential(call) ? "use an ordered, linear traversal that shares one `IO` environment" : null) is { } remedy)
                 analysis.ReportDiagnostic(Diagnostic.Create(
-                    Descriptors.QuadraticTraversal, Named(call), call.Syntax is InvocationExpressionSyntax { Expression: var called } ? called : call.Syntax, remedy));
+                    Descriptors.QuadraticTraversal, NameLocation(call), call.Syntax is InvocationExpressionSyntax { Expression: var called } ? called : call.Syntax, remedy));
         })];
     }
 }
@@ -50,10 +50,10 @@ public sealed class SeqSpreadRule() : CompilationStartAnalyzer(Descriptors.SeqSp
             $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.ToArray)}", $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.ToList)}",
             $"O:{typeof(ImmutableArray).FullName}.{nameof(ImmutableArray.ToImmutableArray)}");
         static bool Alike(ITypeSymbol? type, ITypeSymbol? other) => type is not null && SymbolEqualityComparer.Default.Equals(type, other);
-        static IOperation? Step(IOperation copy) => Ancestor<IOperation>(copy, static step => step is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation);
+        static IOperation? Step(IOperation copy) => FirstAncestor<IOperation>(copy, static step => step is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation);
         static bool Folded(IOperation copy, IParameterSymbol state)
-            => Step(copy) is IAnonymousFunctionOperation folder && Same(state.ContainingSymbol, folder.Symbol)
-            && Consumer(folder) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation {
+            => Step(copy) is IAnonymousFunctionOperation folder && IsSame(state.ContainingSymbol, folder.Symbol)
+            && ExplicitParent(folder) is IDelegateCreationOperation creation && ExplicitParent(creation) is IArgumentOperation {
                 Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod: { Parameters: var taken, ReturnType: var returned } },
                 Parent: IInvocationOperation { TargetMethod.OriginalDefinition: { ContainingType: var owner } fold },
             }
@@ -67,15 +67,15 @@ public sealed class SeqSpreadRule() : CompilationStartAnalyzer(Descriptors.SeqSp
                 }).Any(element => taken.Any(parameter => parameter.Ordinal != state.Ordinal && Alike(parameter.Type, element)));
         static bool Looped(IOperation copy, ILocalSymbol state)
             => Step(copy) is ILoopOperation loop && state.DeclaringSyntaxReferences is [var declared] && !loop.Syntax.Span.Contains(declared.Span)
-            && Chain(Consumer(copy), static held => held is IConditionalOperation or ISwitchExpressionArmOperation or ISwitchExpressionOperation ? Consumer(held) : null).LastOrDefault()
-                is ISimpleAssignmentOperation { Target: ILocalReferenceOperation { Local: var target } } && Same(target, state);
+            && Iterate(ExplicitParent(copy), static held => held is IConditionalOperation or ISwitchExpressionArmOperation or ISwitchExpressionOperation ? ExplicitParent(held) : null).LastOrDefault()
+                is ISimpleAssignmentOperation { Target: ILocalReferenceOperation { Local: var target } } && IsSame(target, state);
         static bool Replaces(IOperation copy, ISymbol member)
-            => Consumer(copy) switch {
-                ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: var target } } => Same(target, member),
+            => ExplicitParent(copy) switch {
+                ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: var target } } => IsSame(target, member),
                 IArgumentOperation { Parameter.Name: var name, Parent: IObjectCreationOperation { Type: { IsRecord: true } made } }
-                    => Same(made, member.ContainingType) && string.Equals(name, member.Name, StringComparison.Ordinal),
+                    => IsSame(made, member.ContainingType) && string.Equals(name, member.Name, StringComparison.Ordinal),
                 ITupleOperation { Elements: var parts } => member is IFieldSymbol { CorrespondingTupleField: { } field }
-                    && parts.TakeWhile(part => Stripped(part) != copy).Count() is var index && index < parts.Length
+                    && parts.TakeWhile(part => SkipConversions(part) != copy).Count() is var index && index < parts.Length
                     && string.Equals(field.Name, FormattableString.Invariant($"Item{index + 1}"), StringComparison.Ordinal),
                 _ => false,
             };
@@ -83,22 +83,22 @@ public sealed class SeqSpreadRule() : CompilationStartAnalyzer(Descriptors.SeqSp
             => Alike(operand.Type, copy.Type) && operand switch {
                 IParameterReferenceOperation { Parameter: var state } => Folded(copy, state),
                 ILocalReferenceOperation { Local: var state } => Looped(copy, state),
-                IMemberReferenceOperation { Instance: { } owner, Member: var member } => Stripped(owner) is IParameterReferenceOperation { Parameter: var state }
+                IMemberReferenceOperation { Instance: { } owner, Member: var member } => SkipConversions(owner) is IParameterReferenceOperation { Parameter: var state }
                     && Folded(copy, state) && Replaces(copy, member),
                 _ => false,
             };
-        bool Grows(ITypeSymbol? type) => type is IArrayTypeSymbol || Among(type, grown);
+        bool Grows(ITypeSymbol? type) => type is IArrayTypeSymbol || IsOneOf(type, grown);
         void Report(IOperation copy, IOperation held, SyntaxNode added, ImmutableArray<Edit> edits, SemanticModel model, OperationAnalysisContext analysis)
             => analysis.ReportDiagnostic(Descriptors.SeqSpread.With(
                 copy.Syntax.GetLocation(), model, edits, analysis.CancellationToken, copy.Syntax, held.Syntax, added,
-                Same(copy.Type, package.Seq) ? "write `Add` or `Cons`" : "collect each part and assemble them once after the last step"));
+                IsSame(copy.Type, package.Seq) ? "write `Add` or `Cons`" : "collect each part and assemble them once after the last step"));
         return [
             new AnalyzerAction.Operation([OperationKind.CollectionExpression], (operation, analysis) => {
                 if (operation is ICollectionExpressionOperation { SemanticModel: { } model, Elements: [var first, .., var last] elements } collection && Grows(collection.Type)
-                    && new[] { first, last }.OfType<ISpreadOperation>().FirstOrDefault(part => Accumulates(collection, Stripped(part.Operand))) is { Operand: var spread } copied
-                    && !Quoted(collection, host) && elements.Remove(copied) is var added)
-                    Report(collection, Stripped(spread), added[0].Syntax,
-                        !Same(collection.Type, package.Seq) || added.Any(static part => part is ISpreadOperation) ? [] : (first == copied, package.Add, package.Cons, added) switch {
+                    && new[] { first, last }.OfType<ISpreadOperation>().FirstOrDefault(part => Accumulates(collection, SkipConversions(part.Operand))) is { Operand: var spread } copied
+                    && !IsCapturedAsSyntax(collection, host) && elements.Remove(copied) is var added)
+                    Report(collection, SkipConversions(spread), added[0].Syntax,
+                        !IsSame(collection.Type, package.Seq) || added.Any(static part => part is ISpreadOperation) ? [] : (first == copied, package.Add, package.Cons, added) switch {
                             (true, { } add, _, _) => [Edits.Replace(collection.Syntax, $"{spread}.{add}({added:).Add(})")],
                             (false, _, { } prepended, [var item]) => [Edits.Replace(collection.Syntax, $"{item}.{prepended}({spread})")],
                             _ => [],
@@ -106,10 +106,10 @@ public sealed class SeqSpreadRule() : CompilationStartAnalyzer(Descriptors.SeqSp
             }),
             new AnalyzerAction.MemberReference(copies, (operation, analysis) => {
                 if (operation is IInvocationOperation { SemanticModel: { } model } copy && Grows(copy.Type) && Receiver(copy) is { } source
-                    && Stripped(source) is IInvocationOperation join && Among(join.TargetMethod, joins) && Argument(join, 0) is { } first && Argument(join, 1) is { } second
-                    && (Accumulates(copy, Stripped(first)) ? (Held: first, Added: second) : Accumulates(copy, Stripped(second)) ? (Held: second, Added: first) : default)
-                        is { Held: { } held, Added: { } added } && !Quoted(copy, host))
-                    Report(copy, Stripped(held), added.Syntax, [], model, analysis);
+                    && SkipConversions(source) is IInvocationOperation join && IsOneOf(join.TargetMethod, joins) && Argument(join, 0) is { } first && Argument(join, 1) is { } second
+                    && (Accumulates(copy, SkipConversions(first)) ? (Held: first, Added: second) : Accumulates(copy, SkipConversions(second)) ? (Held: second, Added: first) : default)
+                        is { Held: { } held, Added: { } added } && !IsCapturedAsSyntax(copy, host))
+                    Report(copy, SkipConversions(held), added.Syntax, [], model, analysis);
             }),
         ];
     }

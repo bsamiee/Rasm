@@ -39,10 +39,10 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
     private static bool Calling(IMethodSymbol method) => method.Parameters.Any(static parameter => parameter.Type.TypeKind is TypeKind.Delegate);
 
     private static IEnumerable<IOperation> Functions(IOperation operation)
-        => Chain(operation.Parent, static held => held.Parent).Where(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation);
+        => Iterate(operation.Parent, static held => held.Parent).Where(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation);
 
     private static IOperation Anchor(IOperation operation, IOperation? scope)
-        => Chain(operation, static held => held.Parent).TakeWhile(held
+        => Iterate(operation, static held => held.Parent).TakeWhile(held
             => held != scope).LastOrDefault(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation)
             ?? operation;
 
@@ -61,7 +61,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         };
 
     private static IEnumerable<(IOperation Write, ISymbol Held, IOperation? Receiver)> Collected(IOperation write, IOperation receiver)
-        => Chain(Stripped(receiver), static held => held is IConversionOperation { OperatorMethod: null } conversion ? conversion.Operand : null).Last() switch {
+        => Iterate(SkipConversions(receiver), static held => held is IConversionOperation { OperatorMethod: null } conversion ? conversion.Operand : null).Last() switch {
             IFieldReferenceOperation { Field: { IsReadOnly: true } field, Instance: null or IInstanceReferenceOperation } => [(write, field, null)],
             var held when Variable(held) is { } variable => [(write, variable, receiver)],
             _ => [],
@@ -97,7 +97,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                     $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}", $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.SelectMany)}",
                     $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Where)}", $"O:{typeof(List<>).FullName}.{nameof(List<>.ForEach)}",
                     $"O:{typeof(Array).FullName}.{nameof(Array.ForEach)}").OfType<IMethodSymbol>())
-                .Where(Calling).Select(Declaration),
+                .Where(Calling).Select(OriginalDeclaration),
         ];
 
         private readonly ImmutableArray<ISymbol> _degrees = host.Members($"P:{typeof(ParallelOptions).FullName}.{nameof(ParallelOptions.MaxDegreeOfParallelism)}");
@@ -144,22 +144,22 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                         .Where(name => SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(name, token).Symbol, range))
                         .Select(name => model.GetOperation(name, token)).OfType<IOperation>().ToImmutableArray() is var uses
                     && uses.Any(use => use.Syntax.SpanStart >= clause.Span.End && ReadsValue(use) && !Rewritten(use))
-                    && !(Atomic(Stripped(receiver).Type) && uses.Any(Recovers))
+                    && !(Atomic(SkipConversions(receiver).Type) && uses.Any(Recovers))
                         ? (Call: call, Range: range)
                         : default((IInvocationOperation Call, IRangeVariableSymbol Range)?))
                 .OfType<(IInvocationOperation Call, IRangeVariableSymbol Range)>();
 
         internal void Read(OperationAnalysisContext analysis) {
             if (analysis.Operation is IFieldReferenceOperation { Field: { DeclaredAccessibility: Accessibility.Private, OriginalDefinition: var field } } && IsInSource(field))
-                _readers.GetOrAdd(field, static _ => new(SymbolEqualityComparer.Default)).TryAdd(Member(Enclosing(analysis.ContainingSymbol)), 0);
+                _readers.GetOrAdd(field, static _ => new(SymbolEqualityComparer.Default)).TryAdd(AssociatedMember(EnclosingMember(analysis.ContainingSymbol)), 0);
         }
 
         internal void Call(ConcurrentQueue<(Location Site, ISymbol Held, ISymbol Writer)> passed, OperationAnalysisContext analysis) {
             if (analysis.Operation is not IInvocationOperation { TargetMethod: var method } call) return;
             foreach (IParameterSymbol journal in Recovered(call, analysis.ContainingSymbol)) _recovered.TryAdd(journal, 0);
-            if (!_combinators.Contains(Declaration(method)) && !Among(method, _generated.Switches(method.ContainingType))) return;
+            if (!_combinators.Contains(OriginalDeclaration(method)) && !IsOneOf(method, _generated.Switches(method.ContainingType))) return;
             foreach ((IOperation write, ISymbol held) in Passed(call, analysis))
-                passed.Enqueue((write.Syntax.GetLocation(), held, Member(Enclosing(analysis.ContainingSymbol))));
+                passed.Enqueue((write.Syntax.GetLocation(), held, AssociatedMember(EnclosingMember(analysis.ContainingSymbol))));
         }
 
         internal void Close(ConcurrentQueue<(Location Site, ISymbol Held, ISymbol Writer)> passed, SymbolAnalysisContext end) {
@@ -186,41 +186,42 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                    from callback in Bodies(argument, call, analysis)
                    where !callback.Descendants().OfType<IInvocationOperation>().Any(Gated)
                    from write in callback.Descendants()
-                   where !Chain(write.Parent, static held => held.Parent).TakeWhile(held => held != callback)
-                       .Any(held => held is ILockOperation || (held is IInvocationOperation { TargetMethod: var inner } && Among(inner, Loops)))
+                   where !Iterate(write.Parent, static held => held.Parent).TakeWhile(held => held != callback)
+                       .Any(held => held is ILockOperation || (held is IInvocationOperation { TargetMethod: var inner } && IsOneOf(inner, Loops)))
                    from held in new[] { Combined(write) ?? Drawn(write, analysis) }.OfType<ISymbol>()
-                   where Marked(held, _threaded) is null && !Containers(held).Any(scope => Same(scope, Function(callback)))
+                   where FindAttribute(held, _threaded) is null && !ContainingSymbols(held).Any(scope => IsSame(scope, Function(callback)))
                    select (Write: write, Held: held))
                     .GroupBy(static row => row.Held, SymbolEqualityComparer.Default).Select(static rows => rows.First());
 
         private bool Serial(IOperation operation)
             => operation is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var degree }, Value.ConstantValue: { HasValue: true, Value: 1 } }
-            && Among(degree, _degrees);
+            && IsOneOf(degree, _degrees);
 
-        private bool Gated(IInvocationOperation call) => Among(call.TargetMethod.ContainingType, _gates) || Among(call.Instance?.Type, _gates);
+        private bool Gated(IInvocationOperation call) => IsOneOf(call.TargetMethod.ContainingType, _gates) || IsOneOf(call.Instance?.Type, _gates);
 
         private ISymbol? Combined(IOperation held)
             => held switch {
                 IIncrementOrDecrementOperation { Target: var target } => Shared(target),
                 ICompoundAssignmentOperation { Target: var target } => Shared(target),
                 ISimpleAssignmentOperation { Target: var target, Value: var value }
-                    when Shared(target) is { } cell && value.DescendantsAndSelf().Any(read => Same(Shared(read), cell)) => cell,
+                    when Shared(target) is { } cell && value.DescendantsAndSelf().Any(read => IsSame(Shared(read), cell)) => cell,
                 IInvocationOperation { TargetMethod: var method } call
-                    when _mutations.Mutates(method) && Receiver(call) is { } receiver && Bases(Stripped(receiver).Type).Any(type => Among(type, _unsynchronized)) => Shared(receiver),
+                    when _mutations.Mutates(method) && Receiver(call) is { } receiver
+                        && BaseTypesAndSelf(SkipConversions(receiver).Type).Any(type => IsOneOf(type, _unsynchronized)) => Shared(receiver),
                 IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } receiver }
-                    when Written(held) && Bases(Stripped(receiver).Type).Any(type => Among(type, _inserting)) => Shared(receiver),
+                    when IsWrite(held) && BaseTypesAndSelf(SkipConversions(receiver).Type).Any(type => IsOneOf(type, _inserting)) => Shared(receiver),
                 _ => null,
             };
 
         private ISymbol? Drawn(IOperation held, OperationAnalysisContext analysis)
-            => held is IInvocationOperation { Instance: { } engine } && Same(Stripped(engine).Type, _random)
+            => held is IInvocationOperation { Instance: { } engine } && IsSame(SkipConversions(engine).Type, _random)
             && host.Flow(engine, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(engine) is { IsEmpty: false } origins
             && origins.All(static origin => origin is IObjectCreationOperation)
                 ? Shared(engine)
                 : null;
 
         private static ISymbol? Shared(IOperation target)
-            => Stripped(target) switch {
+            => SkipConversions(target) switch {
                 IFieldReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Field: var field } => field,
                 IPropertyReferenceOperation {
                     Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Property: { IsIndexer: false } property,
@@ -231,12 +232,12 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
         // --- [CALLBACKS]
 
         private IEnumerable<IOperation> Bodies(IArgumentOperation argument, IInvocationOperation call, OperationAnalysisContext analysis)
-            => (Stripped(argument.Value) is IDelegateCreationOperation { Target: var target }
+            => (SkipConversions(argument.Value) is IDelegateCreationOperation { Target: var target }
                 ? [target] : host.Flow(argument, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(argument.Value))
                 .SelectMany(origin => origin switch {
                     IAnonymousFunctionOperation => [origin],
                     IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction } local }
-                        => Root(call).Descendants().Where(held => held is ILocalFunctionOperation function && Same(function.Symbol, local)),
+                        => Root(call).Descendants().Where(held => held is ILocalFunctionOperation function && IsSame(function.Symbol, local)),
                     _ => [],
                 });
 
@@ -244,79 +245,79 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
             => from held in callback.Descendants()
                where Owner(held) == callback && !Counts(held, callback)
                from write in Changed(held)
-               where !Containers(write.Held).Any(scope => Same(scope, Function(callback)))
+               where !ContainingSymbols(write.Held).Any(scope => IsSame(scope, Function(callback)))
                select write;
 
         private bool Counts(IOperation write, IOperation callback)
             => (write is IIncrementOrDecrementOperation or ICompoundAssignmentOperation { Value.ConstantValue.HasValue: true }
-                || (write is IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var step } } && Among(step, _counters)))
-            && !Chain(write, static held => held.Parent).TakeWhile(held => held != callback).Any(Conditional)
+                || (write is IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var step } } && IsOneOf(step, _counters)))
+            && !Iterate(write, static held => held.Parent).TakeWhile(held => held != callback).Any(IsConditionallyEvaluated)
             && !callback.Descendants().TakeWhile(held => held != write)
-                .Any(held => held is IReturnOperation or IBranchOperation && !held.Syntax.Span.Contains(write.Syntax.Span) && Extent(held) == Extent(write));
+                .Any(held => held is IReturnOperation or IBranchOperation && !held.Syntax.Span.Contains(write.Syntax.Span) && ContainingBody(held) == ContainingBody(write));
 
         private IEnumerable<(IOperation Write, ISymbol Held, IOperation? Receiver)> Changed(IOperation held)
             => held switch {
                 IInvocationOperation call when _mutations.Mutates(call.TargetMethod) && Receiver(call) is { } receiver => Collected(held, receiver),
-                IArrayElementReferenceOperation { ArrayReference: var receiver } when Written(held) => Collected(held, receiver),
-                IPropertyReferenceOperation { Instance: { } receiver, Property: var property } when Written(held) && _mutations.Mutates(property) => Collected(held, receiver),
+                IArrayElementReferenceOperation { ArrayReference: var receiver } when IsWrite(held) => Collected(held, receiver),
+                IPropertyReferenceOperation { Instance: { } receiver, Property: var property } when IsWrite(held) && _mutations.Mutates(property) => Collected(held, receiver),
                 IVariableDeclaratorOperation => [],
-                _ => Assigned(held).Select(variable => (held, variable, (IOperation?)null)),
+                _ => AssignedVariables(held).Select(variable => (held, variable, (IOperation?)null)),
             };
 
-        private bool ReadsValue(IOperation use) => Consumer(use) is not IInvocationOperation call || _mutations.Mutated(call) != use;
+        private bool ReadsValue(IOperation use) => ExplicitParent(use) is not IInvocationOperation call || _mutations.Mutated(call) != use;
 
         private bool Read((IOperation Write, ISymbol Held, IOperation? Receiver) written, IOperation callback, IInvocationOperation call, OperationAnalysisContext analysis)
             => Root(call).DescendantsAndSelf().Any(held
-                => !callback.Syntax.Span.Contains(held.Syntax.Span) && !Overwritten(held) && !Rewritten(held) && !Inside<INameOfOperation>(held)
+                => !callback.Syntax.Span.Contains(held.Syntax.Span) && !IsWriteOnly(held) && !Rewritten(held) && !IsInside<INameOfOperation>(held)
                 && (written.Receiver is null
-                    ? Same(Cell(held), written.Held)
+                    ? IsSame(Cell(held), written.Held)
                     : Variable(held) is ILocalSymbol { Type.IsValueType: false } or IParameterSymbol { Type.IsValueType: false })
                 && ReadsValue(held) && Follows(held, call, analysis) && (written.Receiver is not { } receiver || Aliased(receiver, held, analysis)));
 
         private bool Rewritten(IOperation? reference)
-            => Chain(reference?.Parent, static held => held is IConversionOperation ? held.Parent : null).LastOrDefault() is IInvocationOperation call
-                && _mutations.Mutates(call.TargetMethod) && Receiver(call) is { } receiver && Stripped(receiver) == reference;
+            => Iterate(reference?.Parent, static held => held is IConversionOperation ? held.Parent : null).LastOrDefault() is IInvocationOperation call
+                && _mutations.Mutates(call.TargetMethod) && Receiver(call) is { } receiver && SkipConversions(receiver) == reference;
 
         private bool Journaled((IOperation Write, ISymbol Held, IOperation? Receiver) written, IInvocationOperation call)
-            => Atomic(written.Receiver is { } receiver ? Stripped(receiver).Type : written.Held is IFieldSymbol or IPropertySymbol ? Typed(written.Held) : null)
+            => Atomic(written.Receiver is { } receiver ? SkipConversions(receiver).Type : written.Held is IFieldSymbol or IPropertySymbol ? MemberType(written.Held) : null)
             && Recovering(Root(call), written.Held);
 
         private IEnumerable<IParameterSymbol> Recovered(IInvocationOperation call, ISymbol caller)
             => call.TargetMethod is { MethodKind: MethodKind.Ordinary, ContainingType: var owner }
-                ? call.Arguments.Where(argument => Atomic(argument.Parameter?.Type) && Containers(caller).Any(held => Same(held, owner))
-                    && Cell(Stripped(argument.Value)) is { } passed && Recovering(Root(call), passed))
+                ? call.Arguments.Where(argument => Atomic(argument.Parameter?.Type) && ContainingSymbols(caller).Any(held => IsSame(held, owner))
+                    && Cell(SkipConversions(argument.Value)) is { } passed && Recovering(Root(call), passed))
                     .Select(static argument => argument.Parameter?.OriginalDefinition).OfType<IParameterSymbol>()
                 : [];
 
-        private bool Atomic(ITypeSymbol? type) => Among(type?.OriginalDefinition, _package.Atoms);
+        private bool Atomic(ITypeSymbol? type) => IsOneOf(type?.OriginalDefinition, _package.Atoms);
 
-        private bool Recovering(IOperation root, ISymbol cell) => root.Descendants().Any(held => Same(Cell(held), cell) && Recovers(held));
+        private bool Recovering(IOperation root, ISymbol cell) => root.Descendants().Any(held => IsSame(Cell(held), cell) && Recovers(held));
 
         private bool Recovers(IOperation read)
-            => Chain(read.Parent, static held => held.Parent).OfType<IArgumentOperation>().Any(argument => argument.Parent is IInvocationOperation call
+            => Iterate(read.Parent, static held => held.Parent).OfType<IArgumentOperation>().Any(argument => argument.Parent is IInvocationOperation call
                 && argument.Value != Receiver(call)
-                && (Among(call.TargetMethod, Recoveries)
-                    || (Among(call.TargetMethod, _package.Uses) && argument.Parameter?.Ordinal is 1)
-                    || (Among(call.TargetMethod, host.Releases) && call.Arguments is [.., var last] && last == argument)));
+                && (IsOneOf(call.TargetMethod, Recoveries)
+                    || (IsOneOf(call.TargetMethod, _package.Uses) && argument.Parameter?.Ordinal is 1)
+                    || (IsOneOf(call.TargetMethod, host.Releases) && call.Arguments is [.., var last] && last == argument)));
 
         private bool Stateful(ISymbol held, ISymbol writer)
             => held is IFieldSymbol field && (field.DeclaredAccessibility is not Accessibility.Private
-                || (_readers.TryGetValue(field.OriginalDefinition, out ConcurrentDictionary<ISymbol, byte>? readers) && readers.Keys.Any(reader => !Same(reader, writer))));
+                || (_readers.TryGetValue(field.OriginalDefinition, out ConcurrentDictionary<ISymbol, byte>? readers) && readers.Keys.Any(reader => !IsSame(reader, writer))));
 
         private bool Membered(ISymbol held, IOperation callback, IInvocationOperation call, OperationAnalysisContext analysis)
-            => held is ILocalSymbol { Type: INamedTypeSymbol { OriginalDefinition: var cell } } && Among(cell, _package.Atoms)
+            => held is ILocalSymbol { Type: INamedTypeSymbol { OriginalDefinition: var cell } } && IsOneOf(cell, _package.Atoms)
             && Root(call).Descendants().OfType<IReturnOperation>().Any(exit => Parts(exit.ReturnedValue).Select(part => Reach(part, analysis)).ToImmutableArray() is var reaches
                 && reaches.Any(reach => Covers(reach, callback))
-                && Root(call).Descendants().Any(read => Same(Cell(read), held) && !callback.Syntax.Span.Contains(read.Syntax.Span)
+                && Root(call).Descendants().Any(read => IsSame(Cell(read), held) && !callback.Syntax.Span.Contains(read.Syntax.Span)
                     && reaches.Any(reach => Covers(reach, read) && !Covers(reach, callback))));
 
         private ImmutableArray<SyntaxNode> Reach(IOperation part, OperationAnalysisContext analysis)
-            => [.. Reached([part], held => held.DescendantsAndSelf().OfType<ILocalReferenceOperation>()
+            => [.. TraverseBreadthFirst([part], held => held.DescendantsAndSelf().OfType<ILocalReferenceOperation>()
                     .SelectMany(local => host.Flow(local, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(local)))
                 .Select(static held => held.Syntax)];
 
         private static IEnumerable<IOperation> Parts(IOperation? returned)
-            => (returned is null ? null : Stripped(returned)) switch {
+            => (returned is null ? null : SkipConversions(returned)) switch {
                 IObjectCreationOperation made => [.. made.Arguments.Select(static argument => argument.Value), .. Assignments(made.Initializer?.Initializers ?? [])],
                 IWithOperation copied => Assignments(copied.Initializer.Initializers),
                 IAnonymousObjectCreationOperation made => Assignments(made.Initializers),
@@ -332,18 +333,18 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         private ImmutableHashSet<object> ReachingDefinitions(IOperation value, OperationAnalysisContext analysis)
             => [.. host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value).Append(value).Select(static origin
-                => Variable(Stripped(origin)) ?? (object)origin.Syntax)];
+                => Variable(SkipConversions(origin)) ?? (object)origin.Syntax)];
 
         private bool Follows(IOperation read, IOperation call, OperationAnalysisContext analysis)
             => Functions(call).FirstOrDefault(function => Functions(read).Contains(function)) is var scope
             && Anchor(call, scope) is var start && Anchor(read, scope) is var end
             && host.Flow(end, analysis.GetControlFlowGraph(), analysis.CancellationToken).Before(end, held => held.Syntax == start.Syntax
-                || (start is ILocalFunctionOperation { Symbol: var local } && Target(held) is { } target && Same(target, local))).Nearest is { IsEmpty: false };
+                || (start is ILocalFunctionOperation { Symbol: var local } && TargetSymbol(held) is { } target && IsSame(target, local))).Nearest is { IsEmpty: false };
 
         private IOperation? Owner(IOperation operation) => Functions(operation).FirstOrDefault(function => !Suspended(function));
 
         private bool Suspended(IOperation function)
-            => Chain(function.Parent, static held => held.Parent).FirstOrDefault(static held => held is not (IDelegateCreationOperation or IConversionOperation))
+            => Iterate(function.Parent, static held => held.Parent).FirstOrDefault(static held => held is not (IDelegateCreationOperation or IConversionOperation))
                 is IArgumentOperation { Parent: IInvocationOperation call }
             && _mutations.Suspended(call);
     }
@@ -367,16 +368,16 @@ public sealed class MutableStateRule() : CompilationStartAnalyzer(Descriptors.Mu
 
     private static (string Holder, string Scope, string Remedy)? Changed(ISymbol member, Collections collections, CancellationToken token)
         => member switch {
-            IFieldSymbol { IsStatic: true, IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false } field when !Exposed(field) => (field.Name, "static", collections.Static),
+            IFieldSymbol { IsStatic: true, IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false } field when !IsExternallyVisible(field) => (field.Name, "static", collections.Static),
             IEventSymbol { IsStatic: true, AddMethod.IsImplicitlyDeclared: true } notification => (notification.Name, "static", collections.Static),
             IPropertySymbol { IsStatic: true, IsAbstract: false, SetMethod.IsInitOnly: false } property => (property.Name, "static", collections.Static),
             IPropertySymbol {
                 IsStatic: false, IsOverride: false, IsImplicitlyDeclared: false,
                 ExplicitInterfaceImplementations.IsEmpty: true, SetMethod: { IsInitOnly: false } setter, ContainingType: var type,
             } property when Owner(type) && !Hidden(setter, type)
-                => (type.Name, "instance", Exposed(property) && collections.Mutable(property.Type) ? Collection : Built),
+                => (type.Name, "instance", IsExternallyVisible(property) && collections.Mutable(property.Type) ? Collection : Built),
             IFieldSymbol { IsStatic: false, IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false, ContainingType: var type } field
-                when Owner(type) && !Exposed(field)
+                when Owner(type) && !IsExternallyVisible(field)
                 && (field.IsRequired
                     ? field.DeclaringSyntaxReferences.All(held => held.GetSyntax(token) is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Variables.Count: 1 } })
                     : type.IsRecord || field.DeclaredAccessibility is not Accessibility.Private) => (type.Name, "instance", Built),
@@ -414,8 +415,8 @@ public sealed class MutableStateRule() : CompilationStartAnalyzer(Descriptors.Mu
 
         internal bool Mutable(ITypeSymbol type)
             => (type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var held] } ? held : type) is var stored
-            && (Among(stored, _collections) || stored.AllInterfaces.Any(face => Among(face, _collections)))
-            && !Among(stored, _immutable) && !stored.AllInterfaces.Any(face => Among(face, _immutable));
+            && (IsOneOf(stored, _collections) || stored.AllInterfaces.Any(face => IsOneOf(face, _collections)))
+            && !IsOneOf(stored, _immutable) && !stored.AllInterfaces.Any(face => IsOneOf(face, _immutable));
     }
 }
 
@@ -428,10 +429,10 @@ public sealed class EventReplacementRule() : CompilationStartAnalyzer(Descriptor
                         Target: IEventReferenceOperation { Event: var raised, Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } target,
                         Value: var value,
                     }
-                    && Stripped(value) is IDelegateCreationOperation { Target: var handler }
+                    && SkipConversions(value) is IDelegateCreationOperation { Target: var handler }
                     && !(handler is IAnonymousFunctionOperation { Body: var body } && body.Descendants().All(static step => step.IsImplicit))
                     && analysis.ContainingSymbol is not IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor }
-                    && !Root(found).Descendants().Any(held => held != target && held is IEventReferenceOperation { Event: var other } && Same(other, raised)))
+                    && !Root(found).Descendants().Any(held => held != target && held is IEventReferenceOperation { Event: var other } && IsSame(other, raised)))
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.EventReplacement, found.Syntax.GetLocation(), raised.Name));
             }),
         ];

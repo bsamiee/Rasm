@@ -61,24 +61,24 @@ internal sealed class Ownership(CompilationStart host) {
 
     internal bool Allocates(IOperation value)
         => value switch {
-            IPropertyReferenceOperation { Property: var property } => Among(property, _allocating) && !Overwritten(value),
-            IInvocationOperation { TargetMethod: var method } => Among(method, _allocating)
-                || (Among(method, _wrapping) && method.TypeArguments is [{ TypeKind: TypeKind.Interface }]),
+            IPropertyReferenceOperation { Property: var property } => IsOneOf(property, _allocating) && !IsWriteOnly(value),
+            IInvocationOperation { TargetMethod: var method } => IsOneOf(method, _allocating)
+                || (IsOneOf(method, _wrapping) && method.TypeArguments is [{ TypeKind: TypeKind.Interface }]),
             _ => false,
         };
 
     internal bool Opens(IOperation value)
         => value switch {
             IObjectCreationOperation { Type: var type } => _runtime.Releasing(type),
-            IInvocationOperation { TargetMethod: var method } => Among(method, _opening),
+            IInvocationOperation { TargetMethod: var method } => IsOneOf(method, _opening),
             _ => false,
         };
 
-    internal bool Unowned(ITypeSymbol? type) => Bases(type).Any(held => Among(held, _unowned));
+    internal bool Unowned(ITypeSymbol? type) => BaseTypesAndSelf(type).Any(held => IsOneOf(held, _unowned));
 
     internal bool Makes(IOperation value, CancellationToken token)
-        => Reached([value], held => held is IInvocationOperation { TargetMethod: var factory } && FixedDispatch(factory) && _runtime.Releasing(factory.ReturnType)
-                && Block(Body(factory, token)) is { } block && Sole(block) is { } returned ? [returned] : [])
+        => TraverseBreadthFirst([value], held => held is IInvocationOperation { TargetMethod: var factory } && IsNonVirtual(factory) && _runtime.Releasing(factory.ReturnType)
+                && Block(Body(factory, token)) is { } block && SingleOperation(block) is { } returned ? [returned] : [])
             .Any(held => Opens(held) || Allocates(held));
 
     internal IOperation? Body(IMethodSymbol method, CancellationToken token)
@@ -94,13 +94,13 @@ internal sealed class Ownership(CompilationStart host) {
 
     // --- [RELEASE]
 
-    internal bool Releases(IMethodSymbol method) => Fulfills(method, contract => Among(contract, _runtime.Releases) || Among(contract, _closing));
+    internal bool Releases(IMethodSymbol method) => OverridesOrImplements(method, contract => IsOneOf(contract, _runtime.Releases) || IsOneOf(contract, _closing));
 
-    internal bool Lost(IOperation value, CancellationToken token) => Reached<IOperation?>([value], held => held is null ? [] : Followed(held, token)).All(static held => held is not null);
+    internal bool Lost(IOperation value, CancellationToken token) => TraverseBreadthFirst<IOperation?>([value], held => held is null ? [] : Followed(held, token)).All(static held => held is not null);
 
     internal bool Stored(IOperation value, CancellationToken token)
-        => Consumer(value) switch {
-            ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: var target } } => !Among(target, _allocating),
+        => ExplicitParent(value) switch {
+            ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: var target } } => !IsOneOf(target, _allocating),
             ISimpleAssignmentOperation { Target: IArrayElementReferenceOperation } or ICollectionExpressionOperation or IArrayInitializerOperation => true,
             IArgumentOperation => !Lost(value, token),
             _ => false,
@@ -108,28 +108,28 @@ internal sealed class Ownership(CompilationStart host) {
 
     internal bool Abandons(IArgumentOperation output, Func<DataFlow> flow, CancellationToken token)
         => output is { Parameter: { RefKind: RefKind.Out, Type: var type }, Parent: IInvocationOperation { TargetMethod: var method } call }
-        && Among(method, _outputs) && _runtime.Releasing(type) && (output.Value is IDeclarationExpressionOperation { Expression: var declared } ? declared : output.Value) switch {
+        && IsOneOf(method, _outputs) && _runtime.Releasing(type) && (output.Value is IDeclarationExpressionOperation { Expression: var declared } ? declared : output.Value) switch {
             IDiscardOperation => true,
-            ILocalReferenceOperation { Local: var local } => References(call, local).Where(read => !Written(read) && !Lost(read, token)).ToImmutableArray() is var moved
-                && moved.All(read => Extent(read) == Extent(call))
-                && flow().Exits(call, moved.Contains, rejected: (condition, outcome) => Same(Present(condition, !outcome), local)),
+            ILocalReferenceOperation { Local: var local } => References(call, local).Where(read => !IsWrite(read) && !Lost(read, token)).ToImmutableArray() is var moved
+                && moved.All(read => ContainingBody(read) == ContainingBody(call))
+                && flow().Exits(call, moved.Contains, rejected: (condition, outcome) => IsSame(Present(condition, !outcome), local)),
             _ => false,
         };
 
     internal IOperation? Refused(IArgumentOperation given, Func<DataFlow> flow, CancellationToken token)
-        => given is { Value: var value, Parent: IInvocationOperation { TargetMethod: var taker } call } && Among(taker, _refusing) && flow() is var held
-        && held.ReachingDefinitions(value) is [var made] && Makes(made, token) && (made is not IObjectCreationOperation || Inside<IAnonymousFunctionOperation>(made))
-        && Stripped(value) is var passed && (passed is not ILocalReferenceOperation { Local: { IsUsing: var released } local } ? passed == made
-            : !released && References(call, local).Where(read => read != passed && !Written(read) && !Lost(read, token)).ToImmutableArray() is var moved
-                && moved.All(read => Extent(read) == Extent(call)) && held.Before(call, moved.Contains).Nearest.IsEmpty
+        => given is { Value: var value, Parent: IInvocationOperation { TargetMethod: var taker } call } && IsOneOf(taker, _refusing) && flow() is var held
+        && held.ReachingDefinitions(value) is [var made] && Makes(made, token) && (made is not IObjectCreationOperation || IsInside<IAnonymousFunctionOperation>(made))
+        && SkipConversions(value) is var passed && (passed is not ILocalReferenceOperation { Local: { IsUsing: var released } local } ? passed == made
+            : !released && References(call, local).Where(read => read != passed && !IsWrite(read) && !Lost(read, token)).ToImmutableArray() is var moved
+                && moved.All(read => ContainingBody(read) == ContainingBody(call)) && held.Before(call, moved.Contains).Nearest.IsEmpty
                 && held.Exits(call, moved.Contains, rejected: (tested, accepted) => accepted && tested == call)) ? made : null;
 
     internal static ISymbol? Present(IOperation condition, bool outcome)
-        => Stripped(condition) switch {
-            IIsPatternOperation { Value: var value, Pattern: var pattern } when outcome && !Admits(pattern) => Holder(value),
-            IIsPatternOperation { Value: var value, Pattern: IConstantPatternOperation { Value: var constant } } when !outcome && Absent(constant) => Holder(value),
+        => SkipConversions(condition) switch {
+            IIsPatternOperation { Value: var value, Pattern: var pattern } when outcome && !Admits(pattern) => ReferencedSymbol(value),
+            IIsPatternOperation { Value: var value, Pattern: IConstantPatternOperation { Value: var constant } } when !outcome && Absent(constant) => ReferencedSymbol(value),
             IBinaryOperation { OperatorKind: var kind and (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals), LeftOperand: var left, RightOperand: var right }
-                when outcome == (kind is BinaryOperatorKind.NotEquals) && (Absent(left) || Absent(right)) => Holder(Absent(right) ? left : right),
+                when outcome == (kind is BinaryOperatorKind.NotEquals) && (Absent(left) || Absent(right)) => ReferencedSymbol(Absent(right) ? left : right),
             _ => null,
         };
 
@@ -142,26 +142,26 @@ internal sealed class Ownership(CompilationStart host) {
             _ => true,
         };
 
-    private static bool Absent(IOperation value) => Null(Stripped(value));
+    private static bool Absent(IOperation value) => IsNullConstant(SkipConversions(value));
 
     // --- [USES]
 
     private IEnumerable<IOperation?> Followed(IOperation value, CancellationToken token)
-        => Consumer(value) switch {
+        => ExplicitParent(value) switch {
             IInvocationOperation call when Carried(value.Type) => Projected(call, token),
             IInvocationOperation call when Settled(call.Type) && !Releases(call.TargetMethod) => [],
-            IMemberReferenceOperation read when Overwritten(read) || Settled(read.Type) => [],
+            IMemberReferenceOperation read when IsWriteOnly(read) || Settled(read.Type) => [],
             IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, OperatorMethod: null } or INameOfOperation => [],
             IExpressionStatementOperation when value is IAssignmentOperation || Allocates(value) => [],
-            IConditionalAccessOperation access when Stripped(access.Operation) == value
+            IConditionalAccessOperation access when SkipConversions(access.Operation) == value
                 => access.WhenNotNull.DescendantsAndSelf().OfType<IConditionalAccessInstanceOperation>().Take(1),
             (IConditionalAccessOperation or ICoalesceOperation or IConditionalOperation) and var choice => [choice],
             ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation choice } => [choice],
             IConversionOperation cast when Carried(cast.Type) || _runtime.Releasing(cast.Type) => [cast],
             IIsPatternOperation { Pattern: var pattern } => Bound(value, [pattern]),
-            (ISwitchExpressionOperation or ISwitchOperation) and var choice when Dispatch(choice) is (_, var arms) => Bound(value, arms.Select(static arm => arm.Test)),
+            (ISwitchExpressionOperation or ISwitchOperation) and var choice when SwitchArms(choice) is (_, var arms) => Bound(value, arms.Select(static arm => arm.Test)),
             IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { IsUsing: false, RefKind: RefKind.None } local } } => Read(value, local).DefaultIfEmpty(),
-            ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var copied } } assigned when Among(copied, _allocating) => [assigned],
+            ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var copied } } assigned when IsOneOf(copied, _allocating) => [assigned],
             IArgumentOperation { Parameter: { } parameter, Parent: var taker } => Passed(value, parameter, taker, token),
             _ => [null],
         };
@@ -169,26 +169,26 @@ internal sealed class Ownership(CompilationStart host) {
     private IEnumerable<IOperation?> Bound(IOperation value, IEnumerable<IOperation?> tests)
         => from pattern in tests.OfType<IPatternOperation>()
            from part in pattern.DescendantsAndSelf()
-           from local in Assigned(part)
-           where !Settled(Typed(local))
+           from local in AssignedVariables(part)
+           where !Settled(MemberType(local))
            from read in Read(value, local)
            select read;
 
-    private static IEnumerable<IOperation?> Read(IOperation within, ISymbol variable) => References(within, variable).Select(static read => Written(read) ? null : read);
+    private static IEnumerable<IOperation?> Read(IOperation within, ISymbol variable) => References(within, variable).Select(static read => IsWrite(read) ? null : read);
 
     private IEnumerable<IOperation?> Passed(IOperation value, IParameterSymbol parameter, IOperation? taker, CancellationToken token)
         => taker switch {
-            IInvocationOperation { TargetMethod: var method } when Among(method, _ignoring) => [],
+            IInvocationOperation { TargetMethod: var method } when IsOneOf(method, _ignoring) => [],
             IInvocationOperation call when Carried(value.Type) && InAssemblyOf(call.TargetMethod, _package.Option) => Projected(call, token),
             IInvocationOperation call when Carried(call.Type) && InAssemblyOf(call.TargetMethod, _package.Option) && parameter.OriginalDefinition.Type is ITypeParameterSymbol => [call],
             _ => Taken(parameter.OriginalDefinition, token),
         };
 
     private IEnumerable<IOperation?> Taken(IParameterSymbol parameter, CancellationToken token)
-        => parameter is { RefKind: RefKind.None, ContainingSymbol: IMethodSymbol taker } && FixedDispatch(taker) && Body(taker, token) is { } body ? Read(body, parameter) : [null];
+        => parameter is { RefKind: RefKind.None, ContainingSymbol: IMethodSymbol taker } && IsNonVirtual(taker) && Body(taker, token) is { } body ? Read(body, parameter) : [null];
 
     private IEnumerable<IOperation?> Projected(IInvocationOperation call, CancellationToken token)
-        => call.Arguments.Where(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate).SelectMany(argument => Stripped(argument.Value) switch {
+        => call.Arguments.Where(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate).SelectMany(argument => SkipConversions(argument.Value) switch {
             IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Symbol: var function } } => Given(function, token),
             IDelegateCreationOperation { Target: IMethodReferenceOperation { Method: var function } } => Given(function, token),
             _ => [null],
@@ -197,7 +197,7 @@ internal sealed class Ownership(CompilationStart host) {
     private IEnumerable<IOperation?> Given(IMethodSymbol function, CancellationToken token)
         => function.Parameters.Where(parameter => Holds(parameter.Type)).SelectMany(parameter => Taken(parameter.OriginalDefinition, token));
 
-    private bool Carried(ITypeSymbol? type) => Among(type, _carriers) && Holds(type);
+    private bool Carried(ITypeSymbol? type) => IsOneOf(type, _carriers) && Holds(type);
 
     internal bool Holds(ITypeSymbol? type)
         => type switch {
@@ -208,7 +208,7 @@ internal sealed class Ownership(CompilationStart host) {
             _ => false,
         };
 
-    private bool Settled(ITypeSymbol? type) => Scalar(type) || (type is INamedTypeSymbol task && Among(task, _tasks) && task.TypeArguments.All(Scalar));
+    private bool Settled(ITypeSymbol? type) => Scalar(type) || (type is INamedTypeSymbol task && IsOneOf(task, _tasks) && task.TypeArguments.All(Scalar));
 
     private static bool Scalar(ITypeSymbol? type)
         => type is { SpecialType: SpecialType.System_Void or SpecialType.System_String } or { IsUnmanagedType: true } or { IsValueType: true, SpecialType: not SpecialType.None };
@@ -224,7 +224,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
     }
 
     private static bool Owned(ISymbol variable, ISymbol body, ISymbol root)
-        => variable is ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol && Containers(variable).Skip(1).Any(scope => Same(scope, body) || Same(scope, root));
+        => variable is ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol && ContainingSymbols(variable).Skip(1).Any(scope => IsSame(scope, body) || IsSame(scope, root));
 
     private static bool Retained(IOperation origin) => origin is IFieldReferenceOperation or IPropertyReferenceOperation;
 
@@ -251,7 +251,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
         internal Mutations Mutations { get; } = host.Table(static held => new Mutations(held));
 
         internal IEnumerable<(IArgumentOperation Argument, ISymbol Called)> Retried(IOperation found)
-            => Target(found) is { } called
+            => TargetSymbol(found) is { } called
                 ? (found is IInvocationOperation call && Mutations.Transition(call) is not null
                         ? call.Arguments.Where(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate)
                         : [])
@@ -267,7 +267,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
 
         internal Effect? Classified(IOperation found, OperationAnalysisContext analysis)
             => found switch {
-                _ when Creates(found) && Consumer(found) is not (IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.IsUsing: true } }
+                _ when Creates(found) && ExplicitParent(found) is not (IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol.IsUsing: true } }
                     or IUsingOperation) => Effect.Always(found),
                 IInvocationOperation { TargetMethod: { ReturnsByRef: false, ReturnsByRefReadonly: false } } call
                     when call.Arguments.Where(static argument => argument.Parameter?.RefKind is RefKind.Ref or RefKind.Out).ToImmutableArray() is { IsEmpty: false } passed
@@ -286,7 +286,7 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
                     Parent: not (IExpressionStatementOperation or IObjectOrCollectionInitializerOperation or IAnonymousObjectCreationOperation), Target: var target,
                 } => Kept(found, [target]),
                 IVariableDeclaratorOperation { Initializer.Value: var value, Symbol: var declared }
-                    when Stripped(value) is IInvocationOperation or IAwaitOperation && (declared.Name is "_" || Same(declared.Type, _unit)) => Effect.Always(found),
+                    when SkipConversions(value) is IInvocationOperation or IAwaitOperation && (declared.Name is "_" || IsSame(declared.Type, _unit)) => Effect.Always(found),
                 _ => null,
             };
 
@@ -296,23 +296,23 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
                 : new Effect(found.Syntax.GetReference(), [.. held.OfType<ISymbol>()], Unless: false);
 
         private static IEnumerable<ISymbol?> Targets(IOperation target)
-            => Stripped(target) switch {
+            => SkipConversions(target) switch {
                 IDeclarationExpressionOperation { Expression: var declared } => Targets(declared),
                 ITupleOperation { Elements: var elements } => elements.SelectMany(Targets),
                 IDiscardOperation or IInterpolatedStringHandlerCreationOperation => [],
                 IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } member
-                    when Extent(member) is IConstructorBodyOperation
+                    when ContainingBody(member) is IConstructorBodyOperation
                         or IMethodBodyOperation { Syntax: AccessorDeclarationSyntax { RawKind: (int)SyntaxKind.InitAccessorDeclaration } } => [],
                 var held => [Variable(held)],
             };
 
         private Effect Outside(IOperation found, IOperation receiver, OperationAnalysisContext analysis)
-            => Variable(Stripped(receiver)) is { } variable && ReachingDefinitions(Stripped(receiver), analysis) is var origins && !origins.Any(Retained)
+            => Variable(SkipConversions(receiver)) is { } variable && ReachingDefinitions(SkipConversions(receiver), analysis) is var origins && !origins.Any(Retained)
                 ? new Effect(found.Syntax.GetReference(), [variable, .. origins.Select(Variable).OfType<ISymbol>()], Unless: false)
                 : Effect.Always(found);
 
         private ISymbol? Inner(IOperation value, OperationAnalysisContext analysis)
-            => Stripped(value) switch {
+            => SkipConversions(value) switch {
                 IDeclarationExpressionOperation { Expression: var declared } => Variable(declared),
                 var held when Variable(held) is { } variable && !ReachingDefinitions(held, analysis).Any(Retained) => variable,
                 _ => null,
@@ -330,8 +330,8 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
             };
 
         private bool Checks(IMethodSymbol method)
-            => Among(method, _rooting) || Marked(method, _throwing) is not null || method.Parameters.Any(parameter => Marked(parameter, _asserting) is not null)
-                || Bases(method.ContainingType).Any(type => Same(type, _failure));
+            => IsOneOf(method, _rooting) || FindAttribute(method, _throwing) is not null || method.Parameters.Any(parameter => FindAttribute(parameter, _asserting) is not null)
+                || BaseTypesAndSelf(method.ContainingType).Any(type => IsSame(type, _failure));
 
         private static bool Followed(IMethodSymbol method) => method.IsStatic && IsInSource(method) && !method.IsExtern && method is not { IsPartialDefinition: true, PartialImplementationPart: null };
 
@@ -363,14 +363,14 @@ public sealed class RetriedEffectRule() : CompilationStartAnalyzer(Descriptors.R
             if (Effects.Classified(found, analysis) is { } effect) Queued(CallGraph.Caller(found, analysis)).Enqueue(effect);
 
             foreach ((IArgumentOperation argument, ISymbol called) in retried.Where(static row => row.Argument.Parameter?.Type.TypeKind is TypeKind.Delegate))
-                _retried.Enqueue((argument.Syntax.GetLocation(), Label(called), [.. _graph.Targets(argument.Value, analysis)]));
+                _retried.Enqueue((argument.Syntax.GetLocation(), DisplayName(called), [.. _graph.Targets(argument.Value, analysis)]));
 
             foreach ((IArgumentOperation argument, IOperation made, ISymbol called) in
                 from row in retried
                 where row.Argument.Parameter?.Type.TypeKind is not TypeKind.Delegate
                 from made in Effects.Eager(row.Argument).Take(1)
                 select (row.Argument, made, row.Called))
-                _eager.Enqueue((argument.Syntax.GetLocation(), Label(called), made.Syntax.GetReference()));
+                _eager.Enqueue((argument.Syntax.GetLocation(), DisplayName(called), made.Syntax.GetReference()));
         }
 
         internal override void End(CompilationAnalysisContext end) {
@@ -433,13 +433,13 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
         internal string? Release(IOperation read, ISymbol container)
             => container is IMethodSymbol { MethodKind: MethodKind.Destructor }
                 or IMethodSymbol { Name: nameof(IDisposable.Dispose), Parameters: [{ Type.SpecialType: SpecialType.System_Boolean }] }
-                || (container is IMethodSymbol method && Fulfills(method, held => Among(held, _runtime.Releases)))
-                ? Label(container)
-                : Chain(read.Parent, static held => held.Parent).OfType<IArgumentOperation>()
+                || (container is IMethodSymbol method && OverridesOrImplements(method, held => IsOneOf(held, _runtime.Releases)))
+                ? DisplayName(container)
+                : Iterate(read.Parent, static held => held.Parent).OfType<IArgumentOperation>()
                     .FirstOrDefault(argument => argument is { Parameter: { Ordinal: 1, Type.TypeKind: TypeKind.Delegate }, Parent: IInvocationOperation call }
-                        && Among(call.TargetMethod, _package.Uses))
+                        && IsOneOf(call.TargetMethod, _package.Uses))
                     ?.Parent is IInvocationOperation use
-                    ? Label(use.TargetMethod)
+                    ? DisplayName(use.TargetMethod)
                     : null;
     }
 
@@ -451,7 +451,7 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
         private readonly ConcurrentQueue<(IPropertySymbol Property, Location Site, string Read, string Release, ImmutableArray<ISymbol> Tested)> _reads = new();
 
         internal void Read(OperationAnalysisContext analysis) {
-            if (analysis.Operation is IPropertyReferenceOperation read && !Written(read) && releases.Release(read, analysis.ContainingSymbol) is { } release)
+            if (analysis.Operation is IPropertyReferenceOperation read && !IsWrite(read) && releases.Release(read, analysis.ContainingSymbol) is { } release)
                 Released(read, release, analysis);
         }
 
@@ -459,16 +459,16 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
             foreach (Diagnostic finding in
                 from read in _reads
                 from field in _storage.GetOrAdd(read.Property, property => [.. Stored(property, end)])
-                where !read.Tested.Any(tested => Same(tested, field))
+                where !read.Tested.Any(tested => IsSame(tested, field))
                 select Diagnostic.Create(
                     Descriptors.TeardownConstruction, read.Site, read.Read, read.Release, field.IsImplicitlyDeclared ? Keep : $"release `{field.Name}` where it is set"))
                 end.ReportDiagnostic(finding);
         }
 
         private void Released(IPropertyReferenceOperation read, string release, OperationAnalysisContext analysis) {
-            if (Among(read.Property, releases.Created) && !Guarded(read, analysis, (condition, outcome) => outcome
-                && Stripped(condition) is IPropertyReferenceOperation { Instance: { } tested, Property: var property } && Among(property, releases.Tests)
-                && read.Instance is { } instance && Same(Holder(tested), Holder(instance))))
+            if (IsOneOf(read.Property, releases.Created) && !Guarded(read, analysis, (condition, outcome) => outcome
+                && SkipConversions(condition) is IPropertyReferenceOperation { Instance: { } tested, Property: var property } && IsOneOf(property, releases.Tests)
+                && read.Instance is { } instance && IsSame(ReferencedSymbol(tested), ReferencedSymbol(instance))))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.TeardownConstruction, read.Syntax.GetLocation(), read.Syntax, release, Test));
             else if (IsInSource(read.Property))
                 _reads.Enqueue((read.Property, read.Syntax.GetLocation(), read.Syntax.ToString(), release, Tested(read, analysis)));
@@ -478,7 +478,7 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
             => [
                 .. Root(read).DescendantsAndSelf().Select(static held => Ownership.Present(held, outcome: true) ?? Ownership.Present(held, outcome: false)).OfType<IFieldSymbol>()
                     .Distinct<ISymbol>(SymbolEqualityComparer.Default)
-                    .Where(field => Guarded(read, analysis, (condition, outcome) => Same(Ownership.Present(condition, outcome), field))),
+                    .Where(field => Guarded(read, analysis, (condition, outcome) => IsSame(Ownership.Present(condition, outcome), field))),
             ];
 
         private bool Guarded(IOperation read, OperationAnalysisContext analysis, Func<IOperation, bool, bool> proves)
@@ -486,22 +486,22 @@ public sealed class TeardownConstructionRule() : CompilationStartAnalyzer(Descri
 
         private IEnumerable<IFieldSymbol> Stored(IPropertySymbol property, SymbolAnalysisContext end)
             => property.GetMethod is { } getter && Ownership.Block(_ownership.Body(getter, end.CancellationToken)) is { } block
-                ? Kept(block.Operations is [IConditionalOperation { WhenFalse: null } test, IReturnOperation { ReturnedValue: not null }] ? test : Sole(block))
+                ? Kept(block.Operations is [IConditionalOperation { WhenFalse: null } test, IReturnOperation { ReturnedValue: not null }] ? test : SingleOperation(block))
                     .OfType<IFieldReferenceOperation>().Where(static target => target.Instance is null or IInstanceReferenceOperation).Select(static target => target.Field)
                 : [];
 
         private IEnumerable<IOperation> Kept(IOperation? step)
             => step switch {
                 ICoalesceAssignmentOperation { Target: var target } => [target],
-                ICoalesceOperation { Value: var tested, WhenNull: var made } => Assigning(made, Holder(tested)),
+                ICoalesceOperation { Value: var tested, WhenNull: var made } => Assigning(made, ReferencedSymbol(tested)),
                 IConditionalOperation { Condition: var condition, WhenTrue: var made, WhenFalse: var otherwise }
                     => Assigning(made, Ownership.Present(condition, outcome: false)).Concat(Assigning(otherwise, Ownership.Present(condition, outcome: true))),
-                IInvocationOperation call when Among(call.TargetMethod, releases.Ensuring) && Argument(call, 0) is { } target => [target],
+                IInvocationOperation call when IsOneOf(call.TargetMethod, releases.Ensuring) && Argument(call, 0) is { } target => [target],
                 _ => [],
             };
 
         private static IEnumerable<IOperation> Assigning(IOperation? made, ISymbol? tested)
-            => made?.DescendantsAndSelf().OfType<ISimpleAssignmentOperation>().Select(static assigned => assigned.Target).Where(target => Same(Holder(target), tested)) ?? [];
+            => made?.DescendantsAndSelf().OfType<ISimpleAssignmentOperation>().Select(static assigned => assigned.Target).Where(target => IsSame(ReferencedSymbol(target), tested)) ?? [];
     }
 }
 
@@ -512,17 +512,17 @@ public sealed class DisposablePropertyRule() : CompilationStartAnalyzer(Descript
         return [new AnalyzerAction.Operation([OperationKind.Return], (operation, analysis) => {
             if (operation is not IReturnOperation { ReturnedValue: { } value }
                 || analysis.ContainingSymbol is not IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: IPropertySymbol property }
-                || Inside<IAnonymousFunctionOperation>(value) || Inside<ILocalFunctionOperation>(value)) return;
+                || IsInside<IAnonymousFunctionOperation>(value) || IsInside<ILocalFunctionOperation>(value)) return;
 
             DataFlow flow = host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken);
             foreach (IOperation made in flow.ReachingDefinitions(value).Where(made => ownership.Makes(made, analysis.CancellationToken) && Transferred(made)
                 && !flow.Copies(made).Any(copy => ownership.Stored(copy, analysis.CancellationToken))))
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DisposableProperty, made.Syntax.GetLocation(), Label(property), made.Type?.ToDisplayString(s_shown)));
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.DisposableProperty, made.Syntax.GetLocation(), DisplayName(property), made.Type?.ToDisplayString(s_displayFormat)));
         })];
     }
 
     private static bool Transferred(IOperation creation)
-        => !Chain(creation.Parent, static held => held.Parent).Any(static held => held is
+        => !Iterate(creation.Parent, static held => held.Parent).Any(static held => held is
             IAssignmentOperation { Target: IMemberReferenceOperation or IArrayElementReferenceOperation }
             or IVariableDeclaratorOperation { Symbol.IsUsing: true });
 }
@@ -533,18 +533,18 @@ public sealed class UnownedTemporaryRule() : CompilationStartAnalyzer(Descriptor
         Ownership ownership = host.Table(static held => new Ownership(held));
         return [
             new AnalyzerAction.Operation([OperationKind.ObjectCreation, OperationKind.Invocation, OperationKind.PropertyReference], (found, analysis) => {
-                if ((ownership.Allocates(found) || (ownership.Opens(found) && !ownership.Unowned(found.Type) && Inside<IAnonymousFunctionOperation>(found)))
-                    && Target(found) is { } member && !Quoted(found, host) && !Inside<INameOfOperation>(found) && ownership.Lost(found, analysis.CancellationToken))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnownedTemporary, found.Syntax.GetLocation(), Label(member), found.Type?.ToDisplayString(s_shown)));
+                if ((ownership.Allocates(found) || (ownership.Opens(found) && !ownership.Unowned(found.Type) && IsInside<IAnonymousFunctionOperation>(found)))
+                    && TargetSymbol(found) is { } member && !IsCapturedAsSyntax(found, host) && !IsInside<INameOfOperation>(found) && ownership.Lost(found, analysis.CancellationToken))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnownedTemporary, found.Syntax.GetLocation(), DisplayName(member), found.Type?.ToDisplayString(s_displayFormat)));
             }),
             new AnalyzerAction.Operation([OperationKind.Argument], (found, analysis) => {
                 if (found is not IArgumentOperation { Parameter.Type: var type, Parent: IInvocationOperation { TargetMethod: var member } } given) return;
 
                 DataFlow Flowing() => host.Flow(given, analysis.GetControlFlowGraph(), analysis.CancellationToken);
                 if (ownership.Abandons(given, Flowing, analysis.CancellationToken))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnownedTemporary, given.Syntax.GetLocation(), Label(member), type.ToDisplayString(s_shown)));
-                else if (ownership.Refused(given, Flowing, analysis.CancellationToken) is { } made && Target(made) is { } maker)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnownedTemporary, made.Syntax.GetLocation(), Label(maker), made.Type?.ToDisplayString(s_shown)));
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnownedTemporary, given.Syntax.GetLocation(), DisplayName(member), type.ToDisplayString(s_displayFormat)));
+                else if (ownership.Refused(given, Flowing, analysis.CancellationToken) is { } made && TargetSymbol(made) is { } maker)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnownedTemporary, made.Syntax.GetLocation(), DisplayName(maker), made.Type?.ToDisplayString(s_displayFormat)));
             }),
         ];
     }
@@ -556,19 +556,20 @@ public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptor
         Finalizers finalizers = host.Table(static held => new Finalizers(held));
         return [new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.MethodReference], (found, analysis) => {
             if (analysis.ContainingSymbol is not IMethodSymbol { Name: nameof(IDisposable.Dispose), Parameters: [{ Type.SpecialType: SpecialType.System_Boolean } disposing] } method
-                || !Finalizers.Finalizing(method) || Chain(found, static held => held.Parent).Any(held => Told(held, method, disposing))) return;
+                || !Finalizers.Finalizing(method) || Iterate(found, static held => held.Parent).Any(held => Told(held, method, disposing))) return;
 
-            bool Disposing(IOperation condition, bool outcome) => outcome && Same(Variable(Stripped(condition)), disposing);
+            bool Disposing(IOperation condition, bool outcome) => outcome && IsSame(Variable(SkipConversions(condition)), disposing);
             DataFlow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-            if (Target(found) is { } called && !flow.Guarded(found, Disposing)
+            if (TargetSymbol(found) is { } called && !flow.Guarded(found, Disposing)
                 && finalizers.Managed(found, () => flow).Where(held => !flow.Guarded(held, Disposing)).Concat(finalizers.Helped(found, analysis.CancellationToken)).FirstOrDefault() is { } released)
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.FinalizerDispose, found.Syntax.GetLocation(), Label(called), released.Member.Name, disposing.Name));
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.FinalizerDispose, found.Syntax.GetLocation(), DisplayName(called), released.Member.Name, disposing.Name));
         })];
     }
 
     private static bool Told(IOperation held, IMethodSymbol method, IParameterSymbol disposing)
-        => held is IInvocationOperation && held.Descendants().Any(read => Same(Variable(read), disposing)
-            && !(Consumer(read) is IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var ended } } && Overridden(method).Any(overridden => Same(overridden, ended))));
+        => held is IInvocationOperation && held.Descendants().Any(read => IsSame(Variable(read), disposing)
+            && !(ExplicitParent(read) is IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var ended } }
+                && OverriddenMembersAndSelf(method).Any(overridden => IsSame(overridden, ended))));
 
     // --- [TABLES]
 
@@ -576,18 +577,19 @@ public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptor
         private readonly Ownership _ownership = host.Table(static held => new Ownership(held));
         private readonly INamedTypeSymbol? _critical = host.Type("T:System.Runtime.ConstrainedExecution.CriticalFinalizerObject");
 
-        internal static bool Finalizing(IMethodSymbol method) => Overridden(method).Last().ContainingType is { } root && Finalized(method.ContainingType).Any(type => Derives(type, root));
+        internal static bool Finalizing(IMethodSymbol method)
+            => OverriddenMembersAndSelf(method).Last().ContainingType is { } root && Finalized(method.ContainingType).Any(type => InheritsFrom(type, root));
 
         internal IEnumerable<IMemberReferenceOperation> Managed(IOperation found, Func<DataFlow> flow)
-            => Released(found) is { Type: { IsReferenceType: true } type } receiver && Finalized(type).Any() && !Bases(type).Any(held => Same(held, _critical)) && flow() is var scope
-                ? Reached([receiver], held => scope.ReachingDefinitions(held).SelectMany(origin => Sources(origin).Prepend(origin)))
+            => Released(found) is { Type: { IsReferenceType: true } type } receiver && Finalized(type).Any() && !BaseTypesAndSelf(type).Any(held => IsSame(held, _critical)) && flow() is var scope
+                ? TraverseBreadthFirst([receiver], held => scope.ReachingDefinitions(held).SelectMany(origin => Sources(origin).Prepend(origin)))
                     .OfType<IMemberReferenceOperation>().Where(static held => held is {
                         Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: IFieldSymbol or IPropertySymbol,
                     })
                 : [];
 
         internal IEnumerable<IMemberReferenceOperation> Helped(IOperation found, CancellationToken token)
-            => from body in Reached<IMethodSymbol>(Helpers(found), helper => _ownership.Body(helper, token)?.Descendants().SelectMany(Helpers) ?? [], SymbolEqualityComparer.Default)
+            => from body in TraverseBreadthFirst<IMethodSymbol>(Helpers(found), helper => _ownership.Body(helper, token)?.Descendants().SelectMany(Helpers) ?? [], SymbolEqualityComparer.Default)
                    .Select(helper => _ownership.Body(helper, token)).OfType<IMethodBodyOperation>()
                let graph = ControlFlowGraph.Create(body, token)
                from step in body.Descendants()
@@ -595,10 +597,10 @@ public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptor
                select held;
 
         private static IEnumerable<IMethodSymbol> Helpers(IOperation found)
-            => found is IInvocationOperation { Instance: IInstanceReferenceOperation, TargetMethod: var helper } && FixedDispatch(helper) ? [helper] : [];
+            => found is IInvocationOperation { Instance: IInstanceReferenceOperation, TargetMethod: var helper } && IsNonVirtual(helper) ? [helper] : [];
 
         private static IEnumerable<ITypeSymbol> Finalized(ITypeSymbol type)
-            => Bases(type).Where(static held => held.SpecialType is not SpecialType.System_Object && held.GetMembers(WellKnownMemberNames.DestructorName)
+            => BaseTypesAndSelf(type).Where(static held => held.SpecialType is not SpecialType.System_Object && held.GetMembers(WellKnownMemberNames.DestructorName)
                 .Any(static member => member is IMethodSymbol { MethodKind: MethodKind.Destructor } or IMethodSymbol { IsOverride: true, Parameters: [] }));
 
         private IOperation? Released(IOperation found)
@@ -613,8 +615,8 @@ public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptor
                 IMemberReferenceOperation { Instance: { } owner and not IInstanceReferenceOperation } => [owner],
                 IInvocationOperation call when Receiver(call) is { } source && _ownership.Holds(source.Type) => [source],
                 IParameterReferenceOperation { Parameter.ContainingSymbol: var function }
-                    when Ancestor<IAnonymousFunctionOperation>(origin, held => Same(held.Symbol, function)) is { } lambda
-                        && Ancestor<IArgumentOperation>(lambda, static _ => true) is { Parent: IInvocationOperation taker } && Receiver(taker) is { } source
+                    when FirstAncestor<IAnonymousFunctionOperation>(origin, held => IsSame(held.Symbol, function)) is { } lambda
+                        && FirstAncestor<IArgumentOperation>(lambda, static _ => true) is { Parent: IInvocationOperation taker } && Receiver(taker) is { } source
                         && _ownership.Holds(source.Type) => [source],
                 _ => [],
             };
@@ -631,8 +633,8 @@ public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptor
 
         return [
             new AnalyzerAction.SymbolStart(scope => {
-                if (scope.Symbol is not INamedTypeSymbol { IsStatic: false } owner || Bases(owner).Any(type => Among(type, lasting))
-                    || !(runtime.Releasing(owner) || Bases(owner).Concat(owner.AllInterfaces).Any(type => Among(type, ending)))) return;
+                if (scope.Symbol is not INamedTypeSymbol { IsStatic: false } owner || BaseTypesAndSelf(owner).Any(type => IsOneOf(type, lasting))
+                    || !(runtime.Releasing(owner) || BaseTypesAndSelf(owner).Concat(owner.AllInterfaces).Any(type => IsOneOf(type, ending)))) return;
 
                 Subscriptions held = new(host, owner, weak);
                 scope.RegisterOperationAction(held.Read, OperationKind.EventAssignment);
@@ -649,8 +651,8 @@ public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptor
         private readonly ConcurrentBag<(IFieldSymbol Field, ISymbol Delegate)> _retained = [];
 
         internal void Read(OperationAnalysisContext analysis) {
-            if (analysis.Operation is not IEventAssignmentOperation assignment || Subscribed(assignment) is not { } subscribed || Among(subscribed, weak)
-                || !Same(analysis.ContainingSymbol.ContainingType, owner)) return;
+            if (analysis.Operation is not IEventAssignmentOperation assignment || Subscribed(assignment) is not { } subscribed || IsOneOf(subscribed, weak)
+                || !IsSame(analysis.ContainingSymbol.ContainingType, owner)) return;
 
             DataFlow flow = host.Flow(assignment, analysis.GetControlFlowGraph(), analysis.CancellationToken);
             ImmutableArray<ISymbol?> callbacks = Callbacks(assignment, flow);
@@ -658,7 +660,7 @@ public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptor
 
             if (assignment.Adds) {
                 foreach (IFieldSymbol field in flow.ReachingDefinitions(assignment.HandlerValue).Select(Handler).OfType<IFieldSymbol>())
-                    if (Stored(field, Root(assignment), flow) is [{ } last] && !Same(last, field)) _retained.Add((field, last));
+                    if (Stored(field, Root(assignment), flow) is [{ } last] && !IsSame(last, field)) _retained.Add((field, last));
                 _added.Add((subscribed, assignment.Syntax.GetLocation(), [.. callbacks.OfType<ISymbol>()]));
             } else if (callbacks is [{ } callback] && !Renewed(assignment, subscribed, callback, flow))
                 _removed.Add((subscribed, callback));
@@ -672,7 +674,7 @@ public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptor
                 select (row.Event, callback)).ToLookup(static ISymbol (row) => row.Event, static row => row.callback, SymbolEqualityComparer.Default);
             foreach ((IEventSymbol subscribed, Location site, ImmutableArray<ISymbol> callbacks) in _added)
                 if (callbacks.Any(callback => !detached[subscribed].Contains(callback, SymbolEqualityComparer.Default)))
-                    end.ReportDiagnostic(Diagnostic.Create(Descriptors.UnremovedHandler, site, Label(subscribed), owner.Name));
+                    end.ReportDiagnostic(Diagnostic.Create(Descriptors.UnremovedHandler, site, DisplayName(subscribed), owner.Name));
         }
 
         private static IEventSymbol? Subscribed(IEventAssignmentOperation assignment)
@@ -680,7 +682,7 @@ public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptor
 
         private static bool Renewed(IEventAssignmentOperation removal, IEventSymbol subscribed, ISymbol callback, DataFlow flow)
             => Root(removal).DescendantsAndSelf().OfType<IEventAssignmentOperation>()
-                .Where(held => held.Adds && Same(Subscribed(held), subscribed) && Extent(held) == Extent(removal) && Callbacks(held, flow) is [{ } added] && Same(added, callback))
+                .Where(held => held.Adds && IsSame(Subscribed(held), subscribed) && ContainingBody(held) == ContainingBody(removal) && Callbacks(held, flow) is [{ } added] && IsSame(added, callback))
                 .ToImmutableArray<IOperation>() is { IsEmpty: false } renewals && !flow.Exits(removal, renewals.Contains);
 
         private static ImmutableArray<ISymbol?> Callbacks(IEventAssignmentOperation assignment, DataFlow flow)
@@ -690,7 +692,7 @@ public sealed class UnremovedHandlerRule() : CompilationStartAnalyzer(Descriptor
             ];
 
         private static ImmutableArray<ISymbol?> Stored(IFieldSymbol field, IOperation site, DataFlow flow)
-            => flow.Before(site, held => held is ISimpleAssignmentOperation write && Same(Handler(write.Target), field)) switch {
+            => flow.Before(site, held => held is ISimpleAssignmentOperation write && IsSame(Handler(write.Target), field)) switch {
                 ( { IsEmpty: false } writes, false) => [.. writes.OfType<ISimpleAssignmentOperation>()
                     .SelectMany(write => flow.ReachingDefinitions(write.Value)).Select(Handler).Distinct(SymbolEqualityComparer.Default)],
                 _ => [field],

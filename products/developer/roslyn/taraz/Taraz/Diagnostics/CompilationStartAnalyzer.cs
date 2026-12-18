@@ -10,7 +10,7 @@ namespace Taraz;
 
 internal sealed class Calls(ImmutableArray<AnalyzerAction.MemberReference> rules) {
     private readonly ILookup<ISymbol, Action<IOperation, OperationAnalysisContext>> _rows = rules
-        .SelectMany(static rule => rule.Members.Select(member => (Member: Declaration(member), rule.Find)))
+        .SelectMany(static rule => rule.Members.Select(member => (Member: OriginalDeclaration(member), rule.Find)))
         .ToLookup(static row => row.Member, static row => row.Find, SymbolEqualityComparer.Default);
 
     private readonly bool _interfaces = rules.Any(static rule => rule.Members.Any(static member => member.ContainingType?.TypeKind is TypeKind.Interface));
@@ -20,19 +20,19 @@ internal sealed class Calls(ImmutableArray<AnalyzerAction.MemberReference> rules
     internal ImmutableArray<OperationKind> Kinds { get; } = [.. rules.SelectMany(static rule => rule.Members).SelectMany(Appearing).Distinct()];
 
     internal void Find(IOperation operation, OperationAnalysisContext analysis) {
-        if (Target(operation) is not { } target) return;
+        if (TargetSymbol(operation) is not { } target) return;
 
-        ISymbol member = Declaration(target);
+        ISymbol member = OriginalDeclaration(target);
         if (!_finds.TryGetValue(member, out ImmutableArray<Action<IOperation, OperationAnalysisContext>> finds))
             finds = _finds.GetOrAdd(member, Answering);
-        if (!finds.IsEmpty && !Inside<INameOfOperation>(operation))
+        if (!finds.IsEmpty && !IsInside<INameOfOperation>(operation))
             foreach (Action<IOperation, OperationAnalysisContext> find in finds) find(operation, analysis);
     }
 
     private ImmutableArray<Action<IOperation, OperationAnalysisContext>> Answering(ISymbol target)
-        => [.. Overridden(target).SelectMany(held => _rows[Declaration(held)].Concat(
+        => [.. OverriddenMembersAndSelf(target).SelectMany(held => _rows[OriginalDeclaration(held)].Concat(
             _interfaces && held.ContainingType is { AllInterfaces.IsEmpty: false }
-                ? Contracts(held).SelectMany(contract => _rows[Declaration(contract)])
+                ? ImplementedInterfaceMembers(held).SelectMany(contract => _rows[OriginalDeclaration(contract)])
                 : [])).Distinct()];
 
     private static IEnumerable<OperationKind> Appearing(ISymbol member)

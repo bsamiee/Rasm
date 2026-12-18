@@ -27,7 +27,7 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
             };
 
         static bool Reads(DataFlow flow, IPropertyReferenceOperation property, IOperation value)
-            => Stripped(value) is IPropertyReferenceOperation read && Same(property.Property, read.Property) && SameReceiver(flow, property.Instance, read.Instance);
+            => SkipConversions(value) is IPropertyReferenceOperation read && IsSame(property.Property, read.Property) && SameReceiver(flow, property.Instance, read.Instance);
 
         static bool Restores(DataFlow flow, ISimpleAssignmentOperation open, IPropertyReferenceOperation property, ISimpleAssignmentOperation write)
             => Reads(flow, property, write.Target) && flow.ReachingDefinitions(write.Value) is { IsEmpty: false } origins
@@ -36,25 +36,25 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
                 : Reads(flow, property, origin) && flow.Before(open, held => held.Syntax == origin.Syntax) is ( { IsEmpty: false }, false));
 
         bool Leaks(DataFlow flow, IOperation open, ISymbol close) {
-            bool undo = open is IInvocationOperation record && Among(record.TargetMethod, sdk.UndoRecords);
+            bool undo = open is IInvocationOperation record && IsOneOf(record.TargetMethod, sdk.UndoRecords);
             bool Serial(IOperation value) => flow.ReachingDefinitions(value) is [var source] && source.Syntax == open.Syntax;
             bool Rejected(IOperation condition, bool outcome) => DataFlow.UndoState(condition, outcome) is (var value, false) && Serial(value);
             bool Nested(IOperation held)
                 => open is IInvocationOperation start && held is IInvocationOperation next
-                    && sdk.Closes.TryGetValue(Declaration(next.TargetMethod), out ISymbol? release) && Same(close, release)
+                    && sdk.Closes.TryGetValue(OriginalDeclaration(next.TargetMethod), out ISymbol? release) && IsSame(close, release)
                     && SameReceiver(flow, start.Instance, next.Instance);
             bool Closed(IOperation held)
                 => (open, held) switch {
                     (ISimpleAssignmentOperation { Target: IPropertyReferenceOperation property } assignment, ISimpleAssignmentOperation write)
                         => Restores(flow, assignment, property, write),
-                    (IInvocationOperation start, IInvocationOperation end) when Same(end.TargetMethod, close)
+                    (IInvocationOperation start, IInvocationOperation end) when IsSame(end.TargetMethod, close)
                         => SameReceiver(flow, start.Instance, end.Instance)
                         && (!undo || (Argument(end, 0) is { } serial && Serial(serial))),
                     _ => false,
                 };
 
             return undo ? flow.Escapes(open, Closed, rejected: Rejected)
-                : Among(close.ContainingType, sdk.Streams) ? flow.Exits(open, Closed, Nested)
+                : IsOneOf(close.ContainingType, sdk.Streams) ? flow.Exits(open, Closed, Nested)
                 : flow.Escapes(open, Closed, open is IInvocationOperation ? Nested : null);
         }
 
@@ -62,39 +62,39 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
             IMethodSymbol held = (method.PartialImplementationPart ?? method).OriginalDefinition;
             return held.DeclaringSyntaxReferences.Select(declared => host.Operation(declared.GetSyntax(cancellation), cancellation)).OfType<IOperation>().All(code
                 => code.Descendants().Any(Closes) && (code is not IMethodBodyOperation { Parent: null } body || code.Descendants().OfType<IInvocationOperation>()
-                    .Where(call => call.Instance is { } called && Same(Variable(called), held.Parameters[opening])
-                        && !Inside<IAnonymousFunctionOperation>(call) && !Inside<ILocalFunctionOperation>(call))
+                    .Where(call => call.Instance is { } called && IsSame(Variable(called), held.Parameters[opening])
+                        && !IsInside<IAnonymousFunctionOperation>(call) && !IsInside<ILocalFunctionOperation>(call))
                     .All(call => host.Flow(call, ControlFlowGraph.Create(body, cancellation), cancellation) is var flow
                         && !(explicitly ? flow.Exits(call, Settles) : flow.Escapes(call, Settles)))));
 
-            bool Closes(IOperation step) => Same(Variable(step), held.Parameters[closing]);
+            bool Closes(IOperation step) => IsSame(Variable(step), held.Parameters[closing]);
             bool Settles(IOperation step) => Closes(step) || (step is IAnonymousFunctionOperation function && function.Body.Descendants().Any(Closes));
         }
 
         bool Deferred(DataFlow flow, IOperation found, ISymbol close, CancellationToken cancellation) {
-            return Ancestor<IOperation>(found, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) is IAnonymousFunctionOperation lambda
-                && Consumer(lambda) is IDelegateCreationOperation made
-                && Consumer(made) is IArgumentOperation { Parameter: { } opening, Parent: IInvocationOperation { TargetMethod: var taker } call } argument
-                && (Among(taker, effects.Lifts)
+            return FirstAncestor<IOperation>(found, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) is IAnonymousFunctionOperation lambda
+                && ExplicitParent(lambda) is IDelegateCreationOperation made
+                && ExplicitParent(made) is IArgumentOperation { Parameter: { } opening, Parent: IInvocationOperation { TargetMethod: var taker } call } argument
+                && (IsOneOf(taker, effects.Lifts)
                     || call.Arguments.Any(other => other != argument && other.Parameter is { } closing && other.Value.DescendantsAndSelf().Any(Ends)
-                        && (effects.Releasing(call, closing) || (Stripped(other.Value) is IDelegateCreationOperation
-                            && Runs(taker, opening.Ordinal, closing.Ordinal, Among(close.ContainingType, sdk.Streams), cancellation)))));
+                        && (effects.Releasing(call, closing) || (SkipConversions(other.Value) is IDelegateCreationOperation
+                            && Runs(taker, opening.Ordinal, closing.Ordinal, IsOneOf(close.ContainingType, sdk.Streams), cancellation)))));
 
             bool Ends(IOperation step)
-                => Same(Target(step), close) && (SameReceiver(flow, Instance(found), Instance(step))
+                => IsSame(TargetSymbol(step), close) && (SameReceiver(flow, Instance(found), Instance(step))
                     || Instance(step)?.DescendantsAndSelf().Any(static part => Variable(part) is IParameterSymbol {
                         ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction },
                     }) is true);
         }
 
         bool Drawing(IOperation found, ISymbol container, DataFlow flow, ImmutableArray<ISymbol> callbacks)
-            => container is IMethodSymbol { IsOverride: true } method && Overridden(method).Any(held => Among(held, callbacks))
-            && found is IInvocationOperation { Instance: { } pipeline } && !Inside<IAnonymousFunctionOperation>(found) && !Inside<ILocalFunctionOperation>(found)
+            => container is IMethodSymbol { IsOverride: true } method && OverriddenMembersAndSelf(method).Any(held => IsOneOf(held, callbacks))
+            && found is IInvocationOperation { Instance: { } pipeline } && !IsInside<IAnonymousFunctionOperation>(found) && !IsInside<ILocalFunctionOperation>(found)
             && flow.ReachingDefinitions(pipeline) is [IPropertyReferenceOperation { Instance: { } receiver } property]
-            && Among(property.Property, sdk.DrawPipeline) && flow.ReachingDefinitions(receiver) is [IParameterReferenceOperation argument]
-            && Same(argument.Parameter.ContainingSymbol, method);
+            && IsOneOf(property.Property, sdk.DrawPipeline) && flow.ReachingDefinitions(receiver) is [IParameterReferenceOperation argument]
+            && IsSame(argument.Parameter.ContainingSymbol, method);
 
-        static Diagnostic Missing(IOperation open, ISymbol member, ISymbol close) => Diagnostic.Create(Descriptors.OpenHostState, open.Syntax.GetLocation(), Label(member), Label(close));
+        static Diagnostic Missing(IOperation open, ISymbol member, ISymbol close) => Diagnostic.Create(Descriptors.OpenHostState, open.Syntax.GetLocation(), DisplayName(member), DisplayName(close));
 
         static int Least(DataFlow flow, IOperation start, ImmutableArray<IInvocationOperation> pops, int limit) {
             bool Pops(IOperation held) => pops.Any(pop => pop.Syntax == held.Syntax);
@@ -103,11 +103,11 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
         }
 
         (IOperation Earlier, IOperation Later)? Step(IOperation held)
-            => Stripped(held) switch {
+            => SkipConversions(held) switch {
                 ITranslatedQueryOperation { Operation: var query } => Step(query),
-                IBinaryOperation { LeftOperand: var earlier, RightOperand: var later, OperatorMethod: var sequence } when Among(sequence, effects.Sequences) => (earlier, later),
-                IInvocationOperation bind when Among(bind.TargetMethod, effects.Binds) && Receiver(bind) is { } earlier
-                    && Argument(bind, bind.Instance is null ? 1 : 0) is { } next && Lambda(next) is { } follow && Sole(follow.Body) is { } later
+                IBinaryOperation { LeftOperand: var earlier, RightOperand: var later, OperatorMethod: var sequence } when IsOneOf(sequence, effects.Sequences) => (earlier, later),
+                IInvocationOperation bind when IsOneOf(bind.TargetMethod, effects.Binds) && Receiver(bind) is { } earlier
+                    && Argument(bind, bind.Instance is null ? 1 : 0) is { } next && Lambda(next) is { } follow && SingleOperation(follow.Body) is { } later
                     => (earlier, later),
                 _ => null,
             };
@@ -116,23 +116,23 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
 
         IEnumerable<IOperation> Run(DataFlow flow, IOperation source)
             => flow.ReachingDefinitions(source).SelectMany(IEnumerable<IOperation> (origin) => origin switch {
-                IInvocationOperation { Arguments: [var lifted] } lift when Among(lift.TargetMethod, effects.Lifts) => Run(flow, lifted.Value),
-                IAnonymousFunctionOperation { Body: var body } when Sole(body) is { } step => Run(flow, step),
+                IInvocationOperation { Arguments: [var lifted] } lift when IsOneOf(lift.TargetMethod, effects.Lifts) => Run(flow, lifted.Value),
+                IAnonymousFunctionOperation { Body: var body } when SingleOperation(body) is { } step => Run(flow, step),
                 IInvocationOperation or IMethodReferenceOperation => [origin],
                 _ => [],
             });
 
         IEnumerable<Diagnostic> Closings(DataFlow flow, IEnumerable<IOperation> opens, IOperation site, IOperation release)
             => from open in opens
-               from close in Target(open) is { } member && sdk.Closes.TryGetValue(Declaration(member), out ISymbol? paired) ? [paired] : Array.Empty<ISymbol>()
+               from close in TargetSymbol(open) is { } member && sdk.Closes.TryGetValue(OriginalDeclaration(member), out ISymbol? paired) ? [paired] : Array.Empty<ISymbol>()
                from end in Run(flow, release)
-               where Same(Target(end), close) && SameReceiver(flow, Instance(open), Instance(end))
-               select Missing(site, Target(open)!, close);
+               where IsSame(TargetSymbol(end), close) && SameReceiver(flow, Instance(open), Instance(end))
+               select Missing(site, TargetSymbol(open)!, close);
 
         IEnumerable<Diagnostic> Separated(DataFlow flow, ImmutableArray<IOperation> earlier, ImmutableArray<IOperation> later, bool masked) {
             bool Scoped(IOperation step)
-                => flow.ReachingDefinitions(step) is [IInvocationOperation use] && Among(use.TargetMethod, effects.Uses)
-                    && use.TargetMethod.TypeArguments is [var resource] && Same(resource, effects.Unit);
+                => flow.ReachingDefinitions(step) is [IInvocationOperation use] && IsOneOf(use.TargetMethod, effects.Uses)
+                    && use.TargetMethod.TypeArguments is [var resource] && IsSame(resource, effects.Unit);
             return [
                 .. from opening in earlier.Select((step, index) => (Step: step, After: earlier.Length - index - 1))
                    from closing in later.Select((step, index) => (Step: step, Before: index))
@@ -152,16 +152,16 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
         bool Unended(DataFlow flow, IOperation encoder) {
             bool Made(IOperation held) => flow.ReachingDefinitions(held).Any(origin => origin.Syntax == encoder.Syntax);
             bool Ends(IOperation held)
-                => (held is IInvocationOperation { Instance: { } ended, TargetMethod: var method } && Fulfills(method, member => Same(member, sdk.EndEncoding)) && Made(ended))
-                || Handed(held, read => Variable(read) is not null && Made(read));
+                => (held is IInvocationOperation { Instance: { } ended, TargetMethod: var method } && OverridesOrImplements(method, member => IsSame(member, sdk.EndEncoding)) && Made(ended))
+                || IsPassedOn(held, read => Variable(read) is not null && Made(read));
             bool Absent(IOperation condition, bool outcome)
                 => condition switch {
                     IIsNullOperation { Operand: var tested } => outcome && Made(tested),
                     IIsPatternOperation { Value: var tested, Pattern: var pattern } => Unmatched(pattern, outcome) && Made(tested),
                     _ => DataFlow.Compared(condition, []) is (var left, var right, var equal) && outcome == equal
-                        && ((Null(left) && Made(right)) || (Null(right) && Made(left))),
+                        && ((IsNullConstant(left) && Made(right)) || (IsNullConstant(right) && Made(left))),
                 };
-            return !Handed(encoder, static _ => true) && flow.Escapes(encoder, Ends, rejected: Absent);
+            return !IsPassedOn(encoder, static _ => true) && flow.Escapes(encoder, Ends, rejected: Absent);
 
             static bool Unmatched(IPatternOperation pattern, bool outcome)
                 => pattern switch {
@@ -173,7 +173,7 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
 
         return [
             new AnalyzerAction.MemberReference([.. sdk.Closes.Keys], (found, analysis) => {
-                if (Target(found) is { } member && sdk.Closes.TryGetValue(Declaration(member), out ISymbol? close)
+                if (TargetSymbol(found) is { } member && sdk.Closes.TryGetValue(OriginalDeclaration(member), out ISymbol? close)
                     && (found is IInvocationOperation || (found.Parent is ISimpleAssignmentOperation write && write.Target == found))
                     && host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && !Deferred(flow, found, close, analysis.CancellationToken)
                     && (found switch {
@@ -182,36 +182,36 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
                             && origins.All(static held => held.ConstantValue is { HasValue: true, Value: false })
                             && !flow.Guarded(set, (condition, enabled) => !enabled && Reads(flow, property, condition)) => set,
                         _ => null,
-                    }) is { } open && ((open is IInvocationOperation undo && Among(member, sdk.UndoRecords) && Discarded(undo)) || Leaks(flow, open, close)))
+                    }) is { } open && ((open is IInvocationOperation undo && IsOneOf(member, sdk.UndoRecords) && IsResultDiscarded(undo)) || Leaks(flow, open, close)))
                     analysis.ReportDiagnostic(Missing(open, member, close));
             }),
             new AnalyzerAction.SymbolStart(scope => {
-                if (scope.Symbol is INamedTypeSymbol owner && sdk.Conduit is { } conduit && Derives(owner, conduit)) {
+                if (scope.Symbol is INamedTypeSymbol owner && sdk.Conduit is { } conduit && InheritsFrom(owner, conduit)) {
                     ConcurrentBag<(ISymbol Close, bool Always, Diagnostic Finding)> opened = [];
                     ConcurrentBag<(ISymbol Close, int Least, int Written)> closed = [];
                     scope.RegisterOperationBlockAction(analysis => {
-                        if (analysis.OwningSymbol is not IMethodSymbol { IsOverride: true } method || !Same(method.ContainingType, owner)
+                        if (analysis.OwningSymbol is not IMethodSymbol { IsOverride: true } method || !IsSame(method.ContainingType, owner)
                             || analysis.OperationBlocks.FirstOrDefault(static block => block is IBlockOperation or IMethodBodyOperation) is not { } body
                             || body.Descendants().OfType<IInvocationOperation>().Where(call
-                                => sdk.Closes.ContainsKey(Declaration(call.TargetMethod)) || closings.Contains(Declaration(call.TargetMethod)))
+                                => sdk.Closes.ContainsKey(OriginalDeclaration(call.TargetMethod)) || closings.Contains(OriginalDeclaration(call.TargetMethod)))
                                 .ToImmutableArray() is not { IsEmpty: false } calls)
                             return;
 
                         DataFlow flow = host.Flow(body, analysis.GetControlFlowGraph(body), analysis.CancellationToken);
                         IOperation entry = body.Descendants().First(static held
-                            => held.ChildOperations.Count is 0 && !Inside<IAnonymousFunctionOperation>(held) && !Inside<ILocalFunctionOperation>(held));
+                            => held.ChildOperations.Count is 0 && !IsInside<IAnonymousFunctionOperation>(held) && !IsInside<ILocalFunctionOperation>(held));
                         foreach (IInvocationOperation call in calls)
-                            if (sdk.Closes.TryGetValue(Declaration(call.TargetMethod), out ISymbol? close) && Drawing(call, method, flow, sdk.BeforeDraw) && Leaks(flow, call, close))
+                            if (sdk.Closes.TryGetValue(OriginalDeclaration(call.TargetMethod), out ISymbol? close) && Drawing(call, method, flow, sdk.BeforeDraw) && Leaks(flow, call, close))
                                 opened.Add((close, !flow.Exits(entry, held => held.Syntax == call.Syntax), Missing(call, call.TargetMethod, close)));
                         foreach (IGrouping<ISymbol, IInvocationOperation> pops in calls
-                            .Where(call => closings.Contains(Declaration(call.TargetMethod)) && Drawing(call, method, flow, sdk.AfterDraw))
-                            .GroupBy(static call => Declaration(call.TargetMethod), SymbolEqualityComparer.Default))
+                            .Where(call => closings.Contains(OriginalDeclaration(call.TargetMethod)) && Drawing(call, method, flow, sdk.AfterDraw))
+                            .GroupBy(static call => OriginalDeclaration(call.TargetMethod), SymbolEqualityComparer.Default))
                             closed.Add((pops.Key, Least(flow, entry, [.. pops], pops.Count()), pops.Count()));
                     });
                     scope.RegisterSymbolEndAction(end => {
                         foreach (Diagnostic finding in
                             from pushes in opened.GroupBy(static row => row.Close, SymbolEqualityComparer.Default)
-                            let pops = closed.Where(row => Same(row.Close, pushes.Key)).ToImmutableArray()
+                            let pops = closed.Where(row => IsSame(row.Close, pushes.Key)).ToImmutableArray()
                             let always = pushes.Count(static row => row.Always)
                             from finding in pushes.Where(static row => row.Always).Select(static row => row.Finding)
                                 .OrderByDescending(static finding => finding.Location.SourceSpan.Start).Skip(pops.Sum(static row => row.Least))
@@ -223,14 +223,14 @@ public sealed class OpenHostStateRule() : CompilationStartAnalyzer(Descriptors.O
             }),
             new AnalyzerAction.MemberReference([.. effects.Sequences, .. effects.Binds], (found, analysis) => {
                 if (Step(found) is (var earlier, var later)
-                    && Root(found).Descendants().Any(held => Target(held) is { } member && sdk.Closes.ContainsKey(Declaration(member))))
+                    && Root(found).Descendants().Any(held => TargetSymbol(held) is { } member && sdk.Closes.ContainsKey(OriginalDeclaration(member))))
                     foreach (Diagnostic finding in Separated(
                         host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken), Steps(earlier), Steps(later),
-                        Ancestor<IInvocationOperation>(found, call => Among(call.TargetMethod, effects.Masks)) is not null))
+                        FirstAncestor<IInvocationOperation>(found, call => IsOneOf(call.TargetMethod, effects.Masks)) is not null))
                         analysis.ReportDiagnostic(finding);
             }),
             new AnalyzerAction.MemberReference(sdk.Encoders, (found, analysis) => {
-                if (found is IInvocationOperation or IPropertyReferenceOperation && Target(found) is { } member && sdk.EndEncoding is { } end
+                if (found is IInvocationOperation or IPropertyReferenceOperation && TargetSymbol(found) is { } member && sdk.EndEncoding is { } end
                     && Unended(host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken), found))
                     analysis.ReportDiagnostic(Missing(found, member, end));
             }),

@@ -33,18 +33,18 @@ public sealed class QueryBindRule() : CompilationStartAnalyzer(Descriptors.Query
                 && analysis.SemanticModel is var model
                 && model.GetSymbolInfo(selected, analysis.CancellationToken).Symbol is IRangeVariableSymbol returned
                 && model.GetDeclaredSymbol(first, analysis.CancellationToken) is var range
-                && Same(returned, model.GetDeclaredSymbol(second, analysis.CancellationToken))
+                && IsSame(returned, model.GetDeclaredSymbol(second, analysis.CancellationToken))
                 && model.GetOperation(node, analysis.CancellationToken)
                     is ITranslatedQueryOperation { Operation: IInvocationOperation { TargetMethod: var query, Type: { } result } } translated
-                && !Quoted(translated, host)
-                && (Same(query.ContainingAssembly, effects) ? "Bind" : Same(query.ContainingType, sequence) ? nameof(Enumerable.SelectMany) : null) is { } name
+                && !IsCapturedAsSyntax(translated, host)
+                && (IsSame(query.ContainingAssembly, effects) ? "Bind" : IsSame(query.ContainingType, sequence) ? nameof(Enumerable.SelectMany) : null) is { } name
                 && SyntaxFactory.InvocationExpression(
                     SyntaxFactory.MemberAccessExpression(
                         SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.ParenthesizedExpression(first.Expression.WithoutTrivia()), SyntaxFactory.IdentifierName(name)),
                     SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(
                         SyntaxFactory.SimpleLambdaExpression(SyntaxFactory.Parameter(first.Identifier.WithoutTrivia()), second.Expression.WithoutTrivia()))))) is var bound
                 && model.GetSpeculativeSymbolInfo(node.SpanStart, bound, SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol target
-                && Same(query.ContainingAssembly, target.ContainingAssembly) && SymbolEqualityComparer.Default.Equals(target.ReturnType, result)
+                && IsSame(query.ContainingAssembly, target.ContainingAssembly) && SymbolEqualityComparer.Default.Equals(target.ReturnType, result)
                 && (node.Parent as ParenthesizedExpressionSyntax ?? node) is var held)
                 analysis.ReportDiagnostic(Descriptors.QueryBind.With(
                     node.GetLocation(), model,
@@ -71,5 +71,5 @@ public sealed class QueryKeywordNameRule() : CompilationStartAnalyzer(Descriptor
         })];
     }
 
-    private static bool Fixed(ISymbol symbol) => symbol is IParameterSymbol { ContainingSymbol: var owner } && (Overridden(owner).Skip(1).Any() || Contracted(owner));
+    private static bool Fixed(ISymbol symbol) => symbol is IParameterSymbol { ContainingSymbol: var owner } && (OverriddenMembersAndSelf(owner).Skip(1).Any() || ImplementsInterfaceMember(owner));
 }

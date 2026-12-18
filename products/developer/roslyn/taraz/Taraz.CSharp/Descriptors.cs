@@ -799,7 +799,7 @@ public sealed class FoldedSumRule() : CompilationStartAnalyzer(Descriptors.Folde
         ];
         return [new AnalyzerAction.MemberReference(folds, (found, analysis) => {
             if (found is IInvocationOperation { Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access }, SemanticModel: { } model } call
-                && !Quoted(call, host)
+                && !IsCapturedAsSyntax(call, host)
                 && Receiver(call) is { } receiver && receiver.Syntax == access.Expression
                 && call.Arguments.FirstOrDefault(static argument => Lambda(argument.Value) is not null) is {
                     Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod: { Parameters: [var left, var right], ReturnType: var state } },
@@ -811,34 +811,34 @@ public sealed class FoldedSumRule() : CompilationStartAnalyzer(Descriptors.Folde
                     },
                     Syntax: LambdaExpressionSyntax lambda,
                 } step
-                && (Same(left.Type, state), Same(right.Type, state)) switch {
+                && (IsSame(left.Type, state), IsSame(right.Type, state)) switch {
                     (true, false) => (Total: head, Item: tail),
                     (false, true) => (Total: tail, Item: head),
                     _ => default,
                 } is ({ } accumulator, { } item)
-                && call.Arguments.Any(argument => argument != stepped && argument.Parameter is { } seedParameter && Same(seedParameter.OriginalDefinition.Type, state)
+                && call.Arguments.Any(argument => argument != stepped && argument.Parameter is { } seedParameter && IsSame(seedParameter.OriginalDefinition.Type, state)
                     && argument.Value.ConstantValue is { HasValue: true, Value: var seed } && seed switch {
                         0 or 0L => true,
                         double floating => BitConverter.DoubleToInt64Bits(floating) is 0L,
                         decimal exact => exact is 0m && decimal.GetBits(exact)[3] is 0,
                         _ => false,
                     })
-                && Sole(step.Body) is IBinaryOperation {
+                && SingleOperation(step.Body) is IBinaryOperation {
                     OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null or { ContainingType.SpecialType: SpecialType.System_Decimal },
                     LeftOperand: var leftTerm, RightOperand: var rightTerm, IsChecked: var checkedAddition, Type: var sum,
                 }
-                && Same(sum, total)
+                && IsSame(sum, total)
                 && (checkedAddition || total.SpecialType is SpecialType.System_Double or SpecialType.System_Decimal)
-                && (Same(Variable(leftTerm), accumulator) ? rightTerm
-                    : total.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && Same(Variable(rightTerm), accumulator) ? leftTerm
+                && (IsSame(Variable(leftTerm), accumulator) ? rightTerm
+                    : total.SpecialType is SpecialType.System_Int32 or SpecialType.System_Int64 && IsSame(Variable(rightTerm), accumulator) ? leftTerm
                     : null) is { } term
-                && !term.DescendantsAndSelf().Any(held => Same(Variable(held), accumulator))
+                && !term.DescendantsAndSelf().Any(held => IsSame(Variable(held), accumulator))
                 && term.Syntax is ExpressionSyntax expression
                 && (!expression.Ancestors().TakeWhile(ancestor => ancestor != lambda).Any(static ancestor => ancestor is CheckedExpressionSyntax or CheckedStatementSyntax)
                     || !term.DescendantsAndSelf().Any(static part => part is IBinaryOperation or IUnaryOperation or IConversionOperation
                         or ICompoundAssignmentOperation or IIncrementOrDecrementOperation))
                 && item.DeclaringSyntaxReferences is [var declared] && declared.GetSyntax(analysis.CancellationToken) is ParameterSyntax parameter
-                && Same(model.GetTypeInfo(expression, analysis.CancellationToken).Type, total)
+                && IsSame(model.GetTypeInfo(expression, analysis.CancellationToken).Type, total)
                 && SyntaxFactory.InvocationExpression(
                     access.WithName(SyntaxFactory.IdentifierName(nameof(Enumerable.Sum))),
                     SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(
@@ -846,9 +846,9 @@ public sealed class FoldedSumRule() : CompilationStartAnalyzer(Descriptors.Folde
                             SyntaxFactory.Token(SyntaxKind.EqualsGreaterThanToken), block: null, expression.WithoutTrivia()))))) is var invocation
                 && model.GetSpeculativeSymbolInfo(call.Syntax.SpanStart, invocation, SpeculativeBindingOption.BindAsExpression).Symbol is
                     IMethodSymbol { Parameters: [{ Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters: [{ Type: var element }] } }], ReturnType: var result } target
-                && Same(target.ContainingType, enumerable) && Same(result, total) && SymbolEqualityComparer.Default.Equals(element, item.Type))
+                && IsSame(target.ContainingType, enumerable) && IsSame(result, total) && SymbolEqualityComparer.Default.Equals(element, item.Type))
                 analysis.ReportDiagnostic(Descriptors.FoldedSum.With(
-                    Named(call), model,
+                    NameLocation(call), model,
                     [
                         Closures.Static(model, expression, item)
                             ? Edits.Replace(call.Syntax, $"{access.Expression}.{target}(static {parameter.Identifier} => {expression})")

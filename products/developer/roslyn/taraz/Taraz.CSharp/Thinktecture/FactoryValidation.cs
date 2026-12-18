@@ -23,7 +23,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
                     ? (call, $"caller data inside `{ThinktectureSymbols.Hook}`", "assign `validationError` and return")
                     : null
                 : raisers.Factory(operation) is (var factory, var owner, var given)
-                    && Member(Enclosing(analysis.ContainingSymbol)) is not (IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true }
+                    && AssociatedMember(EnclosingMember(analysis.ContainingSymbol)) is not (IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true }
                         or IMethodSymbol { MethodKind: MethodKind.StaticConstructor })
                     && Runtime(operation, given, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } data
                     ? (factory, $"runtime value `{data}`", lifting ? $"return `Fin<{owner.Name}>` through `Validate`" : "return the error `Validate` gives")
@@ -41,18 +41,18 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
     private static SyntaxNode? Runtime(IOperation operation, IEnumerable<IOperation> given, DataFlow flow)
         => operation is IMethodReferenceOperation
             ? Listed(operation) ? null : (Fed(operation) ?? operation).Syntax
-            : Reached(given, held => flow.ReachingDefinitions(held).SelectMany(origin => origin == held ? Sources(held) : [origin]))
+            : TraverseBreadthFirst(given, held => flow.ReachingDefinitions(held).SelectMany(origin => origin == held ? Sources(held) : [origin]))
                 .OfType<IParameterReferenceOperation>().FirstOrDefault(read => flow.ReachingDefinitions(read).Contains(read)
-                    && (Ancestor<IAnonymousFunctionOperation>(read, held => Same(held.Symbol, read.Parameter.ContainingSymbol)) is not { } callback || !Listed(callback)))?.Syntax;
+                    && (FirstAncestor<IAnonymousFunctionOperation>(read, held => IsSame(held.Symbol, read.Parameter.ContainingSymbol)) is not { } callback || !Listed(callback)))?.Syntax;
 
     private static IEnumerable<IOperation> Sources(IOperation origin)
         => origin switch { { ConstantValue.HasValue: true } or IAnonymousFunctionOperation => [],
             IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out, Parent: { } call } => call.ChildOperations.Where(part => part != origin),
             IForEachLoopOperation loop => [loop.Collection],
             IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => [loop.Collection],
-            IConditionalAccessInstanceOperation when Ancestor<IConditionalAccessOperation>(origin, static _ => true) is { } access => [access.Operation],
+            IConditionalAccessInstanceOperation when FirstAncestor<IConditionalAccessOperation>(origin, static _ => true) is { } access => [access.Operation],
             IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput }
-                => Chain(origin.Parent, static held => held.Parent).Select(static held => held is IIsPatternOperation test ? test.Value : Dispatch(held)?.Subject)
+                => Iterate(origin.Parent, static held => held.Parent).Select(static held => held is IIsPatternOperation test ? test.Value : SwitchArms(held)?.Subject)
                     .OfType<IOperation>().Take(1),
             _ => origin.ChildOperations,
         };
@@ -60,7 +60,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
     private static bool Listed(IOperation callback) => Fed(callback) is { } source && source.DescendantsAndSelf().All(static held => held.ConstantValue.HasValue || held.ChildOperations.Any());
 
     private static IOperation? Fed(IOperation callback)
-        => Consumer(callback) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation call } argument
+        => ExplicitParent(callback) is IDelegateCreationOperation creation && ExplicitParent(creation) is IArgumentOperation { Parent: IInvocationOperation call } argument
             && Receiver(call) is { } receiver && receiver != argument.Value
             ? receiver : null;
 
@@ -87,7 +87,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
         internal string? Raises(IOperation operation)
             => operation switch {
                 IThrowOperation => "throw",
-                IInvocationOperation { TargetMethod: var method } when Refuses(method) => Label(method),
+                IInvocationOperation { TargetMethod: var method } when Refuses(method) => DisplayName(method),
                 IConversionOperation { OperatorMethod: { ContainingType: var owner } method } when _generated.SmartEnum(owner) && Converts(method) => $"({owner.Name})",
                 _ => Factory(operation)?.Call,
             };
@@ -95,22 +95,22 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
         internal (string Call, INamedTypeSymbol Owner, IEnumerable<IOperation> Given)? Factory(IOperation operation)
             => operation switch {
                 IInvocationOperation { TargetMethod: var method, Arguments: var given } when Creates(method)
-                    => (Label(method), method.ContainingType, given.Select(static argument => argument.Value)),
-                IMethodReferenceOperation { Method: var method } when Creates(method) => (Label(method), method.ContainingType, []),
+                    => (DisplayName(method), method.ContainingType, given.Select(static argument => argument.Value)),
+                IMethodReferenceOperation { Method: var method } when Creates(method) => (DisplayName(method), method.ContainingType, []),
                 IConversionOperation { OperatorMethod: { ContainingType: var owner } method, Operand: var operand }
                     when _generated.ValueObject(owner) is not null && Converts(method) && Validated(owner) => ($"({owner.Name})", owner, [operand]),
                 _ => null,
             };
 
         private bool Refuses(IMethodSymbol method)
-            => Marked(method, _ending) is not null
-            || Among(method, _refusals)
-            || Fulfills(method, contract => Among(contract, _generated.Gets) || Among(contract, _parses))
+            => FindAttribute(method, _ending) is not null
+            || IsOneOf(method, _refusals)
+            || OverridesOrImplements(method, contract => IsOneOf(contract, _generated.Gets) || IsOneOf(contract, _parses))
             || (method.IsStatic && Parsers(method.ContainingType).Contains(method.Name, StringComparer.Ordinal));
 
         private ImmutableArray<string> Parsers(INamedTypeSymbol owner)
             => _parsers.GetOrAdd(owner, type => [
-                .. type.AllInterfaces.SelectMany(static face => face.GetMembers()).Where(member => Among(member, _parses))
+                .. type.AllInterfaces.SelectMany(static face => face.GetMembers()).Where(member => IsOneOf(member, _parses))
                     .Select(type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>().Select(static parse => parse.Name),
             ]);
 
@@ -121,11 +121,11 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
 
         private bool Validated(INamedTypeSymbol owner)
             => _validated.GetOrAdd(owner.OriginalDefinition, type => IsInSource(type)
-                ? Members(type, ThinktectureSymbols.Hook).Any(hook => _generated.ValidationHook(hook.PartialImplementationPart ?? hook) is not null)
-                : Marked(type.ContainingAssembly, _reference) is not null
+                ? GetMethods(type, ThinktectureSymbols.Hook).Any(hook => _generated.ValidationHook(hook.PartialImplementationPart ?? hook) is not null)
+                : FindAttribute(type.ContainingAssembly, _reference) is not null
                     || (type.GetDocumentationCommentId() is { } id && DocumentationCommentId.GetSymbolsForDeclarationId(id, host.Whole).OfType<INamedTypeSymbol>()
                         .Any(whole => whole.ContainingAssembly.Identity.Equals(type.ContainingAssembly.Identity)
-                            && Members(whole, ThinktectureSymbols.Hook).Any(static hook => hook is { IsStatic: true, Parameters: [{ RefKind: RefKind.Ref }, ..] }))));
+                            && GetMethods(whole, ThinktectureSymbols.Hook).Any(static hook => hook is { IsStatic: true, Parameters: [{ RefKind: RefKind.Ref }, ..] }))));
     }
 }
 
@@ -140,15 +140,15 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
                     ImmutableArray<IOperation> operations = [.. block.OperationBlocks.SelectMany(static body => body.DescendantsAndSelf())];
                     ImmutableArray<ISymbol> switches = [.. operations.Where(static held => held.Type?.SpecialType is SpecialType.System_Boolean)
                         .GroupBy(Variable, SymbolEqualityComparer.Default)
-                        .Where(static group => group.Key is not null && group.Skip(1).Any() && !group.Any(Written))
+                        .Where(static group => group.Key is not null && group.Skip(1).Any() && !group.Any(IsWrite))
                         .Select(static group => group.Key!)];
-                    foreach (IParameterSymbol bounded in inputs.Where(input => input.Type.AllInterfaces.Any(face => Same(face, floating))
-                        && !operations.Any(held => Refers(held, input) && Written(held))
+                    foreach (IParameterSymbol bounded in inputs.Where(input => input.Type.AllInterfaces.Any(face => IsSame(face, floating))
+                        && !operations.Any(held => Refers(held, input) && IsWrite(held))
                         && operations.Any(held => Bounded(held, input))
                         && new[] { double.NegativeInfinity, double.PositiveInfinity }.Any(infinity => block.OperationBlocks
                             .Any(body => new Probe(error, input, infinity, infinities).Accepts(body, switches, block.CancellationToken)))))
                         block.ReportDiagnostic(Diagnostic.Create(
-                            Descriptors.OneSidedBound, bounded.Locations.FirstOrDefault(), bounded.Name, bounded.Type.ToDisplayString(s_shown)));
+                            Descriptors.OneSidedBound, bounded.Locations.FirstOrDefault(), bounded.Name, bounded.Type.ToDisplayString(s_displayFormat)));
                 }
             }),
         ];
@@ -156,10 +156,10 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
 
     // --- [VALUES]
 
-    private static bool Refers(IOperation operation, IParameterSymbol parameter) => Stripped(operation) is IParameterReferenceOperation read && Same(read.Parameter, parameter);
+    private static bool Refers(IOperation operation, IParameterSymbol parameter) => SkipConversions(operation) is IParameterReferenceOperation read && IsSame(read.Parameter, parameter);
 
     private static double? Constant(IOperation operation)
-        => Stripped(operation).ConstantValue.Value is IConvertible value and not (string or bool or char) ? value.ToDouble(CultureInfo.InvariantCulture) : null;
+        => SkipConversions(operation).ConstantValue.Value is IConvertible value and not (string or bool or char) ? value.ToDouble(CultureInfo.InvariantCulture) : null;
 
     private static IEnumerable<IOperation?> Choices(bool? condition, IOperation whenTrue, IOperation? otherwise)
         => condition switch {
@@ -221,12 +221,12 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
                 (ISimpleAssignmentOperation { Target: var target, Value: var value }, _) when Refers(target, Error) => Assigned(value).Select(static result => (result, false)),
                 (IReturnOperation, _) => [(path.Accepted, true)],
                 (IThrowOperation, _) => [],
-                ( { } held, _) when held.DescendantsAndSelf().Any(item => item is IReturnOperation or IThrowOperation || (Refers(item, Error) && Written(item))) => [(null, false)],
+                ( { } held, _) when held.DescendantsAndSelf().Any(item => item is IReturnOperation or IThrowOperation || (Refers(item, Error) && IsWrite(item))) => [(null, false)],
                 _ => [path],
             };
 
         private bool? Condition(IOperation operation)
-            => Stripped(operation) switch {
+            => SkipConversions(operation) switch {
                 { ConstantValue.Value: bool known } => known,
                 var read when Variable(read) is { } variable && Known.TryGetValue(variable, out bool set) => set,
                 IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var test } => !Condition(test),
@@ -237,13 +237,13 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
                 IBinaryOperation binary => Numeric.Compare(binary.OperatorKind, Number(binary.LeftOperand), Number(binary.RightOperand)),
                 IIsPatternOperation { Value: var value, Pattern: var pattern } => Matched(value, pattern),
                 IInvocationOperation { Arguments: [{ Value: var value }], TargetMethod: var method } when Held(value) is { } held
-                    && Infinities.Tests.FirstOrDefault(row => Fulfills(method, contract => Same(contract, row.Test))) is { Holds: { } holds }
+                    && Infinities.Tests.FirstOrDefault(row => OverridesOrImplements(method, contract => IsSame(contract, row.Test))) is { Holds: { } holds }
                     => holds(held),
                 _ => null,
             };
 
         private IEnumerable<bool?> Assigned(IOperation operation)
-            => Stripped(operation) switch {
+            => SkipConversions(operation) switch {
                 IConditionalOperation branch => Choices(Condition(branch.Condition), branch.WhenTrue, branch.WhenFalse).OfType<IOperation>().SelectMany(Assigned),
                 ISwitchExpressionOperation dispatched => Dispatched(dispatched),
                 IDefaultValueOperation or { ConstantValue: { HasValue: true, Value: null } } => [true],
@@ -273,10 +273,10 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
         private double? Number(IOperation operation) => Held(operation) ?? Constant(operation);
 
         private double? Held(IOperation operation)
-            => Stripped(operation) is IParameterReferenceOperation { Parameter: var parameter } && Values.TryGetValue(parameter, out double value) ? value : null;
+            => SkipConversions(operation) is IParameterReferenceOperation { Parameter: var parameter } && Values.TryGetValue(parameter, out double value) ? value : null;
 
         private static IEnumerable<IOperation> Conjuncts(IOperation operation)
-            => Stripped(operation) is IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.And, OperatorMethod: null } both
+            => SkipConversions(operation) is IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.And, OperatorMethod: null } both
                 ? Conjuncts(both.LeftOperand).Concat(Conjuncts(both.RightOperand))
                 : [operation];
 
@@ -288,8 +288,8 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
             };
 
         private (IParameterSymbol Parameter, double Value)? Forced(IOperation operation)
-            => Stripped(operation) is IBinaryOperation { OperatorMethod: null } binary
-                && (Stripped(binary.LeftOperand), Stripped(binary.RightOperand)) is var (left, right)
+            => SkipConversions(operation) is IBinaryOperation { OperatorMethod: null } binary
+                && (SkipConversions(binary.LeftOperand), SkipConversions(binary.RightOperand)) is var (left, right)
                 ? (binary.OperatorKind, Number(left), Number(right), left, right) switch {
                     (BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.Equals, double.PositiveInfinity, null, _, IParameterReferenceOperation { Parameter: var held })
                         => (held, double.PositiveInfinity),

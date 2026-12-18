@@ -14,7 +14,7 @@ internal sealed class MapperlySymbols(CompilationStart host) {
     private readonly INamedTypeSymbol? _named = host.Type("T:Riok.Mapperly.Abstractions.NamedMappingAttribute");
     private readonly INamedTypeSymbol? _factory = host.Type("T:Riok.Mapperly.Abstractions.ObjectFactoryAttribute");
     private readonly INamedTypeSymbol? _fromSource = host.Type("T:Riok.Mapperly.Abstractions.MapPropertyFromSourceAttribute");
-    private readonly AttributeData? _defaults = Marked(host.Compilation.Assembly, host.Type("T:Riok.Mapperly.Abstractions.MapperDefaultsAttribute"));
+    private readonly AttributeData? _defaults = FindAttribute(host.Compilation.Assembly, host.Type("T:Riok.Mapperly.Abstractions.MapperDefaultsAttribute"));
     private readonly ImmutableHashSet<ISymbol> _imports = [
         with(SymbolEqualityComparer.Default),
         .. new[] {
@@ -56,7 +56,7 @@ internal sealed class MapperlySymbols(CompilationStart host) {
 
     internal ISymbol? UpperSnakeCase { get; } = host.Members("F:Riok.Mapperly.Abstractions.PropertyNameMappingStrategy.UpperSnakeCase").FirstOrDefault();
 
-    internal AttributeData? Mapper(ISymbol owner) => Marked(owner, _mapper);
+    internal AttributeData? Mapper(ISymbol owner) => FindAttribute(owner, _mapper);
 
     internal IFieldSymbol? Naming(AttributeData mapper)
         => (Stated(mapper, _naming).Value, Configured(_naming)) switch {
@@ -71,7 +71,7 @@ internal sealed class MapperlySymbols(CompilationStart host) {
             held is { MethodKind: MethodKind.Ordinary, ContainingType: { } owner } && Mapper(owner) is { } mapper ? Discover(held, owner, mapper) : default);
 
     internal IEnumerable<(IMethodSymbol Mapping, AttributeData Attribute)> Uses(IMethodSymbol projection)
-        => _usesByName.GetOrAdd(projection.ContainingType, Named)[Marked(projection, _named)?.ConstructorArguments is [{ Value: string named }] ? named : projection.Name];
+        => _usesByName.GetOrAdd(projection.ContainingType, Named)[FindAttribute(projection, _named)?.ConstructorArguments is [{ Value: string named }] ? named : projection.Name];
 
     private ILookup<string, (IMethodSymbol Mapping, AttributeData Attribute)> Named(INamedTypeSymbol owner)
         => (from mapping in owner.GetMembers().OfType<IMethodSymbol>()
@@ -82,8 +82,8 @@ internal sealed class MapperlySymbols(CompilationStart host) {
             select (Name: name, Mapping: mapping, Attribute: attribute)).ToLookup(static row => row.Name, static row => (row.Mapping, row.Attribute), StringComparer.Ordinal);
 
     internal bool Maps(IMethodSymbol projection, ISymbol first)
-        => Uses(projection).All(use => Marked(use.Mapping, Include) is null
-            && !use.Mapping.GetAttributes().Any(attribute => Same(attribute.AttributeClass, IgnoreSource)
+        => Uses(projection).All(use => FindAttribute(use.Mapping, Include) is null
+            && !use.Mapping.GetAttributes().Any(attribute => IsSame(attribute.AttributeClass, IgnoreSource)
                 && attribute.ConstructorArguments is [{ Value: string ignored }, ..]
                 && string.Equals(first.Name, ignored, StringComparison.Ordinal)));
 
@@ -92,10 +92,10 @@ internal sealed class MapperlySymbols(CompilationStart host) {
         && mapping is { Parameters: [{ Type: var source }], ReturnType: INamedTypeSymbol target }
         && SymbolEqualityComparer.IncludeNullability.Equals(accepts, source)
         && use.ConstructorArguments is [{ Value: string name }]
-        && target.GetMembers(name).Any(member => Typed(member) is { } type && SymbolEqualityComparer.IncludeNullability.Equals(type, implementation.ReturnType));
+        && target.GetMembers(name).Any(member => MemberType(member) is { } type && SymbolEqualityComparer.IncludeNullability.Equals(type, implementation.ReturnType));
 
     private (bool Discovered, bool ReplacesMember) Discover(IMethodSymbol method, INamedTypeSymbol owner, AttributeData mapper)
-        => (method, Marked(method, _user), Marked(method, _factory)) switch {
+        => (method, FindAttribute(method, _user), FindAttribute(method, _factory)) switch {
             (_, _, not null) => default,
             ( { IsPartialDefinition: true }, _, _) => (true, false),
             (_, var mark, _) when mark.Option(_ignored).Value is not true
@@ -104,7 +104,7 @@ internal sealed class MapperlySymbols(CompilationStart host) {
                 (mark is not null || !uses.IsEmpty || (auto && method is { ReturnsVoid: false, Parameters: [{ RefKind: RefKind.None }] }),
                     !uses.IsEmpty && (mark.Option(_chosen).Value is false || (!auto && mark is null))
                     && DirectLeaf(owner, method, mapper, auto)
-                    && uses.All(use => Same(use.Attribute.AttributeClass, _fromSource) && WholeSource(method, use.Mapping, use.Attribute))),
+                    && uses.All(use => IsSame(use.Attribute.AttributeClass, _fromSource) && WholeSource(method, use.Mapping, use.Attribute))),
             _ => default,
         };
 
@@ -118,7 +118,7 @@ internal sealed class MapperlySymbols(CompilationStart host) {
         }
             && (candidate.IsGenericMethod
                 || (SymbolEqualityComparer.Default.Equals(input, projection.ReturnType) && SymbolEqualityComparer.Default.Equals(output, projection.ReturnType)))
-            && Marked(candidate, _user) is var mark
+            && FindAttribute(candidate, _user) is var mark
             && (candidate.IsPartialDefinition || auto || mark is not null)
             && mark.Option(_ignored).Value is not true && mark.Option(_chosen).Value is not false);
 

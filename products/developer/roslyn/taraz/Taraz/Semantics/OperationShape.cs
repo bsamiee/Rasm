@@ -23,7 +23,7 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
             IParameterReferenceOperation { Parameter: var held } => Bound(held, held.Type, held.RefKind),
             ILocalReferenceOperation { Local: var held } => Bound(held, held.Type, held.RefKind),
             IVariableDeclaratorOperation { Symbol: var held } => Bound(held, held.Type, held.RefKind),
-            IInvocationOperation call when call.ConstrainedToType is null && !Same(call.TargetMethod, excluded) => With(call.TargetMethod, call.IsVirtual),
+            IInvocationOperation call when call.ConstrainedToType is null && !IsSame(call.TargetMethod, excluded) => With(call.TargetMethod, call.IsVirtual),
             IArgumentOperation { Parameter: { } parameter, InConversion.IsIdentity: true, OutConversion.IsIdentity: true } argument
                 => With(
                     parameter.Type,
@@ -78,7 +78,7 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
     }
 
     internal static bool Equivalent(IOperation left, IOperation right) {
-        if (Variable(left) is not null || Variable(right) is not null) return SameValue(left, right);
+        if (Variable(left) is not null || Variable(right) is not null) return IsSameValue(left, right);
 
         OperationShape shape = Of(left, static _ => null, excluded: null);
         return shape.Kind is not OperationKind.None && shape.Equals(Of(right, static _ => null, excluded: null))

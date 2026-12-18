@@ -20,7 +20,7 @@ internal sealed class Harvest(OperationKind kind) : CompilationAnalyzer {
     internal override ImmutableArray<OperationKind> Kinds { get; } = [kind, OperationKind.Invocation];
 
     internal static bool Exported(ISymbol member)
-        => Containers(member).TakeWhile(static owner => owner is not INamespaceSymbol).All(static owner => owner.DeclaredAccessibility is Accessibility.Public);
+        => ContainingSymbols(member).TakeWhile(static owner => owner is not INamespaceSymbol).All(static owner => owner.DeclaredAccessibility is Accessibility.Public);
 
     internal void Report(Diagnostic finding) => _findings.Add(finding);
 
@@ -35,7 +35,7 @@ internal sealed class Harvest(OperationKind kind) : CompilationAnalyzer {
     internal void Register(IEnumerable<IOperation> origins) {
         foreach (IOperation origin in origins) {
             if (Binding(origin) is { } bound and not ITypeParameterSymbol) _registered.Add(bound);
-            else _sources.Add(Binding(origin) ?? Target(origin) ?? Variable(origin));
+            else _sources.Add(Binding(origin) ?? TargetSymbol(origin) ?? Variable(origin));
         }
     }
 
@@ -47,17 +47,17 @@ internal sealed class Harvest(OperationKind kind) : CompilationAnalyzer {
         };
 
     private static ISymbol? Receiving(IOperation found, ISymbol container)
-        => Chain(found.Parent, static held => held.Parent).TakeWhile(static held => held is not IBlockOperation).Select(held => held switch {
-            IReturnOperation => Chain(held.Parent, static outer => outer.Parent).Select(static outer => outer switch {
+        => Iterate(found.Parent, static held => held.Parent).TakeWhile(static held => held is not IBlockOperation).Select(held => held switch {
+            IReturnOperation => Iterate(held.Parent, static outer => outer.Parent).Select(static outer => outer switch {
                 IAnonymousFunctionOperation function => function.Symbol,
                 ILocalFunctionOperation function => function.Symbol,
                 _ => null,
-            }).FirstOrDefault(static function => function is not null) ?? Member(container),
+            }).FirstOrDefault(static function => function is not null) ?? AssociatedMember(container),
             IArgumentOperation { Parameter: { } parameter } when IsInSource(parameter) => parameter,
             IFieldInitializerOperation { InitializedFields: [var field, ..] } => field,
             IPropertyInitializerOperation { InitializedProperties: [var property, ..] } => property,
             IVariableDeclaratorOperation declarator => declarator.Symbol,
-            ISimpleAssignmentOperation { Target: var target } => Target(target) ?? Variable(target),
+            ISimpleAssignmentOperation { Target: var target } => TargetSymbol(target) ?? Variable(target),
             _ => null,
         }).FirstOrDefault(static symbol => symbol is not null);
 
@@ -66,7 +66,7 @@ internal sealed class Harvest(OperationKind kind) : CompilationAnalyzer {
             && Receiving(found, analysis.ContainingSymbol) is { } source)
             _supplied.Add((source, member));
         if (found is IInvocationOperation { TargetMethod: { } called } && (called.IsGenericMethod || called.ContainingType is { IsGenericType: true })) {
-            foreach ((ITypeParameterSymbol parameter, ITypeSymbol given) in Chain(called.ContainingType, static owner => owner.ContainingType)
+            foreach ((ITypeParameterSymbol parameter, ITypeSymbol given) in Iterate(called.ContainingType, static owner => owner.ContainingType)
                 .SelectMany(static owner => owner.TypeParameters.Zip(owner.TypeArguments, static (parameter, given) => (parameter, given)))
                 .Concat(called.TypeParameters.Zip(called.TypeArguments, static (parameter, given) => (parameter, given))))
                 if (given is INamedTypeSymbol { IsGenericType: true } && IsInSource(given)) _supplied.Add((parameter, given));
@@ -79,7 +79,7 @@ internal sealed class Harvest(OperationKind kind) : CompilationAnalyzer {
         bool unresolved = _sources.Any(static source => source is null) || !sources.IsSubsetOf(_supplied.Select(static given => given.Source));
         foreach (Diagnostic finding in _findings
             .Concat(_exported.Where(held => !registered.Contains(held.Member)
-                && !_supplied.Any(given => Same(given.Member, held.Member) && (unresolved || sources.Contains(given.Source)))).Select(static held => held.Finding))
+                && !_supplied.Any(given => IsSame(given.Member, held.Member) && (unresolved || sources.Contains(given.Source)))).Select(static held => held.Finding))
             .Concat(_pairs.GroupBy(static pair => pair.Input, SymbolEqualityComparer.Default)
                 .SelectMany(static inputs => inputs.GroupBy(static pair => pair.Output, SymbolEqualityComparer.Default))
                 .Where(static same => same.Skip(1).Any()).SelectMany(static same => same.Select(static pair => pair.Finding))))
@@ -103,19 +103,19 @@ public sealed class UnstoredObjectRule() : CompilationStartAnalyzer(Descriptors.
                 if (found is not IInvocationOperation call || Argument(call, 0) is not { } type) return;
                 DataFlow flow = host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken);
                 ImmutableArray<IOperation> origins = flow.ReachingDefinitions(type);
-                hosts.Register(origins.SelectMany(origin => origin is IInvocationOperation made && Among(made.TargetMethod, sdk.Constructions)
+                hosts.Register(origins.SelectMany(origin => origin is IInvocationOperation made && IsOneOf(made.TargetMethod, sdk.Constructions)
                     && made.Instance is { } definition ? flow.ReachingDefinitions(definition) : [origin]));
                 if (origins.Any(sdk.OpenType))
                     hosts.Report(Diagnostic.Create(Descriptors.UnstoredObject, type.Syntax.GetLocation(), type.Syntax));
             }),
             new AnalyzerAction.SymbolStart(start => {
-                if (start.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } made || !made.AllInterfaces.Any(face => Same(face, stored)))
+                if (start.Symbol is not INamedTypeSymbol { TypeKind: TypeKind.Class, IsAbstract: false } made || !made.AllInterfaces.Any(face => IsSame(face, stored)))
                     return;
 
                 ConcurrentBag<(IParameterSymbol Given, IParameterSymbol Received)> passed = [];
                 ConcurrentBag<IMethodSymbol> incomplete = [];
                 start.RegisterOperationBlockAction(body => {
-                    if (body.OwningSymbol is not IMethodSymbol method || !Same(method.ContainingType, made)
+                    if (body.OwningSymbol is not IMethodSymbol method || !IsSame(method.ContainingType, made)
                         || body.OperationBlocks.FirstOrDefault() is not { } block)
                         return;
 
@@ -125,18 +125,18 @@ public sealed class UnstoredObjectRule() : CompilationStartAnalyzer(Descriptors.
                         foreach ((IParameterSymbol given, IParameterSymbol received) in call.Arguments.SelectMany(argument
                             => argument.Parameter is { } received && AcceptsReader(received.Type)
                                 ? argument.Value.DescendantsAndSelf().OfType<IParameterReferenceOperation>().Select(static read => read.Parameter)
-                                    .Where(given => Same(given.ContainingSymbol, method) && AcceptsReader(given.Type)).Select(given => (given, received))
+                                    .Where(given => IsSame(given.ContainingSymbol, method) && AcceptsReader(given.Type)).Select(given => (given, received))
                                 : []))
                             passed.Add((given, received));
                     }
 
-                    if (method.IsOverride && Overridden(method).Any(held => Same(held, store))) {
+                    if (method.IsOverride && OverriddenMembersAndSelf(method).Any(held => IsSame(held, store))) {
                         DataFlow flow = host.Flow(block, body.GetControlFlowGraph(block), body.CancellationToken);
                         bool Writes(IOperation operation)
                             => operation is IInvocationOperation { Instance.Syntax: BaseExpressionSyntax } save
-                                && Overridden(save.TargetMethod).Any(held => Same(held, store))
+                                && OverriddenMembersAndSelf(save.TargetMethod).Any(held => IsSame(held, store))
                                 && Argument(save, 0) is { } writer && flow.ReachingDefinitions(writer) is { IsEmpty: false } origins
-                                && origins.All(origin => Same(Variable(origin), method.Parameters[0]));
+                                && origins.All(origin => IsSame(Variable(origin), method.Parameters[0]));
 
                         if (flow.Before(Root(block), Writes).FromEntry)
                             incomplete.Add(method);
@@ -148,8 +148,8 @@ public sealed class UnstoredObjectRule() : CompilationStartAnalyzer(Descriptors.
                             .Select(static held => held.Parameters[0]),
                     ];
                     bool bypasses = made.BaseType?.InstanceConstructors.Any(held => held.Parameters.Any(given => AcceptsReader(given.Type))) is true
-                        && Reached<IParameterSymbol>(readers, held => passed.Where(step => Same(step.Given, held)).Select(static step => step.Received), SymbolEqualityComparer.Default)
-                            .All(held => Same(held.ContainingType, made));
+                        && TraverseBreadthFirst<IParameterSymbol>(readers, held => passed.Where(step => IsSame(step.Given, held)).Select(static step => step.Received), SymbolEqualityComparer.Default)
+                            .All(held => IsSame(held.ContainingType, made));
                     bool broken = readers.IsEmpty || bypasses || !incomplete.IsEmpty;
                     if (!broken && !made.IsGenericType) return;
                     Diagnostic finding = Diagnostic.Create(Descriptors.UnstoredObject, made.Locations[0], made.Name);
@@ -183,16 +183,16 @@ public sealed class CollapsedTreeRule() : CompilationStartAnalyzer(Descriptors.C
 
         return [new AnalyzerAction.MemberReference(persistent, (found, analysis) => {
             if (found is not IPropertyReferenceOperation { Instance: { } owner, Parent: ISimpleAssignmentOperation { Target: var target, Value: var value } } || target != found
-                || Root(found).Descendants().Any(held => Among(Target(held), branches)))
+                || Root(found).Descendants().Any(held => IsOneOf(TargetSymbol(held), branches)))
                 return;
 
             DataFlow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-            if (flow.ReachingDefinitions(value).OfType<IInvocationOperation>().FirstOrDefault(made => Among(made.TargetMethod, single) && Argument(made, 0) is { } given
-                && flow.ReachingDefinitions(given, held => held is IInvocationOperation step && Among(step.TargetMethod, elementwise) ? Receiver(step) : null)
-                    .Any(origin => origin is IPropertyReferenceOperation { Instance: { } tree, Property: var view } && Among(view, items)
+            if (flow.ReachingDefinitions(value).OfType<IInvocationOperation>().FirstOrDefault(made => IsOneOf(made.TargetMethod, single) && Argument(made, 0) is { } given
+                && flow.ReachingDefinitions(given, held => held is IInvocationOperation step && IsOneOf(step.TargetMethod, elementwise) ? Receiver(step) : null)
+                    .Any(origin => origin is IPropertyReferenceOperation { Instance: { } tree, Property: var view } && IsOneOf(view, items)
                         && flow.ReachingDefinitions(tree).Any(source => source is IPropertyReferenceOperation { Instance: { } holder, Property: var read }
-                            && Among(read, persistent) && flow.SameOrigin(owner, holder, static _ => false)))) is { } rebuilt)
-                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.CollapsedTree, Named(rebuilt), rebuilt.TargetMethod.Name, found.Syntax));
+                            && IsOneOf(read, persistent) && flow.SameOrigin(owner, holder, static _ => false)))) is { } rebuilt)
+                analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.CollapsedTree, NameLocation(rebuilt), rebuilt.TargetMethod.Name, found.Syntax));
         })];
     }
 }

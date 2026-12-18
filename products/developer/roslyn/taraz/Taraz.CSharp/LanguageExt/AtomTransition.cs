@@ -14,23 +14,23 @@ public sealed class UnsharedGateRule() : CompilationStartAnalyzer(Descriptors.Un
         INamedTypeSymbol? gate = host.Type("T:System.Threading.Lock");
         INamedTypeSymbol? monitor = host.Type(typeof(Monitor));
         ImmutableArray<IMethodSymbol> takes = [
-            .. Members(gate, "Enter", "TryEnter", "EnterScope"), .. Members(monitor, nameof(Monitor.Enter), nameof(Monitor.TryEnter)),
+            .. GetMethods(gate, "Enter", "TryEnter", "EnterScope"), .. GetMethods(monitor, nameof(Monitor.Enter), nameof(Monitor.TryEnter)),
         ];
-        ImmutableArray<IMethodSymbol> uses = [.. takes, .. Members(gate, "Exit"), .. Members(monitor, nameof(Monitor.Exit))];
+        ImmutableArray<IMethodSymbol> uses = [.. takes, .. GetMethods(gate, "Exit"), .. GetMethods(monitor, nameof(Monitor.Exit))];
         bool Fresh(IOperation value)
-            => Stripped(value) is IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: { } made }
-            && (made.SpecialType is SpecialType.System_Object || Same(made, gate));
+            => SkipConversions(value) is IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: { } made }
+            && (made.SpecialType is SpecialType.System_Object || IsSame(made, gate));
         bool Locks(IOperation read)
-            => (Consumer(read) is IArgumentOperation { Parent: { } call } ? call : Consumer(read)) switch {
+            => (ExplicitParent(read) is IArgumentOperation { Parent: { } call } ? call : ExplicitParent(read)) switch {
                 ILockOperation => true,
-                IInvocationOperation { TargetMethod: var taken } => Among(taken, uses),
+                IInvocationOperation { TargetMethod: var taken } => IsOneOf(taken, uses),
                 _ => false,
             };
         bool Unshared(IOperation value)
             => Fresh(value)
-            || (Stripped(value) is ILocalReferenceOperation { Local: { RefKind: RefKind.None } local }
-                && Root(value).Descendants().OfType<IVariableDeclaratorOperation>().FirstOrDefault(row => Same(row.Symbol, local)) is { Initializer.Value: var initial } declared
-                && Fresh(initial) && References(value, local).All(read => Locks(read) && Extent(read) == Extent(declared)));
+            || (SkipConversions(value) is ILocalReferenceOperation { Local: { RefKind: RefKind.None } local }
+                && Root(value).Descendants().OfType<IVariableDeclaratorOperation>().FirstOrDefault(row => IsSame(row.Symbol, local)) is { Initializer.Value: var initial } declared
+                && Fresh(initial) && References(value, local).All(read => Locks(read) && ContainingBody(read) == ContainingBody(declared)));
         void Report(IOperation taken, OperationAnalysisContext analysis) {
             if (Unshared(taken)) analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.UnsharedGate, taken.Syntax.GetLocation(), taken.Syntax));
         }
@@ -52,8 +52,8 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
         RuntimeSymbols runtime = host.Table(static held => new RuntimeSymbols(held));
         static bool Stable(ISymbol member)
             => member is IFieldSymbol { IsReadOnly: true }
-            || (member is IPropertySymbol { IsReadOnly: true, GetMethod: { } getter } property && FixedDispatch(getter)
-                && property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => Same(field.AssociatedSymbol, property)));
+            || (member is IPropertySymbol { IsReadOnly: true, GetMethod: { } getter } property && IsNonVirtual(getter)
+                && property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => IsSame(field.AssociatedSymbol, property)));
         static IEnumerable<IOperation> Assigning(IOperation write)
             => write switch {
                 IVariableDeclaratorOperation { Initializer.Value: var value } => [value],
@@ -62,21 +62,21 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
                 _ => [],
             };
         bool Transacted(IInvocationOperation call, IOperation receiver)
-            => Same(receiver.Type, package.Ref)
-            && Ancestor<IOperation>(call, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation)
+            => IsSame(receiver.Type, package.Ref)
+            && FirstAncestor<IOperation>(call, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation)
                 is IAnonymousFunctionOperation { Parent: IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation transaction } } }
-            && Among(transaction.TargetMethod, package.Transactions);
+            && IsOneOf(transaction.TargetMethod, package.Transactions);
         bool Shared(IOperation? first, IOperation? second, DataFlow flow)
-            => (first is null ? null : Stripped(first), second is null ? null : Stripped(second)) switch {
+            => (first is null ? null : SkipConversions(first), second is null ? null : SkipConversions(second)) switch {
                 (null, null) => true,
-                (IMemberReferenceOperation left, IMemberReferenceOperation right) when Same(left.Member, right.Member) && Stable(left.Member)
+                (IMemberReferenceOperation left, IMemberReferenceOperation right) when IsSame(left.Member, right.Member) && Stable(left.Member)
                     => Shared(left.Instance, right.Instance, flow),
                 (IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var left },
-                    IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var right }) => Same(left, right),
+                    IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance, Type: var right }) => IsSame(left, right),
                 ( { } left, { } right) when Variable(left) is not null && Variable(right) is not null
                     && flow.ReachingDefinitions(left) is [var origin] && flow.ReachingDefinitions(right) is [var target]
                     => (origin, target) switch {
-                        (IParameterReferenceOperation { Parameter.RefKind: RefKind.None } source, IParameterReferenceOperation sink) => Same(source.Parameter, sink.Parameter),
+                        (IParameterReferenceOperation { Parameter.RefKind: RefKind.None } source, IParameterReferenceOperation sink) => IsSame(source.Parameter, sink.Parameter),
                         (ILocalReferenceOperation or IParameterReferenceOperation or IFlowCaptureReferenceOperation, _) => false,
                         _ => origin.Syntax.SyntaxTree == target.Syntax.SyntaxTree && origin.Syntax.Span == target.Syntax.Span,
                     },
@@ -85,7 +85,7 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
         static bool Replaces(IInvocationOperation call)
             => call.Arguments.Select(static argument => Lambda(argument.Value)).OfType<IAnonymousFunctionOperation>().ToImmutableArray()
                     is [{ Symbol.Parameters: [var current], Body: var next }]
-                && !next.Descendants().Any(held => Same(Variable(held), current));
+                && !next.Descendants().Any(held => IsSame(Variable(held), current));
         IOperation? Yielded(IOperation read, CancellationToken token)
             => package.Bound(read, token) is { } source && (mutations.Observed(source) is not null || !package.Effect(source.Type)) ? source : null;
         IEnumerable<(IOperation Value, bool Earlier)> Next((IOperation Value, bool Earlier) row, IInvocationOperation call, bool replaces, DataFlow flow, CancellationToken token)
@@ -108,7 +108,7 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
                 }))
                 .FirstOrDefault(origin => origin.Syntax.Span.End <= call.Syntax.SpanStart && mutations.Observed(origin) is { } cell && Shared(cell, receiver, flow));
         IOperation? Read(IInvocationOperation call, IOperation receiver, bool replaces, DataFlow flow, CancellationToken token)
-            => Reached(
+            => TraverseBreadthFirst(
                     call.Arguments.Where(argument => argument.Value != receiver)
                         .Select(static argument => (argument.Value, Earlier: true)),
                     row => Next(row, call, replaces, flow, token))

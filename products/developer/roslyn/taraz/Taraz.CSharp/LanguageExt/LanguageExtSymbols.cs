@@ -187,7 +187,7 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
                         from member in block.GetMembers().OfType<IMethodSymbol>()
                         where member.Name is WellKnownMemberNames.UnaryPlusOperatorName or WellKnownMemberNames.RightShiftOperatorName
                         select member)
-                .Where(method => method.Parameters is [{ Type: var carrier }, .. var lowered] && Same(carrier, Kind) && lowered.All(parameter => Same(parameter.Type, _lower))),
+                .Where(method => method.Parameters is [{ Type: var carrier }, .. var lowered] && IsSame(carrier, Kind) && lowered.All(parameter => IsSame(parameter.Type, _lower))),
         ];
 
     internal ImmutableArray<ISymbol> Sequences
@@ -209,37 +209,37 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
             .. _owners.SelectMany(type => type.GetMembers(key)).OfType<IMethodSymbol>(),
         ]))];
 
-    internal bool Wrapper(ITypeSymbol? type) => Kind is not null && type is not null && (Same(type, Kind) || type.AllInterfaces.Any(face => Same(face, Kind)));
+    internal bool Wrapper(ITypeSymbol? type) => Kind is not null && type is not null && (IsSame(type, Kind) || type.AllInterfaces.Any(face => IsSame(face, Kind)));
 
     internal bool Result(ITypeSymbol? type) => Carried(type, _results);
 
     internal bool Effect(ITypeSymbol? type) => Carried(type, _effects);
 
-    internal bool Failure(ITypeSymbol? type) => Failures.Any(root => Derives(type, root));
+    internal bool Failure(ITypeSymbol? type) => Failures.Any(root => InheritsFrom(type, root));
 
     internal bool Unwrap(IMethodSymbol method)
-        => Declaration(method) is IMethodSymbol definition
+        => OriginalDeclaration(method) is IMethodSymbol definition
         && (definition switch {
             { IsExtensionMethod: true, Parameters: [var receiver, ..] } => receiver.Type,
             { IsStatic: false } => definition.ContainingType,
             _ => null,
         }) is INamedTypeSymbol { TypeArguments: [.., var element] } carrier
         && Wrapper(carrier) && SymbolEqualityComparer.Default.Equals(definition.ReturnType, element)
-        && !(definition.Name is "Flatten" or "flatten" && Same(definition.ReturnType, carrier) && Same(definition.ContainingAssembly, Prelude?.ContainingAssembly))
+        && !(definition.Name is "Flatten" or "flatten" && IsSame(definition.ReturnType, carrier) && IsSame(definition.ContainingAssembly, Prelude?.ContainingAssembly))
         && definition.Parameters.Skip(definition.IsExtensionMethod ? 1 : 0).All(static parameter => parameter.IsOptional);
 
     internal IOperation? Narrowed(IOperation operation)
         => operation switch {
-            IInvocationOperation call when Parameterless(call) && Narrowings.Contains(Declaration(call.TargetMethod)) => Receiver(call),
-            IUnaryOperation { OperatorMethod: { } method } unary when Narrowings.Contains(Declaration(method)) => unary.Operand,
-            IBinaryOperation { OperatorMethod: { } method } binary when Narrowings.Contains(Declaration(method)) => binary.LeftOperand,
+            IInvocationOperation call when HasNoArguments(call) && Narrowings.Contains(OriginalDeclaration(call.TargetMethod)) => Receiver(call),
+            IUnaryOperation { OperatorMethod: { } method } unary when Narrowings.Contains(OriginalDeclaration(method)) => unary.Operand,
+            IBinaryOperation { OperatorMethod: { } method } binary when Narrowings.Contains(OriginalDeclaration(method)) => binary.LeftOperand,
             _ => null,
         };
 
     internal IOperation? Bound(IOperation read, CancellationToken token)
         => read switch {
             { Syntax: IdentifierNameSyntax name, SemanticModel: { } model } when model.GetSymbolInfo(name, token).Symbol is IRangeVariableSymbol { DeclaringSyntaxReferences: [var declared] }
-                => Chain(declared.GetSyntax(token) switch {
+                => Iterate(declared.GetSyntax(token) switch {
                     FromClauseSyntax { Expression: var source } => source,
                     LetClauseSyntax { Expression: var value } => value,
                     _ => null,
@@ -247,36 +247,36 @@ internal sealed class LanguageExtSymbols(CompilationStart host) {
                     ? Root(read).Descendants().FirstOrDefault(held => held.Syntax == given)
                     : null,
             IParameterReferenceOperation { IsImplicit: false, Parameter: { } parameter }
-                when Ancestor<IAnonymousFunctionOperation>(read, held => Same(held.Symbol, parameter.ContainingSymbol)) is { Symbol.Parameters.Length: 1 } step
-                && Consumer(step) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parameter: { } taken, Parent: IInvocationOperation call }
+                when FirstAncestor<IAnonymousFunctionOperation>(read, held => IsSame(held.Symbol, parameter.ContainingSymbol)) is { Symbol.Parameters.Length: 1 } step
+                && ExplicitParent(step) is IDelegateCreationOperation creation && ExplicitParent(creation) is IArgumentOperation { Parameter: { } taken, Parent: IInvocationOperation call }
                 && (call.Instance is not null || taken.Ordinal > 0) && InAssemblyOf(call.TargetMethod, Prelude) => Receiver(call),
             _ => null,
         };
 
     internal IInvocationOperation? Leased(IOperation read, CancellationToken token)
         => read.Parent is IPropertyReferenceOperation { Syntax: var outer } && outer == read.Syntax ? null
-            : Chain(Bound(read, token), held => Narrowed(held) ?? (Stripped(held) is var bare && bare != held ? bare : null))
-                .OfType<IInvocationOperation>().FirstOrDefault(call => Among(call.TargetMethod, Leases));
+            : Iterate(Bound(read, token), held => Narrowed(held) ?? (SkipConversions(held) is var bare && bare != held ? bare : null))
+                .OfType<IInvocationOperation>().FirstOrDefault(call => IsOneOf(call.TargetMethod, Leases));
 
     internal IOperation? Opened(IOperation acquired)
-        => Lambda(acquired) is { } thunk ? Sole(thunk.Body)
-            : Stripped(acquired) is not IInvocationOperation { Arguments: [{ Value: var given }], TargetMethod: var lift } ? null
-            : Among(lift, Pures) ? Stripped(given)
-            : Among(lift, Lifts) && Lambda(given) is { } lifted ? Sole(lifted.Body)
+        => Lambda(acquired) is { } thunk ? SingleOperation(thunk.Body)
+            : SkipConversions(acquired) is not IInvocationOperation { Arguments: [{ Value: var given }], TargetMethod: var lift } ? null
+            : IsOneOf(lift, Pures) ? SkipConversions(given)
+            : IsOneOf(lift, Lifts) && Lambda(given) is { } lifted ? SingleOperation(lifted.Body)
             : null;
 
-    internal IInvocationOperation? Scope(IOperation lease) => Chain(lease.Parent, held => Closes(held) || !Sequenced(held) ? null : held.Parent).LastOrDefault(Closes) as IInvocationOperation;
+    internal IInvocationOperation? Scope(IOperation lease) => Iterate(lease.Parent, held => Closes(held) || !Sequenced(held) ? null : held.Parent).LastOrDefault(Closes) as IInvocationOperation;
 
-    private bool Closes(IOperation held) => held is IInvocationOperation { TargetMethod: var method } && (Among(method, _scopes) || Among(method, Runs));
+    private bool Closes(IOperation held) => held is IInvocationOperation { TargetMethod: var method } && (IsOneOf(method, _scopes) || IsOneOf(method, Runs));
 
     private bool Sequenced(IOperation held)
         => held is IArgumentOperation or IDelegateCreationOperation or IAnonymousFunctionOperation or IBlockOperation or IReturnOperation or IConversionOperation
             or IConditionalOperation or ISwitchExpressionOperation or ISwitchExpressionArmOperation or ITranslatedQueryOperation
         || (held is IBinaryOperation { OperatorMethod: { } method } && InAssemblyOf(method, Prelude))
-        || (held is IInvocationOperation call && Among(call.TargetMethod, _steps)) || Narrowed(held) is not null;
+        || (held is IInvocationOperation call && IsOneOf(call.TargetMethod, _steps)) || Narrowed(held) is not null;
 
     private bool Carried(ITypeSymbol? type, ImmutableHashSet<ISymbol> carriers)
         => type is not null
         && (carriers.Contains(type.OriginalDefinition)
-            || (type is INamedTypeSymbol { TypeArguments: [var carrier, _] } && Same(type, Kind) && carriers.Contains(carrier.OriginalDefinition)));
+            || (type is INamedTypeSymbol { TypeArguments: [var carrier, _] } && IsSame(type, Kind) && carriers.Contains(carrier.OriginalDefinition)));
 }

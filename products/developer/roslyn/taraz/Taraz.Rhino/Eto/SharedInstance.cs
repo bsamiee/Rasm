@@ -27,7 +27,7 @@ public sealed class CachedInstanceRule() : CompilationStartAnalyzer(Descriptors.
 
         void Release(IOperation found, OperationAnalysisContext analysis) {
             if (found.SemanticModel is not { } model) return;
-            bool owning = Among(Target(found), uses);
+            bool owning = IsOneOf(TargetSymbol(found), uses);
             IEnumerable<IOperation> resources = found switch {
                 IInvocationOperation call when owning => call.Arguments.Select(static argument => argument.Value),
                 IInvocationOperation { Instance: { } receiver } => [receiver],
@@ -41,27 +41,27 @@ public sealed class CachedInstanceRule() : CompilationStartAnalyzer(Descriptors.
             foreach (IOperation resource in resources) {
                 DataFlow flow = host.Flow(resource, analysis.GetControlFlowGraph(), analysis.CancellationToken);
                 ImmutableArray<ISymbol?> origins = [
-                    .. Reached(
+                    .. TraverseBreadthFirst(
                         [(Value: resource, Origin: false, Wrapped: owning)],
                         row => row.Origin
                             ? Sources(row.Value, row.Wrapped).Select(static value => (value, false, true))
                             : flow.ReachingDefinitions(row.Value).Select(value => (value, true, row.Wrapped)))
                         .Where(static row => row.Origin && !Sources(row.Value, row.Wrapped).Any())
-                        .Select(static row => Target(row.Value)),
+                        .Select(static row => TargetSymbol(row.Value)),
                 ];
-                if (origins.FirstOrDefault(member => Among(member, sdk.SharedInstances)) is not { } cached) continue;
-                ImmutableArray<Edit> edits = origins.All(member => Among(member, sdk.SharedInstances)) ? found switch {
+                if (origins.FirstOrDefault(member => IsOneOf(member, sdk.SharedInstances)) is not { } cached) continue;
+                ImmutableArray<Edit> edits = origins.All(member => IsOneOf(member, sdk.SharedInstances)) ? found switch {
                     IUsingDeclarationOperation { Syntax: LocalDeclarationStatementSyntax { AwaitKeyword.RawKind: 0, Declaration: { Variables.Count: 1 } declaration } statement }
                         when statement.UsingKeyword.TrailingTrivia.All(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia))
                         => [Edits.Replace(statement, $"{declaration}{statement.SemicolonToken}")],
-                    IInvocationOperation when Stripped(resource) is ILocalReferenceOperation or IParameterReferenceOperation
+                    IInvocationOperation when SkipConversions(resource) is ILocalReferenceOperation or IParameterReferenceOperation
                         && resource is not IConversionOperation { IsImplicit: false }
-                        && Consumer(found) is IExpressionStatementOperation { Parent: IBlockOperation, Syntax: ExpressionStatementSyntax statement }
+                        && ExplicitParent(found) is IExpressionStatementOperation { Parent: IBlockOperation, Syntax: ExpressionStatementSyntax statement }
                         => [Edits.Remove(statement, analysis.CancellationToken)],
                     _ => [],
                 } : [];
                 analysis.ReportDiagnostic(Descriptors.CachedInstance.With(
-                    resource.Syntax.GetLocation(), model, edits, analysis.CancellationToken, resource.Syntax, Label(cached)));
+                    resource.Syntax.GetLocation(), model, edits, analysis.CancellationToken, resource.Syntax, DisplayName(cached)));
             }
         }
 
@@ -80,8 +80,8 @@ public sealed class CachedInstanceRule() : CompilationStartAnalyzer(Descriptors.
                     _ => null,
                 }) is { } receiver
                     && host.Flow(receiver, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(receiver)
-                        .Select(Target).FirstOrDefault(member => Among(member?.ContainingType, plain) && Among(member, sdk.SharedInstances)) is { } cached)
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.CachedInstance, receiver.Syntax.GetLocation(), receiver.Syntax, Label(cached)));
+                        .Select(TargetSymbol).FirstOrDefault(member => IsOneOf(member?.ContainingType, plain) && IsOneOf(member, sdk.SharedInstances)) is { } cached)
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.CachedInstance, receiver.Syntax.GetLocation(), receiver.Syntax, DisplayName(cached)));
             }),
         ];
 
@@ -98,9 +98,9 @@ public sealed class CachedInstanceRule() : CompilationStartAnalyzer(Descriptors.
             => from made in call.TargetMethod.OriginalDefinition.TypeParameters.Concat(call.TargetMethod.OriginalDefinition.ContainingType.TypeParameters)
                let returned = call.TargetMethod.OriginalDefinition.ReturnType
                where !made.HasConstructorConstraint && made.ConstraintTypes.All(static type => type.SpecialType is SpecialType.System_IDisposable)
-                   && (wrapped ? Mentions(returned, made) : SymbolEqualityComparer.Default.Equals(returned, made))
+                   && (wrapped ? ContainsTypeParameter(returned, made) : SymbolEqualityComparer.Default.Equals(returned, made))
                let sources = call.Arguments.Where(argument => argument.Parameter is { OriginalDefinition.Type: var taken }
-                       && Mentions(taken is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var produced } ? produced : taken, made))
+                       && ContainsTypeParameter(taken is INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var produced } ? produced : taken, made))
                    .Select(static argument => argument.Value)
                    .Concat(call.Instance is { } receiver && made.TypeParameterKind is TypeParameterKind.Type ? [receiver] : []).ToImmutableArray()
                where sources.Length is 1

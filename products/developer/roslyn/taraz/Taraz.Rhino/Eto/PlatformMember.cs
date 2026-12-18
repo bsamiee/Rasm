@@ -27,39 +27,39 @@ public sealed class PlatformTwinRule() : CompilationStartAnalyzer(Descriptors.Pl
         ISymbol? equals = host.Members("M:Grasshopper2.Extensions.KeyboardExtensionMethods.IsControl(Eto.Forms.Keys)").FirstOrDefault();
 
         bool Modifiers(IOperation condition, IOperation positive, IOperation negative)
-            => Stripped(condition) switch {
+            => SkipConversions(condition) switch {
                 IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var inner } => Modifiers(inner, negative, positive),
-                var test => Among(Target(test), mac) && Among(Target(Stripped(positive)), command) && Among(Target(Stripped(negative)), control),
+                var test => IsOneOf(TargetSymbol(test), mac) && IsOneOf(TargetSymbol(SkipConversions(positive)), command) && IsOneOf(TargetSymbol(SkipConversions(negative)), control),
             };
         bool LogicalFont(IOperation origin)
-            => Target(origin) is IMethodSymbol method && Same(method.ReturnType, font)
-            && (Same(method.ContainingType, standardFonts) || Among(method, logical));
+            => TargetSymbol(origin) is IMethodSymbol method && IsSame(method.ReturnType, font)
+            && (IsSame(method.ContainingType, standardFonts) || IsOneOf(method, logical));
 
         return [
             new AnalyzerAction.MemberReference(lineHeights, (found, analysis) => {
                 if (computeLineHeight is not null && found is IPropertyReferenceOperation { Instance: { } receiver }
                     && host.Flow(receiver, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(receiver) is { IsEmpty: false } origins
                     && origins.All(LogicalFont))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, found.Syntax.GetLocation(), found.Syntax, Label(computeLineHeight),
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, found.Syntax.GetLocation(), found.Syntax, DisplayName(computeLineHeight),
                         "the Grasshopper font is measured in logical pixels"));
             }),
             new AnalyzerAction.MemberReference(redraws, (found, analysis) => {
-                if (redrawImmediately is not null && found is IInvocationOperation && Overridden(analysis.ContainingSymbol).Any(member => Among(member, process))
-                    && !Inside<IAnonymousFunctionOperation>(found) && !Inside<ILocalFunctionOperation>(found))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, found.Syntax.GetLocation(), found.Syntax, Label(redrawImmediately),
+                if (redrawImmediately is not null && found is IInvocationOperation && OverriddenMembersAndSelf(analysis.ContainingSymbol).Any(member => IsOneOf(member, process))
+                    && !IsInside<IAnonymousFunctionOperation>(found) && !IsInside<ILocalFunctionOperation>(found))
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, found.Syntax.GetLocation(), found.Syntax, DisplayName(redrawImmediately),
                         "Grasshopper schedules viewport redraws"));
             }),
             new AnalyzerAction.MemberReference(command, (found, analysis) => {
-                if (Consumer(found) is IConditionalOperation { Condition: var test, WhenTrue: var onMac, WhenFalse: { } elsewhere } selection && Modifiers(test, onMac, elsewhere)
-                    && ((IOperation Site, ISymbol Member, string Reason)?)(Consumer(selection) switch {
+                if (ExplicitParent(found) is IConditionalOperation { Condition: var test, WhenTrue: var onMac, WhenFalse: { } elsewhere } selection && Modifiers(test, onMac, elsewhere)
+                    && ((IOperation Site, ISymbol Member, string Reason)?)(ExplicitParent(selection) switch {
                         IArgumentOperation { Parent: IInvocationOperation { Instance: { } keys } call }
-                            when includes is not null && Among(call.TargetMethod, flags) && Same(Stripped(keys).Type, Target(found)?.ContainingType)
+                            when includes is not null && IsOneOf(call.TargetMethod, flags) && IsSame(SkipConversions(keys).Type, TargetSymbol(found)?.ContainingType)
                             => (call, includes, "the SDK tests the platform modifier while allowing additional modifiers"),
                         IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, OperatorMethod: null } comparison when equals is not null
                             => (comparison, equals, "the SDK tests for exactly the platform modifier"),
                         _ => null,
                     }) is var (site, member, reason))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, site.Syntax.GetLocation(), site.Syntax, Label(member), reason));
+                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.PlatformTwin, site.Syntax.GetLocation(), site.Syntax, DisplayName(member), reason));
             }),
         ];
     }

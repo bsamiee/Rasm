@@ -66,7 +66,7 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
 
     internal bool OpenType(IOperation value)
         => value is ITypeOfOperation { TypeOperand: INamedTypeSymbol { IsUnboundGenericType: true } }
-            || (value is IInvocationOperation call && Among(call.TargetMethod, Definitions));
+            || (value is IInvocationOperation call && IsOneOf(call.TargetMethod, Definitions));
 
     // --- [THREADS]
 
@@ -165,7 +165,7 @@ internal sealed class GrasshopperSymbols(CompilationStart host) {
                 .. from owner in _trees.OfType<INamedTypeSymbol>()
                    from method in owner.GetMembers().OfType<IMethodSymbol>()
                    where method is { MethodKind: MethodKind.Ordinary, IsStatic: false }
-                       && (Same(owner, method.ReturnType) || (Among(method.ReturnType, _trees) && owner.AllInterfaces.Any(face => Same(face, method.ReturnType))))
+                       && (IsSame(owner, method.ReturnType) || (IsOneOf(method.ReturnType, _trees) && owner.AllInterfaces.Any(face => IsSame(face, method.ReturnType))))
                    select method,
             ]
             : field;

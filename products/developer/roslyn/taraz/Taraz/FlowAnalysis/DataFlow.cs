@@ -22,15 +22,15 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             : [];
 
     internal ImmutableArray<IOperation> Reads(IOperation write)
-        => [.. Assigned(write).SelectMany(variable => _graph.Source.Reads[variable].Where(read => Incoming(read, variable).Writes.Contains(write))).Distinct()];
+        => [.. AssignedVariables(write).SelectMany(variable => _graph.Source.Reads[variable].Where(read => Incoming(read, variable).Writes.Contains(write))).Distinct()];
 
     internal ImmutableArray<(IOperation Read, Step? Along)> Carries(IOperation write, Step? along) {
         DataFlow flow = Holding(write);
-        ImmutableArray<ISymbol> variables = [.. Assigned(write)];
+        ImmutableArray<ISymbol> variables = [.. AssignedVariables(write)];
         return [
             .. from variable in variables
                 let reads = flow._graph.Source.Reads[variable].ToImmutableHashSet()
-                from stretch in flow.Forward(write, along, step => Assigned(step).Contains(variable, SymbolEqualityComparer.Default))
+                from stretch in flow.Forward(write, along, step => AssignedVariables(step).Contains(variable, SymbolEqualityComparer.Default))
                 from read in stretch.Events
                 where reads.Contains(read)
                 select (read, (Step?)stretch.Step),
@@ -42,7 +42,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     }
 
     internal ImmutableArray<IOperation> ReachingDefinitions(IOperation value, Func<IOperation, IOperation?>? step = null)
-        => [.. Reached([(Value: value, Ends: false)], row => row.Ends ? [] : Behind(row.Value, step)).Where(static row => row.Ends).Select(static row => row.Value)];
+        => [.. TraverseBreadthFirst([(Value: value, Ends: false)], row => row.Ends ? [] : Behind(row.Value, step)).Where(static row => row.Ends).Select(static row => row.Value)];
 
     internal (ImmutableArray<IOperation> Nearest, bool FromEntry) Before(IOperation use, Func<IOperation, bool> matches)
         => new Reaching(Holding(use)._graph, held => matches(held) ? [matches] : [], token).Arriving(use, matches);
@@ -58,7 +58,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     internal bool Guarded(IOperation use, Func<IOperation, bool, bool> proves, Func<IOperation, bool>? ensures = null) {
         bool OpenAt(IOperation site) => Holding(site).Open(site, proves) && (ensures is null || Before(site, ensures) is not ( { IsEmpty: false }, false));
 
-        return !Reached(
+        return !TraverseBreadthFirst(
                 [(Site: use, Open: OpenAt(use))],
                 row => row.Open ? Holding(row.Site)._graph.Runs.Select(site => (Site: site, Open: OpenAt(site))) : [])
             .Any(row => row.Open && Holding(row.Site)._graph.Runs.IsEmpty);
@@ -70,7 +70,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     internal bool Sets(ISimpleAssignmentOperation assignment, IOperation made)
         => assignment.Target is IPropertyReferenceOperation { Instance: var instance }
         && (instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ImplicitReceiver }
-            ? Ancestor<IObjectCreationOperation>(assignment, static _ => true)?.Syntax == made.Syntax
+            ? FirstAncestor<IObjectCreationOperation>(assignment, static _ => true)?.Syntax == made.Syntax
             : instance is not null && ReachingDefinitions(instance).Any(origin => origin.Syntax == made.Syntax));
 
     internal bool Exits(IOperation open, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
@@ -79,7 +79,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     internal DataFlow Holding(IOperation operation)
         => _graph.Laid.Places.Contains(operation) ? this
             : new(
-                Chain(operation.Parent, static held => held.Parent).Where(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation).Reverse()
+                Iterate(operation.Parent, static held => held.Parent).Where(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation).Reverse()
                     .Aggregate(_graph.Root, (flow, function) => flow.Nested(function, token)),
                 token);
 
@@ -111,18 +111,18 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
         if (home.Outer is null && !_graph.Source.Nested) return (writes, fromEntry && variable is IParameterSymbol);
 
         ImmutableArray<(IOperation Site, Graph Scope, ImmutableArray<IOperation> Writes, bool FromEntry)> sites = [
-            .. Reached([read], site => At(site) is (var scope, _, true) && Captured(scope) ? scope.Runs : [])
+            .. TraverseBreadthFirst([read], site => At(site) is (var scope, _, true) && Captured(scope) ? scope.Runs : [])
                 .Select(site => {
                     (Graph scope, ImmutableArray<IOperation> writes, bool open) = At(site);
                     return (site, scope, writes, open);
                 }),
         ];
-        ImmutableHashSet<Graph> settled = [.. sites.SelectMany(static row => Chain(row.Scope, static scope => scope.Outer))];
+        ImmutableHashSet<Graph> settled = [.. sites.SelectMany(static row => Iterate(row.Scope, static scope => scope.Outer))];
         return ([
             .. sites.SelectMany(static row => row.Writes)
                 .Concat(sites.Skip(1).Where(static row => row.Site is not IInvocationOperation)
                     .SelectMany(row => Holding(row.Site).Forward(row.Site, along: null, static _ => false)).SelectMany(static held => held.Events)
-                    .Where(held => Assigned(held).Contains(variable, SymbolEqualityComparer.Default)))
+                    .Where(held => AssignedVariables(held).Contains(variable, SymbolEqualityComparer.Default)))
                 .Concat(_graph.Source.Writes[variable].Where(write => !settled.Contains(Holding(write)._graph)))
                 .Distinct(),
         ], variable is IParameterSymbol && sites.Any(row => row.FromEntry && (!Captured(row.Scope) || row.Scope.Runs.IsEmpty)));
@@ -130,7 +130,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
     private IEnumerable<(IOperation Value, bool Ends)> Behind(IOperation held, Func<IOperation, IOperation?>? step) {
         IEnumerable<(IOperation Value, bool Ends)> Through(params ImmutableArray<IOperation> values)
-            => values.Where(static value => Stripped(value) is not IThrowOperation).Select(static value => (value, false));
+            => values.Where(static value => SkipConversions(value) is not IThrowOperation).Select(static value => (value, false));
         IEnumerable<(IOperation Value, bool Ends)> Ended() => [step?.Invoke(held) is { } moved ? (moved, false) : (held, true)];
         return held switch {
             IConversionOperation { OperatorMethod: null, Operand: var operand } => Through(operand),
@@ -157,10 +157,10 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             IConditionalOperation { WhenTrue: var chosen, WhenFalse: { } otherwise } => Through(chosen, otherwise),
             ISwitchExpressionOperation { Arms: var arms }
                 => Through([.. arms.Where(static arm => arm.Guard?.ConstantValue is not { HasValue: true, Value: false }).Select(static arm => arm.Value)]),
-            IPatternOperation pattern when Examined(pattern) is { } tested => Through(tested),
-            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput } when Stripped(held) is var tested && tested != held => Through(tested),
+            IPatternOperation pattern when MatchedValue(pattern) is { } tested => Through(tested),
+            IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput } when SkipConversions(held) is var tested && tested != held => Through(tested),
             IConditionalAccessInstanceOperation
-                when Ancestor<IConditionalAccessOperation>(held, access => access.WhenNotNull.DescendantsAndSelf().Contains(held)) is { Operation: var receiver }
+                when FirstAncestor<IConditionalAccessOperation>(held, access => access.WhenNotNull.DescendantsAndSelf().Contains(held)) is { Operation: var receiver }
                 => Through(receiver),
             IFlowCaptureReferenceOperation => Through([.. Definitions(held).OfType<IFlowCaptureOperation>().Select(capture => _graph.Source.Original(capture.Value))]),
             IArgumentOperation { Parameter.RefKind: RefKind.Ref, Value: var passed } => Through(passed).Concat(Ended()),
@@ -174,11 +174,11 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
         => write is IDeconstructionAssignmentOperation { Target: var target, Value: var value } ? Paired(target, value, variable) ?? write : write;
 
     private static IOperation? Paired(IOperation target, IOperation value, ISymbol variable)
-        => (target, Stripped(value)) switch {
+        => (target, SkipConversions(value)) switch {
             (IDeclarationExpressionOperation { Expression: var declared }, _) => Paired(declared, value, variable),
             (ITupleOperation { Elements: var targets }, ITupleOperation { Elements: var values }) when targets.Length == values.Length
                 => targets.Zip(values, (left, right) => Paired(left, right, variable)).FirstOrDefault(static found => found is not null),
-            _ => Same(Variable(target), variable) ? value : null,
+            _ => IsSame(Variable(target), variable) ? value : null,
         };
 
     // --- [PATHS]
@@ -205,7 +205,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                 (nested && Raises(stop!)) || run.Any(held => Raises(held) && stop?.Syntax.Span.Contains(held.Syntax.Span) is not true));
         }
 
-        return Reached(
+        return TraverseBreadthFirst(
             from place in _graph.Located(site)
             from step in place.Steps
             where along is null || (step.Graph == along.Graph && step.Within == along.Within)
@@ -219,14 +219,14 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
     private bool Open(IOperation use, Func<IOperation, bool, bool> proves) {
         ImmutableHashSet<int> blocks = [.. _graph.Located(use).Select(static place => place.Block)];
-        return blocks.IsEmpty || Reached(
+        return blocks.IsEmpty || TraverseBreadthFirst(
                 [_graph.Entry],
                 step => step.Leading.Where(edge => edge.Condition is not { } condition || !Proved(condition, edge.Outcome, proves)).Select(static edge => edge.To))
             .Any(step => blocks.Contains(step.Block));
     }
 
     private bool Proved(IOperation condition, bool outcome, Func<IOperation, bool, bool> proves)
-        => proves(condition, outcome) || Stripped(condition) switch {
+        => proves(condition, outcome) || SkipConversions(condition) switch {
             IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var operand } => Proved(operand, !outcome, proves),
             IBinaryOperation {
                 OperatorKind: (BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr) and var joined,
@@ -255,22 +255,22 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             IRecursivePatternOperation { DeconstructionSubpatterns: var positions, PropertySubpatterns: var parts }
                 => outcome && positions.Concat(parts.Select(static part => part.Pattern)).Any(part => Held(part, outcome, proves)),
             IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: bool said } }
-                => Examined(pattern) is { Type.SpecialType: SpecialType.System_Boolean } tested && Proved(tested, outcome == said, proves),
+                => MatchedValue(pattern) is { Type.SpecialType: SpecialType.System_Boolean } tested && Proved(tested, outcome == said, proves),
             _ => false,
         };
 
     private bool Contradicted(IOperation open, IOperation condition, bool outcome)
-        => Pure(condition)
+        => IsSideEffectFree(condition)
         && condition.DescendantsAndSelf().Select(Variable).OfType<ISymbol>().All(variable => !_graph.Source.Writes[variable].Skip(variable is ILocalSymbol ? 1 : 0).Any())
         && Guarded(open, (held, said) => said != outcome && OperationShape.Equivalent(held, condition));
 
     // --- [IDENTITY]
 
     internal IEnumerable<IOperation> Copies(IOperation source)
-        => Reached([source], value => Consumer(value) switch {
+        => TraverseBreadthFirst([source], value => ExplicitParent(value) switch {
             IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declaration } => Reads(declaration),
             ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation } assignment
-                when assignment.Value == value || Stripped(assignment.Value) == value
+                when assignment.Value == value || SkipConversions(assignment.Value) == value
                 => Reads(assignment),
             IConversionOperation { OperatorMethod: null, Conversion: { IsIdentity: true } or { IsReference: true } } converted => [converted],
             _ when value is IArgumentOperation { Parameter.RefKind: RefKind.Out } => Reads(value),
@@ -281,11 +281,11 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
         => (first, second) switch {
             (null, null) => true,
             ( { } left, { } right) when (ReachingDefinitions(left), ReachingDefinitions(right)) is ([var a], [var b]) => (a, b) switch {
-                (IPropertyReferenceOperation { Arguments.IsEmpty: true } x, IPropertyReferenceOperation y) when Same(x.Property, y.Property) && stable(x.Property)
+                (IPropertyReferenceOperation { Arguments.IsEmpty: true } x, IPropertyReferenceOperation y) when IsSame(x.Property, y.Property) && stable(x.Property)
                     => SameOrigin(x.Instance, y.Instance, stable),
-                (IFieldReferenceOperation { Field.IsReadOnly: true } x, IFieldReferenceOperation y) when Same(x.Field, y.Field)
+                (IFieldReferenceOperation { Field.IsReadOnly: true } x, IFieldReferenceOperation y) when IsSame(x.Field, y.Field)
                     => SameOrigin(x.Instance, y.Instance, stable),
-                _ => a.Syntax == b.Syntax || SameValue(a, b),
+                _ => a.Syntax == b.Syntax || IsSameValue(a, b),
             },
             _ => false,
         };
@@ -308,17 +308,17 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     // --- [CONDITIONS]
 
     internal static (IOperation Left, IOperation Right, bool Equal)? Compared(IOperation operation, ImmutableArray<ISymbol> equalities)
-        => Stripped(operation) switch {
+        => SkipConversions(operation) switch {
             IBinaryOperation { OperatorKind: (BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals) and var kind, LeftOperand: var left, RightOperand: var right }
                 => (left, right, kind is BinaryOperatorKind.Equals),
-            IInvocationOperation call when Fulfills(call.TargetMethod, held => Among(held, equalities))
+            IInvocationOperation call when OverridesOrImplements(call.TargetMethod, held => IsOneOf(held, equalities))
                 && (call.Instance ?? Argument(call, 0)) is { } left && Argument(call, call.Instance is null ? 1 : 0) is { } right
                 => (left, right, true),
             _ => null,
         };
 
     internal static (IOperation Value, bool Active)? UndoState(IOperation condition, bool outcome)
-        => Stripped(condition) switch {
+        => SkipConversions(condition) switch {
             IBinaryOperation { OperatorMethod: null, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
                 => (left.ConstantValue.Value, kind, right.ConstantValue.Value) switch {
                     (_, BinaryOperatorKind.Equals or BinaryOperatorKind.LessThanOrEqual, 0u or 0)
@@ -363,7 +363,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
         internal Step Entry => new(this, 0, Within: null);
 
-        internal ILookup<int, Step> Walked => field ??= Reached([Entry], static step => step.Leading.Select(static edge => edge.To)).ToLookup(static step => step.Block);
+        internal ILookup<int, Step> Walked => field ??= TraverseBreadthFirst([Entry], static step => step.Leading.Select(static edge => edge.To)).ToLookup(static step => step.Block);
 
         internal Reaching Definitions(CancellationToken token) => _definitions ??= new Reaching(this, Stored, token);
 
@@ -382,14 +382,14 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             };
 
         internal ImmutableArray<IOperation> Runs
-            => !field.IsDefault ? field : field = _function is IAnonymousFunctionOperation lambda && Consumer(lambda) is IDelegateCreationOperation made
-                && Consumer(made) switch {
+            => !field.IsDefault ? field : field = _function is IAnonymousFunctionOperation lambda && ExplicitParent(lambda) is IDelegateCreationOperation made
+                && ExplicitParent(made) switch {
                     IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var kept } } => kept,
                     ISimpleAssignmentOperation { Target: ILocalReferenceOperation { Local: var kept } } => kept,
                     _ => null,
                 } is { } local && Source.Writes[local].Take(2).ToImmutableArray() is [_]
                 ? [.. Source.Reads[local].Select(static read
-                    => Consumer(read) is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } invoke ? invoke : read)]
+                    => ExplicitParent(read) is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } invoke ? invoke : read)]
                 : Sites;
 
         internal ImmutableArray<Edge> Leading(Step step) => _leading.GetOrAdd(step, Led);
@@ -409,7 +409,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                 : operation.Parent is null ? [new(this, Laid.Events.Length - 1, Index: 0, Next: 0)]
                 : operation.ChildOperations.Reverse().Select(Located).FirstOrDefault(static found => found.Any())?.Select(static place => place with { Index = place.Next }) ?? [];
 
-        private static IEnumerable<object> Stored(IOperation held) => held is IFlowCaptureOperation { Id: var id } ? [id] : Assigned(held);
+        private static IEnumerable<object> Stored(IOperation held) => held is IFlowCaptureOperation { Id: var id } ? [id] : AssignedVariables(held);
 
         private ImmutableArray<Edge> Led(Step step) {
             BasicBlock block = graph.Blocks[step.Block];
@@ -436,7 +436,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             };
 
         private IEnumerable<Step> Completed(ControlFlowRegion region, Frame? within)
-            => Chain(region, static held => held.Kind is ControlFlowRegionKind.Root ? null : held.EnclosingRegion)
+            => Iterate(region, static held => held.Kind is ControlFlowRegionKind.Root ? null : held.EnclosingRegion)
                 .FirstOrDefault(static held => held.Kind is ControlFlowRegionKind.Finally or ControlFlowRegionKind.Filter) switch {
                 { Kind: ControlFlowRegionKind.Filter, EnclosingRegion.EnclosingRegion: var attempt } => Unwound(attempt?.EnclosingRegion, within, stated: false),
                     _ => within switch {
@@ -461,7 +461,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
         private bool Absorbs(ControlFlowRegion region)
             => region.Kind is ControlFlowRegionKind.Catch
-                && (region.ExceptionType is null or { SpecialType: SpecialType.System_Object } || Same(region.ExceptionType, ExceptionType));
+                && (region.ExceptionType is null or { SpecialType: SpecialType.System_Object } || IsSame(region.ExceptionType, ExceptionType));
 
         private Layout Arranged() {
             ImmutableArray<ImmutableArray<IOperation>> lowered = [
@@ -499,16 +499,16 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
         internal bool Nested => _nested ??= _held.Any(static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation);
 
         internal ILookup<ISymbol, IOperation> Writes
-            => field ??= _held.SelectMany(static held => Assigned(held).Select(variable => (Variable: variable, Write: held)))
+            => field ??= _held.SelectMany(static held => AssignedVariables(held).Select(variable => (Variable: variable, Write: held)))
                 .ToLookup(static row => row.Variable, static row => row.Write, SymbolEqualityComparer.Default);
 
         internal ILookup<ISymbol, IOperation> Reads
-            => field ??= _held.Where(static held => Variable(held) is not null && !Overwritten(held) && !Inside<INameOfOperation>(held))
+            => field ??= _held.Where(static held => Variable(held) is not null && !IsWriteOnly(held) && !IsInside<INameOfOperation>(held))
                 .ToLookup(static held => Variable(held)!, SymbolEqualityComparer.Default);
 
         internal ILookup<ISymbol, IOperation> Calls
-            => field ??= _held.Where(static held => Target(held) is IMethodSymbol { MethodKind: MethodKind.LocalFunction } && !Inside<INameOfOperation>(held))
-                .ToLookup(static held => Declaration(Target(held)!), SymbolEqualityComparer.Default);
+            => field ??= _held.Where(static held => TargetSymbol(held) is IMethodSymbol { MethodKind: MethodKind.LocalFunction } && !IsInside<INameOfOperation>(held))
+                .ToLookup(static held => OriginalDeclaration(TargetSymbol(held)!), SymbolEqualityComparer.Default);
 
         private ILookup<(SyntaxNode Syntax, OperationKind Kind), IOperation> Written => field ??= _held.ToLookup(static held => (held.Syntax, Lowered(held.Kind)));
 
@@ -523,7 +523,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                 _ => kind,
             };
 
-        private static ISymbol? Denoted(IOperation operation) => Target(operation) ?? Variable(operation) ?? (operation as IArgumentOperation)?.Parameter;
+        private static ISymbol? Denoted(IOperation operation) => TargetSymbol(operation) ?? Variable(operation) ?? (operation as IArgumentOperation)?.Parameter;
     }
 
     internal sealed record Layout(
