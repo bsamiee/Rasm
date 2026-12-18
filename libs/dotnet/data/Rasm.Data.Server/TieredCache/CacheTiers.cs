@@ -38,6 +38,7 @@ internal sealed class CacheTiers : System.IAsyncDisposable {
             CacheName = address.Name,
             CacheKeyPrefix = $"{scope}:",
             BackplaneChannelPrefix = scope,
+            WaitForInitialBackplaneSubscribe = address.Backplane.IsSome,
             DistributedCacheKeyModifierMode = CacheKeyModifierMode.Suffix,
             ReThrowOriginalExceptions = valkey.IsSome,
         };
@@ -86,9 +87,13 @@ internal sealed class CacheTiers : System.IAsyncDisposable {
         => address.DefaultPolicy.Traverse(static policy => policy.Validated()).As().Map(_ => new CacheTiers(address, valkey));
 
     public async ValueTask DisposeAsync() {
-        Cache.Dispose();
-        await Task.WhenAll(toSeq(_connections.Values).Map(static held => held.DisposeValueAsync())).ConfigureAwait(false);
-        await Valkey.Match(Some: static held => held.DisposeAsync(), None: static () => ValueTask.CompletedTask).ConfigureAwait(false);
+        try {
+            Cache.Dispose();
+        } finally {
+            await Valkey.Match(
+                Some: static held => held.DisposeAsync(),
+                None: () => new ValueTask(Task.WhenAll(toSeq(_connections.Values).Map(static held => held.DisposeValueAsync())))).ConfigureAwait(false);
+        }
     }
 
     private AsyncLazy<ValkeyConnection> Connection(string configuration)

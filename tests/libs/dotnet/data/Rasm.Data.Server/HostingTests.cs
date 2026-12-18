@@ -40,19 +40,23 @@ public sealed class HostingTests(PostgresCluster cluster) {
         builder.Services.AddOpenTelemetry().WithTracing();
         TieredCacheAddress local = new("local");
         TieredCacheAddress neighbor = new("neighbor");
-        builder.Services.AddSingleton(TimeProvider.System).AddTieredCache(local).AddTieredCache(neighbor);
+        string independentKey = Guid.NewGuid().ToString("N");
+        builder.Services.AddSingleton(TimeProvider.System).AddTieredCache(local).AddTieredCache(neighbor).AddStore(local, independentKey);
         using IHost host = builder.Build();
         await host.StartAsync(token);
         Store first = host.Services.GetRequiredKeyedService<Store>(local.Name);
         Store second = host.Services.GetRequiredKeyedService<Store>(neighbor.Name);
+        Store independent = host.Services.GetRequiredKeyedService<Store>(independentKey);
         HybridCache hybrid = host.Services.GetRequiredKeyedService<HybridCache>(local.Name);
         Atom<int> fills = Atom(0);
         Operation<int> read = Cache.GetOrAdd("parts", "cost", () => fills.SwapIO(static n => n + 1), new StoreCodec<int>.MsgPack());
         _ = await first.Run(read).RunAsync(token);
         _ = await second.Run(read).RunAsync(token);
+        Assert.Equal(3, await independent.Run(read).RunAsync(token));
         await hybrid.RemoveByTagAsync("*", token);
-        Assert.Equal(3, await first.Run(read).RunAsync(token));
+        Assert.Equal(4, await first.Run(read).RunAsync(token));
         Assert.Equal(2, await second.Run(read).RunAsync(token));
+        Assert.Equal(3, await independent.Run(read).RunAsync(token));
         await host.StopAsync(token);
     }
 }

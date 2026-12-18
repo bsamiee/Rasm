@@ -83,7 +83,11 @@ public static class StoreHosting {
                     (address switch {
                         PostgresAddress postgres => postgres with { Loggers = Optional(provider.GetService<ILoggerFactory>()) },
                         ValkeyAddress valkey => valkey with { Telemetry = Telemetry(provider) },
-                        TieredCacheAddress tiered => tiered with { Shared = Optional(provider.GetKeyedService<CacheTiers>(tiered.Name)), Telemetry = Telemetry(provider) },
+                        TieredCacheAddress tiered => tiered with {
+                            Shared = key.Filter(registered => string.Equals(registered, tiered.Name, StringComparison.Ordinal))
+                                .Bind(registered => Optional(provider.GetKeyedService<CacheTiers>(registered))),
+                            Telemetry = Telemetry(provider),
+                        },
                         ClickHouseAddress clickHouse => clickHouse with { Loggers = Optional(provider.GetService<ILoggerFactory>()) },
                         _ => address,
                     }).Open(IO.lift(provider.GetRequiredService<TimeProvider>().GetCurrentInstant), execution),
@@ -96,7 +100,7 @@ public static class StoreHosting {
                         PostgresAddress => builder.AddNpgsql().AddSource(s_marten.ActivitySource.Name),
                         ClickHouseAddress => builder.AddSource(ClickHouseDiagnosticsOptions.ActivitySourceName),
                         ValkeyAddress { Mode: ValkeyMode.Cache } => builder
-                            .AddFusionCacheInstrumentation(static options => options.IncludeBackplane = true)
+                            .AddFusionCacheInstrumentation()
                             .AddRedisInstrumentation(),
                         ValkeyAddress => builder.AddRedisInstrumentation(),
                         TieredCacheAddress { Distributed.IsNone: true, Backplane.IsNone: true } => builder.AddFusionCacheInstrumentation(),
@@ -109,8 +113,7 @@ public static class StoreHosting {
                 .ConfigureOpenTelemetryMeterProvider(builder => {
                     _ = address switch {
                         PostgresAddress => builder.AddNpgsqlInstrumentation().AddMeter(s_marten.Meter.Name),
-                        ValkeyAddress { Mode: ValkeyMode.Cache } => builder.AddFusionCacheInstrumentation(static options =>
-                            (options.IncludeMemoryLevel, options.IncludeDistributedLevel, options.IncludeBackplane) = (false, true, true)),
+                        ValkeyAddress { Mode: ValkeyMode.Cache } => builder.AddFusionCacheInstrumentation(static options => options.IncludeDistributedLevel = true),
                         TieredCacheAddress tiered => builder.AddFusionCacheInstrumentation(options =>
                             (options.IncludeMemoryLevel, options.IncludeDistributedLevel, options.IncludeBackplane) = (true, tiered.Distributed.IsSome, tiered.Backplane.IsSome)),
                         _ => builder,

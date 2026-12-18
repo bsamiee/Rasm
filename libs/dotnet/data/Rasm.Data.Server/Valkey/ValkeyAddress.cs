@@ -42,7 +42,7 @@ public sealed record ValkeyAddress(string Configuration, ValkeyMode Mode, string
                     (Mode, Policies: observed)))
                 from interpreter in Mode switch {
                     ValkeyMode.Cache mode => IO.lift(CacheTiers.Create(
-                            new TieredCacheAddress(nameof(ValkeyMode.Cache), (Configuration, KeyPrefix), Configuration, mode.DefaultPolicy) { Telemetry = Telemetry },
+                            new TieredCacheAddress(nameof(ValkeyMode.Cache), (Configuration, KeyPrefix), DefaultPolicy: mode.DefaultPolicy) { Telemetry = Telemetry },
                             connection)
                         .Map<StoreInterpreter>(tiered => new TieredCacheInterpreter(now, tiered, Some(tiered.DisposeAsync)))),
                     ValkeyMode.DurableKeyValue durable => IO.pure<StoreInterpreter>(
