@@ -149,3 +149,4 @@ Device time comes from the device's own completion record, as host time around s
 - Memory shared between host and device makes host traffic a cause of device slowdown
 - Submission and pass counts are judged before time, as an added pass shows there on any device
 - Timestamps of zero, or never resolved, mean the pass was not timed
+- Submission status is read for each sample, as a device that refused or aborted work finishes early

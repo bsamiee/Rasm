@@ -5,7 +5,7 @@ description: "Use when writing, reviewing, or rebuilding benchmarks or proving c
 
 # [CODE_BENCHMARK]
 
-Benchmarks are decisions prepared in advance: each names an edit that turns it red and what somebody does then. Runners print a number for any code handed to them, and a number no decision reads costs machine time, reader time, and trust in every other result. Work goes from a question to a metric, a workload with an independent answer, a measured region, controls proving a case can fail, a comparison sized before collection, and one verdict.
+Benchmarks are decisions prepared in advance: each names an edit that turns it red and what somebody does then. Runners print a number for any code handed to them, and a number no decision reads costs machine time, reader time, and trust in every other result.
 
 - Use `code:test` for tests, a bound on counted work included
 
@@ -20,7 +20,7 @@ Benchmarks are decisions prepared in advance: each names an edit that turns it r
 
 Answers to each step exist before any benchmark code, and a step with no answer ends the work there:
 1. Event: name what waits on the code (a person after a keystroke, a build after an edit, a machine bill), its largest real input, and its limit
-2. Operation: profile that event whole and take the request to owned code most of its time goes to, named for its goal (`load-catalog`)
+2. Operation: profile that event whole and take the call into owned code that holds most of its time, named for its goal (`load-catalog`)
 3. Share: replace that operation with its stored answer and time the event again, `share` being the part of event time saved
 4. Break: name one edit to owned code that turns the result red (an index dropped, a copy per row, a cache key widened)
 5. Shift: divide the smallest event slowdown somebody acts on by `share`, giving `shift`, an operation slowdown each run must catch
@@ -42,6 +42,7 @@ Question decides the design:
 - Whole requests show waste a case per function takes as given: a call repeated per row, a result nobody reads, a cache never hit
 - Slow paths a user reported make the strongest cases, each kept at the smallest input showing it
 - Packages and engines earn a case through own configuration, query, or call pattern, as an edit there can turn it red
+- Forms race while their choice is open and each can serve this caller, as a race its complexity settles (index against scan) decides nothing
 - Operations with a `shift` no affordable session resolves are covered by the request holding them
 - Profiles with cost spread evenly name no operation, and design decides there: reads, trips, and passes per request, estimated before building
 - Profiles explain a verdict, and samples taken under a profiler decide none
@@ -102,7 +103,7 @@ Every case checks its operation's answer against a source outside the measured c
 - Sources: a closed formula over the generator's parameters, an inverse operation, another program, or a published vector
 - Strength: the fastest wrong versions (empty, input returned, last answer returned, half the items) each fail, an inverse alone accepting waste
 - Retained answers: a batch alternates inputs with different answers, as an operation returning its previous result passes on one input
-- Timing: checks run outside the clock, on a first call and after its series, as state carried between calls can spoil any of them
+- Timing: checks run outside the clock on a call after the series, as state kept between calls spoils late ones, or on any call given fresh state
 - Coverage: a digest of every output in a batch catches a wrong answer anywhere, where a check of the last output sees one
 - Path: a case proves it reached its regime (a miss missed, a cache key changed), as a hit reads as a fast miss
 
@@ -128,17 +129,17 @@ def test_line_diff(benchmark: BenchmarkFixture, regime: str, size: int) -> None:
     assert {sum(len(edit.removed) for edit in found) for found in edits} == {removed(size)}
 ```
 
-Each line of `corpus` opens one document, and a round's time divides by their count.
+Each line of `corpus` opens one document, a round's time divides by their count, and `edits` comes from a call after the series.
 
 ## [05]-[REGION]
 
-Clock brackets the operation alone, for long enough that reading it costs nothing that matters:
+Clock brackets the operation alone, over enough calls to make reading it negligible:
 - Setup: building input, opening files, compiling, and checking answers run before or after the clock
 - Batch: calls per sample reach `resolution / error` in duration, `error` being a small part of `shift`, and both builds take one batch size
 - Length: samples stay well under a scheduler's time slice, as longer ones hold other processes
 - Overhead: an empty case states clock and harness cost, and a longer batch shrinks it, as subtracting it adds its noise and clamps at zero
 - Spread: samples of a batch hold its mean, so a batch of many calls hides the tail a single slow call makes
-- Consumption: each result goes to the runner's sink as its caller takes it, lazy results drained, as a running sum lets a compiler merge calls
+- Consumption: each result reaches a sink or check, lazy ones drained, as a compiler deletes unread work and hoists a call repeated on one input
 - Mutation: an operation consuming its input takes a fresh copy per call, made outside the clock and in batches that fit memory
 - Constancy: each call ends in the state it began, an insert paired with its removal, as growing state lets iteration count decide the result
 - Release: freeing a result counts where its caller frees it, as results held past the clock keep an allocator from reusing memory
@@ -147,18 +148,23 @@ Clock brackets the operation alone, for long enough that reading it costs nothin
 - Collection: garbage collections inside a series belong to the operation that allocated, over a heap collected before it starts
 - Instruments: allocation counters, tracers, and profilers run in a process of their own, as each slows or reorders timed work
 
-Insertion mutates its buffer below, so criterion refills a batch of copies outside the clock and drops them there:
+Insertion mutates its buffer below, so criterion refills a batch of copies outside the clock, and a lazy cell builds and checks one size once its case starts:
 
 ```rust
 fn insertion(bench: &mut Criterion, corpus: &Corpus) {
     let mut group = bench.benchmark_group("buffer/insert-middle");
     (0..4).map(|power| 4_096 << (3 * power)).for_each(|size| {
-        let text = corpus.prefix(size);
-        let (head, tail) = text.split_at(size / 2);
-        let inserted = |mut buffer: Buffer| { buffer.insert(size / 2, "x"); buffer.to_string() };
-        assert_eq!(inserted(Buffer::open(text)), [head, "x", tail].concat());
-        _ = group.bench_with_input(BenchmarkId::from_parameter(format_args!("{size}-bytes")), text, |bencher, text| {
-            bencher.iter_batched_ref(|| Buffer::open(text), |buffer| buffer.insert(size / 2, black_box("x")), BatchSize::LargeInput);
+        let insert = |buffer: &mut Buffer| buffer.insert(size / 2, black_box("x"));
+        let text = LazyCell::new(|| {
+            let text = corpus.prefix(size);
+            let (head, tail) = text.split_at(size / 2);
+            let mut buffer = Buffer::open(text);
+            insert(&mut buffer);
+            assert_eq!(buffer.to_string(), [head, "x", tail].concat());
+            text
+        });
+        _ = group.bench_function(BenchmarkId::from_parameter(format_args!("{size}-bytes")), |bencher| {
+            bencher.iter_batched_ref(|| Buffer::open(&text), insert, BatchSize::LargeInput);
         });
     });
     group.finish();
@@ -179,7 +185,8 @@ def drift(costs: Mapping[int, float], order: Callable[[int], float], /) -> tuple
     )
 ```
 
-- `drift(costs, lambda size: size * math.log2(size))` reads near 0 at each step for a sort, near 1 once it turns quadratic, near -1 once it skips work
+- `drift(costs, lambda size: size * math.log2(size))` reads near 0 for a sort, climbs toward 1 once quadratic, and falls below -1 for skipped work
+- Sizes start above any size where the stated order is zero (`log2` of 1), as a step from zero has no exponent
 - Limits on both sides sit halfway to the neighboring order, `0.5` between powers one apart, as a lower limit alone passes every slower order
 - Steps rising with size show a higher order taking over while each one is inside its limit, and a pair of sizes fits any order
 - Fixed cost flattens small sizes, so sizes start where an empty input's cost is a small part of the total
@@ -205,6 +212,7 @@ Benchmarks are tested before they are trusted, as nothing in a green run shows a
 - Rows 05 to 09 run per harness, on each change to harness, runner, toolchain, or machine, as one harness fault biases every suite alike
 - Cases failing row 04 are rebuilt or deleted, and a harness failing row 05 gets its cause fixed under an unchanged tolerance
 - Cases no edit of a change reaches stay in its run, as their movement is noise no claimed gain can sit under
+- Readings under a physical bound (a pass over bytes faster than copying them) mean the work left the region, however steady they are
 
 ## [08]-[HOST]
 
@@ -221,32 +229,51 @@ Conditions are set by how a session runs. Samples agree closely on a machine slo
 Rounds carry the evidence: one round is a fresh process of each build, and each process gives one observation. Extra iterations inside a process sharpen one draw of layout, seeds, and compiled code, and add no round.
 
 1. Claim: choose each process's observation, median for a typical wait, mean for a bill or throughput, quantile for a tail
-2. Errors: choose `alpha`, chance that a run over unchanged code reports any change, and `beta`, chance that a real `shift` goes unreported
+2. Errors: choose `alpha`, chance of reporting a change in unchanged code, and `beta`, chance of leaving `shift` or no change undecided
 3. Tests: count `tests`, every case and metric the run judges
-4. Spread: run one build against itself and take `spread`, standard deviation of per-round log ratios of its noisiest case
+4. Spread: run one build against itself for `rounds` at zero spread, and take `spread`, deviation of per-round log ratios of its noisiest case
 5. Size: compute rounds, then fix cases, rounds, and limits before collecting
 6. Collect: alternate which build goes first, so drift over the session falls on both
-7. Estimate: take log ratio `ln(head / base)` per round, its typical value, and an interval at level `1 - alpha / tests`
-8. Judge: read the interval against tolerance, half of `shift` on a log scale
+7. Estimate: run `shifted` over each case's observations at `alpha / tests`, giving lower limit, typical shift, and upper limit of `ln(head / base)`
+8. Judge: read the interval against tolerance, half of `shift` on a log scale, which leaves a real `shift` and no change equal room to be told apart
 
 ```python
 def rounds(alpha: float, beta: float, tests: int, spread: float, shift: float, /) -> int:
     z = NormalDist().inv_cdf
+    limit = z(1 - alpha / (2 * tests))
     tolerance = math.log1p(shift) / 2
-    detected = math.pi / 3 * ((z(1 - alpha / (2 * tests)) + z(1 - beta / 2)) * spread / tolerance) ** 2
+    detected = math.pi / 3 * ((limit + z(1 - beta / 2)) * spread / tolerance) ** 2 + limit**2 / 2
     return max(math.floor(math.log2(2 * tests / alpha)) + 1, math.ceil(detected))
 ```
 
-First term is the fewest rounds any rank test can reach `alpha / tests` with, since `n` signs give `2 / 2ⁿ` at best. Second term is what detecting `shift` takes, and it grows with the square of spread, so a quieter case saves more than a longer session.
+First term is the fewest rounds any rank test can reach `alpha / tests` with, since `n` signs give `2 / 2ⁿ` at best. Second term sizes an interval narrow enough to sit on one side of a limit: `1 - beta / 2` covers both limits around no change, `π / 3` is what ranks cost over means on normal data, and `limit² / 2` pays for a spread known from few rounds. It grows with the square of spread, so a quieter case saves more than a longer session.
+
+Every other pair below runs in reverse, as `draw / 2` is its round:
 
 ```bash
-declare -ar order=('base head' 'head base')
-for round in $(seq 0 $((rounds - 1))); do
-    for build in ${order[round % 2]}; do
-        "${trees}/${build}/${bench}" --json "${out}/${round}-${build}.json"
-    done
+builds=(base head)
+for ((draw = 0; draw < 2 * rounds; draw++)); do
+    build=${builds[(draw + draw / 2) % 2]}
+    "${trees}/${build}/${bench}" --json "${out}/$((draw / 2))-${build}.json"
 done
 ```
+
+Pairs give one log ratio each. Typical shift is the median of their pairwise means, which one stalled round barely moves, and limits cut those sorted means where an exact signed-rank distribution leaves `alpha / 2` on each side:
+
+```python
+def shifted(base: NDArray[np.float64], head: NDArray[np.float64], alpha: float, /) -> tuple[float, float, float] | None:
+    ratios = np.log(head / base)
+    means = np.sort(np.add.outer(ratios, ratios)[np.triu_indices(len(ratios))] / 2)
+    sums = reduce(np.convolve, (np.array([1.0, *[0.0] * (rank - 1), 1.0]) for rank in range(1, len(ratios) + 1)))
+    cut = int(np.searchsorted(np.cumsum(sums) / sums.sum(), alpha / 2, side="right"))
+    return (float(means[cut - 1]), float(np.median(means)), float(means[-cut])) if cut else None
+```
+
+- `sums` counts sign assignments giving each rank sum, so limits are exact at any round count
+- `None` means too few rounds for `alpha`, as no arrangement of signs is rare enough to exclude anything
+- Limits are judged against log tolerance, and `math.expm1` turns them into relative change for a report
+
+Limits read against tolerance give one verdict:
 
 | [INDEX] | [INTERVAL]                                         | [VERDICT] | [ACTION]                                                    |
 | :-----: | :------------------------------------------------- | :-------- | :---------------------------------------------------------- |
@@ -282,6 +309,6 @@ Suites follow operations, and a reader finds a case by what is measured:
 - Fixtures: inputs build on demand, so running one case by name builds that case alone
 - Quick mode: each case runs once with every check, fast enough for the edit loop, and judges no time
 - Failures: a wrong answer throws inside its case with case id, expected, and actual, and any failed or skipped case fails the run
-- Regressions: a red case names its place, a profile or count difference by call site taken in a run apart from the timed one
+- Regressions: a red case comes with its place, read from a profile or a count per call site taken in a separate run
 - Output: raw observations in acquisition order are kept, as drift disappears once they are sorted or summarized
 - Budget: cost is cases times rounds times duration, and a session past its time drops cases no decision reads, every other case keeping its rounds

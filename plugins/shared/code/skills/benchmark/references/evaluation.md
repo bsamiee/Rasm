@@ -63,7 +63,7 @@ Cases with a real decision often time something beside it:
 |  [01]   | Setup, file reads, random values, hashing, or checks between clocks | Harness                              | Rebuild region     |
 |  [02]   | Name promising more than its call (`display` timing an insert)      | Part of the event                    | Rebuild region     |
 |  [03]   | Mutating operation over input built once                            | Work on an already finished input    | Rebuild workload   |
-|  [04]   | Results summed or dropped inside the loop                           | Merged or deleted work               | Rebuild region     |
+|  [04]   | Results dropped, or summed over one repeated input                  | Merged or deleted work               | Rebuild region     |
 |  [05]   | Time near one clock step, or under a copy of the same bytes         | Nothing                              | Rebuild region     |
 |  [06]   | One literal key, one repeated array, uniform random values          | Predictor and warm cache             | Rebuild workload   |
 |  [07]   | Sizes that are separate files, or grow a quantity no loop reads     | Content differences                  | Rebuild workload   |
@@ -79,21 +79,23 @@ Cases with a real decision often time something beside it:
 
 Green cases that no fault turns red are worse than none, as readers take them for coverage:
 
-| [INDEX] | [FOUND]                                                             | [PASSES_WITH]                     | [VERDICT]          |
-| :-----: | :------------------------------------------------------------------ | :-------------------------------- | :----------------- |
-|  [01]   | No assertion on output                                              | Deleted work                      | Rebuild check      |
-|  [02]   | Length, type, non-empty, minimum, or file signature alone           | Lazy answer of the right shape    | Rebuild check      |
-|  [03]   | Expected value from measured code, its earlier run, or a rival form | Shared wrong answer               | Rebuild check      |
-|  [04]   | Last result of a batch checked alone                                | Wrong answer anywhere before it   | Rebuild check      |
-|  [05]   | Growth bounded from below (`larger is slower`)                      | Every worse algorithm             | Rebuild bound      |
-|  [06]   | Growth fitted over a pair of sizes                                  | Any order                         | Rebuild workload   |
-|  [07]   | Tolerance wider than the named edit's effect                        | That edit                         | Rebuild comparison |
-|  [08]   | Pair of means, or fewer rounds than a test needs                    | Luck, or nothing ever significant | Rebuild comparison |
-|  [09]   | Zero, negative, clamped, or absent reading counted as a value       | Broken instrument                 | Rebuild harness    |
-|  [10]   | Failed or filtered case left out of a report                        | Operation that stopped working    | Rebuild harness    |
-|  [11]   | Assertion in teardown, caught error, or a runner's printed warning  | Failure with no case name         | Rebuild check      |
-|  [12]   | Retry until one attempt passes                                      | Regression smaller than noise     | Rebuild comparison |
-|  [13]   | Smoke run of one sample reported as a speed result                  | Any speed                         | Delete its claim   |
+| [INDEX] | [FOUND]                                                             | [PASSES_WITH]                      | [VERDICT]          |
+| :-----: | :------------------------------------------------------------------ | :--------------------------------- | :----------------- |
+|  [01]   | No assertion on output                                              | Deleted work                       | Rebuild check      |
+|  [02]   | Length, type, non-empty, minimum, or file signature alone           | Lazy answer of the right shape     | Rebuild check      |
+|  [03]   | Expected value from measured code, its earlier run, or a rival form | Shared wrong answer                | Rebuild check      |
+|  [04]   | Last result of a batch checked alone                                | Wrong answer anywhere before it    | Rebuild check      |
+|  [05]   | Growth bounded from below (`larger is slower`)                      | Every worse algorithm              | Rebuild bound      |
+|  [06]   | Growth read over 2 sizes, or over cases differing in no size        | Any order                          | Rebuild workload   |
+|  [07]   | Tolerance wider than the named edit's effect                        | That edit                          | Rebuild comparison |
+|  [08]   | Pair of means, or fewer rounds than a test needs                    | Luck, or nothing ever significant  | Rebuild comparison |
+|  [09]   | Zero, negative, clamped, or absent reading counted as a value       | Broken instrument                  | Rebuild harness    |
+|  [10]   | Failed or filtered case left out of a report                        | Operation that stopped working     | Rebuild harness    |
+|  [11]   | Assertion in teardown, caught error, or a runner's printed warning  | Failure with no case name          | Rebuild check      |
+|  [12]   | Retry until one attempt passes                                      | Regression smaller than noise      | Rebuild comparison |
+|  [13]   | Smoke run of one sample reported as a speed result                  | Any speed                          | Delete its claim   |
+|  [14]   | Check or bound reached in timed mode alone                          | Any answer in every quick run      | Rebuild check      |
+|  [15]   | Red and green on one commit, with no cause on record                | Noise, or state kept between cases | Rebuild comparison |
 
 ## [05]-[HARNESS]
 
@@ -115,19 +117,20 @@ Read the runner's members, its packages, and kernel interfaces at the installed 
 |  [08]   | Machine facts written beside results with no comparison keyed on them   | Delete                                              |
 |  [09]   | Option, metric, or reporter no case or decision reads                   | Delete                                              |
 
-Hand code a verdict keeps is named with its job and the members read that lack it.
+Hand code a verdict keeps is reported with its job and the runner members that lack it.
 
 ### [05.2]-[SHAPE]
 
-| [INDEX] | [FOUND]                                                                    | [VERDICT]                                       |
-| :-----: | :------------------------------------------------------------------------- | :---------------------------------------------- |
-|  [01]   | Case or sample type no suite is checked against, enforcing nothing         | Delete, or Rebuild as the type every case meets |
-|  [02]   | Loose functions gathered into an object to look like one export            | Rebuild as the operation they are steps of      |
-|  [03]   | Overload, mode, or function per runner, metric, or regime                  | Rebuild as one function reading its case        |
-|  [04]   | Guard against input a better signature cannot express (one size, no check) | Rebuild signature                               |
-|  [05]   | Same steps written around a harness call in every suite                    | Rebuild, steps inside the function              |
-|  [06]   | Case model, input builder, or digest copied per suite                      | Rebuild as one                                  |
-|  [07]   | Harness code moved, nested, or split, and called rebuilt                   | Verdict of the code before the move             |
+| [INDEX] | [FOUND]                                                         | [PERMITS]                         | [VERDICT]                    |
+| :-----: | :-------------------------------------------------------------- | :-------------------------------- | :--------------------------- |
+|  [01]   | Type or interface no case or sample is checked against          | Any shape                         | Delete, or Rebuild if read   |
+|  [02]   | Loose functions gathered into an object to look like one export | Steps left out or reordered       | Rebuild                      |
+|  [03]   | Overload, mode, or flag per runner, metric, or kind of call     | Variants measuring one case apart | Rebuild                      |
+|  [04]   | Guard against input a signature can refuse (one size, no check) | Fault found after a session ran   | Rebuild                      |
+|  [05]   | Comparison or growth helper handed one case                     | Green with nothing compared       | Rebuild                      |
+|  [06]   | Same steps written around a harness call in every suite         | One suite skipping a step         | Rebuild                      |
+|  [07]   | Case model, input builder, or digest copied per suite           | Copies drifting apart             | Rebuild                      |
+|  [08]   | Harness code moved, nested, or split, and called rebuilt        | Same fault at a new path          | Verdict held before the move |
 
 ### [05.3]-[TRUST]
 

@@ -31,7 +31,7 @@ New inputs come from one real event, recorded where it enters the operation:
 1. Capture: log sizes, key order, duplicates, hit share, and calls per event at the operation's entry, over the largest case users hold
 2. Freeze: store the content itself where it is small and public, else generate from captured distributions, the capture's origin beside it
 3. Shrink: halve a reported slow input and keep the half with cost per item still high, until no half stays slow
-4. Worst: add the regime its algorithm handles worst (sorted, all equal, deeply nested, match at the last byte)
+4. Worst: add the regime its algorithm handles worst (sorted, all equal, deeply nested, colliding keys, match at the last byte)
 5. Split: write one regime per branch the capture shows taken, each with its share of calls
 6. Derive: compute the expected answer from how the input was built, before the operation sees it
 
@@ -61,28 +61,43 @@ Moved counts keep what made them useful and lose the runner:
 
 Suites hold cases, and each policy has one owner whatever runner executes it, reached through few functions that each do a whole job:
 
-| [INDEX] | [PART]     | [HOLDS]                                                                           |
-| :-----: | :--------- | :-------------------------------------------------------------------------------- |
-|  [01]   | Case       | Id, parameters, setup, operation, check, work units, and kind of call             |
-|  [02]   | Driver     | Processes, order, warmup, batch, and decode of one runner's structured output     |
-|  [03]   | Sample     | Case, metric, unit, build, round, position in its series, value                   |
-|  [04]   | Comparison | Pairing, interval, correction, tolerance, and verdict over samples of any runner  |
-|  [05]   | Report     | Verdict, shift with interval, smallest shift its rounds could see, and call sites |
+| [INDEX] | [PART]     | [HOLDS]                                                                              |
+| :-----: | :--------- | :----------------------------------------------------------------------------------- |
+|  [01]   | Case       | Id, sizes, source of an input, subject of one call, operation, check, and work units |
+|  [02]   | Driver     | Processes, order, warmup, batch, and decode of one runner's structured output        |
+|  [03]   | Sample     | Case, metric, unit, build, round, position in its series, value                      |
+|  [04]   | Comparison | Pairing, interval, correction, tolerance, and verdict over samples of any runner     |
+|  [05]   | Report     | Verdict, shift with interval, smallest shift its rounds could see, and call sites    |
 
-- Kind of call decides batching: pure repeats, consuming takes a copy per call, caching takes distinct keys or a fresh process
+- Subject tells kinds of call apart: a pure operation takes one input again, a consuming one a fresh copy, a caching one distinct keys
 - Drivers are a runner's own options with one decode, so a runner enters a tree as one driver and no suite changes
 - Corrected harness faults void results taken through them, records included
 - Every suite calling a rebuilt function changes in the same edit, as an old form kept beside it leaves both to maintain
 
-| [INDEX] | [FOUND]                                                           | [REBUILD]                                                   |
-| :-----: | :---------------------------------------------------------------- | :---------------------------------------------------------- |
-|  [01]   | Functions each suite calls in sequence (build, warm, time, check) | One function from a case to its samples, sequence inside    |
-|  [02]   | Overload, mode, or flag per runner, metric, or regime             | Difference read from the case                               |
-|  [03]   | Optional fields valid in some combinations alone                  | One union of call kinds, each holding what it needs         |
-|  [04]   | Guard for too few sizes, a missing check, or an empty series      | Signature requiring them, guard deleted                     |
-|  [05]   | Interface beside the values it describes, checked by nothing      | Type every case is checked against where it is written      |
-|  [06]   | Object collecting functions with no state between them            | Operation they are steps of, or each called from its module |
-|  [07]   | Wrapper around a runner member                                    | Member called by the driver                                 |
+| [INDEX] | [FOUND]                                                             | [REBUILD]                                                   |
+| :-----: | :------------------------------------------------------------------ | :---------------------------------------------------------- |
+|  [01]   | Functions each suite calls in sequence (build, warm, time, check)   | One function from a case to its samples, sequence inside    |
+|  [02]   | Overload, mode, or flag per runner, metric, regime, or kind of call | Difference read from a field of the case                    |
+|  [03]   | Optional fields valid in some combinations alone                    | Field every case fills, or a union holding what each needs  |
+|  [04]   | Guard for too few sizes, a missing check, or an empty series        | Signature requiring them, guard deleted                     |
+|  [05]   | Interface beside the values it describes, checked by nothing        | Type every case is checked against where it is written      |
+|  [06]   | Object collecting functions with no state between them              | Operation they are steps of, or each called from its module |
+
+One record below holds pure, consuming, and caching calls alike, and its `sizes` refuses fewer than 4 where a case is written:
+
+```python
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Case[Source, Subject, Answer]:
+    id: str
+    unit: str
+    sizes: tuple[int, int, int, int, *tuple[int, ...]]
+    source: Callable[[int], Source]
+    subject: Callable[[Source], Subject]
+    run: Callable[[Subject], Answer]
+    check: Callable[[Source, Subject, Answer], None]
+```
+
+Drivers time `run` alone, calling `subject` before the clock and `check` after it, so no suite writes a batch, a copy, or a clock read.
 
 Samples in one table make the comparison one query for every language, here with the median as each process's observation:
 

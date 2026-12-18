@@ -24,11 +24,11 @@ Intervals a runner prints cover spread inside its processes alone, so a pair of 
 ## [02]-[VITEST]
 
 Vitest hands cases to tinybench, which calls one function per sample:
-- `bench.compare` warms every case, then finishes each before starting the next, so order and heat fall on one side, and builds alternate as processes
+- `bench.compare` warms every case, finishes each in turn, and ranks by mean, so order and heat favor one side, and builds alternate as processes
 - `toBeFasterThan` and `toBeSlowerThan` compare means with a `delta` and no test, and `retry` repeats them until one draw passes
 - Stored results read back by `bench.from` compare time across sessions and machines
-- Module runner turns each import into a getter call inside the region, so cases import built output or run with it off
-- Timer saturation raises a `warning` event alone, so a listener turns it into a failure
+- Module runner turns each import into a getter call inside the region, and `experimental.viteModuleRunner: false` removes it, outside browsers alone
+- Timer saturation raises a `warning` event alone, so a listener turns it into a failure, and samples stating their own duration are never classified
 - Samples bracket one call, and work shorter than a clock step returns its own batch time through `overriddenDuration`
 - `overriddenIterationCost` states a whole batch's time, as the time budget otherwise counts one call per batch and runs far past its limit
 - Cases stop once both `time` and `iterations` are met, and under task concurrency once either is
@@ -41,23 +41,28 @@ Vitest hands cases to tinybench, which calls one function per sample:
 - V8 compiles by call count and argument shape, so both builds take one batch size, and mixed object shapes slow a call site for every later case
 - `--hash-seed` and `--random-seed` fix seeds for counts, and timed rounds leave them random, as a fixed seed repeats one draw of layout
 - Node reuses compiled code from disk once a program enables its compile cache, and `NODE_DISABLE_COMPILE_CACHE` makes each start cold
+- V8 joins strings as a tree and copies on first read, so a case building text reads one character of its result
+- Instruction counts from a CPU simulator run V8 with its optimizing compilers off, so they rank code production never runs
 - Type-check counts from `tsc --extendedDiagnostics` are exact over a fresh `--tsBuildInfoFile`, as an incremental run skips unchanged files
 - Browser clocks are coarsened, so samples there need batches of milliseconds
 
-Probes below are distinct keys in shuffled order, and each sample reports time per lookup:
+Probes below are distinct keys in shuffled order, half of them absent, and each tinybench sample reports time per lookup:
 
 ```ts
-const lookup = (bench: Bench, index: ReadonlyMap<string, number>, probes: ReadonlyArray<string>) =>
-    bench.add(`index/lookup/${index.size}-keys`, () => {
+const lookup = (bench: Bench, size: number) => {
+    const catalog = Catalog.of(Array.from({ length: size }, (_, at) => ({ sku: sku(at), stock: at + 1 })));
+    const probes = shuffled(Array.from({ length: 2 * size }, (_, at) => sku(at)));
+    bench.add(`catalog/lookup/${size}-items`, () => {
         const start = bench.now();
-        const found = probes.reduce((hits, key) => hits + Number(index.has(key)), 0);
+        const stock = probes.reduce((total, probe) => total + (catalog.find(probe)?.stock ?? 0), 0);
         const elapsed = bench.now() - start;
-        assert.strictEqual(found, probes.length / 2);
+        assert.strictEqual(stock, (size * (size + 1)) / 2);
         return { overriddenDuration: elapsed / probes.length, overriddenIterationCost: elapsed };
     });
+};
 ```
 
-Half of `probes` are absent by construction, which fixes the count each batch must find.
+`Catalog` is measured code, `sku` its key format, and `shuffled` a seeded permutation. Each row holds its own stock, so a sum catches a wrong row as well as a missing one.
 
 ## [03]-[GOOGLE_BENCHMARK]
 
@@ -73,7 +78,7 @@ Half of `probes` are absent by construction, which fixes the count each batch mu
 - `SkipWithError` marks one case and exits clean, so a report reader fails the run on `error_occurred`, and the case returns after the call
 - `Complexity` fits and prints an order, and fails nothing
 - Fixed `Iterations(n)` skips the search for a long enough run
-- `--benchmark_perf_counters` reads nothing in a library built without libpfm
+- `--benchmark_perf_counters` reads nothing in a library built without libpfm, and a counter that fails to open is left out behind a printed warning
 - `compare.py` runs one build after the other, omits cases with differing names, and prints its test result with a clean exit
 - `MaybeReenterWithoutASLR` as first statement of `main` fixes addresses on Linux, where a container can refuse the call
 
@@ -88,8 +93,9 @@ criterion:
 - Duplicate case ids merge into one history with no warning
 - Inputs built in a group's body run for every filter, so a lazy cell builds one when its case starts
 - Its change report compares with the last run and overwrites it, so a second run reads unchanged after a loss, and either exits clean
-- Printed time and printed change come from different statistics, and raw samples settle which moved
+- Printed time is a slope under linear sampling and printed change compares means, so raw samples settle which moved
 - `to_async` drives a future on the calling thread, so server work spawns a task and awaits it
+- `--quick` doubles one run until it looks steady and keeps its last 2 samples, which hold no interval
 - Stack offsets vary between samples, and code and heap placement stay fixed for the process
 
 gungraun:
@@ -100,6 +106,9 @@ gungraun:
 - Cases are named by position in their list, and reordering rows compares one case with another
 - Runner binary and library need one version, and benchmark binaries keep their symbols, as collection starts at one
 - Valgrind has no arm64 macOS port, so counts for such a host come from a Linux machine or hardware counters
+
+libtest-mimic:
+- `Trial::bench` lists itself as `: bench`, which nextest refuses to parse, so a benchmark harness run under nextest registers `Trial::test` alone
 
 tango:
 - Identical code built twice can part by more than its own threshold, so a verdict takes many process pairs
@@ -112,24 +121,33 @@ tango:
 
 - `package-benchmark` runs a case until `maxDuration` or `maxIterations`, whichever comes first, after one warmup iteration by default
 - `setup:` runs once per benchmark, so input consumed in warmup leaves later iterations empty, and `startMeasurement` excludes earlier work of a body
+- Bodies loop over `scaledIterations`, and reported values stay per block of `scalingFactor` calls until a reader divides them
 - Errors thrown in a body or setup drop their case from the report with a clean exit, so a reader compares reported cases with declared ones
 - Metrics a host lacks come out empty and pass every limit, and zero readings of time and instructions are dropped
 - Resident peak is sampled every few milliseconds for the whole process, so a short case reports its setup
 - Histograms keep 3 significant digits, so large exact counts need raw values
 - Automatic units divide and round large values, and fixed units keep exact counts exact
-- Filters and stored records address cases by name, so names hold no space or slash
-- Allocation counting interposes the allocator and enlarges every allocation while linked, so timing builds leave it out
-- Instruction counting adds a system call per sample, and reads zero in a virtual machine
+- `--run-count` writes each run over the last export, so rounds are separate invocations with a path apiece
+- Filters address cases by name, and exports write its spaces and slashes as `_`, merging names that differ there alone
+- Package trait `MallocInterposer` is on by default and enlarges every allocation, so timing builds take the package without default traits
+- Instruction counting adds a system call per sample
 - Closures are nonisolated unless marked, so an actor's hop enters the sample of a main-actor operation
-- XCTest `measure` discards its first run and stores baselines per machine record, which a new machine silently lacks
+- Copy-on-write values copy only while shared, so a mutation over unique storage and one over shared storage are separate cases
+
+XCTest `measure` serves what a package benchmark cannot start (application launch, scrolling, signposted intervals):
+- `XCTApplicationLaunchMetric`, `XCTHitchMetric`, and `XCTOSSignpostMetric` read launch, dropped frames, and a named interval
+- Blocks run once more than `iterationCount`, the first run discarded, so state a block consumes is rebuilt inside it
+- `.manuallyStart` and `.manuallyStop` in `invocationOptions` keep setup outside the clock
+- Baselines belong to one machine record, so a new machine has none and passes
+- Performance classes take a target and test plan of their own, as suites running in parallel share their cores
 
 ## [06]-[BENCHMARKDOTNET]
 
 - Reported intervals come from one process by default, and `LaunchCount` adds processes as rounds
-- Outlier removal edits the series before its summary, so judgment reads raw workload measurements
+- Slow outliers are removed from the series by default, so judgment reads raw workload measurements
 - Methods return their result, and lazy work is consumed inside, as the runner's check reads the declared return type alone and passes `object`
 - Empty-method overhead stays in results unless an option subtracts it, so sub-nanosecond values compare with an empty method alone
-- Allocation of zero can be rounding or an object kept on the stack by inlining, so a batch and a caller of real depth decide it
+- Allocation of zero can be a total under one allocator step, or an object inlining kept on the stack, so a batch and a caller of real depth decide it
 - `[IterationSetup]` forces one call per iteration, which suits operations of many milliseconds alone
 - `OperationsPerInvoke` divides a batch, loop cost included in each reported operation
 - In-process toolchains keep heap, caches, and tiered code from earlier cases, for hosts a child process cannot start
@@ -143,6 +161,7 @@ tango:
 - `benchmark(fn)` calibrates calls per round against clock precision, and `benchmark.pedantic` runs one round of one call unless given counts
 - `pedantic` with `setup` allows one call per round, so a short mutating operation batches distinct inputs inside its function
 - Returned value comes from an extra untimed call once a round holds more than one iteration
+- Timed loop unpacks arguments and calls through Python each time, so work of nanoseconds batches inside its function
 - Generators, views, and lazy frames return before any work
 - `--benchmark-compare-fail` compares one statistic with a stored time and runs no test
 - Tables sort by minimum, the one sample luck favored most
@@ -156,7 +175,7 @@ tango:
 
 - Forks are rounds, and zero forks run inside a process with a profile earlier cases shaped
 - Inputs sit in non-final `@State` fields, as a constant folds through, and results return or go to a `Blackhole`
-- `Level.Invocation` setup puts clock reads around each call and distorts short work
+- `Level.Invocation` setup reads a clock around each call, which suits calls past a millisecond alone
 - Terminal operations that need no elements skip the pipeline before them (`count` on a mapped stream)
 - `-prof gc` gives allocated bytes per operation, which repeats far better than time, and leaves the row out at zero
 - Failed benchmarks leave their rows out with a clean exit unless `-foe true` fails the run
@@ -167,8 +186,9 @@ tango:
 ## [09]-[HYPERFINE]
 
 - Each command runs as one block before the next, so builds alternate through separate invocations with a run apiece
-- `--shell=none` runs a command directly, and a shell adds its own start to short ones, as it does to every setup and prepare step
+- Commands start directly by default, `-S` adds a shell whose own start is estimated and subtracted, and setup and prepare steps always run in one
 - `--prepare` runs before each timed run, for caches and files a command consumes, and `--setup` once per command
+- Sleep inside `--prepare` lets cores idle, and a short command then pays for their ramp-up
 - Programs detect a discarded output and skip formatting, so `--output=pipe` keeps the work a caller receives
 - First start of a newly written binary can include a system scan, which a warmup run takes
 - Nonzero exits stop a run unless ignored, and ignoring them times failures, so a separate call checks output first
