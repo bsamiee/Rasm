@@ -1,34 +1,37 @@
 import { execFileSync } from 'node:child_process';
+import { devNull } from 'node:os';
 import workspaceRule from '@rasm/conformance/workspace/rule';
+import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
-import { describe, expect, it } from 'vitest';
-import { Conformance } from '#/virtual-workspace';
+import { describe, expect } from 'vitest';
+import { runRule } from '#/run-rule';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ALLOWED_TAGS = ['release', 'docker', 'npm:public', 'npm:private'] as const;
+const OPTIONS = { allowedTags: ['release', 'docker', 'npm:public', 'npm:private'] };
+const UNAPPROVED = 'use an allowed tag or project metadata instead';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const checked = Conformance.report(workspaceRule, { allowedTags: ALLOWED_TAGS });
-const checkedOnDisk = Conformance.onDisk(workspaceRule, { allowedTags: ALLOWED_TAGS });
 const installed = (packages: Record.ReadonlyRecord<string, string>) => Record.mapEntries(packages, (version, key) => [`npm:${key}`, { type: 'npm' as const, name: `npm:${key}` as const, data: { packageName: key.replace(/@[^\/@]+$/v, ''), version } }]);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('workspace', () => {
-    it('reports schema errors in release configuration alongside tag violations', async () => {
-        const violations = await checked({ files: { 'nx.json': { release: null } }, projects: { lib: { tags: ['unregistered'] } } });
+    it('reports an invalid release section by schema and still reports tags', async ({ workspace }) => {
+        const invalid: unknown = expect.stringMatching(/^nx\.json\/release /v);
 
-        expect(violations).toHaveLength(2);
-        expect(violations[0]?.file).toBe('nx.json');
-        expect(violations[0]?.message).toMatch(/^nx\.json\/release /v);
-        expect(violations[1]).toStrictEqual({ sourceProject: 'lib', message: 'carries unapproved tag unregistered, use an allowed tag or project metadata instead' });
+        await expect(runRule(workspace, workspaceRule, OPTIONS, { files: { 'nx.json': { release: null } }, projects: { lib: { tags: ['unregistered'] } } })).resolves.toStrictEqual([
+            { file: 'nx.json', message: invalid },
+            { sourceProject: 'lib', message: `carries unapproved tag unregistered, ${UNAPPROVED}` },
+        ]);
     });
 
-    it('validates executor and generator collection entries, implementation files, and JSON Schemas (Draft-07 and 2020-12)', async () => {
+    it('refuses collection entries without an implementation, with a missing or invalid schema, of Draft-07 and 2020-12 alike', async ({ workspace }) => {
         const file = 'libs/plugin/executors.json';
-        const violations = await checked({
+        const violations = await runRule(workspace, workspaceRule, OPTIONS, {
             projects: { plugin: { tags: ['release'] } },
             files: {
                 'nx.json': { release: { projects: ['tag:release'] } },
@@ -51,18 +54,19 @@ describe('workspace', () => {
             },
         });
 
-        expect(violations).toHaveLength(4);
-        expect(violations.every(({ sourceProject }) => sourceProject === 'plugin')).toBe(true);
-        expect(violations.every(({ file: violationFile }) => violationFile === file)).toBe(true);
-        expect(violations[0]?.message).toMatch(/^entry "invalid" has invalid collection entry/v);
-        expect(violations[1]?.message).toBe('entry "missingImpl" names missing implementation ./dist/executors/missing/executor#run');
-        expect(violations[2]?.message).toMatch(/^entry "badSchema" has invalid JSON Schema at libs\/plugin\/schema-bad\.json/v);
-        expect(violations[3]?.message).toBe('entry "directory" names missing schema libs/plugin/directory.json');
+        expect(violations).toStrictEqual(
+            [
+                expect.stringMatching(/^entry "invalid" has invalid collection entry, .+/v),
+                'entry "missingImpl" names missing implementation ./dist/executors/missing/executor#run',
+                expect.stringMatching(/^entry "badSchema" has invalid JSON Schema at libs\/plugin\/schema-bad\.json, .+/v),
+                'entry "directory" names missing schema libs/plugin/directory.json',
+            ].map((message: unknown) => ({ sourceProject: 'plugin', file, message })),
+        );
     });
 
-    it('accepts valid settings, aligned nx migration group, allowlisted tags, valid metadata, existing plugin collections, and selected release projects', async () => {
+    it('accepts allowed tags, valid metadata, existing collections, one Nx version, and release projects nx.json selects', async ({ workspace }) => {
         await expect(
-            checked({
+            runRule(workspace, workspaceRule, OPTIONS, {
                 files: {
                     'nx.json': { parallel: 4, release: { groups: { libraries: { projects: ['tag:release'] }, tools: { projects: 'cli' } } } },
                     'libs/lib/package.json': { name: '@test/lib', executors: './executors.json' },
@@ -76,25 +80,34 @@ describe('workspace', () => {
         ).resolves.toStrictEqual([]);
     });
 
-    it('rejects tags outside ruleOptions.allowedTags and invalid project metadata', async () => {
-        const violations = await Conformance.report(workspaceRule, { allowedTags: ['custom-tag'] })({
-            files: { 'nx.json': { release: { projects: ['tag:custom-tag'] } } },
-            projects: {
-                lib: { tags: ['custom-tag', 'release'], metadata: { technologies: ['typescript'], host: 'rhino' } },
-                app: { tags: ['technology:dotnet'], metadata: { platforms: ['macos'] } },
-                dup: { metadata: { platforms: ['darwin', 'darwin'], technologies: ['swift', 'swift'] } },
-                empty: { metadata: { technologies: [] } },
-                blank: { metadata: { host: '' } },
+    it('refuses tags outside the allowed list and metadata with an unknown platform, duplicates, an empty list, or a blank host', async ({ workspace }) => {
+        const violations = await runRule(
+            workspace,
+            workspaceRule,
+            { allowedTags: ['custom-tag'] },
+            {
+                files: { 'nx.json': { release: { projects: ['tag:custom-tag'] } } },
+                projects: {
+                    lib: { tags: ['custom-tag', 'release'], metadata: { technologies: ['typescript'], host: 'rhino' } },
+                    app: { tags: ['technology:dotnet'], metadata: { platforms: ['macos'] } },
+                    duplicated: { metadata: { platforms: ['darwin', 'darwin'], technologies: ['swift', 'swift'] } },
+                    empty: { metadata: { technologies: [] } },
+                    blank: { metadata: { host: '' } },
+                },
             },
-        });
+        );
 
-        expect(violations).toHaveLength(6);
-        expect(violations.filter(({ message }) => message.includes('unapproved tag'))).toHaveLength(2);
-        expect(violations.filter(({ message }) => message.startsWith('states invalid metadata'))).toHaveLength(4);
+        const invalid: unknown = expect.stringMatching(/^states invalid metadata, .+/v);
+
+        expect(violations).toStrictEqual([
+            { sourceProject: 'lib', message: `carries unapproved tag release, ${UNAPPROVED}` },
+            { sourceProject: 'app', message: `carries unapproved tag technology:dotnet, ${UNAPPROVED}` },
+            ...['app', 'duplicated', 'empty', 'blank'].map((sourceProject) => ({ sourceProject, message: invalid })),
+        ]);
     });
 
-    it('reports nx.json schema errors, split nx migration-group versions, missing collections, and unselected release projects', async () => {
-        const violations = await checked({
+    it('reports an invalid nx.json, split Nx versions, missing or corrupt collections, and release projects nx.json does not select', async ({ workspace }) => {
+        const violations = await runRule(workspace, workspaceRule, OPTIONS, {
             files: {
                 'nx.json': { parallel: 'many', release: { projects: ['tag:release'] } },
                 'libs/bad/package.json': { name: '@test/bad', executors: './executors.json', generators: './generators.json' },
@@ -107,46 +120,54 @@ describe('workspace', () => {
             projects: { lib: { tags: ['release'] }, bad: {}, corrupt: {}, app: { release: { version: {} } } },
         });
 
-        expect(violations).toHaveLength(6);
-        expect(violations.some(({ workspaceViolation }) => workspaceViolation === true)).toBe(true);
-        expect(violations.some(({ sourceProject }) => sourceProject === 'app')).toBe(true);
+        const parallel: unknown = expect.stringMatching(/^nx\.json\/parallel /v);
+        const corrupt: unknown = expect.stringMatching(/^executors collection does not parse, .+/v);
+
+        expect(violations).toStrictEqual([
+            { file: 'nx.json', message: parallel },
+            { workspaceViolation: true, message: 'Installs nx and its migration group at 24.2.0 (nx, @nx/devkit); 24.0.6 (@nx/devkit); 23.0.0 (create-nx-workspace), move each to one version' },
+            { sourceProject: 'bad', file: 'libs/bad/executors.json', message: 'entry "run" names missing schema libs/bad/executors/run/missing.json' },
+            { sourceProject: 'bad', file: 'libs/bad/generators.json', message: 'generators names a missing collection' },
+            { sourceProject: 'corrupt', file: 'libs/corrupt/executors.json', message: corrupt },
+            { sourceProject: 'app', message: 'holds release configuration outside nx.json release projects, select the project or drop it' },
+        ]);
     });
 
-    it('reports release configuration errors when release matches no projects', async () => {
-        const violations = await checked({ files: { 'nx.json': { release: {} } }, projects: { lib: { release: {} }, app: {} } });
+    it('reports a release section that matches no project by its error code', async ({ workspace }) => {
+        const unmatched: unknown = expect.stringMatching(/^release RELEASE_GROUP_MATCHES_NO_PROJECTS /v);
 
-        expect(violations).toHaveLength(1);
-        expect(violations[0]?.file).toBe('nx.json');
-        expect(violations[0]?.message).toMatch(/^release RELEASE_GROUP_MATCHES_NO_PROJECTS/v);
+        await expect(runRule(workspace, workspaceRule, OPTIONS, { files: { 'nx.json': { release: {} } }, projects: { lib: { release: {} }, app: {} } })).resolves.toStrictEqual([{ file: 'nx.json', message: unmatched }]);
     });
 
-    it('reports git-tracked files matched by .gitignore without flagging regular tracked files or git submodules', async () => {
-        const violations = await checkedOnDisk({
-            files: { 'nx.json': { release: { projects: ['tag:release'] } }, '.gitignore': 'ignored/\n', 'ignored/leaked.txt': 'cached\n', 'libs/lib/entry.ts': 'export const value = 1;\n' },
-            projects: { lib: { tags: ['release'], projectFiles: ['entry.ts'] } },
-            setup: (root) => {
-                execFileSync('git', ['init', '-q'], { cwd: root });
-                execFileSync('git', ['add', '.gitignore', 'libs/lib/entry.ts'], { cwd: root });
-                execFileSync('git', ['add', '-f', 'ignored/leaked.txt'], { cwd: root });
-                execFileSync('git', ['update-index', '--add', '--cacheinfo', '160000,1111111111111111111111111111111111111111,ignored/sub'], { cwd: root });
-            },
-        });
+    it('reports files git tracks under an ignored folder and skips tracked files and submodules', async ({ workspace }) => {
+        const git = (args: readonly string[], input = '') => execFileSync(...workspace.spawned('git', args, { env: { GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: '1' }, input }));
+        git(['init', '--quiet']);
+        const blob = git(['hash-object', '-w', '--stdin'], 'cached\n').toString().trim();
+        git(['update-index', '--index-info'], [`100644 ${blob} 0\tignored/leaked.txt`, `100644 ${blob} 0\tlibs/lib/entry.ts`, `160000 ${blob} 0\tignored/sub`, ''].join('\n'));
 
-        expect(violations).toStrictEqual([{ file: 'ignored/leaked.txt', message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' }]);
+        await expect(runRule(workspace, workspaceRule, OPTIONS, { files: { '.gitignore': 'ignored/\n' } })).resolves.toStrictEqual([{ file: 'ignored/leaked.txt', message: 'is tracked by git while matched by .gitignore, untrack it or refine .gitignore so Nx hashes it consistently' }]);
     });
 
-    it('rejects expanded machine-specific runtime inputs in nx.json while accepting portable runtime commands', async () => {
-        const violations = await checked({
+    it('refuses runtime inputs in nx.json naming a machine, user, or local install and accepts portable ones', async ({ workspace }) => {
+        const violations = await runRule(workspace, workspaceRule, OPTIONS, {
             files: {
                 'nx.json': {
                     namedInputs: { xcode: [{ runtime: 'sw_vers -buildVersion' }, { runtime: 'xcodebuild -version' }, { runtime: 'uname -sm' }, { runtime: 'uname -n' }] },
                     targetDefaults: { build: { inputs: [{ runtime: '/nix/store/aw88kfxqdfn0b5nm0phckrs3izp272w4-tool/bin/tool --version' }, { runtime: 'hostname' }, { runtime: 'whoami' }, { runtime: 'id -un' }, { runtime: '/opt/homebrew/bin/tool' }, { runtime: '/Users/dev/bin/tool' }] } },
                 },
             },
-            projects: {},
         });
 
-        expect(violations).toHaveLength(7);
-        expect(violations.every(({ file }) => file === 'nx.json')).toBe(true);
+        expect(violations).toStrictEqual(
+            [
+                ['namedInputs.xcode.0', 'sw_vers -buildVersion'],
+                ['namedInputs.xcode.3', 'uname -n'],
+                ['targetDefaults.build.inputs.1', 'hostname'],
+                ['targetDefaults.build.inputs.2', 'whoami'],
+                ['targetDefaults.build.inputs.3', 'id -un'],
+                ['targetDefaults.build.inputs.4', '/opt/homebrew/bin/tool'],
+                ['targetDefaults.build.inputs.5', '/Users/dev/bin/tool'],
+            ].map(([at, runtime]) => ({ file: 'nx.json', message: `${at} uses machine-specific runtime input "${runtime}", drop machine-local commands or paths` })),
+        );
     });
 });

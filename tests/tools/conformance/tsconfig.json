@@ -1,1 +1,1 @@
-{ "extends": "../../tsconfig.base.json", "references": [{ "path": "../../../tools/conformance" }] }
+{ "extends": "../../tsconfig.base.json", "references": [{ "path": "../../../tools/conformance" }, { "path": "../../support/typescript/nx" }] }

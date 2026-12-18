@@ -1,37 +1,54 @@
+import { join } from 'node:path';
+import { readJsonFile } from '@nx/devkit';
 import targetsRule from '@rasm/conformance/targets/rule';
-import { describe, expect, it } from 'vitest';
-import { Conformance } from '#/virtual-workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
+import { describe, expect } from 'vitest';
+import { runRule } from '#/run-rule';
+
+const { it } = Workspace;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const run = (target: Record<string, unknown> = {}) => ({ executor: 'nx:run-commands', options: { command: 'true' }, ...target });
-const aggregate = (name: string) => ({ executor: 'nx:noop', inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }], dependsOn: [{ target: `${name}--*`, params: 'forward' as const }] });
-const checked = Conformance.report(targetsRule, undefined);
-const app = { targets: { codegen: aggregate('codegen'), 'codegen--cf': run(), clean: { executor: '@rasm/nx:clean', inputs: [] }, test: run(), build: run() } };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('targets', () => {
-    it('counts parsed shell commands and ignores separators in comments and here-documents', async () => {
+    it('counts parsed shell commands and ignores separators in quotes, comments, and here-documents', async ({ workspace }) => {
         const file = 'libs/lib/package.json';
-        const violations = await checked({ projects: { lib: {} }, files: { [file]: { nx: { targets: { background: 'echo a & echo b', pipeline: 'echo a | cat', terminated: 'echo a; # && is a comment', heredoc: 'cat <<EOF\na && b; c\nEOF\n' } } } } });
+        const targets = { background: 'echo a & echo b', pipeline: 'echo a | cat', terminated: 'echo a; # && is a comment', heredoc: 'cat <<EOF\na && b; c\nEOF\n', quoted: "jq '.a; .b' input.json", escaped: String.raw`find . -name '*.ts' -exec echo {} \;` };
 
-        expect(violations).toStrictEqual([
+        await expect(runRule(workspace, targetsRule, undefined, { projects: { lib: {} }, files: { [file]: { nx: { targets } } } })).resolves.toStrictEqual([
             { sourceProject: 'lib', file, message: 'nx.targets.background contains a multi-command shell string' },
             { sourceProject: 'lib', file, message: 'nx.targets.pipeline contains a multi-command shell string' },
         ]);
     });
 
-    it('checks base options even when defaultConfiguration overrides them', async () => {
-        const violations = await checked({ projects: { cli: { targets: { deploy: { executor: 'nx:run-commands', options: { command: 'echo deploy', parallel: 'yes' }, defaultConfiguration: 'preview', configurations: { preview: { parallel: true } } } } } } });
+    it('finds command strings in each place package.json and project.json declare them', async ({ workspace }) => {
+        const violations = await runRule(workspace, targetsRule, undefined, {
+            projects: { manifest: {}, configuration: {} },
+            files: {
+                'libs/manifest/package.json': { nx: { targets: { command: { command: 'echo a && echo b' }, shorthand: 'echo a || echo b' } } },
+                'libs/configuration/project.json': { targets: { options: { options: { command: 'step1; step2' } }, commands: { options: { commands: [{ command: 'line1\nline2' }] } }, configurations: { configurations: { ci: { commands: ['first && second'] } } } } },
+            },
+        });
 
-        expect(violations).toHaveLength(1);
-        expect(violations[0]?.sourceProject).toBe('cli');
-        expect(violations[0]?.message).toMatch(/^cli:deploy .*parallel/sv);
+        expect(violations).toStrictEqual([
+            ...['command', 'shorthand'].map((target) => ({ sourceProject: 'manifest', file: 'libs/manifest/package.json', message: `nx.targets.${target} contains a multi-command shell string` })),
+            ...['options', 'commands', 'configurations'].map((target) => ({ sourceProject: 'configuration', file: 'libs/configuration/project.json', message: `targets.${target} contains a multi-command shell string` })),
+        ]);
     });
 
-    it('rejects missing defaultConfiguration and projects-form dependsOn naming nonexistent targets', async () => {
-        const violations = await checked({
+    it('checks base options that the default configuration overrides', async ({ workspace }) => {
+        const parallel: unknown = expect.stringMatching(/^cli:deploy .*parallel/sv);
+
+        await expect(runRule(workspace, targetsRule, undefined, { projects: { cli: { targets: { deploy: run({ options: { command: 'echo deploy', parallel: 'yes' }, defaultConfiguration: 'preview', configurations: { preview: { parallel: true } } }) } } } })).resolves.toStrictEqual([
+            { sourceProject: 'cli', message: parallel },
+        ]);
+    });
+
+    it('refuses configurations and project targets that name inherited object members', async ({ workspace }) => {
+        const violations = await runRule(workspace, targetsRule, undefined, {
             projects: {
                 app: { targets: { build: run() } },
                 lib: {
@@ -55,30 +72,30 @@ describe('targets', () => {
         ]);
     });
 
-    it('rejects typoed self and ^target dependsOn entries naming targets absent across the workspace while accepting existing workspace target hooks', async () => {
-        const violations = await checked({ projects: { app, lib: { targets: { test: run({ dependsOn: ['^biuld', 'comiple', 'missing--*', '^codegen', 'codegen', 'build', '^test', '^build'] }), build: run() } } } });
+    it('refuses dependsOn entries no target in the workspace answers', async ({ workspace }) => {
+        const absent = ['^biuld', 'comiple', 'missing--*'];
+        const violations = await runRule(workspace, targetsRule, undefined, { projects: { app: { targets: { codegen: run() } }, lib: { targets: { test: run({ dependsOn: [...absent, '^codegen', 'codegen', 'build', '^test', '^build'] }), build: run() } } } });
 
-        expect(violations).toHaveLength(3);
-        expect(violations.map(({ message }) => message)).toStrictEqual(['lib:test dependsOn "^biuld" names no target, name an existing one or drop it', 'lib:test dependsOn "comiple" names no target, name an existing one or drop it', 'lib:test dependsOn "missing--*" names no target, name an existing one or drop it']);
+        expect(violations).toStrictEqual(absent.map((entry) => ({ sourceProject: 'lib', message: `lib:test dependsOn "${entry}" names no target, name an existing one or drop it` })));
     });
 
-    it('rejects continuous targets combined with cache: true or parallelism: false deadlocks', async () => {
-        const violations = await checked({
+    it('refuses continuous targets that are cached or serialized beside their dependents', async ({ workspace }) => {
+        const violations = await runRule(workspace, targetsRule, undefined, {
             projects: {
-                server: { targets: { serve: run({ continuous: true, cache: true }), serialServe: run({ continuous: true, parallelism: false }), liveServe: run({ continuous: true }) } },
-                client: { targets: { e2e: run({ parallelism: false, dependsOn: [{ projects: ['server'], target: 'liveServe' }] }), watch: run({ dependsOn: [{ projects: ['server'], target: 'serialServe' }] }) } },
+                server: { targets: { serve: run({ continuous: true, cache: true }), serial: run({ continuous: true, parallelism: false }), live: run({ continuous: true }) } },
+                client: { targets: { e2e: run({ parallelism: false, dependsOn: [{ projects: ['server'], target: 'live' }] }), watch: run({ dependsOn: [{ projects: ['server'], target: 'serial' }] }) } },
             },
         });
 
-        expect(violations).toHaveLength(3);
-        expect(violations.map(({ sourceProject }) => sourceProject)).toStrictEqual(['server', 'client', 'server']);
-        expect(violations[0]?.message).toContain('continuous: true and cache: true');
-        expect(violations[1]?.message).toContain('parallelism: false while depending on continuous target server:liveServe');
-        expect(violations[2]?.message).toContain('continuous with parallelism: false while depended on by client:watch');
+        expect(violations).toStrictEqual([
+            { sourceProject: 'server', message: 'server:serve sets both continuous: true and cache: true, drop cache on a continuous target' },
+            { sourceProject: 'client', message: 'client:e2e sets parallelism: false while depending on continuous target server:live, enable parallelism or drop that dependency' },
+            { sourceProject: 'server', message: 'server:serial is continuous with parallelism: false while depended on by client:watch, enable parallelism on the continuous target' },
+        ]);
     });
 
-    it('rejects cached build targets missing outputs and cached pack targets with empty or missing outputs while accepting explicit empty build outputs', async () => {
-        const violations = await checked({
+    it('refuses cached builds without outputs and cached packs with none, and accepts a build that states it has none', async ({ workspace }) => {
+        const violations = await runRule(workspace, targetsRule, undefined, {
             projects: {
                 bad: { targets: { build: run({ cache: true }), 'pack--empty': run({ cache: true, outputs: [] }), pack: run({ cache: true }) } },
                 good: {
@@ -87,72 +104,75 @@ describe('targets', () => {
                         'build--rlib': run({ cache: true, outputs: [] }),
                         pack: run({ cache: true, options: { command: 'true', outputPath: '.artifacts/pack' } }),
                         'pack--yak': run({ cache: true, options: { command: 'true', outputs: ['.artifacts/yak/*.yak'] } }),
-                        'build--agg': { executor: 'nx:noop', cache: true, inputs: [{ externalDependencies: [] }], dependsOn: ['build'] },
+                        'build--all': { executor: 'nx:noop', cache: true, inputs: [{ externalDependencies: [] }], dependsOn: ['build'] },
                     },
                 },
             },
         });
 
-        expect(violations).toHaveLength(3);
-        expect(violations.every(({ sourceProject }) => sourceProject === 'bad')).toBe(true);
+        expect(violations).toStrictEqual(['build', 'pack--empty', 'pack'].map((target) => ({ sourceProject: 'bad', message: `bad:${target} is cached with empty or missing outputs, declare outputs or disable cache` })));
     });
 
-    it('accepts collapsed targets, valid options, resolved dependsOn, executor-less grouping targets, and quoted shell separators', async () => {
-        const lib = {
-            targets: {
-                build: run({
-                    inputs: ['default', { externalDependencies: ['typescript'] }, { dependentTasksOutputFiles: '**/*.d.ts' }],
-                    dependsOn: ['^build', 'codegen--*', { projects: '*', target: 'clean' }, 'app:codegen--cf', { projects: ['app'], target: 'codegen--*' }],
-                    defaultConfiguration: 'watch',
-                    configurations: { watch: { command: 'tsc --watch' } },
-                }),
-                group: { dependsOn: ['build'] },
-                clean: { executor: '@rasm/nx:clean', inputs: [] },
-                attach: { executor: '@rasm/nx:attach', dependsOn: ['build'] },
-                noop: { executor: 'nx:noop', inputs: [] },
-                upgrade: aggregate('upgrade'),
-                'upgrade--tool': run(),
-            },
-        };
-
-        await expect(checked({ projects: { app, lib }, files: { 'libs/lib/package.json': { name: '@test/lib', nx: { targets: { query: { command: "jq '.a; .b' input.json" }, find: { command: String.raw`find . -name '*.ts' -exec echo {} \;` } } } } } })).resolves.toStrictEqual([]);
-    });
-
-    it('rejects cached release-publish targets and multi-command declared targets across package.json and project.json', async () => {
-        const violations = await checked({
+    it('refuses a cached release publish target found by name or by executor', async ({ workspace }) => {
+        const violations = await runRule(workspace, targetsRule, undefined, {
             projects: {
-                app,
-                valid: { targets: { 'nx-release-publish': run() } },
+                uncached: { targets: { 'nx-release-publish': run() } },
                 named: { targets: { 'nx-release-publish': run({ cache: true }) } },
                 custom: { targets: { publish: { executor: '@rasm/nx:release-publish', cache: true, options: { commands: ['echo ok'] } } } },
-                nxjs: { targets: { publish: { executor: '@nx/js:release-publish', cache: true } } },
-                pkg: { targets: {} },
-                proj: { targets: {} },
-            },
-            files: {
-                'libs/pkg/package.json': { name: '@test/pkg', nx: { targets: { codegen: { command: 'echo a && echo b' }, shorthand: 'echo a || echo b' } } },
-                'libs/proj/project.json': { targets: { deploy: { options: { command: 'step1; step2' } }, batch: { options: { commands: [{ command: 'line1\nline2' }] } }, configured: { configurations: { ci: { commands: ['first && second'] } } } } },
+                library: { targets: { publish: { executor: '@nx/js:release-publish', cache: true } } },
             },
         });
 
-        expect(violations).toHaveLength(8);
-        expect(violations.filter(({ message }) => message.includes('release publish'))).toHaveLength(3);
-        expect(violations.filter(({ message }) => message.includes('multi-command'))).toHaveLength(5);
+        expect(violations).toStrictEqual([
+            { sourceProject: 'named', message: 'named:nx-release-publish is cached, drop cache on a release publish target' },
+            { sourceProject: 'custom', message: 'custom:publish is cached, drop cache on a release publish target' },
+            { sourceProject: 'library', message: 'library:publish is cached, drop cache on a release publish target' },
+        ]);
     });
 
-    it('rejects unbounded clean/noop inputs, disconnected aggregates, and uncached checks, and autofixes declared inputs: []', async () => {
-        const result = await Conformance.fix(
-            targetsRule,
-            undefined,
-        )({
-            projects: { bad: { targets: { clean: { executor: '@rasm/nx:clean' }, check: { executor: 'nx:noop', inputs: [], dependsOn: ['check--*'] }, 'noop-nonempty': { executor: 'nx:noop', inputs: ['default'] }, 'check--conformance': run() } }, leaf: { targets: { check: run() } } },
-            files: { 'libs/bad/package.json': { name: '@test/bad', nx: { targets: { clean: { executor: '@rasm/nx:clean' }, 'noop-nonempty': { executor: 'nx:noop', inputs: ['default'] } } } } },
-        });
+    it('refuses uncached checks and aggregates that limit no external dependency', async ({ workspace }) => {
+        await expect(runRule(workspace, targetsRule, undefined, { projects: { lib: { targets: { check: { executor: 'nx:noop', inputs: [], dependsOn: ['check--*'] }, 'check--types': run() } }, leaf: { targets: { check: run() } } } })).resolves.toStrictEqual([
+            { sourceProject: 'lib', message: "lib:check must declare its tools' inputs and limit externalDependencies for affected selection" },
+            { sourceProject: 'lib', message: 'lib:check--types omits cache: true, enable caching on deterministic check targets' },
+            { sourceProject: 'leaf', message: 'leaf:check omits cache: true, enable caching on deterministic check targets' },
+        ]);
+    });
 
-        expect(result.before).toHaveLength(5);
+    it('accepts input kinds, wildcard and cross-project dependsOn forms, and targets without an executor', async ({ workspace }) => {
+        await expect(
+            runRule(workspace, targetsRule, undefined, {
+                projects: {
+                    app: { targets: { codegen: { executor: 'nx:noop', inputs: [{ dependentTasksOutputFiles: '**/*' }, { externalDependencies: [] }], dependsOn: [{ target: 'codegen--*', params: 'forward' }] }, 'codegen--cf': run(), clean: { executor: '@rasm/nx:clean', inputs: [] }, build: run() } },
+                    lib: {
+                        targets: {
+                            build: run({
+                                inputs: ['default', { externalDependencies: ['typescript'] }, { dependentTasksOutputFiles: '**/*.d.ts' }],
+                                dependsOn: ['^build', 'codegen--*', { projects: '*', target: 'clean' }, 'app:codegen--cf', { projects: ['app'], target: 'codegen--*' }],
+                                defaultConfiguration: 'watch',
+                                configurations: { watch: { command: 'tsc --watch' } },
+                            }),
+                            group: { dependsOn: ['build'] },
+                            attach: { executor: '@rasm/nx:attach', dependsOn: ['build'] },
+                            idle: { executor: 'nx:noop', inputs: [] },
+                        },
+                    },
+                },
+            }),
+        ).resolves.toStrictEqual([]);
+    });
 
-        const updated = result.read('libs/bad/package.json');
+    it('sets empty inputs on every cleaner and idle aggregate a manifest declares', async ({ workspace }) => {
+        const file = 'libs/lib/package.json';
+        const manifest = { name: '@test/lib', nx: { targets: { clean: { executor: '@rasm/nx:clean' }, idle: { executor: 'nx:noop', inputs: ['default'] } } } };
 
-        expect(updated).toContain('"inputs": []');
+        await expect(runRule(workspace, targetsRule, undefined, { projects: { lib: { targets: manifest.nx.targets } }, files: { [file]: manifest } })).resolves.toStrictEqual([
+            { sourceProject: 'lib', message: 'lib:clean uses @rasm/nx:clean without inputs: [], set inputs: [] so Nx does not hash all external dependencies' },
+            { sourceProject: 'lib', message: 'lib:idle uses nx:noop without inputs: [], set inputs: [] so Nx does not hash all external dependencies' },
+        ]);
+
+        const fixed = readJsonFile<typeof manifest>(join(workspace.root, file));
+
+        expect(fixed).toStrictEqual({ name: '@test/lib', nx: { targets: { clean: { executor: '@rasm/nx:clean', inputs: [] }, idle: { executor: 'nx:noop', inputs: [] } } } });
+        await expect(runRule(workspace, targetsRule, undefined, { projects: { lib: { targets: fixed.nx.targets } } })).resolves.toStrictEqual([]);
     });
 });

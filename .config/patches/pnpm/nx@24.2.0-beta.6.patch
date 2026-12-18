@@ -411,6 +411,23 @@ index 397ed67ca92ebe8c14e3d99f8fac20e6d8025c9e..e617465b238cb49bebc4beab5d9b0c12
          });
          if (runTasks !== 'yes') {
              process.exit(1);
+diff --git a/dist/src/tasks-runner/utils.js b/dist/src/tasks-runner/utils.js
+--- a/dist/src/tasks-runner/utils.js
++++ b/dist/src/tasks-runner/utils.js
+@@ -332,7 +332,12 @@ function joinSegments(nodes, data, scope) {
+         return '';
+     };
+     append(nodes, false);
+-    return (0, posix_1.join)(...segments);
++    // `{workspaceRoot}` names no folder a following `..` cancels, so only the
++    // segments below it normalize
++    const [head, ...rest] = segments;
++    return head === '{workspaceRoot}' && rest.length > 0
++        ? `${head}/${(0, posix_1.join)(...rest)}`
++        : (0, posix_1.join)(...segments);
+ }
+ function getTargetConfigurationForTask(task, projectGraph) {
+     const node = projectGraph.nodes[task.target.project];
 diff --git a/schemas/nx-schema.json b/schemas/nx-schema.json
 index 590816ccf592aff137b201108f93b5148b6cb909..04c67fc69a0adea9465faa86e0da031fb5daf40b 100644
 --- a/schemas/nx-schema.json

@@ -1,49 +1,49 @@
+import { join } from 'node:path';
+import { readJsonFile } from '@nx/devkit';
 import typescriptRule from '@rasm/conformance/typescript/rule';
-import { describe, expect, it } from 'vitest';
-import { Conformance } from '#/virtual-workspace';
+import { Workspace } from '@rasm/testing-nx/workspace';
+import { describe, expect } from 'vitest';
+import { runRule } from '#/run-rule';
+
+const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OPTIONS = { libraries: ['libs/typescript'], names: { 'libs/typescript/web': '@rasm/web-' } };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const checked = Conformance.report(typescriptRule, OPTIONS);
-const fixed = Conformance.fix(typescriptRule, OPTIONS);
+const OPTIONS = { libraries: ['libs/typescript'], names: { 'libs/typescript/web': '@example/web-' } };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('typescript', () => {
-    it('enforces manifest structure without duplicating hk prose grammar or forbidden path checks', async () => {
-        const violations = await checked({
-            projects: { root: { root: '.', projectFiles: [] }, 'bad-web': { root: 'libs/typescript/web/routing', projectFiles: [] }, undescribed: { projectFiles: [] }, prose: { projectFiles: [] } },
+    it('refuses manifest fields a workspace package must not state and leaves the root manifest and prose descriptions alone', async ({ workspace }) => {
+        const file = 'libs/typescript/web/routing/package.json';
+        const violations = await runRule(workspace, typescriptRule, OPTIONS, {
+            projects: { root: { root: '.' }, routing: { root: 'libs/typescript/web/routing' }, undescribed: {}, prose: {} },
             files: {
-                'package.json': { name: 'rasm', description: 'Workspace root', type: 'module', scripts: { prepare: 'true' } },
+                'package.json': { name: 'workspace', description: 'Workspace root', type: 'module', scripts: { prepare: 'true' } },
                 'libs/typescript/web/routing/project.json': {},
-                'libs/typescript/web/routing/package.json': { name: '@rasm/routing', description: 'A routing library.', main: './dist/ok.js', scripts: { build: 'tsc' }, dependencies: { effect: '^4.0.0' } },
+                [file]: { name: '@example/routing', description: 'A routing library.', main: './dist/ok.js', scripts: { build: 'tsc' }, dependencies: { effect: '^4.0.0' } },
                 'libs/undescribed/package.json': { name: '@test/undescribed', type: 'module' },
                 'libs/prose/package.json': { name: '@test/prose', description: 'A sentence ending with a period.', type: 'module', imports: { '#/*': './src/*.ts' } },
             },
         });
 
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'prose')).toStrictEqual([]);
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'undescribed')).toStrictEqual([{ sourceProject: 'undescribed', file: 'libs/undescribed/package.json', message: 'omits package description' }]);
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'bad-web')).toHaveLength(7);
+        expect(violations).toStrictEqual([
+            ...[
+                'must set "type": "module"',
+                'must not declare package.json scripts, infer targets through Nx plugins instead',
+                'must not carry a sibling project.json alongside package.json',
+                'must declare sideEffects in a library package manifest',
+                'must omit legacy main field, expose entry points through exports',
+                'dependencies.effect must use catalog: or workspace: specifier instead of "^4.0.0"',
+                'must be named @example/web-routing under libs/typescript/web/routing',
+            ].map((message) => ({ sourceProject: 'routing', file, message })),
+            { sourceProject: 'undescribed', file: 'libs/undescribed/package.json', message: 'omits package description' },
+        ]);
     });
 
-    it('validates closed 1:1 exports, file existence, sorting, package.json placement, ambient types, and prebuilt wasm', async () => {
-        const violations = await checked({
-            projects: {
-                app: { projectFiles: [] },
-                misplaced: { projectFiles: [] },
-                shorthand: { projectFiles: [] },
-                good: { root: 'libs/typescript/web/hosting', projectFiles: [] },
-                plugin: { projectFiles: [] },
-                wasm: { projectFiles: [] },
-                'good-types': { projectFiles: [] },
-                'bad-types-path': { projectFiles: [] },
-                'bad-types-extra': { projectFiles: [] },
-            },
+    it('refuses open, unsorted, misplaced, and dangling exports and accepts each closed 1:1 form', async ({ workspace }) => {
+        const violations = await runRule(workspace, typescriptRule, OPTIONS, {
+            projects: { app: {}, misplaced: {}, shorthand: {}, hosting: { root: 'libs/typescript/web/hosting' }, plugin: {}, wasm: {}, 'good-types': {}, 'bad-types-path': {}, 'bad-types-extra': {} },
             files: {
                 'libs/app/package.json': { name: '@test/app', description: 'Client', type: 'module', exports: { './zeta': './zeta.ts', './client': './client.ts', './package.json': './package.json' } },
                 'libs/app/client.ts/marker': '',
@@ -53,7 +53,7 @@ describe('typescript', () => {
                 'libs/shorthand/package.json': { name: '@test/shorthand', description: 'Shorthand', type: 'module', exports: './entry.ts' },
                 'libs/shorthand/entry.ts': '',
                 'libs/typescript/web/hosting/package.json': {
-                    name: '@rasm/web-hosting',
+                    name: '@example/web-hosting',
                     description: 'Web hosting library',
                     type: 'module',
                     sideEffects: false,
@@ -90,22 +90,19 @@ describe('typescript', () => {
             },
         });
 
-        expect(violations).toStrictEqual(
-            expect.arrayContaining([
-                { sourceProject: 'app', file: 'libs/app/package.json', message: 'exports names missing file libs/app/client.ts' },
-                { sourceProject: 'app', file: 'libs/app/package.json', message: 'exports keys must be sorted alphabetically' },
-                { sourceProject: 'misplaced', file: 'libs/misplaced/package.json', message: 'exports must place "./package.json" last' },
-                { sourceProject: 'shorthand', file: 'libs/shorthand/package.json', message: 'exports must expose "./package.json": "./package.json"' },
-                { sourceProject: 'bad-types-path', file: 'libs/bad-types-path/package.json', message: 'export "./client" violates closed 1:1 exports' },
-                { sourceProject: 'bad-types-extra', file: 'libs/bad-types-extra/package.json', message: 'export "./client" violates closed 1:1 exports' },
-            ]),
-        );
-        expect(violations).toHaveLength(6);
+        expect(violations).toStrictEqual([
+            { sourceProject: 'app', file: 'libs/app/package.json', message: 'exports names missing file libs/app/client.ts' },
+            { sourceProject: 'app', file: 'libs/app/package.json', message: 'exports keys must be sorted alphabetically' },
+            { sourceProject: 'misplaced', file: 'libs/misplaced/package.json', message: 'exports must place "./package.json" last' },
+            { sourceProject: 'shorthand', file: 'libs/shorthand/package.json', message: 'exports must expose "./package.json": "./package.json"' },
+            { sourceProject: 'bad-types-path', file: 'libs/bad-types-path/package.json', message: 'export "./client" violates closed 1:1 exports' },
+            { sourceProject: 'bad-types-extra', file: 'libs/bad-types-extra/package.json', message: 'export "./client" violates closed 1:1 exports' },
+        ]);
     });
 
-    it('verifies package.json files covers every export target on publishable packages', async () => {
-        const violations = await checked({
-            projects: { good: { projectFiles: [] }, 'no-files': { projectFiles: [] }, uncovered: { projectFiles: [] }, 'private-pkg': { projectFiles: [] } },
+    it('requires files covering every export target of a publishable package and nothing of a private one', async ({ workspace }) => {
+        const violations = await runRule(workspace, typescriptRule, OPTIONS, {
+            projects: { good: {}, 'no-files': {}, uncovered: {}, 'private-pkg': {} },
             files: {
                 'libs/good/package.json': {
                     name: '@test/good',
@@ -133,9 +130,9 @@ describe('typescript', () => {
         ]);
     });
 
-    it('verifies catalog: specifiers exist in pnpm-workspace.yaml and aligned catalog groups share one version', async () => {
-        const violations = await checked({
-            projects: { lib: { projectFiles: [] } },
+    it('refuses catalog specifiers the workspace catalogs lack and aligned groups pinning more than one version', async ({ workspace }) => {
+        const violations = await runRule(workspace, typescriptRule, OPTIONS, {
+            projects: { lib: {} },
             files: {
                 'nx.json': { plugins: [{ plugin: '@test/upgrade', options: { aligned: { effect: ['effect', '@effect/platform-*', '@effect/vitest'], vitest: ['vitest', '@vitest/*'], oxlint: ['oxlint', '@oxlint/*'] } } }] },
                 'pnpm-workspace.yaml': ['catalog:', '  effect: 4.2.1', '  "@effect/platform-node": 4.2.0', '  vitest: 5.2.0', '  "@vitest/ui": 5.2.0', '  oxlint: 1.97.0', '  "@oxlint/plugins": 1.96.0', 'catalogs:', '  peers:', '    effect: ^4.2.1'].join('\n'),
@@ -143,17 +140,17 @@ describe('typescript', () => {
             },
         });
 
-        expect(violations).toHaveLength(4);
-        expect(violations.map(({ file }) => file)).toStrictEqual(['pnpm-workspace.yaml', 'pnpm-workspace.yaml', 'libs/lib/package.json', 'libs/lib/package.json']);
-        expect(violations.some(({ message }) => message.includes('aligned catalog group "effect"'))).toBe(true);
-        expect(violations.some(({ message }) => message.includes('aligned catalog group "oxlint"'))).toBe(true);
-        expect(violations).toContainEqual({ sourceProject: 'lib', file: 'libs/lib/package.json', message: 'dependencies.ghost references missing catalog: entry in pnpm-workspace.yaml' });
-        expect(violations).toContainEqual({ sourceProject: 'lib', file: 'libs/lib/package.json', message: 'peerDependencies.missingPeer references missing catalog:peers entry in pnpm-workspace.yaml' });
+        expect(violations).toStrictEqual([
+            { file: 'pnpm-workspace.yaml', message: 'aligned catalog group "effect" pins mismatched versions: 4.2.1 (effect); 4.2.0 (@effect/platform-node)' },
+            { file: 'pnpm-workspace.yaml', message: 'aligned catalog group "oxlint" pins mismatched versions: 1.97.0 (oxlint); 1.96.0 (@oxlint/plugins)' },
+            { sourceProject: 'lib', file: 'libs/lib/package.json', message: 'dependencies.ghost references missing catalog: entry in pnpm-workspace.yaml' },
+            { sourceProject: 'lib', file: 'libs/lib/package.json', message: 'peerDependencies.missingPeer references missing catalog:peers entry in pnpm-workspace.yaml' },
+        ]);
     });
 
-    it('validates tsconfig parsing, exclude invariants, outDir/package.json deduplication, and runtime include retention', async () => {
-        const violations = await checked({
-            projects: { bad: { projectFiles: [] }, defaults: { projectFiles: [] }, 'omit-out': { projectFiles: [] }, 'empty-exclude': { projectFiles: [] }, solution: { projectFiles: [] }, 'no-emit': { projectFiles: [] }, 'out-pkg': { projectFiles: [] }, 'root-out': { projectFiles: [] }, browser: { projectFiles: [] } },
+    it('refuses unparsable configs, excludes that restate defaults or drop outDir on an emitting config, and a manifest inside an outDir', async ({ workspace }) => {
+        const violations = await runRule(workspace, typescriptRule, OPTIONS, {
+            projects: { bad: {}, defaults: {}, 'omit-out': {}, 'empty-exclude': {}, solution: {}, 'no-emit': {}, 'out-pkg': {}, 'root-out': {}, browser: {} },
             files: {
                 'tsconfig.base.json': { compilerOptions: { composite: true, module: 'nodenext', verbatimModuleSyntax: true, outDir: '${configDir}/dist' } },
                 'libs/bad/tsconfig.json': '{ invalid json',
@@ -175,23 +172,22 @@ describe('typescript', () => {
             },
         });
 
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'out-pkg')).toStrictEqual([{ sourceProject: 'out-pkg', file: 'libs/out-pkg/dist/package.json', message: 'sits in an outDir, where it breaks Node ESM package resolution' }]);
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'browser')).toStrictEqual([]);
-        expect(violations.map(({ sourceProject, file }) => [sourceProject, file])).toStrictEqual(
-            expect.arrayContaining([
-                ['bad', 'libs/bad/tsconfig.json'],
-                ['bad', 'libs/bad/package.json'],
-                ['defaults', 'libs/defaults/tsconfig.json'],
-                ['omit-out', 'libs/omit-out/tsconfig.json'],
-                ['empty-exclude', 'libs/empty-exclude/tsconfig.json'],
-            ]),
-        );
-        expect(violations).toHaveLength(6);
+        const tsconfig: unknown = expect.stringMatching(/^does not parse as a tsconfig, .+/v);
+        const manifest: unknown = expect.stringMatching(/^does not parse as a package manifest, .+/v);
+
+        expect(violations).toStrictEqual([
+            { sourceProject: 'bad', file: 'libs/bad/tsconfig.json', message: tsconfig },
+            { sourceProject: 'bad', file: 'libs/bad/package.json', message: manifest },
+            { sourceProject: 'defaults', file: 'libs/defaults/tsconfig.json', message: 'exclude restates TypeScript default excludes, drop it' },
+            { sourceProject: 'omit-out', file: 'libs/omit-out/tsconfig.json', message: 'exclude on an emitting config must include outDir' },
+            { sourceProject: 'empty-exclude', file: 'libs/empty-exclude/tsconfig.json', message: 'exclude on an emitting config must include outDir' },
+            { sourceProject: 'out-pkg', file: 'libs/out-pkg/dist/package.json', message: 'sits in an outDir, where it breaks Node ESM package resolution' },
+        ]);
     });
 
-    it('derives tsconfig defaults dynamically, preserves base overrides, and enforces @types/node parity', async () => {
-        const violations = await checked({
-            projects: { 'bad-ts': { projectFiles: [] }, 'no-base': { projectFiles: [] }, 'missing-node': { projectFiles: [] }, 'override-default': { projectFiles: [] }, 'legacy-target': { projectFiles: [] }, codegen: { projectFiles: [] } },
+    it('refuses tsconfig options restating a compiler default or the base, and @types/node no tsconfig reads', async ({ workspace }) => {
+        const violations = await runRule(workspace, typescriptRule, OPTIONS, {
+            projects: { 'bad-ts': {}, 'no-base': {}, 'missing-node': {}, 'override-default': {}, 'legacy-target': {}, codegen: {} },
             files: {
                 'tsconfig.base.json': { compilerOptions: { composite: true, module: 'nodenext', verbatimModuleSyntax: true } },
                 'tsconfig.allow-js.json': { extends: './tsconfig.base.json', compilerOptions: { allowJs: true } },
@@ -213,35 +209,40 @@ describe('typescript', () => {
             },
         });
 
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'override-default')).toStrictEqual([]);
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'legacy-target')).toStrictEqual([]);
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'codegen')).toStrictEqual([]);
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'no-base')).toHaveLength(1);
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'missing-node')).toHaveLength(1);
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'bad-ts')).toHaveLength(11);
+        expect(violations).toStrictEqual([
+            ...[
+                'sets "composite": false, omit it or set "noEmit": true',
+                'sets "incremental": false, omit it so TypeScript keeps incremental build info',
+                'declares compilerOptions.paths, resolve package subpaths through package.json instead',
+                'states an include its base or the TypeScript default already selects, drop it',
+                ...['types', 'strict', 'strictNullChecks', 'isolatedModules', 'useDefineForClassFields', 'moduleResolution'].map((option) => `states redundant compilerOptions.${option}, drop it`),
+            ].map((message) => ({ sourceProject: 'bad-ts', file: 'libs/bad-ts/tsconfig.json', message })),
+            { sourceProject: 'no-base', file: 'libs/no-base/tsconfig.json', message: 'concrete tsconfig must extend tsconfig.base.json directly or transitively' },
+            { sourceProject: 'bad-ts', file: 'libs/bad-ts/package.json', message: "omits 'node' from every concrete tsconfig and runs no node/tsdown codegen, drop @types/node from devDependencies" },
+            { sourceProject: 'missing-node', file: 'libs/missing-node/package.json', message: "uses 'node' in tsconfig compilerOptions.types without @types/node in devDependencies" },
+        ]);
     });
 
-    it('autofixes unsorted exports, missing ./package.json placement, and redundant tsconfig options', async () => {
-        const result = await fixed({
-            projects: { lib: { projectFiles: [] } },
+    it('sorts exports with ./package.json last and drops redundant tsconfig entries, leaving nothing to report', async ({ workspace }) => {
+        const manifest = 'libs/lib/package.json';
+        const tsconfig = 'libs/lib/tsconfig.json';
+        const violations = await runRule(workspace, typescriptRule, OPTIONS, {
+            projects: { lib: {} },
             files: {
                 'tsconfig.base.json': { compilerOptions: { composite: true, module: 'nodenext', verbatimModuleSyntax: true } },
-                'libs/lib/package.json': { name: '@test/lib', description: 'Autofixed package', type: 'module', exports: { './package.json': './package.json', './zeta': './zeta.ts', './alpha': './alpha.ts' } },
+                [manifest]: { name: '@test/lib', description: 'Autofixed package', type: 'module', exports: { './package.json': './package.json', './zeta': './zeta.ts', './alpha': './alpha.ts' } },
                 'libs/lib/alpha.ts': '',
                 'libs/lib/zeta.ts': '',
-                'libs/lib/tsconfig.json': { extends: '../../tsconfig.base.json', compilerOptions: { strict: true, stableTypeOrdering: true, noEmit: true }, include: ['**/*'] },
+                [tsconfig]: { extends: '../../tsconfig.base.json', compilerOptions: { strict: true, stableTypeOrdering: true, noEmit: true }, include: ['**/*'] },
             },
         });
 
-        expect(result.before).toHaveLength(5);
-        expect(result.after).toStrictEqual([]);
-
-        const pkg = result.read('libs/lib/package.json');
-        const tsconfig = result.read('libs/lib/tsconfig.json');
-
-        expect(pkg).toMatch(/"\.\/alpha".*"\.\/zeta".*"\.\/package\.json"/sv);
-        expect(tsconfig).not.toContain('stableTypeOrdering');
-        expect(tsconfig).not.toContain('"include"');
-        expect(tsconfig).toContain('"noEmit": true');
+        expect(violations).toStrictEqual([
+            ...['states an include its base or the TypeScript default already selects, drop it', 'states redundant compilerOptions.strict, drop it', 'states redundant compilerOptions.stableTypeOrdering, drop it'].map((message) => ({ sourceProject: 'lib', file: tsconfig, message })),
+            ...['exports keys must be sorted alphabetically', 'exports must place "./package.json" last'].map((message) => ({ sourceProject: 'lib', file: manifest, message })),
+        ]);
+        expect(Object.keys(readJsonFile<{ readonly exports: object }>(join(workspace.root, manifest)).exports)).toStrictEqual(['./alpha', './zeta', './package.json']);
+        expect(readJsonFile(join(workspace.root, tsconfig))).toStrictEqual({ extends: '../../tsconfig.base.json', compilerOptions: { noEmit: true } });
+        await expect(runRule(workspace, typescriptRule, OPTIONS, { projects: { lib: {} } })).resolves.toStrictEqual([]);
     });
 });
