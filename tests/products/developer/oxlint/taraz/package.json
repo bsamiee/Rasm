@@ -3,6 +3,9 @@
     "private": true,
     "description": "oxlint-plugin-taraz rule and config suites",
     "type": "module",
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "devDependencies": {
         "@types/node": "catalog:",
         "effect": "catalog:",
