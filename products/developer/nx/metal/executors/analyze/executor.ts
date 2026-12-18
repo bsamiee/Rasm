@@ -1,7 +1,7 @@
 import { stderr } from 'node:process';
 import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
-import { Cause, Config, ConfigProvider, Effect, Option, Schema } from 'effect';
+import { Cause, Config, Effect, Schema } from 'effect';
 import { Metal } from '#/metal';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -24,12 +24,11 @@ const analyze = executor(
     }).annotate({ description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader groups' }),
     function* ({ config, groups, triggers, slots, dryRun }, { root, project }) {
         yield* dryRun ? Cause.done(`would analyze ${groups.flatMap(({ units }) => units).length} Metal shaders with ${config}`) : Effect.void;
-        const [environment, cacheDirectory] = yield* Config.all([Metal.configuration, Config.option(Config.String('CACHE_DIR')).pipe(Config.map(Option.getOrUndefined))]).parse(ConfigProvider.fromEnv({ preserveEmptyStrings: true }));
         const changes = yield* Config.schema(Metal.files, Metal.scope.env).pipe(
             Config.withDefault(null),
             Config.map((files) => (files === null ? null : new Set(files))),
         );
-        yield* Metal.analyze({ cwd: root, config, groups, triggers, changes, cacheDirectory, environment, slots: slots ?? 1 }).pipe(
+        yield* Metal.analyze({ cwd: root, config, groups, triggers, changes, slots: slots ?? 1 }).pipe(
             Effect.tap(({ diagnostics }) => (diagnostics.length > 0 ? Effect.sync(() => stderr.write(diagnostics)) : Effect.void)),
             Effect.filterOrFail(
                 ({ passed }) => passed,

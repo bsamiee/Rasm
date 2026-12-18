@@ -34,7 +34,13 @@ const plugin = Plugin({
                       const projects = Record.map(roots, (rootGroups, projectRoot) => {
                           const groupName = rootGroups.find((g) => g.name !== undefined)?.name;
                           const analysisGroups = rootGroups.flatMap(({ units, includes, headers }) => (Array.isReadonlyArrayNonEmpty(units) ? [{ units: [...units], includes: [...includes], headers: [...headers] }] : []));
-                          const triggers = projectRoot === ownerRoot ? [] : manifests;
+                          const triggers = rootGroups.some(({ root }) => root !== undefined)
+                              ? Array.fromNullishOr(
+                                    NxWorkspace.ancestorsOrSelf(projectRoot)
+                                        .map((at) => posix.join(at, 'Package.swift'))
+                                        .find((at) => manifests.includes(at)),
+                                )
+                              : [];
                           const inputs = Array.dedupe([
                               Metal.version,
                               Metal.scope,
@@ -45,7 +51,7 @@ const plugin = Plugin({
                               ...rootGroups
                                   .flatMap(Struct.get('headers'))
                                   .filter(NxWorkspace.isWorkspacePath)
-                                  .flatMap((p) => (p.endsWith('/**/*') ? [posix.join('{workspaceRoot}', p), `!${posix.join('{workspaceRoot}', p.slice(0, -5), '**/*.md')}`] : [posix.join('{workspaceRoot}', p)])),
+                                  .flatMap((p) => (p.endsWith('/*') ? [posix.join('{workspaceRoot}', p), `!${posix.join('{workspaceRoot}', p)}.md`] : [posix.join('{workspaceRoot}', p)])),
                           ]);
                           return {
                               ...(groupName !== undefined && { name: groupName }),
@@ -84,7 +90,7 @@ const plugin = Plugin({
                           projects,
                           sources: Array.dedupe([escapeGlob(configFile), ...manifests.map(escapeGlob)]),
                           listings: Array.dedupe([...options.checks, ...groups.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath), ...(options.manifests === undefined ? ['**/Package.swift'] : [])]),
-                          environment: [...Metal.variables, 'CACHE_DIR'],
+                          environment: Metal.variables,
                       };
                   };
               })

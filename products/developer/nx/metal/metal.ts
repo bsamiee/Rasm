@@ -1,9 +1,6 @@
-import { spawn, spawnSync } from 'node:child_process';
-import { hash } from 'node:crypto';
-import { once } from 'node:events';
-import { existsSync, globSync, mkdirSync, mkdtempDisposableSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { availableParallelism, devNull, tmpdir } from 'node:os';
-import { basename, dirname, extname, isAbsolute, join, matchesGlob, relative, resolve, sep } from 'node:path';
+import { existsSync, globSync, mkdtempDisposableSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { availableParallelism, tmpdir } from 'node:os';
+import { dirname, extname, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
 import { text } from 'node:stream/consumers';
 import { debuglog, parseArgs } from 'node:util';
@@ -14,7 +11,7 @@ import { Reach } from '@rasm/nx/reach';
 import { Runtime } from '@rasm/nx/runtime';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, ConfigProvider, Effect, Graph, Number, Option, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Config, Effect, Graph, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -64,19 +61,13 @@ const DumpedManifest = Schema.Struct({
         }),
     ),
 }).pipe(Schema.fromJsonString);
-const Index = Schema.Record(Schema.String, Schema.Struct({ digest: Schema.String, headers: Schema.Array(Schema.String) })).pipe(Schema.fromJsonString);
 const decodeManifest = Schema.decodeEffect(DumpedManifest);
-const decodeIndex = Schema.decodeOption(Index);
-const encodeIndex = Schema.encodeEffect(Index);
 const decodeSlots = Schema.decodeUnknownOption(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)));
-const encodeInputs = Schema.encodeSync(Schema.String.pipe(Schema.NullOr, Schema.Array, Schema.fromJsonString));
-const encodeOverlay = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const mutableSearch = (environment: CompilerEnvironment) => INCLUDE_ENVIRONMENT.some((name) => Boolean(environment[name]));
 const under = (at: string, root: string) => at === root || at.startsWith(`${root}${sep}`);
-const fingerprint = (values: readonly (string | undefined)[]) => hash('sha256', encodeInputs(values.map((v) => v ?? null)));
 const splitNullPaths = (cwd: string, value: string) =>
     value
         .split('\0')
@@ -103,18 +94,6 @@ const parseDependencyRules = (cwd: string, files: readonly string[], report: str
             ),
     );
     return units.length === files.length ? files.map((file, index) => [file, entries[index] ?? []] as const) : [];
-};
-
-const discoverHeaders = (cwd: string, files: readonly string[], [tool, ...args]: readonly [string, ...string[]]): (readonly [string, readonly string[] | undefined])[] => {
-    const report = spawnSync(tool, [...args, '-MM', '-MG', '-MP', '-MT', 'shader', ...files], { cwd, encoding: 'utf-8' });
-    const entries = UndefinedOr.match(report.error, {
-        onDefined: (error) => {
-            throw error;
-        },
-        onUndefined: () => parseDependencyRules(cwd, files, report.stdout),
-    });
-    const middle = Math.floor(files.length / 2);
-    return Option.liftPredicate(entries, (found) => report.status === 0 && found.length === files.length).pipe(Option.getOrElse(() => (middle === 0 ? files.map((file) => [file, undefined] as const) : [files.slice(0, middle), files.slice(middle)].flatMap((part) => discoverHeaders(cwd, part, [tool, ...args])))));
 };
 
 const readManifests = (workspaceRoot: string, manifests: readonly string[]) =>
@@ -232,25 +211,7 @@ const Metal = {
             .toSorted();
         return [...libraries, ...(units.length === 0 ? [] : [{ units, includes, headers: Array.dedupe([...headers, ...units.map((u) => join(dirname(u), '**/*'))]) }])];
     },
-    analyze: Effect.fnUntraced(function* ({
-        cwd,
-        config,
-        groups,
-        triggers = [],
-        changes,
-        cacheDirectory,
-        environment,
-        slots,
-    }: {
-        readonly cwd: string;
-        readonly config: string;
-        readonly groups: readonly ShaderGroup[];
-        readonly triggers?: readonly string[];
-        readonly changes: ReadonlySet<string> | null;
-        readonly cacheDirectory?: string | undefined;
-        readonly environment: CompilerEnvironment;
-        readonly slots: number;
-    }) {
+    analyze: Effect.fnUntraced(function* ({ cwd, config, groups, triggers = [], changes, slots }: { readonly cwd: string; readonly config: string; readonly groups: readonly ShaderGroup[]; readonly triggers?: readonly string[]; readonly changes: ReadonlySet<string> | null; readonly slots: number }) {
         const optionFiles = [config, ...triggers, relative(cwd, import.meta.filename)];
         const changed = changes ?? new Set<string>();
         const all = changes === null || optionFiles.some((file) => changed.has(file));
@@ -260,83 +221,42 @@ const Metal = {
             const indirect = headers.length > 0 ? group.units.filter((file) => !changed.has(file)) : [];
             return direct.length + indirect.length > 0 ? [{ group, headers, direct, indirect }] : [];
         });
-        const xcrun = (args: readonly string[]) => Effect.promise(() => text(spawn('xcrun', ['--sdk', 'macosx', ...args], { cwd, stdio: ['ignore', 'pipe', 'inherit'] }).stdout));
-        const toolchain = chosen.length === 0 || (cacheDirectory ?? '') === '' ? [] : yield* Effect.all([xcrun(['metal', '--version']).pipe(Effect.map((v) => v.slice(0, Option.getOrUndefined(String.indexOf(v, '\n'))))), xcrun(['--show-sdk-build-version'])], { concurrency: 'unbounded' });
-        const selected = chosen.map(({ group, headers, direct, indirect }) => {
-            const args = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
-            const cache = Option.fromUndefinedOr(cacheDirectory).pipe(
-                Option.filter((directory) => directory !== '' && group.units.length > 0 && !mutableSearch(environment) && !group.headers.some(isAbsolute)),
-                Option.map((directory) => {
-                    const inputs = globSync([...group.headers], { cwd, withFileTypes: true })
-                        .filter((e) => (e.isFile() || e.isSymbolicLink()) && extname(e.name) !== '.md')
-                        .map((e) => relative(cwd, join(e.parentPath, e.name)))
-                        .toSorted();
-                    const hashes = new Map<string, string | undefined>();
-                    const contents = (at: string) => hashes.getOrInsertComputed(at, (file) => (existsSync(resolve(cwd, file)) ? hash('sha256', readFileSync(resolve(cwd, file))) : undefined));
-                    const context = fingerprint([cwd, ...ENVIRONMENT.map((name) => environment[name]), ...inputs, contents(import.meta.filename), ...toolchain]);
-                    const path = join(directory, 'metal', fingerprint(args));
-                    const cached = (existsSync(path) ? Option.getOrUndefined(decodeIndex(readFileSync(path, 'utf-8'))) : undefined) ?? {};
-                    const digest = (unit: string, entries: readonly string[]) => fingerprint([context, contents(unit), ...optionFiles.map(contents), ...entries.flatMap((at) => [at, contents(at)])]);
-                    return {
-                        previous: (unit: string) => cached[unit]?.headers,
-                        lookup: (unit: string) => (cached[unit] !== undefined && cached[unit].digest === digest(unit, cached[unit].headers) ? cached[unit].headers : undefined),
-                        save: (updates: readonly (readonly [string, readonly string[]])[]) => {
-                            const index = Record.fromEntries(updates.map(([file, edges]) => [file, { digest: digest(file, edges), headers: edges }] as const));
-                            return Record.toEntries(index).some(([file, entry]) => cached[file]?.digest !== entry.digest)
-                                ? encodeIndex({ ...Record.filter(cached, (_, file) => existsSync(resolve(cwd, file))), ...index }).pipe(
-                                      Effect.flatMap((encoded) =>
-                                          Effect.sync(() => {
-                                              mkdirSync(dirname(path), { recursive: true });
-                                              writeFileSync(`${path}.${process.pid}`, encoded);
-                                              renameSync(`${path}.${process.pid}`, path);
-                                          }),
-                                      ),
-                                  )
-                                : Effect.void;
-                        },
-                    };
-                }),
-                Option.getOrUndefined,
-            );
-            const removed = headers.filter((at) => !existsSync(resolve(cwd, at)));
-            using folder = removed.length === 0 ? undefined : mkdtempDisposableSync(join(tmpdir(), 'metal-'));
-            const overlay = UndefinedOr.map(folder, ({ path }) => {
-                const file = join(path, 'includes.json');
-                writeFileSync(file, encodeOverlay({ version: 0, 'use-external-names': false, roots: removed.map((at) => ({ type: 'file', name: resolve(cwd, at), 'external-contents': devNull })) }));
-                return file;
-            });
-            const known = new Map(indirect.map((file) => [file, overlay === undefined ? cache?.lookup(file) : undefined] as const));
-            const dirty = indirect.filter((file) => known.get(file) === undefined);
-            debug('discover %j', dirty);
-            const scanned = dirty.length === 0 ? [] : discoverHeaders(cwd, dirty, [...args, ...(overlay === undefined ? [] : ['-ivfsoverlay', overlay])]);
-            const edges = new Map([...known, ...scanned]);
-            const changedNames = new Set(headers.map((at) => basename(at)));
-            const affected = indirect.filter((file) => edges.get(file)?.some((at) => changed.has(at)) ?? cache?.previous(file)?.some((at) => changedNames.has(basename(at))) ?? true);
-            const discovered = overlay === undefined ? scanned.flatMap(([file, found]) => Array.fromNullishOr(found).map((items) => [file, items] as const)) : [];
-            return { compiler: args, files: [...direct, ...affected], cache, discovered };
-        });
+        const concurrency = Number.clamp(Math.floor(availableParallelism() / slots), { minimum: 1, maximum: availableParallelism() });
+        const selected = yield* Effect.forEach(
+            chosen,
+            Effect.fnUntraced(function* ({ group, headers, direct, indirect }) {
+                const compiler = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
+                const dependencies =
+                    indirect.length === 0 || headers.some((at) => !existsSync(resolve(cwd, at)))
+                        ? []
+                        : yield* run([...compiler, '-MM', '-MP', '-MT', 'shader', ...indirect], { cwd }).pipe(
+                              Effect.map(({ stdout }) => parseDependencyRules(cwd, indirect, stdout)),
+                              Effect.catchTag('ExitError', () => Effect.succeed([])),
+                          );
+                const affected = dependencies.length === indirect.length ? dependencies.filter(([, edges]) => edges.some((at) => changed.has(at))).map(([unit]) => unit) : indirect;
+                return { compiler, files: [...direct, ...affected] };
+            }),
+            { concurrency },
+        );
         debug(
             'selected %j',
             selected.flatMap(({ files }) => files),
         );
-        const concurrency = Number.clamp(Math.floor(availableParallelism() / slots), { minimum: 1, maximum: availableParallelism() });
         const width = Math.max(1, Math.ceil(Number.sumAll(selected.map(({ files }) => files.length)) / concurrency));
-        const jobs = selected.flatMap(({ compiler, files, cache }, group) =>
+        const jobs = selected.flatMap(({ compiler, files }) =>
             Map.groupBy(files, (_, i) => Math.floor(i / width))
                 .values()
-                .map((chunk) => ({ compiler, chunk, group, track: cache !== undefined }))
+                .map((chunk) => ({ compiler, chunk }))
                 .toArray(),
         );
         using compiled = mkdtempDisposableSync(join(tmpdir(), 'metal-'));
         const tasks = jobs.flatMap((job, index) => [{ ...job, code: undefined }, ...job.chunk.map((unit, at) => ({ ...job, chunk: [unit], code: join(compiled.path, `${index}-${at}.ll`) }))]);
         const reports = yield* Effect.forEach(
             tasks,
-            ({ compiler: [tool, ...args], chunk, group, track, code }) =>
-                Effect.promise(() => {
-                    const deps = track && code !== undefined;
-                    const child = spawn(tool, [...args, ...(code === undefined ? ['--analyze'] : ['-S', '-emit-llvm', '-gline-tables-only', '-o', code]), ...(deps ? ['-MMD', '-MP', '-MT', 'shader', '-MF', '-'] : []), ...chunk], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
-                    return Promise.all([once(child, 'close'), text(child.stdout), text(child.stderr)]).then(([, output, diagnostics]) => {
-                        const recursive = UndefinedOr.match(code !== undefined && child.exitCode === 0 ? readFileSync(code, 'utf-8') : undefined, {
+            ({ compiler, chunk, code }) =>
+                run([...compiler, ...(code === undefined ? ['--analyze'] : ['-S', '-emit-llvm', '-gline-tables-only', '-o', code]), ...chunk], { cwd }).pipe(
+                    Effect.map(({ stderr }) => {
+                        const recursive = UndefinedOr.match(code === undefined ? undefined : readFileSync(code, 'utf-8'), {
                             onUndefined: () => [],
                             onDefined: (air) => {
                                 const captured = (pattern: RegExp) => [...air.matchAll(pattern)].map((match) => match.groups ?? {});
@@ -354,12 +274,12 @@ const Metal = {
                                     );
                             },
                         });
-                        return { group, diagnostics: [diagnostics, ...recursive].join(''), passed: child.exitCode === 0 && recursive.length === 0, edges: deps && child.exitCode === 0 ? parseDependencyRules(cwd, chunk, output) : [] };
-                    });
-                }),
+                        return { diagnostics: [stderr, ...recursive].join(''), passed: recursive.length === 0 };
+                    }),
+                    Effect.catchTag('ExitError', ({ stderr, message }) => Effect.succeed({ diagnostics: stderr || `${message}\n`, passed: false })),
+                ),
             { concurrency },
         );
-        yield* Effect.forEach(selected, ({ cache, discovered }, group) => cache?.save([...discovered, ...reports.flatMap((r) => (r.group === group ? r.edges : []))]) ?? Effect.void, { discard: true });
         const uniqueDiagnostics = new Map(
             reports.flatMap(({ diagnostics }) =>
                 diagnostics
@@ -381,7 +301,6 @@ if (import.meta.main) {
         const configPath = yield* Effect.fromNullishOr(config).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: '--config path' }, 'metal')));
         const cwd = process.cwd();
         const [selection = '', related = ''] = (manifest.length > 0 ? yield* Effect.promise(() => text(process.stdin)) : '').split('\0\0');
-        const [environment, cacheDirectory] = yield* Config.all([Metal.configuration, Config.option(Config.String('CACHE_DIR')).pipe(Config.map(Option.getOrUndefined))]).parse(ConfigProvider.fromEnv({ preserveEmptyStrings: true }));
         const changes =
             manifest.length > 0
                 ? new Set(splitNullPaths(cwd, selection))
@@ -402,7 +321,7 @@ if (import.meta.main) {
             Option.flatMap(decodeSlots),
             Option.getOrElse(() => 1),
         );
-        const { diagnostics, passed } = yield* Metal.analyze({ cwd, config: configPath, groups, triggers: [...trigger, ...manifest], changes, cacheDirectory, environment, slots });
+        const { diagnostics, passed } = yield* Metal.analyze({ cwd, config: configPath, groups, triggers: [...trigger, ...manifest], changes, slots });
         process.stderr.write(diagnostics);
         process.exitCode = passed ? 0 : 1;
     }).pipe(
