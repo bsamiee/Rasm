@@ -87,6 +87,8 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
         => Monoid.combine(Placed(value, state).Map(handle => (Widget)(handle with {
             Grip = handle.Grip with { Readout = handle.Grip.Readout.Map(shown => shown + state.Reached(Member)) },
             Follows = handle.Follows + Follows(state.Value),
+            Graduations = handle.Graduations.IsEmpty && handle.Grip.Input is PartInput.Hold { Drag.Motions: var motions }
+                && motions.Exists(static motion => motion is Motion.Rotate) ? Graduation.Angular(state.Document) : handle.Graduations,
         })))
             + (state.Holds(Member)
                 ? (Samples(state.Value) + Explanation(state.Value)

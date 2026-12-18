@@ -132,7 +132,7 @@ internal static class GuideDrawing {
             + Trace(new Primitive.Sector(plane, radius, double.Min(from, to), double.Max(from, to)),
                 style with { Width = Some<Scalar>(1.3d), Opacity = Some<Scalar>(side > 0d ? 1d : 0.5d) })
             + (side > 0d ? Label(
-                Readout.Angle(double.Abs(to - from), places: 0),
+                Readout.Angle(double.Abs(to - from)),
                 ScalarPoint.Polar(plane, 1.75d * radius, (from + to) / 2d), LabelPlace.Beside) : Widget.Empty);
     }
 

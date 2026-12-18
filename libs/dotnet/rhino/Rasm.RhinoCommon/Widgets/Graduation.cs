@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.UI.Editing.Quantities;
+using Rhino;
 using Rhino.UI;
 using SuperLinq;
 using UnitsNet;
@@ -58,14 +59,13 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
     public static Seq<Graduation> Linear(DocumentUnits units)
         => units.Display switch {
             DistanceDisplayMode.Decimal => Number(units.Precision, s_lengths),
-            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => s_fractional.GetOrAdd(units, static units => Series(
-                Enumerable.Range(1, units.Precision).Reverse()
-                    .Select(halving => Resolution.Of(DistanceDisplayMode.Fractional, halving, units.Length).Length.Inches)
-                    .Concat(s_inches)
-                    .SkipWhile(count => count < units.Resolution.Length.Inches)
-                    .Concat(Decades(1).Skip(1).Select(static count => count * s_foot)),
-                count => Quantities.As(UnitsNet.Length.FromInches(count), units.Length),
-                s_lengths)),
+            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => s_fractional.GetOrAdd(units, static units =>
+                toSeq(Enumerable.Range(1, units.Precision).Reverse().Select(halving => new Graduation(
+                    Quantities.As(Resolution.Of(units.Display, halving, units.Length).Length, units.Length), s_lengths)))
+                + (units.Display is DistanceDisplayMode.FeetInches
+                    ? Series(s_inches.AsEnumerable().Concat(Decades(1).Skip(1).Select(static count => count * s_foot)),
+                        count => Quantities.As(UnitsNet.Length.FromInches(count), units.Length), s_lengths)
+                    : Number(0, s_lengths))),
         };
 
     public static Graduation Linear(DocumentUnits units, double minimum)
@@ -101,6 +101,11 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
         => toSeq(Series(rows, count => Angle.From(count, measured).Radians.ToDouble(), new Notation.Angle(measured)).AsEnumerable().TakeUntil(static row => row.Step >= s_turn));
 
     public static Seq<Graduation> Angular(AngleDisplayFormat display) => s_angular[display];
+
+    public static Seq<Graduation> Angular(RhinoDoc document) {
+        using Rhino.DocObjects.DimensionStyle style = document.DimStyles.Current;
+        return Angular(style.AngleFormat);
+    }
 
     public static Seq<Graduation> Compass(AngleDisplayFormat display) => s_compass[display];
 

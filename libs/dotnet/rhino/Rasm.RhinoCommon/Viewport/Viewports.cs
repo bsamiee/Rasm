@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Traversals;
 using Rhino;
@@ -335,6 +336,9 @@ public static class Viewports {
 
     // --- [SPACES]
 
+    public static Space SpaceIn(Option<RhinoViewport> viewport)
+        => viewport.Exists(static found => found.ViewportType is ViewportType.PageViewMainViewport) ? Space.Page : Space.Model;
+
     public static LengthUnit Units(RhinoDoc doc, Option<RhinoViewport> viewport)
-        => viewport.Exists(static found => found.ViewportType is ViewportType.PageViewMainViewport) ? doc.PageUnits : doc.ModelUnits;
+        => SpaceIn(viewport) == Space.Page ? doc.PageUnits : doc.ModelUnits;
 }

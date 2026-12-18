@@ -258,6 +258,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                    + HostEvent.Of(motion).Signal()
                    + DocumentEvents.PropertiesChanged.In(document).Signal()
                    + DocumentEvents.UnitsChanged.In(document).Signal()
+                   + DocumentEvents.DimensionStylesChanged.In(document).Signal()
                    + (TracksViewport ? Viewports.Changed(document).Signal() : HostEvent.Empty<Unit>())
                    + RhinoAppearance.Changed
                    + HostEvent.Of(source.Hovered).Distinct(static _ => unit, static hovered => hovered).Signal()

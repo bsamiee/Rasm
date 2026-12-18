@@ -48,7 +48,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private Widget Shown => _current.Value.Widget;
 
-    private QuantityFormat Format => RhinoQuantities.Of(_document).Rescaled(LengthUnit.Scale(in LengthUnit.Meters, _document.ModelUnits));
+    private QuantityFormat Format => RhinoQuantities.Of(_document, coordinates: true);
 
     private ScalarScope Scope => _current.Value.Scope;
 

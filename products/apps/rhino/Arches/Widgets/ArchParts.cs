@@ -121,10 +121,7 @@ internal static class ArchParts {
     };
 
     private static Handle Turned(Bound<double> tilt, Arch arch, Plane turning, double radius, double side) {
-        Handle handle = (Handles.Of(new Motion.Rotate(tilt, turning)) with {
-            Appearance = new HandlePaint.Directed(Axes.X),
-            Graduations = Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees),
-        }).Gripped(grip => grip with {
+        Handle handle = (Handles.Of(new Motion.Rotate(tilt, turning)) with { Appearance = new HandlePaint.Directed(Axes.X) }).Gripped(grip => grip with {
             Frame = new PartFrame.Model(turning with { Origin = turning.PointAt(radius, 0d) }),
             Primitives = [new Primitive.Sector(Plane.WorldXY with { Origin = new Point3d(-radius, 0d, 0d) }, radius,
                 double.Min(side * 18d, side * 42d) / radius * new Scalar.PointAt(grip), double.Max(side * 18d, side * 42d) / radius * new Scalar.PointAt(grip)) {
