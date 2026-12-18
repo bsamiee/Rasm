@@ -59,6 +59,17 @@ public sealed record TechnicalStyle(TechnicalLine Line, Option<Color> Fixed, int
     }
 }
 
+public sealed record ParallelLineShading(byte WidthInPixels, byte SeparationInLines, int RotationInDegrees) {
+    private const string Section = "Shading";
+
+    public DisplayModeAppearance Appearance
+        => new([], HashMap<ModeKey, ModeValue>(
+            (new(Section, "ShadingEffect"), new ModeValue.Whole(1)),
+            (new(Section, "ParallelLineWidth"), new ModeValue.Whole(WidthInPixels)),
+            (new(Section, "ParallelLineSeparation"), new ModeValue.Whole(SeparationInLines)),
+            (new(Section, "ParallelLineRotation"), new ModeValue.Whole(RotationInDegrees))));
+}
+
 public sealed record ModeKey(Option<string> Section, string Entry) {
 
     // --- [MODES]

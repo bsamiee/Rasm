@@ -26,11 +26,17 @@ internal static class ModeStore {
 
     internal static IO<ModeTable> Keys(Guid id) => Native.Available ? NativeKeys(id) : DisplayModes.With(id, static mode => Scoped(file => Exported(mode, file))).OnMainThread;
 
-    internal static IO<ModeTable> Basis(Guid id)
-        => Native.Available
-            ? NativeKeys(id, factory: true)
-                | @catch(static error => error.Only(RhinoReason.Missing), NativeKeys(id))
-            : Keys(id);
+    internal static IO<ModeTable> Basis(Guid id, Option<DisplayModeBasis> basis)
+        => basis.Match(
+            Some: selected => (selected, Native.Available) switch {
+                (DisplayModeBasis.Registered, _) => Keys(id),
+                (DisplayModeBasis.Factory, true) => NativeKeys(id, factory: true),
+                (DisplayModeBasis.Factory, false) => IO.fail<ModeTable>(Fault.Of(RhinoReason.Unavailable, id)),
+                _ => IO.fail<ModeTable>(Fault.Of(RhinoReason.Invalid, selected)),
+            },
+            None: () => Native.Available
+                ? NativeKeys(id, factory: true) | @catch(static error => error.Only(RhinoReason.Missing), NativeKeys(id))
+                : Keys(id));
 
     internal static IO<Unit> Restore(Guid id)
         => Native.Available
@@ -97,11 +103,19 @@ internal static class ModeStore {
 
     internal static IO<Guid> Temporary(DisplayModeDefinition mode, ModePatch patch)
         => Native.Available
-            ? IO.lift(Guid.NewGuid).Bind(id => Added(id, mode.Base, Some(mode.Steps), patch).Map(_ => id))
+            ? from id in IO.lift(Guid.NewGuid)
+              from source in mode.Basis.Traverse(basis => Basis(mode.Base, Some(basis))).As()
+              from written in Added(id, mode.Base, Some(mode.Steps), patch, source)
+              select id
             : IO.fail<Guid>(Fault.Of(RhinoReason.Unavailable, mode.Base));
 
-    private static IO<ModeTable> Added(Guid id, Guid basis, Option<Seq<Step<DisplayModeDescription>>> temporary, ModePatch patch)
-        => IO.lift(() => Copied(basis, id, temporary.IsNone)).Bind(placed => NativeKeys(placed).Bind(before => Written(placed, before, temporary.IfNone([]), patch))
+    private static IO<ModeTable> Added(Guid id, Guid basis, Option<Seq<Step<DisplayModeDescription>>> temporary, ModePatch patch, Option<ModeTable> source = default)
+        => IO.lift(() => Copied(basis, id, temporary.IsNone)).Bind(placed =>
+            (from copied in NativeKeys(placed)
+             let seeded = source.Map(table => copied.With(new ModeTable(table.Owned.Rows.Remove(ModeKey.AddToMenu)))).IfNone(copied)
+             from before in seeded == copied ? IO.pure(copied) : WriteRows(placed, seeded) >> NativeKeys(placed)
+             from written in Written(placed, before, temporary.IfNone([]), patch)
+             select written)
             .Catch(error => Delete(placed).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error))).OnMainThread.Uninterrupted;
 
     private static IO<ModeTable> Written(Guid id, ModeTable before, Seq<Step<DisplayModeDescription>> steps, ModePatch patch)

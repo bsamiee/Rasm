@@ -76,12 +76,7 @@ public static class ViewportStyles {
                     new(TechnicalLine.Silhouettes, Some(ink), 2), new(TechnicalLine.Edges, Some(fine), 1),
                     new(TechnicalLine.Intersections, Some(fine), 1),
                 ], Shadows(32, quality: 7, blur: 6d)),
-                etched with { Keys = etched.Keys.AddOrUpdateRange(Seq<(ModeKey, ModeValue)>(
-                    (new ModeKey("Shading", "ShadingEffect"), new ModeValue.Whole(1)),
-                    (new ModeKey("Shading", "ParallelLineWidth"), new ModeValue.Whole(1)),
-                    (new ModeKey("Shading", "ParallelLineSeparation"), new ModeValue.Whole(4)),
-                    (new ModeKey("Shading", "ParallelLineRotation"), new ModeValue.Whole(23))
-                )) },
+                etched.Styled(new ParallelLineShading(WidthInPixels: 1, SeparationInLines: 4, RotationInDegrees: 23).Appearance),
                 Mode("Drawing Underlay", DisplayModeDescription.GhostedId, Paper("#f9f8f4", "#e4e9ec"), Pigment("#dfe4e5"), WithoutEdges,
                     DisplayModes.Attributes(static attributes => {
                         attributes.FrontMaterial.Transparency = 0.6d;
@@ -168,7 +163,7 @@ public static class ViewportStyles {
     private static DisplayModeDefinition Drawing(string name, Guid basis, Step<DisplayModeDescription> paper, Seq<TechnicalStyle> lines,
         params Seq<Step<DisplayModeDescription>> steps) {
         (Seq<Step<DisplayModeDescription>> strokes, HashMap<ModeKey, ModeValue> keys) = TechnicalStyle.Edits(lines);
-        return Mode(name, basis, [paper, .. strokes, .. steps]) with { Keys = keys };
+        return Mode(name, basis, paper).Styled(new(strokes + steps, keys));
     }
 
     private static Step<DisplayModeDescription> Paper(Color color)

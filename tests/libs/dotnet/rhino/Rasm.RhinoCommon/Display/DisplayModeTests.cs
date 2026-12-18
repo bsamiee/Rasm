@@ -12,25 +12,38 @@ namespace Rasm.RhinoCommon.Tests.Display;
 public sealed class DisplayModeTests {
     [Fact]
     public Task ATechnicalStyleClearsInheritedLinesWithoutHidingLinesThatUseObjectColors() {
-        (Seq<Step<DisplayModeDescription>> steps, HashMap<ModeKey, ModeValue> keys) =
+        (Seq<Step<DisplayModeDescription>> strokes, HashMap<ModeKey, ModeValue> settings) =
             TechnicalStyle.Edits(toSeq(TechnicalLine.Items).Map(static line => new TechnicalStyle(line, Some(Color.Black), 1)));
-        (Seq<Step<DisplayModeDescription>> sparseSteps, HashMap<ModeKey, ModeValue> sparseKeys) =
+        (Seq<Step<DisplayModeDescription>> sparse, HashMap<ModeKey, ModeValue> sparseSettings) =
             TechnicalStyle.Edits([new(TechnicalLine.Hidden, None, 1), new(TechnicalLine.Intersections, Some(Color.Red), 2)]);
-        DisplayModeDefinition basis = new(nameof(TechnicalLine), DisplayModeDescription.TechId) { Steps = steps, Keys = keys };
+        DisplayModeAppearance parallel = new ParallelLineShading(WidthInPixels: 2, SeparationInLines: 3, RotationInDegrees: 23).Appearance;
+        DisplayModeAppearance appearance = new DisplayModeAppearance(sparse, sparseSettings) + parallel;
+        DisplayModeDefinition basis = new DisplayModeDefinition(nameof(TechnicalLine), DisplayModeDescription.TechId).Styled(new(strokes, settings));
 
         return RhinoHost.RunAsync(RhinoHost.Native(DisplayModes.Temporary(basis, parent =>
-            DisplayModes.Temporary(new DisplayModeDefinition(nameof(TechnicalStyle), parent) { Steps = sparseSteps, Keys = sparseKeys },
-                id => IO.lift(() => {
-                    using DisplayModeDescription actual = DisplayModeDescription.GetDisplayMode(id);
-                    Assert.NotNull(actual);
-                    DisplayPipelineAttributes lines = actual.DisplayAttributes;
-                    Assert.True(lines.ShowHiddenLines);
-                    Assert.True(lines.ShowIntersections);
-                    Assert.False(lines.ShowEdges);
-                    Assert.False(lines.ShowSilhouttes);
-                    Assert.False(lines.ShowCreases);
-                    Assert.False(lines.ShowSeams);
-                })))));
+            DisplayModes.Temporary(new DisplayModeDefinition(nameof(TechnicalStyle), parent) { Basis = Some(DisplayModeBasis.Registered) }.Styled(appearance),
+                id => from catalog in DisplayModes.Catalog
+                      from keys in DisplayModes.Keys(id)
+                      from verified in IO.lift(() => {
+                          using DisplayModeDescription actual = DisplayModeDescription.GetDisplayMode(id);
+                          using DisplayModeDescription source = DisplayModeDescription.GetDisplayMode(parent);
+                          Assert.NotNull(actual);
+                          Assert.NotNull(source);
+                          DisplayModeInfo entry = Assert.Single(catalog.Filter(mode => mode.Id == id));
+                          Assert.False(entry.InMenu);
+                          Assert.Equal(actual.AllowObjectAssignment, entry.AllowObjectAssignment);
+                          Assert.True(source.DisplayAttributes.ShowEdges);
+                          Assert.All(parallel.Keys.Keys, key => Assert.Equal(Some(Assert.IsType<ModeValue.Whole>(parallel.Keys[key]).Value),
+                              keys.Rows.Find(key).Bind(ModeValue.Number<int>)));
+                          DisplayPipelineAttributes lines = actual.DisplayAttributes;
+                          Assert.True(lines.ShowHiddenLines);
+                          Assert.True(lines.ShowIntersections);
+                          Assert.False(lines.ShowEdges);
+                          Assert.False(lines.ShowSilhouttes);
+                          Assert.False(lines.ShowCreases);
+                          Assert.False(lines.ShowSeams);
+                      })
+                      select verified))));
     }
 
     [Theory]

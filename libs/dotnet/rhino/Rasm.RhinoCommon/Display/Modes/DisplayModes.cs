@@ -20,11 +20,32 @@ namespace Rasm.RhinoCommon.Display.Modes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public enum DisplayModeBasis {
+    Factory,
+    Registered,
+}
+
+public sealed record DisplayModeInfo(Guid Id, string Name, string EnglishName) {
+    public bool InMenu { get; init; }
+    public bool IsTechnical { get; init; }
+    public bool AllowObjectAssignment { get; init; }
+    public bool SupportsShading { get; init; }
+}
+
+public sealed record DisplayModeAppearance(Seq<Step<DisplayModeDescription>> Steps, HashMap<ModeKey, ModeValue> Keys) {
+    public static DisplayModeAppearance operator +(DisplayModeAppearance earlier, DisplayModeAppearance later)
+        => new(earlier.Steps + later.Steps, earlier.Keys.AddOrUpdateRange(later.Keys.AsIterable()));
+}
+
 public sealed record DisplayModeDefinition(string Name, Guid Base) {
+    public Option<DisplayModeBasis> Basis { get; init; }
     public bool InMenu { get; init; } = true;
     public Seq<Step<DisplayModeDescription>> Steps { get; init; }
     public HashMap<ModeKey, ModeValue> Keys { get; init; }
     public Option<PipelineDefinition> Pipeline { get; init; }
+
+    public DisplayModeDefinition Styled(DisplayModeAppearance appearance)
+        => this with { Steps = Steps + appearance.Steps, Keys = Keys.AddOrUpdateRange(appearance.Keys.AsIterable()) };
 
     internal HashMap<ModeKey, ModeValue> Requested
         => Keys.AddOrUpdate(ModeKey.Name, new ModeValue.Text(Name))
@@ -47,10 +68,18 @@ public static class DisplayModes {
 
     public static IO<Guid> Concept => ModeStore.Concept;
 
-    public static IO<Seq<(Guid Id, string Name)>> Available
+    public static IO<Seq<DisplayModeInfo>> Catalog
         => Scopes.Acquired(Calls.Many<DisplayModeDescription>(DisplayModeDescription.GetDisplayModes))
-            .Map(static modes => modes.Filter(static mode => mode.InMenu).Map(static mode => (mode.Id, Name: mode.LocalName)).Strict())
+            .Map(static modes => modes.Map(static mode => new DisplayModeInfo(mode.Id, mode.LocalName, mode.EnglishName) {
+                InMenu = mode.InMenu,
+                IsTechnical = mode.IsTechnical,
+                AllowObjectAssignment = mode.AllowObjectAssignment,
+                SupportsShading = mode.SupportsShading,
+            }).Strict())
             .Bracket().OnMainThread;
+
+    public static IO<Seq<(Guid Id, string Name)>> Available
+        => Catalog.Map(static modes => modes.Filter(static mode => mode.InMenu).Map(static mode => (mode.Id, mode.Name)).Strict());
 
     public static IO<Unit> Select(RhinoViewport viewport, Guid id)
         => With(id, mode => IO.lift(() => {
@@ -90,7 +119,7 @@ public static class DisplayModes {
             from package in IO.lift(FilePath.From(plugIn.GetType().Assembly.Location).Map(static file => file.Folder))
             let id = Id(owner, mode)
             from present in Scopes.Acquired(Calls.Maybe(() => DisplayModeDescription.GetDisplayMode(id))).Map(static found => found.IsSome).Bracket()
-            from basis in ModeStore.Basis(mode.Base)
+            from basis in ModeStore.Basis(mode.Base, mode.Basis)
             from plan in Planned(Records(owner).Child(nameof(Ensure)), id, mode, basis, package, present)
             from changed in plan
             from saved in when(changed.IsSome, IO.lift(DisplayModeDescription.SaveDisplayModes) >> Redrawn).As()
@@ -103,10 +132,11 @@ public static class DisplayModes {
            from present in Scopes.Acquired(Calls.Many(static () => DisplayModeDescription.GetDisplayModes()))
                .Map(static held => toHashMap(held.Map(static mode => (mode.Id, mode.EnglishName))))
                .Bracket().OnMainThread
-           from bases in declared.Map(static row => row.Mode.Base).Distinct().MapM(static id => ModeStore.Basis(id).Map(table => (id, table)))
+           from bases in declared.Map(static row => (row.Mode.Base, row.Mode.Basis)).Distinct()
+               .MapM(static source => ModeStore.Basis(source.Base, source.Basis).Map(table => (source, table)))
            let sources = toHashMap(bases)
            let records = Records(owner)
-           from plans in declared.MapM(row => Planned(records, row.Id, row.Mode, sources[row.Mode.Base], package, present.ContainsKey(row.Id)))
+           from plans in declared.MapM(row => Planned(records, row.Id, row.Mode, sources[(row.Mode.Base, row.Mode.Basis)], package, present.ContainsKey(row.Id)))
            let active = toHashSet(declared.Map(static row => row.Id))
            let candidates = toSeq<(Guid Id, string Name)>(present)
                .Filter(mode => mode.Id == Uuid.NewNameBased(owner, mode.Name) && !active.Contains(mode.Id))
