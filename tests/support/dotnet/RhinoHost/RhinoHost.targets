@@ -100,6 +100,7 @@
     <ItemGroup Label="Rhino Test Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' == 'true'">
         <Compile Include="$(MSBuildThisFileDirectory)RhinoTestHost.cs" Link="Host/RhinoTestHost.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)HostTests.cs" Link="Host/HostTests.cs" Condition="'$(IncludeRhinoHostTests)' == 'true'" />
+        <Compile Include="$(MSBuildThisFileDirectory)PythonEngine.cs" Link="Host/PythonEngine.cs" Condition="'$(IncludeRhinoPythonEngine)' == 'true'" />
         <Compile Include="$(MSBuildThisFileDirectory)Grasshopper2PlugIn.cs" Link="Host/Grasshopper2PlugIn.cs" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
         <RuntimeEnvironmentVariable Include="CsCheck_Threads" Value="1" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'CsCheck'))" />
         <Using Include="$(RootNamespace).SelfRegisteredExtensions" Static="true" />

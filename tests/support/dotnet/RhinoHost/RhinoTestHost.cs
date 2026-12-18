@@ -9,8 +9,6 @@ using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.FileIO;
-using Rhino.PlugIns;
-using Rhino.Runtime;
 using Xunit;
 using Xunit.MicrosoftTestingPlatform;
 using Xunit.Sdk;
@@ -105,20 +103,6 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
             from written in Write(doc, file)
             from attached in IO.lift(() => TestContext.Current.AddAttachment(Path.GetFileName(file), File.ReadAllBytes(file)))
             select unit).Bracket();
-}
-
-[CollectionDefinition]
-public sealed class PythonEngine : ICollectionFixture<PythonEngine>, IAsyncLifetime {
-    private const string Bundle = "RhinoDLR_Python.rhp";
-
-    public async ValueTask InitializeAsync()
-        => _ = await RhinoHost.RunAsync(Calls.Accepted(static () => PythonScript.Create() is not null
-            || (OperatingSystem.IsMacOS()
-                && (PlugIn.LoadPlugIn(Path.Combine(HostUtils.RhinoAssemblyDirectory, "ManagedPlugIns", Bundle, Bundle), out Guid _)
-                    is LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded)
-                && PythonScript.Create() is not null)).OnMainThread).ConfigureAwait(false);
-
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
 
 internal static partial class RhinoProcess {
