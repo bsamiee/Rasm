@@ -110,22 +110,20 @@ Public surface is the SDK an outside project reads:
 Analyzers, suppressors, code fixes, and source generators load into the compiler and editor, and take their structure from those hosts:
 - Stand-alone Roslyn components are products under `products/developer/roslyn/`, one package carrying every assembly under `analyzers/dotnet/cs/`
 - Generators reading properties a library's build files set pack inside that library under `analyzers/dotnet/cs/` (`Rasm.RhinoCommon.Shells`)
-- Analyzers, suppressors, and generators form one assembly free of Workspaces references, as every compilation loads it
+- Analyzers, suppressors, and code fixes form one assembly, as compilers instantiate only types marked `[DiagnosticAnalyzer]`, suppressors included
 - Libraries a component reads pack beside it under `analyzers/dotnet/cs/`, as hosts resolve no package dependencies
-- Code fixes form a sibling `<Assembly>.CodeFixes` project, as fixes need Workspaces assemblies the editor alone loads
-- Fix projects compile their analyzer's `Descriptors.cs` beside `RulePages.cs`, `RuleCodeFix.cs`, and `Analysis/Changes.cs`, and hold no rule logic
-- Assembly references from a fix project back to its analyzer would cycle through the analyzer's build-only fix reference
 - Types implementing an analyzer, generator, or fix are `internal` or `public`, as hosts refuse to load `file` types
 - Generators emit attributes consumers write as post-initialization output marked `[Embedded]` after `AddEmbeddedAttributeDefinition`
 - Use `dotnet:coding` for analyzer registration, binding, and fixes
 
-| [INDEX] | [SMELL]                                                                  | [REBUILD]                                        |
-| :-----: | :----------------------------------------------------------------------- | :----------------------------------------------- |
-|  [01]   | Fix sources pulled from the analyzer folder by glob (`../**/*.Fixes.cs`) | Sibling project folder compiling its own sources |
-|  [02]   | Rule logic or a further analyzer source compiled into a fix project      | Fact stored in the diagnostic its fix reads      |
-|  [03]   | Workspaces reference in the analyzer assembly                            | Fix project holding the code reading it          |
-|  [04]   | Generator attributes in their own assembly or a content file             | Embedded post-initialization output              |
-|  [05]   | Stand-alone Roslyn component under `libs/`                               | `products/developer/roslyn/`                     |
+| [INDEX] | [SMELL]                                                      | [REBUILD]                                    |
+| :-----: | :----------------------------------------------------------- | :------------------------------------------- |
+|  [01]   | `<Assembly>.CodeFixes` project beside its analyzer           | Code fixes inside the analyzer assembly      |
+|  [02]   | Rule logic in a `CodeFixProvider`                            | Fact stored in the diagnostic its fix reads  |
+|  [03]   | Workspaces type reached from an analyzer type                | Code reading it inside a `CodeFixProvider`   |
+|  [04]   | Analyzer discovery by reflection over the assembly's types   | `[DiagnosticAnalyzer]` on each analyzer type |
+|  [05]   | Generator attributes in their own assembly or a content file | Embedded post-initialization output          |
+|  [06]   | Stand-alone Roslyn component under `libs/`                   | `products/developer/roslyn/`                 |
 
 ## [08]-[NAMES]
 
@@ -147,19 +145,19 @@ Names take these forms, with identifier casing from `docs/Naming.md` and test pr
 
 ## [09]-[ENFORCEMENT]
 
-| [INDEX] | [CHECK]            | [REFUSES]                                                 | [SOURCE]                                              |
-| :-----: | :----------------- | :-------------------------------------------------------- | :---------------------------------------------------- |
-|  [01]   | `IDE0130`          | Namespace departing from its folder                       | `.config/dotnet/.globalconfig` severity               |
-|  [02]   | `IDE0161`          | Block-scoped namespaces                                   | `.editorconfig` `csharp_style_namespace_declarations` |
-|  [03]   | `CA1050`           | Types outside a namespace                                 | `.config/dotnet/.globalconfig` severity               |
-|  [04]   | `CA1034`           | Public nested types other than union cases                | `.config/dotnet/.globalconfig`, suppressor `TRZS1034` |
-|  [05]   | `MA0053`           | Unsealed classes, public ones included                    | `.config/dotnet/.globalconfig` options                |
-|  [06]   | `TRZ3001`          | Private members with one reader                           | `products/developer/roslyn/`                          |
-|  [07]   | `TRZ3015`          | Ungranted internal members with one reader                | `products/developer/roslyn/`                          |
-|  [08]   | `TRZ3014`          | Aliases, except between clashing types of 2 assemblies    | `products/developer/roslyn/`                          |
-|  [09]   | `RS1022`, `RS1038` | Workspaces types or references in analyzer assemblies     | `Microsoft.CodeAnalysis.Analyzers`                    |
-|  [10]   | `RS1041`           | Compiler extensions targeting other than `netstandard2.0` | `Microsoft.CodeAnalysis.Analyzers`                    |
-|  [11]   | `RS1043`           | `file` types implementing analyzers, generators, or fixes | `Microsoft.CodeAnalysis.Analyzers`                    |
-|  [12]   | `file-names`       | `.cs` files named after their folder                      | `.config/hk.pkl`                                      |
-|  [13]   | `boundaries`       | Libraries referencing products, project cycles            | `nx.json` `conformance.rules`                         |
-|  [14]   | `tests-layout`     | BenchmarkDotNet outside benchmark and support roots       | `nx.json` `conformance.rules`                         |
+| [INDEX] | [CHECK]        | [REFUSES]                                                 | [SOURCE]                                              |
+| :-----: | :------------- | :-------------------------------------------------------- | :---------------------------------------------------- |
+|  [01]   | `IDE0130`      | Namespace departing from its folder                       | `.config/dotnet/.globalconfig` severity               |
+|  [02]   | `IDE0161`      | Block-scoped namespaces                                   | `.editorconfig` `csharp_style_namespace_declarations` |
+|  [03]   | `CA1050`       | Types outside a namespace                                 | `.config/dotnet/.globalconfig` severity               |
+|  [04]   | `CA1034`       | Public nested types other than union cases                | `.config/dotnet/.globalconfig`, suppressor `TRZS1034` |
+|  [05]   | `MA0053`       | Unsealed classes, public ones included                    | `.config/dotnet/.globalconfig` options                |
+|  [06]   | `TRZ3001`      | Private members with one reader                           | `products/developer/roslyn/`                          |
+|  [07]   | `TRZ3015`      | Ungranted internal members with one reader                | `products/developer/roslyn/`                          |
+|  [08]   | `TRZ3014`      | Aliases, except between clashing types of 2 assemblies    | `products/developer/roslyn/`                          |
+|  [09]   | `RS1022`       | Workspaces types reached from analyzer types              | `.config/dotnet/.globalconfig` relaxed validation     |
+|  [10]   | `RS1041`       | Compiler extensions targeting other than `netstandard2.0` | `Microsoft.CodeAnalysis.Analyzers`                    |
+|  [11]   | `RS1043`       | `file` types implementing analyzers, generators, or fixes | `Microsoft.CodeAnalysis.Analyzers`                    |
+|  [12]   | `file-names`   | `.cs` files named after their folder                      | `.config/hk.pkl`                                      |
+|  [13]   | `boundaries`   | Libraries referencing products, project cycles            | `nx.json` `conformance.rules`                         |
+|  [14]   | `tests-layout` | BenchmarkDotNet outside benchmark and support roots       | `nx.json` `conformance.rules`                         |

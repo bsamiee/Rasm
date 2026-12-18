@@ -300,7 +300,7 @@ Fixes keep meaning in every case they apply to:
 - Fixes keep authored formatting and compose: a fix re-reads current text, and later fixes and rules see the result
 - Suggestions stay within the consumer's stated language version, as Dylint reads each crate's `rust-version` before naming a nightly feature
 - Findings with no fix hold none, in place of a fix returning nothing
-- Roslyn analyzers write fix text within its budget and store it in the diagnostic, and fix assemblies apply stored text with batch FixAll
+- Roslyn analyzers write fix text within its budget and store it in the diagnostic, and code fixes apply stored text with batch FixAll
 
 ### [06.6]-[COST]
 
