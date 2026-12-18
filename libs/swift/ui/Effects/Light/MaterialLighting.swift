@@ -28,6 +28,11 @@ public struct MaterialLighting: Equatable, Sendable {
             let axis = magnitude.isFinite && magnitude > 0 ? aimed / magnitude.squareRoot() : .zero
             return SIMD4(axis, min(max(angularRadius, 0), 1))
         }
+
+        internal func record(in context: EffectContext) -> FinishLightRecord {
+            let resolved = context.resolveLinearSRGB(color)
+            return FinishLightRecord(direction: bearing(), color: SIMD4(resolved.x, resolved.y, resolved.z, 0) * (max(intensity, 0) * resolved.w))
+        }
     }
 
     public struct Film: Equatable, Sendable {
@@ -98,10 +103,7 @@ public struct MaterialLighting: Equatable, Sendable {
     internal static let lightCapacity = 16
 
     internal func lights(in context: EffectContext) -> [FinishLightRecord] {
-        lights.prefix(Self.lightCapacity).map { light in
-            let color = context.resolveLinearSRGB(light.color)
-            return FinishLightRecord(direction: light.bearing(), color: SIMD4(color.x, color.y, color.z, 0) * (max(light.intensity, 0) * color.w))
-        }
+        lights.prefix(Self.lightCapacity).map { $0.record(in: context) }
     }
 
     internal func record(film override: Film?, origin: SIMD3<Float>, scale: Float, opacity: Float, seed: UInt32, context: EffectContext) -> SurfaceFinishRecord {

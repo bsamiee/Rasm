@@ -4,6 +4,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
 #include "overlay_frame.h"
 
 #pragma METAL fp math_mode(relaxed)
@@ -60,13 +61,14 @@ constant uint window_proxy_mode [[function_constant(0)]];
         const float2 phases = metal::smoothstep(float2(0.0F, 0.35F), float2(0.55F, 1.0F), float2(p));
         const float4 target_uv = (float4(inst.target_bounds.xy, inst.target_bounds.xy + inst.target_bounds.zw) - inst.bounds.xyxy) * inv_size.xyxy;
         const float target_near = mirror(oriented(metal::select(target_uv.zw, target_uv.xy, mirrored)).y);
-        const float2 ends = metal::mix(float2(1.0F, 0.0F), float2(target_near), phases);
-        const float warped_along = (along() - ends.y) / metal::max(ends.x - ends.y, 1e-4F);
-        const float funnel = 0.5F - 0.5F * metal::fast::cospi(metal::saturate(warped_along));
+        const float2 ends = metal::mix(float2(1.0F, 0.0F), float2(target_near), phases).yx;
         const float center = oriented(0.5F * (target_uv.xy + target_uv.zw)).x;
         const float scale = oriented(metal::max(inst.target_bounds.zw, float2(1.0F)) * inv_size).x;
-        const float warped_across = center + (oriented(uv).x - center) / metal::max(metal::mix(1.0F, scale, funnel * phases.x), 1e-3F);
-        return oriented(float2(warped_across, mirror(warped_along)));
+        const Funnel_sample warped = funnel_source(float2(oriented(uv).x, along()), ends, center, [&](const float y) -> Funnel_section {
+            const float funnel = 0.5F - 0.5F * metal::fast::cospi(metal::saturate(y));
+            return {center, metal::mix(1.0F, scale, funnel * phases.x)};
+        });
+        return oriented(float2(warped.point.x, mirror(warped.point.y)));
     };
     const auto blocked = [&] {
         const float2 cell = metal::min(metal::max(inst.pixel_block_size * (1.0F + p * 8.0F), 1.0F) * inv_size, 1.0F);

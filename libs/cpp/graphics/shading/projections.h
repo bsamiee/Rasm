@@ -71,6 +71,16 @@ struct Projected {
     float depth;
 };
 
+struct Funnel_section {
+    float center;
+    float width;
+};
+
+struct Funnel_sample {
+    float2 point;
+    float2 scale;
+};
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float depth_background_limit = 1e9F;
@@ -78,6 +88,15 @@ constexpr constant float depth_background_limit = 1e9F;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto surface_depth(const float distance) -> bool { return distance > 0.0F && distance < depth_background_limit; }
+
+template <typename Profile>
+static inline auto funnel_source(const float2 point, const float2 ends, const float source_center, const Profile profile) -> Funnel_sample {
+    const float height = metal::max(ends.y - ends.x, 1e-4F);
+    const float along = (point.y - ends.x) / height;
+    const Funnel_section section = profile(along);
+    const float width = metal::max(section.width, 1e-3F);
+    return {float2(source_center + (point.x - section.center) / width, along), float2(width, height)};
+}
 
 static inline auto extent_of(const metal_projection_parameters lens) -> float2 { return float2(float(lens.width), float(lens.height)); }
 

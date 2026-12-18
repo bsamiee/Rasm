@@ -436,6 +436,7 @@ Tags:
   Fields:
   - {Name: blur_radius, SwiftName: blurRadius}
 - {Name: shader_transition_shutter, SwiftName: TransitionShutter}
+- {Name: shader_transition_material, SwiftName: TransitionMaterial}
 - {Name: shader_cross_zoom, SwiftName: CrossZoom}
 - {Name: shader_whip_pan, SwiftName: WhipPan}
 - {Name: shader_page_curl, SwiftName: PageCurl}

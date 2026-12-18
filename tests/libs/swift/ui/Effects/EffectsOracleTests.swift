@@ -5,6 +5,7 @@ internal import Foundation
 internal import Interface
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import TestSupport
 internal import Testing
@@ -67,6 +68,24 @@ struct EffectsOracleTests {
         _ = try await ticket.completion()
         let pixel = try output.texel(0, 0, as: SIMD4<Float>.self)
         #expect(pixel.indices.allSatisfy { abs(pixel[$0] - expected[$0]) <= 0.002 })
+    }
+
+    @Test(.metal4, arguments: [true, false]) func foldedPanelReflectsTheAuthoredLightColor(_ red: Bool) async throws {
+        let device = try MetalDevice.current
+        let ring = try FrameRing(device: device, depth: .double)
+        let source = try device.makeTexture(width: 8, height: 8, usage: .shaderRead) { _, _ in SIMD4<UInt8>(64, 64, 64, 255) }
+        let output = try device.makeTexture(width: source.width, height: source.height, pixelFormat: .rgba32Float)
+        let color = Color(.sRGBLinear, red: red ? 1 : 0, green: 0, blue: red ? 0 : 1)
+        let material = ImageTransition.Material(light: .init(direction: SIMD3(1, 0, 1), intensity: 3, color: color))
+        let pixels = PixelEncoding(space: .extendedLinearSRGB)
+        let ticket = try await ring.submit { graph throws(RenderingError) in
+            try ImageTransition.panelFold(folds: 1, depth: 0, shade: 1, material: material).encode(
+                from: source, progress: 0.5, into: output, graph: &graph, pixels: (pixels, nil, pixels), budget: .full)
+        }
+        _ = try await ticket.completion()
+        let pixel = try output.texel(4, 4, as: SIMD4<Float>.self)
+        #expect(red ? pixel.x > pixel.z : pixel.z > pixel.x)
+        #expect(pixel.w == 0.5)
     }
 
     @EffectChain private static func composedFour() -> EffectChain {

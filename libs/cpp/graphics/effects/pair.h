@@ -8,7 +8,9 @@
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
+#include "lighting.h"
 #include "transitions.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -205,6 +207,21 @@ static inline auto paired(const shader_whip_pan pan, const Pair_location locatio
     });
 }
 
+static inline auto folded_material(const shader_transition_material material,
+    const float4 pixel, const float2 axis, const float tilt, const float facing, const float crease) -> float4 {
+    const auto lit = [&] {
+        const float3 normal(axis * tilt, facing);
+        const float3 tangent(-axis.y, axis.x, 0.0F);
+        const float3 straight = unpremultiply_translucent(pixel).rgb;
+        const Surface_lobes lobes = surface_lobes({normal, tangent, straight, float3(0.0F, 0.0F, 1.0F), material.roughness, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, float4(0.0F)});
+        const float3 direct = lit_lobe(lobes, material.light.direction) * material.light.color.rgb;
+        const float visibility = 1.0F - material.occlusion * crease;
+        const float3 shaded = visibility * metal::mix(direct * pixel.a, pixel.rgb, material.ambient);
+        return float4(metal::mix(pixel.rgb, shaded, metal::abs(tilt)), pixel.a);
+    };
+    return tilt == 0.0F || pixel.a == 0.0F ? pixel : lit();
+}
+
 template <typename Sources>
 static inline auto paired(const shader_page_curl page, const Pair_location location, const float progress, const Sources sources) -> float4 {
     const float2 point = location.uv * location.extent;
@@ -226,13 +243,8 @@ static inline auto paired(const shader_page_curl page, const Pair_location locat
     const float under_shadow = metal::saturate(cast * (d < radius ? 0.65F + 0.35F * fraction : 1.0F));
     const float4 under = sources.to(location.uv) * float4(float3(1.0F - under_shadow), 1.0F);
     const float4 sheet = back || front ? sources.from(back ? back_uv : front_uv) : float4(0.0F);
-    const float front_shade = d > 0.0F && d < radius ? metal::mix(1.0F, 0.84F, fraction * fraction) : 1.0F;
-    const float roll_light = metal::fast::cos(turn);
-    const float spec = 0.24F * metal::fast::powr(metal::saturate(metal::sin(turn * 1.15F)), 6.0F);
-    const float4 paper_base = blend_normal_premul(sheet, premultiply(page.back, sheet.a));
-    const float4 paper = float4(paper_base.rgb * metal::mix(page.shade, 1.08F, 0.35F + 0.65F * roll_light) + float3(spec * paper_base.a), paper_base.a);
-    const float4 front_page = float4(sheet.rgb * front_shade, sheet.a);
-    return blend_normal_premul(under, back ? paper : front_page);
+    const float4 paper = back ? blend_normal_premul(sheet, premultiply(page.back, sheet.a)) : sheet;
+    return blend_normal_premul(under, folded_material(page.material, paper, normal, back ? fraction : -fraction, metal::fast::cos(turn), fraction));
 }
 
 template <typename Sources>
@@ -253,10 +265,9 @@ static inline auto paired(const shader_tile_flip flip, const Pair_location locat
     const float2 uv = center + metal::clamp(unprojected, -0.5F, 0.5F) / count;
     const bool visible = divisor > 0.0F && metal::all(metal::abs(unprojected) < 0.5F);
     const float4 tile = !visible ? float4(0.0F) : facing >= 0.0F ? sources.from(uv) : sources.to(uv);
-    const float sheen = 0.14F * metal::fast::powr(metal::sinpi(p), 2.0F) * (1.0F - metal::abs(along));
-    const float shade = metal::mix(flip.shade, 1.0F, metal::abs(facing));
-    const float4 lit_tile = float4(tile.rgb * shade + float3(sheen * tile.a), tile.a);
-    const float gap_shadow = !visible ? 0.28F * metal::sinpi(p) : 0.0F;
+    const float tilt = metal::sinpi(p);
+    const float4 lit_tile = folded_material(flip.material, tile, direction, metal::copysign(tilt, facing), metal::abs(facing), 0.0F);
+    const float gap_shadow = !visible ? flip.material.occlusion * tilt : 0.0F;
     const float4 base = blend_normal_premul(pair_mix(sources, location.uv, location.uv, p) * float4(float3(1.0F - gap_shadow), 1.0F), premultiply(flip.ground));
     return blend_normal_premul(base, lit_tile);
 }
@@ -275,13 +286,11 @@ static inline auto paired(const shader_panel_fold fold, const Pair_location loca
     const float projection = facing - depth * alternating * local;
     const float unfolded = local / metal::max(projection, 1e-5F);
     const float2 uv = metal::saturate(location.uv + axis * ((metal::clamp(unfolded, -0.5F, 0.5F) - local) * reach / folds));
-    const float crease = metal::smoothstep(0.36F, 0.5F, metal::abs(unfolded)) * (1.0F - facing) * 0.22F;
-    const float shade = (1.0F - fold.shade * (1.0F - facing) * (0.72F + 0.28F * alternating)) * (1.0F - crease);
-    const float highlight = (1.0F - metal::abs(unfolded) * 2.0F) * (1.0F - facing) * metal::max(0.0F, alternating) * 0.08F;
+    const float crease = metal::smoothstep(0.36F, 0.5F, metal::abs(unfolded));
     const float4 target = sources.to(location.uv);
     const bool covered = metal::abs(unfolded) < 0.5F && projection > 0.0F;
-    const float4 panel = sources.from(uv);
-    return covered ? metal::mix(float4(panel.rgb * shade + float3(highlight * panel.a), panel.a), target, progress) : target;
+    const auto panel = [&]() { return folded_material(fold.material, sources.from(uv), axis, alternating * metal::sinpi(0.5F * progress), facing, crease); };
+    return covered ? metal::mix(panel(), target, progress) : target;
 }
 
 // --- [REVEALS]
@@ -306,17 +315,16 @@ static inline auto paired(const shader_liquid_wipe wipe, const Pair_location at,
 template <typename Sources>
 static inline auto paired(const shader_genie_warp warp, const Pair_location at, const float p, const Sources sources) -> float4 {
     const float lift = p * warp.lift;
-    const float sy = metal::max(1.0F - lift, 1e-4F);
-    const float y = (at.uv.y - lift) / sy;
-    const float curve = metal::smoothstep(0.0F, 1.0F, metal::saturate(y));
-    const float bell = curve * curve * (3.0F - 2.0F * curve);
-    const float sx = metal::max(1.0F - warp.pinch * p * bell, 1e-3F);
-    const float cx = metal::mix(0.5F, warp.target, p * bell);
-    const float2 source((at.uv.x - cx) / sx + 0.5F, y);
-    const float2 inset = metal::min(source, 1.0F - source) * float2(sx, sy) * at.extent;
+    const auto profile = [&](const float along) -> Funnel_section {
+        const float curve = metal::smoothstep(0.0F, 1.0F, along);
+        const float share = p * metal::smoothstep(0.0F, 1.0F, curve);
+        return {metal::mix(0.5F, warp.target, share), 1.0F - warp.pinch * share};
+    };
+    const Funnel_sample source = funnel_source(at.uv, float2(lift, 1.0F), 0.5F, profile);
+    const float2 inset = metal::min(source.point, 1.0F - source.point) * source.scale * at.extent;
     const float edge = metal::min(inset.x, inset.y);
     const float outside = 1.0F - metal::smoothstep(-1.0F, 1.5F, edge);
-    return pair_mix(sources, metal::saturate(source), at.uv, metal::max(outside, metal::smoothstep(warp.lift, 1.0F, p)));
+    return pair_mix(sources, metal::saturate(source.point), at.uv, metal::max(outside, metal::smoothstep(warp.lift, 1.0F, p)));
 }
 
 template <typename Sources>

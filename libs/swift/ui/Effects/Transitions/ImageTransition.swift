@@ -158,17 +158,33 @@ public enum ImageTransition: Equatable, Sendable {
         }
     }
 
+    public struct Material: Equatable, Sendable {
+        public let light: MaterialLighting.Light
+        public let roughness: Float
+        public let occlusion: Float
+
+        public init(light: MaterialLighting.Light = .key, roughness: Float = 0.48, occlusion: Float = 0.24) {
+            self.light = light
+            self.roughness = min(max(roughness, 0.05), 1)
+            self.occlusion = min(max(occlusion, 0), 1)
+        }
+
+        fileprivate func record(ambient: Float, context: EffectContext) -> TransitionMaterial {
+            TransitionMaterial(light: light.record(in: context), ambient: ambient, roughness: roughness, occlusion: occlusion)
+        }
+    }
+
     case linearCrossfade(highlightWeight: CGFloat = 0)
     case mapWipe(Map, softness: CGFloat = 0.04, edge: Edge? = nil, inverted: Bool = false)
     case containerMorph(from: CGRect, to: CGRect, fromRadius: CGFloat = 12, toRadius: CGFloat = 20, overlap: CGFloat = 0.65, shadow: Color = .clear, shadowFeather: CGFloat = 8)
     case displaceCrossfade(Displacement = .noise(), strength: CGFloat = 24, angle: Angle = .zero)
     case crossZoom(center: UnitPoint = .center, strength: CGFloat = 0.65, blur: CGFloat = 1, taps: Int = 14, seed: UInt32 = 1, shutter: Shutter = .init())
     case whipPan(angle: Angle = .zero, distance: CGFloat = 100, blur: CGFloat = 0.28, taps: Int = 16, seed: UInt32 = 1, shutter: Shutter = .init())
-    case pageCurl(corner: Corner = .bottomTrailing, radius: CGFloat = 28, back: Color = .white.opacity(0.7), shadow: CGFloat = 0.35, shade: CGFloat = 0.56)
+    case pageCurl(corner: Corner = .bottomTrailing, radius: CGFloat = 28, back: Color = .white.opacity(0.7), shadow: CGFloat = 0.35, shade: CGFloat = 0.56, material: Material = .init())
     case tileFlip(
         columns: Int = 8, rows: Int? = nil, axis: Angle = .zero, delay: Map = .direction(.degrees(35)), delayAmount: CGFloat = 0.35, perspective: CGFloat = 0.35, ground: Color = .clear,
-        shade: CGFloat = 0.65)
-    case panelFold(folds: Int = 6, axis: Angle = .zero, depth: CGFloat = 0.35, shade: CGFloat = 0.45)
+        shade: CGFloat = 0.65, material: Material = .init())
+    case panelFold(folds: Int = 6, axis: Angle = .zero, depth: CGFloat = 0.35, shade: CGFloat = 0.45, material: Material = .init())
 
     public static let burnThrough = Self.mapWipe(
         .coverage(.clouds(scale: 0.16, octaves: 4, seed: 19), along: .degrees(28), influence: 0.55), softness: 0.015,
@@ -195,9 +211,10 @@ public enum ImageTransition: Equatable, Sendable {
         switch self {
         case .mapWipe(_, _, let edge?, _): [edge.leading, edge.trailing]
         case .containerMorph(_, _, _, _, _, let shadow, _): [shadow]
-        case .pageCurl(_, _, let back, _, _): [back]
-        case .tileFlip(_, _, _, _, _, _, let ground, _): [ground]
-        case .linearCrossfade, .mapWipe, .displaceCrossfade, .crossZoom, .whipPan, .panelFold, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .geometricGrid,
+        case .pageCurl(_, _, let back, _, _, let material): [back, material.light.color]
+        case .tileFlip(_, _, _, _, _, _, let ground, _, let material): [ground, material.light.color]
+        case .panelFold(_, _, _, _, let material): [material.light.color]
+        case .linearCrossfade, .mapWipe, .displaceCrossfade, .crossZoom, .whipPan, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .geometricGrid,
             .fluidDust:
             []
         }
@@ -240,7 +257,7 @@ public enum ImageTransition: Equatable, Sendable {
 
     private var order: Coverage? {
         switch self {
-        case .mapWipe(.coverage(let coverage, _, _), _, _, _), .geometricGrid(_, _, _, .coverage(let coverage, _, _)), .tileFlip(_, _, _, .coverage(let coverage, _, _), _, _, _, _): coverage
+        case .mapWipe(.coverage(let coverage, _, _), _, _, _), .geometricGrid(_, _, _, .coverage(let coverage, _, _)), .tileFlip(_, _, _, .coverage(let coverage, _, _), _, _, _, _, _): coverage
         default: nil
         }
     }
@@ -371,29 +388,29 @@ public enum ImageTransition: Equatable, Sendable {
                 let reach = SIMD2(min(extent.x, span * abs(cos(Double(rotation)))), min(extent.y, span * abs(sin(Double(rotation)))))
                 return Resolved(WhipPan(distance: distance, angle: rotation, shutter: exposure), reach: reach)
             }()
-        case .pageCurl(let corner, let radius, let back, let shadow, let shade):
+        case .pageCurl(let corner, let radius, let back, let shadow, let shade, let material):
             {
                 let radius = max(0.5, Double(radius))
                 let record = PageCurl(
                     back: context.resolveLinearSRGB(back), corner: corner.position(isRTL: context.isRTL).normalized, radius: Float(radius), shadow: transitionProgress(shadow),
-                    shade: transitionProgress(shade))
+                    material: material.record(ambient: transitionProgress(shade), context: context))
                 return Resolved(record, reach: SIMD2(repeating: radius * .pi) * extent / hypot(extent.x, extent.y))
             }()
-        case .tileFlip(let columns, let rows, let axis, let delay, let amount, let perspective, let color, let shade):
+        case .tileFlip(let columns, let rows, let axis, let delay, let amount, let perspective, let color, let shade, let material):
             {
                 let columns = min(max(columns, 1), 512)
                 let rows = min(max(rows ?? Int((CGFloat(columns) * CGFloat(extent.y / extent.x)).rounded()), 1), 512)
                 let count = SIMD2(Double(columns), Double(rows))
                 let record = TileFlip(
                     ground: context.resolveLinearSRGB(color), map: sampled ? .sampled : delay.record(at: context.time), count: SIMD2<Float>(count), angle: Float(axis.radians),
-                    perspective: Float(max(0, perspective)), delay: min(0.95, transitionProgress(amount)), shade: transitionProgress(shade))
+                    perspective: Float(max(0, perspective)), delay: min(0.95, transitionProgress(amount)), material: material.record(ambient: transitionProgress(shade), context: context))
                 return Resolved(record, reach: extent / count, grid: delay.grid)
             }()
-        case .panelFold(let folds, let axis, let depth, let shade):
+        case .panelFold(let folds, let axis, let depth, let shade, let material):
             {
                 let folds = min(max(folds, 1), 128)
                 let direction = SIMD2(abs(cos(axis.radians)), abs(sin(axis.radians)))
-                let record = PanelFold(folds: Float(folds), angle: Float(axis.radians), depth: Float(max(0, depth)), shade: transitionProgress(shade))
+                let record = PanelFold(folds: Float(folds), angle: Float(axis.radians), depth: Float(max(0, depth)), material: material.record(ambient: 1 - transitionProgress(shade), context: context))
                 return Resolved(record, reach: direction * (direction.x + direction.y) * extent / Double(folds))
             }()
         }

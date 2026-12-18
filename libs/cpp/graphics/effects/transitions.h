@@ -10,6 +10,7 @@
 #include "../shading/aperture.h"
 #include "../shading/color.h"
 #include "coverage.h"
+#include "material.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -104,12 +105,19 @@ typedef struct shader_whip_pan {
     shader_transition_shutter shutter;
 } shader_whip_pan;
 
+typedef struct shader_transition_material {
+    shader_finish_light light;
+    float ambient;
+    float roughness;
+    float occlusion;
+} shader_transition_material;
+
 typedef struct shader_page_curl {
     simd_float4 back;
     simd_float2 corner;
     float radius;
     float shadow;
-    float shade;
+    shader_transition_material material;
 } shader_page_curl;
 
 typedef struct shader_tile_flip {
@@ -119,14 +127,14 @@ typedef struct shader_tile_flip {
     float angle;
     float perspective;
     float delay;
-    float shade;
+    shader_transition_material material;
 } shader_tile_flip;
 
 typedef struct shader_panel_fold {
     float folds;
     float angle;
     float depth;
-    float shade;
+    shader_transition_material material;
 } shader_panel_fold;
 
 typedef struct shader_bokeh_dissolve {
@@ -241,9 +249,10 @@ static_assert(sizeof(shader_displace_crossfade) == 24U && alignof(shader_displac
 static_assert(sizeof(shader_transition_shutter) == 24U && alignof(shader_transition_shutter) == 8U);
 static_assert(sizeof(shader_cross_zoom) == 40U && alignof(shader_cross_zoom) == 8U);
 static_assert(sizeof(shader_whip_pan) == 32U && alignof(shader_whip_pan) == 8U);
-static_assert(sizeof(shader_page_curl) == 48U && alignof(shader_page_curl) == 16U);
-static_assert(sizeof(shader_tile_flip) == 128U && alignof(shader_tile_flip) == 16U);
-static_assert(sizeof(shader_panel_fold) == 16U && alignof(shader_panel_fold) == 4U);
+static_assert(sizeof(shader_transition_material) == 48U && alignof(shader_transition_material) == 16U);
+static_assert(sizeof(shader_page_curl) == 80U && alignof(shader_page_curl) == 16U);
+static_assert(sizeof(shader_tile_flip) == 176U && alignof(shader_tile_flip) == 16U);
+static_assert(sizeof(shader_panel_fold) == 64U && alignof(shader_panel_fold) == 16U);
 static_assert(sizeof(shader_bokeh_dissolve) == 44U && alignof(shader_bokeh_dissolve) == 4U);
 static_assert(sizeof(shader_flow_morph) == 12U && alignof(shader_flow_morph) == 4U);
 static_assert(sizeof(shader_depth_push) == 12U && alignof(shader_depth_push) == 4U);
