@@ -78,7 +78,6 @@ internal static class DarkroomModel {
         Widget composed = session.Hidden || view.CornerHeld ? picture
             : walking ? picture + Prints(state, cache)
             : !editing || view.Proof.IsSome ? picture
-            : pointed.IsSome ? picture + Brackets(room, frame)
             : picture + tool.Map(current => current switch {
                 PictureTool.Layers or PictureTool.Strip => Widget.Empty,
                 PictureTool.Light => LightPoint.Of(room, frame, view.Spot),

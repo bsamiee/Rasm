@@ -129,7 +129,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from held in atomicIO(() => slot.Value.Map(static owned => owned.Value))
             from local in RenderJob.Current(doc).Bind(found => found.IsSome ? IO.pure(found) : RenderSession.Latest(new Renderer.Current(), Some(doc)))
             from session in local.Map(static found => IO.pure(Some(found))).IfNone(() =>
-                held.Bind(static picture => picture.Session).Traverse(RenderSession.Find).As().Map(static found => found.Flatten()))
+                held.Bind(static picture => picture.SessionId).Traverse(RenderSession.Find).As().Map(static found => found.Flatten()))
             from state in session.Traverse(static found => found.State.Map(status => (found.Id, State: status))).As()
             let stopped = state.Filter(static item => item.State.Valuable
                 && (item.State.Canceled || item.State.Status is RenderStatus.Canceled or RenderStatus.Aborted or RenderStatus.Failed))
@@ -190,7 +190,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         public Guid Id => id;
         public int Moment => moment;
         public Option<DateTime> Written => written;
-        public Option<Guid> Session => session;
+        public Option<Guid> SessionId => session;
         public bool Final => final;
         public Atom<long> Edit { get; } = Atom(0L);
 

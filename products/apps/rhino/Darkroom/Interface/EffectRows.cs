@@ -683,11 +683,10 @@ internal static class EffectRows {
         public Field<Effect> Read<T>() where T : notnull
             => Property is Property<Effect, T> member
                 ? new Field<Effect, T>(member) {
-                    Control = new FieldForm<T>.Drawn(bound => (Expanded, bound.Domain) switch {
-                        (false, Domain<T>.Measured) => Track(bound with { Name = Name }, Slider.Plain, label: Caption) with { Ends = Ends },
-                        _ => new View.Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal),
-                            new Reading<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row },
-                    }),
+                    Control = new FieldForm<T>.Drawn(bound => !Expanded && bound.Domain is Domain<T>.Measured
+                        ? Track(bound with { Name = Name }, Slider.Plain, label: Caption) with { Ends = Ends }
+                        : new View.Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal),
+                            new Reading<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row }),
                 }
                 : Fault.Of(UIReason.Derived, Property.Key).Throw<Field<Effect>>();
     }
