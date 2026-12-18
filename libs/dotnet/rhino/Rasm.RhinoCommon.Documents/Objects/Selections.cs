@@ -35,7 +35,7 @@ public sealed partial class SelectionChange {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Selection(
-    Seq<(Guid Id, ObjectSelection State)> Objects, Seq<(Guid ObjectId, ComponentIndex Component)> SubObjects, Seq<(Guid OwnerId, int Index)> Grips) {
+    Seq<(Guid Id, ObjectSelection State)> Objects, Seq<(Guid ObjectId, ComponentIndex Component)> SubObjects, Seq<GripReference> Grips) {
 
     // --- [READS]
 
@@ -56,7 +56,7 @@ public sealed record Selection(
             .Map(static ((Seq<RhinoObject> Grips, Seq<RhinoObject> Objects) held) => new Selection(
                 held.Objects.Map(static found => (found.Id, State: ObjectSelection.Of(found))).Filter(static row => row.State.On).Strict(),
                 held.Objects.Bind(static found => Conversions.Rows(found.GetSelectedSubObjects()).Map(component => (found.Id, component))).Strict(),
-                toSeq(held.Grips.OfType<GripObject>()).Map(static grip => (grip.OwnerId, grip.Index)).Strict()))
+                toSeq(held.Grips.OfType<GripObject>()).Choose(GripReference.Of).Strict()))
             .OnMainThread;
 
     // --- [WRITES]
@@ -88,8 +88,8 @@ public sealed record Selection(
         return Calls.Each(ids, (id, index) => Conversions.Required(doc.Objects.FindId(id), index, id))
             .Bind(found => {
                 FrozenDictionary<Guid, RhinoObject> owners = found.ToFrozenDictionary(static owner => owner.Id);
-                FrozenDictionary<(Guid, int), GripObject> available = Grips.Map(static row => row.OwnerId).Distinct()
-                    .Bind(id => Conversions.Rows(owners[id].GetGrips())).ToFrozenDictionary(static grip => (grip.OwnerId, grip.Index));
+                FrozenDictionary<GripReference, GripObject> available = Grips.Map(static row => row.OwnerId).Distinct()
+                    .Bind(id => GripReference.Available(owners[id])).ToFrozenDictionary(static row => row.Reference, static row => row.Grip);
                 return Calls.Each(Grips, (key, index) => available.TryGetValue(key, out GripObject? grip)
                         ? Fin.Succ(grip)
                         : Fault.Of(RhinoReason.Missing, key, index))

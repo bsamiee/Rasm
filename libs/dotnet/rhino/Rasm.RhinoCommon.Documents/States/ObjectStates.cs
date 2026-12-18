@@ -215,7 +215,7 @@ public sealed class NamedSelections : NamedTable {
     internal static IO<Selection> Recorded(RhinoDoc doc, string name)
         => Scopes.Acquired(IO.lift(() => Conversions.Rows(doc.NamedSelections.Objects(name))))
             .Map(static references => references.Fold(Selection.Empty, static (held, row) => row.Object() switch {
-                GripObject grip => held with { Grips = held.Grips.Add((grip.OwnerId, grip.Index)) },
+                GripObject grip => held with { Grips = held.Grips + GripReference.Of(grip).ToSeq() },
                 _ when row.GeometryComponentIndex is var part && !part.IsUnset() => held with { SubObjects = held.SubObjects.Add((row.ObjectId, part)) },
                 _ => held with { Objects = held.Objects.Add((row.ObjectId, ObjectSelection.Persistent)) },
             }))

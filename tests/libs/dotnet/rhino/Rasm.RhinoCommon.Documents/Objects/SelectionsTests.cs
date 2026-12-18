@@ -14,11 +14,11 @@ public sealed class SelectionsTests {
             from held in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             let owner = doc.Objects.AddLine(Point3d.Origin, new Point3d(2, 3, 5))
             from selected in Calls.Accepted(() => doc.Objects.Select(held))
-            from result in new Selection([], [], [(owner, 0)]).Select(doc, SelectionChange.Replaced).Try().Run().As()
+            from result in new Selection([], [], [new GripReference.Indexed(owner, Guid.Empty, 0)]).Select(doc, SelectionChange.Replaced).Try().Run().As()
             select (held, owner, result, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: false, includeGrips: false)).Id)));
 
         Fault<RhinoReason> missing = Expect.FailedReason(result, RhinoReason.Missing);
-        Assert.Equal((owner, 0), Assert.IsType<(Guid, int)>(missing.Subject));
+        Assert.Equal(new GripReference.Indexed(owner, Guid.Empty, 0), Assert.IsType<GripReference.Indexed>(missing.Subject));
         Assert.Equal(held, selected);
     }
 

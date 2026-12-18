@@ -24,9 +24,38 @@ public closed record GripSet {
     public sealed record Custom(Guid Kind) : GripSet;
 }
 
+public closed record GripReference(Guid OwnerId, Guid Kind) {
+    public sealed record Indexed(Guid OwnerId, Guid Kind, int Index) : GripReference(OwnerId, Kind);
+
+    public sealed record SubD(Guid OwnerId, Guid Kind, uint ComponentId) : GripReference(OwnerId, Kind);
+
+    public static Option<GripReference> Of(GripObject grip)
+        => Optional(grip.Owner).Map(owner => Of(owner.Id, owner.EnabledGripsId, grip));
+
+    public IO<GripObject> Find(RhinoDoc doc)
+        => IO.lift(() => Conversions.Required(doc.Objects.FindId(OwnerId), subject: this)
+            .Bind(owner => Available(owner).Find(row => row.Reference == this).Map(static row => row.Grip).ToFin(Fault.Of(RhinoReason.Missing, this))))
+            .OnMainThread;
+
+    internal static Seq<(GripReference Reference, GripObject Grip)> Available(RhinoObject owner) {
+        Guid id = owner.Id;
+        Guid kind = owner.EnabledGripsId;
+        return Conversions.Rows(owner.GetGrips()).Map(grip => (Of(id, kind, grip), grip));
+    }
+
+    private static GripReference Of(Guid owner, Guid kind, GripObject grip)
+        => grip.SubDComponentId switch {
+            0u => new Indexed(owner, kind, grip.Index),
+            var component => new SubD(owner, kind, component),
+        };
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static unsafe class Grips {
+    public static IO<Seq<GripReference>> Read(RhinoDoc doc, ObjectTarget owners)
+        => owners.In(doc).Map(static found => found.Bind(GripReference.Available).Map(static row => row.Reference).Strict()).OnMainThread;
+
     public static IO<Seq<Guid>> Commit(RhinoDoc doc, ObjectTarget owners, GripCommit commit)
         => (from valid in IO.lift(() => Conversions.Known(commit))
             from found in owners.In(doc)
