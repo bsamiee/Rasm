@@ -54,7 +54,18 @@ const single = (sourceCode: SourceCode, node: ESTree.VariableDeclarator, name: s
 const isShadowed = ({ childScopes }: Scope, name: string): boolean => childScopes.some((child) => child.set.has(name) || isShadowed(child, name));
 
 const canRename = (variable: Variable | undefined, name: string): boolean =>
-    variable !== undefined && !Scopes.binds(variable.scope, name) && !isShadowed(variable.scope, name) && !variable.scope.through.some(({ identifier }) => identifier.name === name) && variable.references.every(({ from }) => !Scopes.binds(from, name));
+    variable !== undefined &&
+    !Scopes.binds(variable.scope, name) &&
+    !isShadowed(variable.scope, name) &&
+    !variable.scope.through.some(({ identifier }) => identifier.name === name) &&
+    variable.references.every(({ from }) => !Scopes.binds(from, name)) &&
+    variable.scope.variables.every(
+        ({ identifiers: [declared] }) =>
+            declared === undefined ||
+            declared.name === name ||
+            declared.range[0] >= (variable.identifiers[0]?.range[0] ?? 0) ||
+            ((declared.parent.type !== 'ImportSpecifier' || Exports.name(declared.parent.imported) !== name) && [declared.parent, declared.parent.parent].every((holder) => holder?.type !== 'Property' || Nodes.key(holder) !== name)),
+    );
 
 const rootName = (name: ESTree.TSTypeName): ESTree.IdentifierReference | undefined => {
     const root = name.type === 'TSQualifiedName' ? rootName(name.left) : name;

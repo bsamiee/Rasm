@@ -32,4 +32,4 @@ export { a, left };
 
 ## [04]-[FIX]
 
-`oxlint --fix` removes the second name and writes the first at every read. Exported names, generic type aliases, and names colliding with a local declaration stay for a manual rename.
+`oxlint --fix` removes the second name and writes the first at every read. Exported names, generic type aliases, names colliding with a local declaration, and a rename of a key or import that an earlier binding in the same scope also renames stay for a manual rename.
