@@ -175,7 +175,7 @@ internal static class Typesetting {
             ? [] : [.. text.Select(UScript.GetScript)];
         int first = System.Array.Find(scripts, Specific);
         return scripts.Any(script => script != first && Specific(script))
-            ? toSeq(scripts.Scan(first, static (held, script) => Specific(script) ? script : held).Skip(1).Index()
+            ? toSeq(SuperEnumerable.Scan(scripts, first, static (held, script) => Specific(script) ? script : held).Skip(1).Index()
                 .GroupAdjacent(static point => point.Item)
                 .Select(run => (text.SubSlice(run.First().Index, run.Count()),
                     style with { Script = Script.Parse(UScript.GetShortName(run.Key)) }))).Strict()

@@ -142,7 +142,7 @@ internal sealed record RoleStyle {
                     .MaxItemsBy(candidate => candidate.Contrast(over))).Head),
             ColorValue.Relative relative => Color(relative.From, path).Map(origin => relative.Shifted(origin.ToUnicolour()).Mapped(Solved.Theme.Palette.Gamut)),
         } || value.Fallback.Bind(fallback => Color(fallback, path))
-            || (value is ColorValue.Current current && current.Channel == Channel.Text ? Some(Colors.Inked(Type.Ink).ToSKColorF()) : None))
+            || (value is ColorValue.Current { Channel: var channel } && channel == Channel.Text ? Some(Colors.Inked(Type.Ink).ToSKColorF()) : None))
             .Map(color => color.WithAlpha(color.Alpha * (float)value.Alpha));
 
     private Option<SKColorF> CurrentColor(Channel channel, Option<StyleState> state, Seq<ColorValue> path)
