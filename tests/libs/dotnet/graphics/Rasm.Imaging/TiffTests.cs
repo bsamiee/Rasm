@@ -71,17 +71,24 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Acescg, new Transfer.Linear())),
             PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, static at => new(at.Index + 0.25f, -0.5f, 2f, 1f))));
         string path = await fixtures.PathAsync("camera.dng");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
             await new ImageFile.Dng(frame, "Camera", Some(1.5f), Some(UnitsNet.Length.FromInches(2d)), Some(2.8f))
-                .Write(MetadataSamples.Studio, stream).RunAsync(TestContext.Current.CancellationToken);
+                .Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
 
-        using Tiff tiff = Tiff.Open(path, "r");
-        Assert.NotNull(tiff);
-        Assert.Equal(TiffPhotometricInterpretation.LinearRaw, (TiffPhotometricInterpretation)tiff.GetField(TiffTag.PHOTOMETRIC)[0].ToInt());
-        Assert.Equal((32, SampleFormat.IEEEFP), (tiff.GetField(TiffTag.BITSPERSAMPLE)[0].ToInt(), (SampleFormat)tiff.GetField(TiffTag.SAMPLEFORMAT)[0].ToInt()));
-        Assert.True(tiff.ReadEXIFDirectory(tiff.CurrentDirOffset()));
-        Assert.Equal(50.8f, Assert.Single(tiff.GetField(TiffTag.EXIF_FOCALLENGTH)).ToFloat(), 1e-4f);
+        await using FileStream source = File.OpenRead(path);
+        (TiffPhotometricInterpretation photometric, int bits, SampleFormat format, float focal, float aperture) = await TiffFiles.Opened(source, path, "r")
+            .Map(static tiff => (
+                (TiffPhotometricInterpretation)Assert.Single(tiff.GetField(TiffTag.PHOTOMETRIC)).ToInt(),
+                Assert.Single(tiff.GetField(TiffTag.BITSPERSAMPLE)).ToInt(),
+                (SampleFormat)Assert.Single(tiff.GetField(TiffTag.SAMPLEFORMAT)).ToInt(),
+                Assert.Single(tiff.GetField(TiffTag.EXIF_FOCALLENGTH)).ToFloat(),
+                Assert.Single(tiff.GetField(TiffTag.EXIF_FNUMBER)).ToFloat())).Bracket().RunAsync(cancellation);
+
+        Assert.Equal((TiffPhotometricInterpretation.LinearRaw, 32, SampleFormat.IEEEFP), (photometric, bits, format));
+        Assert.Equal(50.8f, focal, 1e-4f);
+        Assert.Equal(2.8f, aperture, 1e-4f);
     }
 
     public static TheoryData<Option<float>, Option<UnitsNet.Length>, Option<float>> InvalidOptics { get; } = new() {

@@ -61,19 +61,22 @@ internal static class TiffFiles {
 
     // --- [CASES]
 
-    private const TiffTag OffsetTime = (TiffTag)36880;
     private const short CalibrationD65 = 21;
+    private static readonly TiffTag s_zone = (TiffTag)(ushort)ExifTag.OffsetTime;
     private static readonly float[] s_neutral = [1f, 1f, 1f];
-    private static readonly TiffFieldInfo s_zone = new(OffsetTime, TiffFieldInfo.Variable, TiffFieldInfo.Variable, TiffType.ASCII, FieldBit.Custom, okToChange: true,
-        passCount: false, nameof(OffsetTime));
-    private static readonly Seq<TiffFieldInfo> s_optics = [
-        new(TiffTag.EXIF_FNUMBER, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FNumber"),
-        new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, "FocalLength"),
+    private static readonly TiffFieldInfo[] s_fields = [
+        new(s_zone, TiffFieldInfo.Variable, TiffFieldInfo.Variable, TiffType.ASCII, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.OffsetTime)),
+        new(TiffTag.EXIF_FNUMBER, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.FNumber)),
+        new(TiffTag.EXIF_FOCALLENGTH, 1, 1, TiffType.RATIONAL, FieldBit.Custom, okToChange: true, passCount: false, nameof(ExifTag.FocalLength)),
+        Documents.SourceField,
     ];
+    private static readonly Tiff.TiffExtendProc? s_previous;
+
+    static TiffFiles() => s_previous = Tiff.SetTagExtender(Extend);
 
     public static IO<Unit> Written(ImageFile.Tiff file, FileMetadata metadata, Stream stream)
         => IO.lift(RgbFields(file.Frame.Content.Encoding, metadata))
-            .Bind(fields => Strips(stream, file.Frame, file.Depth, file.Alpha ? 4 : 3, Compression.ADOBE_DEFLATE, metadata, fields, []));
+            .Bind(fields => Strips(stream, file.Frame, file.Depth, file.Alpha ? 4 : 3, Compression.ADOBE_DEFLATE, metadata, fields));
 
     public static IO<Unit> Written(ImageFile.Dng file, FileMetadata metadata, Stream stream)
         => IO.lift((
@@ -96,12 +99,17 @@ internal static class TiffFiles {
                 .. file.Exposure.Map(static stops => (TiffTag.BASELINEEXPOSURE, new object[] { stops })).ToSeq(),
                 .. file.FocalLength.Map(static focal => (TiffTag.EXIF_FOCALLENGTH, new object[] { (float)focal.Millimeters })).ToSeq(),
                 .. file.Aperture.Map(static stop => (TiffTag.EXIF_FNUMBER, new object[] { stop })).ToSeq(),
-            ], s_optics));
+            ]));
 
     // --- [DIRECTORIES]
 
     internal static IO<Tiff> Opened(Stream stream, string name, string mode)
         => use(IO.lift(() => Optional(Tiff.ClientOpen(name, mode, stream, new BorrowedTiffStream())).ToFin(Fault.Of(ImagingReason.Refused, name))));
+
+    private static void Extend(Tiff tiff) {
+        s_previous?.Invoke(tiff);
+        _ = when(tiff.GetStream() is BorrowedTiffStream, IO.lift(() => tiff.MergeFieldInfo(s_fields, s_fields.Length))).Run();
+    }
 
     internal static IO<FileMetadata> Described(Stream stream, string path)
         => (from rewound in IO.lift(() => stream.Seek(0, SeekOrigin.Begin))
@@ -110,9 +118,9 @@ internal static class TiffFiles {
             let fields = Text(tiff, TiffTag.IMAGEDESCRIPTION).ToSeq().Bind(FileMetadata.Fielded)
             let density = Optional(tiff.GetField(TiffTag.XRESOLUTION))
                 .Bind(resolution => FileMetadata.DotsPerInch(resolution[0].ToDouble(), tiff.GetFieldDefaulted(TiffTag.RESOLUTIONUNIT)[0].ToInt()))
-            let dated = FileMetadata.Stamped(Text(tiff, TiffTag.DATETIME), Text(tiff, OffsetTime))
+            let dated = FileMetadata.Stamped(Text(tiff, TiffTag.DATETIME), Text(tiff, s_zone))
             let original = tiff.GetField(TiffTag.EXIFIFD) is [var directory] && tiff.ReadEXIFDirectory(directory.ToLong())
-                ? FileMetadata.Stamped(Text(tiff, TiffTag.EXIF_DATETIMEORIGINAL), Text(tiff, (TiffTag)36881)) : None
+                ? FileMetadata.Stamped(Text(tiff, TiffTag.EXIF_DATETIMEORIGINAL), Text(tiff, (TiffTag)(ushort)ExifTag.OffsetTimeOriginal)) : None
             select new FileMetadata(software, original | dated, density, Map<string, string>().AddOrUpdateRange(fields))).Bracket();
 
     private static Option<string> Text(Tiff tiff, TiffTag tag)
@@ -218,7 +226,7 @@ internal static class TiffFiles {
 
     internal static IO<Unit> Strips(
         Stream stream, PixelFrame frame, OutputDepth depth, int channels, Compression compression, FileMetadata metadata,
-        Seq<(TiffTag Tag, object[] Values)> fields, Seq<TiffFieldInfo> custom) {
+        Seq<(TiffTag Tag, object[] Values)> fields) {
         Seq<(TiffTag Tag, object[] Values)> directory = [
             (TiffTag.IMAGEWIDTH, [frame.Extent.Width]),
             (TiffTag.IMAGELENGTH, [frame.Extent.Height]),
@@ -230,7 +238,7 @@ internal static class TiffFiles {
             .. channels is 4 ? Seq((TiffTag.EXTRASAMPLES, new object[] { 1, new[] { (short)ExtraSample.UNASSALPHA } })) : [],
             .. metadata.Software.Map(static software => (TiffTag.SOFTWARE, new object[] { software })).ToSeq(),
             .. metadata.Stamp.Map(static stamp => (TiffTag.DATETIME, new object[] { stamp })).ToSeq(),
-            .. metadata.Zone.Map(static zone => (OffsetTime, new object[] { zone })).ToSeq(),
+            .. metadata.Zone.Map(static zone => (s_zone, new object[] { zone })).ToSeq(),
             .. metadata.Density.ToSeq().Bind(static density => Seq(
                 (TiffTag.XRESOLUTION, new object[] { (float)density }),
                 (TiffTag.YRESOLUTION, new object[] { (float)density }),
@@ -244,7 +252,6 @@ internal static class TiffFiles {
             + fields.AsEnumerable().SelectMany(static field => field.Values).OfType<byte[]>().Sum(static long (byte[] bytes) => bytes.Length) + (1L << 20);
         return (from description in IO.lift(metadata.Description)
                 from tiff in Opened(stream, nameof(Tiff), stored > uint.MaxValue ? "w8" : "w")
-                from merged in IO.lift(() => tiff.MergeFieldInfo([.. custom, s_zone], custom.Count + 1))
                 from described in IO.lift((directory
                         + description.Map(static text => (Tag: TiffTag.IMAGEDESCRIPTION, Values: new object[] { Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text)) })).ToSeq())
                     .TraverseM(field => Fault.Unless(tiff.SetField(field.Tag, field.Values), ImagingReason.Refused, field.Tag)).As())

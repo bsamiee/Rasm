@@ -46,7 +46,9 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         await using (FileStream stream = File.Create(path))
             await document.Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
 
-        byte[] raw = ReadTag37724(path);
+        await using FileStream source = File.OpenRead(path);
+        byte[] raw = await TiffFiles.Opened(source, path, "r")
+            .Map(static tiff => tiff.GetField(Documents.SourceField.Tag)[1].GetBytes()).Bracket().RunAsync(cancellation);
         ReadOnlySpan<byte> header = "Adobe Photoshop Document Data Block\0"u8;
         Assert.True(raw.AsSpan().StartsWith(header));
 
@@ -122,10 +124,9 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
             await document.Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
 
         long stripOffset;
-        using (Tiff? tiff = Tiff.Open(path, "r")) {
-            Assert.NotNull(tiff);
-            stripOffset = Assert.Single(tiff.GetField(TiffTag.STRIPOFFSETS)[0].TolongArray());
-        }
+        await using (FileStream source = File.OpenRead(path))
+            stripOffset = await TiffFiles.Opened(source, path, "r")
+                .Map(static tiff => Assert.Single(tiff.GetField(TiffTag.STRIPOFFSETS)[0].TolongArray())).Bracket().RunAsync(cancellation);
 
         await using (FileStream stream = File.OpenWrite(path)) {
             stream.Position = stripOffset;
@@ -165,14 +166,6 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
     private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color)
         => new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb),
             PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, _ => color)));
-
-    private static byte[] ReadTag37724(string path) {
-        using Tiff tiff = Tiff.Open(path, "r");
-        Assert.NotNull(tiff);
-        FieldValue[] field = tiff.GetField((TiffTag)37724);
-        Assert.NotNull(field);
-        return field[1].GetBytes();
-    }
 
     private static string ReadFourCc(BinaryReader reader) => Encoding.ASCII.GetString(reader.ReadBytes(4));
 
