@@ -7031,9 +7031,6 @@ importers:
       '@rasm/process':
         specifier: workspace:*
         version: link:../../libs/typescript/system/process
-      '@typescript/native':
-        specifier: 'catalog:'
-        version: typescript@7.2.0-dev.20261210.1
       ajv:
         specifier: 'catalog:'
         version: 8.20.0

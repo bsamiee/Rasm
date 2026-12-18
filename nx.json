@@ -84,7 +84,7 @@
         "outputPath": false,
         "rules": [
             { "rule": "./tools/conformance/workspace/rule.ts", "options": { "allowedTags": ["release", "npm:public", "npm:private", "bench:headless", "bench:host"] } },
-            { "rule": "./tools/conformance/typescript/rule.ts", "options": { "libraries": ["libs/typescript"], "names": { "libs/typescript/web": "@rasm/web-" } } },
+            { "rule": "./tools/conformance/typescript/rule.ts" },
             { "rule": "./tools/conformance/targets/rule.ts" },
             { "rule": "./tools/conformance/tasks/rule.ts" },
             {

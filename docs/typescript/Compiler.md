@@ -23,7 +23,6 @@ Coupling and configuration constraints:
 - `tsconfig.base.json` sets `"diagnostics": false` on `@effect/language-service` so `tsc` serves LSP inlays while Oxlint owns Effect lints
 - Programs opt into ambient types through `types`, as the compiler loads none by default
 - Native `tsc` rejects removed options: `baseUrl`, `outFile`, `importsNotUsedAsValues`, `preserveValueImports`, `suppressImplicitAnyIndexErrors`
-- Conformance (`tools/conformance/typescript/rule.ts`) rejects `"composite": false`, `compilerOptions.paths`, and redundant `include: ["**/*"]`
 - Emitting configs omit `exclude` when every entry is a TypeScript default and keep `outDir` (`"dist"`) inside any explicit non-empty `exclude`
 - Referenced private programs set `emitDeclarationOnly: true`. `hooks` and `portfolio` use `${configDir}/.types` to separate types from bundles
 - Private leaves and test suites outside `tests/support/**` set `noEmit: true`

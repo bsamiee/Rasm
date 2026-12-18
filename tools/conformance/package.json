@@ -21,7 +21,6 @@
         "@nx/devkit": "catalog:",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
-        "@typescript/native": "catalog:",
         "ajv": "catalog:",
         "effect": "catalog:",
         "nx": "catalog:",

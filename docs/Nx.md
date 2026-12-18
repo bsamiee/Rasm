@@ -9,7 +9,7 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Plugins build on `Plugin` of `@rasm/nx/plugin`, infer targets from manifests, and read manifest `nx` fields only for facts no other row states
 - `Plugin` merges project parts by verb. Root checks keep a `check--<tool>` target per checker
 - `nx run-many -p rasm -t check--tsc check--oxlint check--knip check--conformance check--jscpd` runs workspace checks including clone detection
-- `hk check` checks selected files with Oxlint and builds their owning TypeScript programs. Shared compiler and package inputs trigger a full pass
+- `hk check` runs file checks. Nx runs TypeScript programs and project checkers
 - `nx affected -t build check test` includes consumers. TypeScript `build` emits declarations and `check` runs no-emit programs and package checkers
 - Editor suggestions require the TypeScript language service
 - Nx resolves workspace-plugin executors from source outside `node_modules`, so `executors.json` keeps published `./dist` paths with no setup build
@@ -33,7 +33,8 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
 - Nx skips a self or `^<target>` `dependsOn` entry whose project omits the target, and conformance refuses one no project declares
 - Conformance refuses a `dependsOn` entry whose named projects all lack its target
-- Conformance rules sit in `tools/conformance/<rule>/rule.ts`, which Node loads by type stripping once `nx.json` `conformance.rules` lists them
+- `nx conformance:check` loads the rules registered in `nx.json` from `tools/conformance/`
+- TypeScript conformance reports missing package export files. TypeScript reports compiler configuration and program errors
 
 ## [02]-[HASHING]
 
