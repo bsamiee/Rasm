@@ -10,6 +10,7 @@
 #include <memory>
 #include <ranges>
 #include <span>
+#include <thread>
 
 #include "rhino/document/history.h"
 #include "rhino/headless_document.hpp"
@@ -53,6 +54,26 @@ TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget protects the
         CHECK(result.remaining_bytes == 0U);
         CHECK(document->UndoRecordCount() == before);
     }
+}
+
+TEST_CASE_METHOD(test::Headless_document, "History edge rows look up their document only on Rhino's main thread", "[rhino][document]") {
+    REQUIRE(ready());
+    auto storage = std::make_unique<ON_HistoryRecord>();
+    auto* transfer = storage.get();
+    CRhinoHistory history{transfer};
+    REQUIRE(transfer == nullptr);
+    REQUIRE(storage.release() != nullptr);
+    const rhino_object absent{.document = ownership.get(), .id = {}};
+    const rhino_curve_proxy segment{
+        .curve = {.object = absent, .component = {}}, .reserved0 = 0U, .real_curve = {}, .sub_curve = {}, .proxy = {}, .segment_edge = {}, .segment_trim = {}, .reversed = false, .reserved1 = {}
+    };
+    const rhino_poly_edge edge{.segments = &segment, .parameters = nullptr, .segment_count = 1U, .parameter_count = 0U, .evaluation_mode = 0, .reserved = 0U};
+    const rhino_subd_edge_chain chain{.subd = absent, .reserved = 0U, .edges = nullptr, .count = 0U};
+    const auto [kind, rows] = GENERATE_REF(table<rhino_history_value_kind, const void*>({{rhino_history_value_kind_poly_edges, &edge}, {rhino_history_value_kind_subd_edge_chains, &chain}}));
+    rhino_status worker{};
+    std::jthread{[&] { worker = rhino_history_values_write(&history, kind, 0, rows, 1U); }}.join();
+    CHECK(worker == rhino_status_declined);
+    CHECK(rhino_history_values_write(&history, kind, 0, rows, 1U) != rhino_status_declined);
 }
 
 TEST_CASE("History owns independent geometry copies and a bad replacement cannot destroy the previous slot", "[rhino][document]") {

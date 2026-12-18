@@ -1,20 +1,16 @@
 using System.Globalization;
 using System.Text.Json;
 using Darkroom.Interface;
-using Darkroom.Queue;
+using Darkroom.Looks;
 using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Tone;
-using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
-using Rasm.UI;
 using Rhino;
 using Xunit;
 
 namespace Darkroom.Tests;
-
-using Darkroom.Looks;
 
 [Collection<Renders>]
 public sealed class LookTests(Fixtures fixtures) {
@@ -60,8 +56,8 @@ public sealed class LookTests(Fixtures fixtures) {
 
         Assert.True(bands[0].Chain.IsNone);
         Assert.All(bands.Tail, static band => Assert.True(band.Chain.IsSome));
-        Assert.DoesNotContain(bands, band => band.Label == single.Name);
-        Assert.Equal(stack.Effects.Effects, Assert.Single(Assert.Single(bands, band => band.Label == stack.Name).Chain.ToSeq()).Effects);
+        Assert.DoesNotContain(bands, band => string.Equals(band.Label, single.Name, StringComparison.Ordinal));
+        Assert.Equal(stack.Effects.Effects, Assert.Single(Assert.Single(bands, band => string.Equals(band.Label, stack.Name, StringComparison.Ordinal)).Chain.ToSeq()).Effects);
         Assert.Contains(single, library.Fitting(film.Kind));
     }
 
@@ -153,7 +149,7 @@ public sealed class LookTests(Fixtures fixtures) {
         DarkroomState room = Studio.Room(doc);
 
         (object? subject, LookLibrary earlier, LookLibrary later) = await RhinoHost.RunAsync((
-            from rejected in IO.lift(() => Expect.FailedReason(room.Taking([file, foreign]), UIReason.Unfit))
+            from rejected in IO.lift(() => Expect.FailedReason(room.Taking([file, foreign]), Rasm.UI.UIReason.Unfit))
             from before in LookLibrary.Of(doc).Read
             from drop in IO.lift(room.Taking([file]))
             from applied in drop

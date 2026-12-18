@@ -4,12 +4,19 @@ using System.Text.Json.Serialization.Metadata;
 using CsCheck;
 using Nerdbank.MessagePack;
 using NodaTime;
+using Rasm.Data.Records;
 using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Data.Tests;
 
 public sealed class CodecTests {
+    private enum Wide : ulong {
+        Top = 1UL << 63,
+    }
+
+    private sealed record Flagged(Wide Mask);
+
     public static TheoryData<StoreCodec<int>, byte[]> TwoRecords
         => new() {
             { StoreCodec.Json<int>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())), "1 2"u8.ToArray() },
@@ -86,6 +93,18 @@ public sealed class CodecTests {
         Assert.Equal(untilEnd, scalar.Decode(date.Encode(Instant.MaxValue).ThrowIfFail()).ThrowIfFail());
         Assert.Equal(NodaConstants.UnixEpoch, Instant.MaxValue + span.Decode(scalar.Encode(-untilEnd).ThrowIfFail()).ThrowIfFail());
     }
+
+    [Fact]
+    public void AMessagePackDateComesBackInTheCalendarItWasWrittenIn() {
+        LocalDate julian = new(1969, 12, 19, CalendarSystem.Julian);
+        StoreCodec<LocalDate> codec = new StoreCodec<LocalDate>.MsgPack();
+        Assert.Equal(julian, codec.Decode(codec.Encode(julian).ThrowIfFail()).ThrowIfFail());
+    }
+
+    [Fact]
+    public void AnUnsignedChoiceAboveTheSignedRangeKeepsItsExactOrdinal()
+        => Assert.Equal(9_223_372_036_854_775_808m, Assert.IsType<FilterValue.Choice>(
+            Assert.IsType<Filter<Flagged>.Compare>(Filter.Compare(static (Flagged row) => row.Mask, Wide.Top)).Value).Ordinal);
 
     [Fact]
     public void AnIndexCountedFromTheEndCannotTurnIntoAnAbsolutePosition()

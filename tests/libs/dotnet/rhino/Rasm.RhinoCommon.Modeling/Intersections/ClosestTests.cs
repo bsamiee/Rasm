@@ -65,15 +65,23 @@ public sealed class ClosestTests {
     [Fact]
     public void DistanceIsZeroOnTheBoundaryAloneWhateverBoundsTheInterior()
         => ModelGrid.Frame.Select(Gen.OneOf(0d, 0.1, 0.5, 1d, 2d, 1000d), Gen.Bool).Sample(static (placement, multiple, inside) => {
+            static double Signed(Point3d point, Vector3d half) {
+                Vector3d excess = new(double.Abs(point.X) - half.X, double.Abs(point.Y) - half.Y, double.Abs(point.Z) - half.Z);
+                return new Vector3d(double.Max(excess.X, 0d), double.Max(excess.Y, 0d), double.Max(excess.Z, 0d)).Length
+                    + double.Min(double.Max(excess.X, double.Max(excess.Y, excess.Z)), 0d);
+            }
+
             double offset = (inside ? -multiple : multiple) * ModelGrid.Model.Absolute;
-            using Brep solid = new Box(placement, new Interval(-8, 8), new Interval(-6, 6), new Interval(-4, 4)).ToBrep();
-            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(-8, -6, -4, 8, 6, 4), 1, 1, 1);
-            using Curve outline = new Rectangle3d(placement, new Interval(-8, 8), new Interval(-6, 6)).ToNurbsCurve();
-            Point3d local = new(8d + offset, 1d, 0d);
+            Vector3d half = new(8d, 6d, 4d);
+            using Brep solid = new Box(placement, new Interval(-half.X, half.X), new Interval(-half.Y, half.Y), new Interval(-half.Z, half.Z)).ToBrep();
+            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(-half.X, -half.Y, -half.Z, half.X, half.Y, half.Z), 1, 1, 1);
+            using Curve outline = new Rectangle3d(placement, new Interval(-half.X, half.X), new Interval(-half.Y, half.Y)).ToNurbsCurve();
+            Point3d local = new(half.X + offset, 1d, 0d);
             double tolerance = Math.Max(RhinoMath.ZeroTolerance, 0.01 * Math.Abs(offset));
-            Assert.Equal(offset, Interior.Solid.Validated(solid).ThrowIfFail().Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y, local.Z)).ThrowIfFail(), tolerance);
-            Assert.Equal(offset, Interior.Closed.Validated(mesh).ThrowIfFail().Distance(ModelGrid.Model, local).ThrowIfFail(), tolerance);
-            Assert.Equal(offset, Interior.Planar.Validated(outline, placement).ThrowIfFail()
+            Assert.Equal(Signed(local, half), Interior.Solid.Validated(solid).ThrowIfFail()
+                .Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y, local.Z)).ThrowIfFail(), tolerance);
+            Assert.Equal(Signed(local, half), Interior.Closed.Validated(mesh).ThrowIfFail().Distance(ModelGrid.Model, local).ThrowIfFail(), tolerance);
+            Assert.Equal(Signed(local, half with { Z = double.PositiveInfinity }), Interior.Planar.Validated(outline, placement).ThrowIfFail()
                 .Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y)).ThrowIfFail(), tolerance);
         });
 }

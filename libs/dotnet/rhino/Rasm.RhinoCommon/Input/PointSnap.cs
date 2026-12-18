@@ -81,7 +81,8 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
     private static IO<Option<PointSnap>> Managed(GetPoint getter, Point3d point, Option<ObjRef> picked)
         => (from mode in IO.lift(() => getter.OsnapEventType)
             from touched in mode is OsnapModes.None || picked.IsSome ? IO.pure(picked) : Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject()))
-            let parameter = mode is OsnapModes.None ? Option<double>.None : Optional(getter.PointOnCurve(out double held)).Map(_ => held)
+            let parameter = mode is OsnapModes.None ? Option<double>.None : Optional<GeometryBase>(getter.PointOnCurve(out double held))
+                .Map(static curve => curve is BrepEdge { Brep: { } brep } ? brep : curve).Map(owner => fun(owner.Dispose)().Return(held))
             select Conversions.Present(mode is not OsnapModes.None, new PointSnap(mode, OsnapModes.None) {
                 At = Conversions.Present(point),
                 Parameter = parameter,

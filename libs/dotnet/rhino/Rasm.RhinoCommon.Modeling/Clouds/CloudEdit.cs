@@ -22,7 +22,7 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
 
     // --- [STEPS]
 
-    public override Step<PointCloud> Stepped(Conditions conditions)
+    public override unsafe Step<PointCloud> Stepped(Conditions conditions)
         => this switch {
             Normals { Neighbors: var count } => Step.Write<PointCloud>(cloud =>
                 from valid in IO.lift(() => Fault.Unless(count > 0 && count <= cloud.Count, RhinoReason.OutOfRange, (count, cloud.Count)))
@@ -30,7 +30,12 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
                 let locations = cloud.GetPoints()
                 from near in Search.Neighbors(cloud, toSeq(locations), new Proximity.Nearest(count))
                 from fitted in IO.lift(() => Calls.Each(toSeq(near.AsParallel().AsOrdered().WithCancellation(token)
-                    .Select(indices => (Result: Plane.FitPlaneToPoints(indices.Select(index => locations[index]), out Plane plane), Normal: plane.ZAxis))
+                    .Select(indices => indices.Map(index => locations[index]).Strict())
+                    .Select(points => (Result: (Plane.FitPlaneToPoints(points, out Plane plane), Line.TryFitLineToPoints(points, out Line axis)) switch {
+                        (PlaneFitResult.Success, var lined) when !lined
+                            || points.ForAll(point => axis.DistanceTo(point, limitToFiniteSegment: false) <= conditions.Tolerances.Absolute) => PlaneFitResult.Inconclusive,
+                        (var result, _) => result,
+                    }, Normal: plane.ZAxis))
                     .ToArray()), static (fit, at) => Fault.Unless(fit.Result is PlaneFitResult.Success, RhinoReason.Declined, fit.Result, at).Map(_ => fit.Normal)))
                 let normals = Oriented(fitted, locations, near, token)
                 from written in IO.lift(() => normals.ForEach((normal, at) => cloud[at].Normal = normal))
@@ -41,8 +46,26 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
                 from sampled in Calls.Of(() => cloud.GetRandomSubsample((uint)count, token, conditions.Progress.ValueUnsafe()))
                 select sampled),
             Merge merge => Step.Write<PointCloud>(cloud => Calls.OnGeometry([merge.Other], IO.lift(() => cloud.Merge(merge.Other)))),
-            Remove remove => Step.At<PointCloud>(ComponentIndexType.PointCloudPoint, toSeq(remove.Points.Distinct()), static (cloud, held) => cloud.RemoveRange(held) == held.Count),
+            Remove remove => Step.At<PointCloud>(ComponentIndexType.PointCloudPoint, toSeq(remove.Points.Distinct()), static (cloud, held) => {
+                FrozenSet<int> removed = held.ToFrozenSet();
+                int[] kept = [.. Enumerable.Range(0, cloud.Count).Where(index => !removed.Contains(index))];
+                bool[] hidden = cloud.ContainsHiddenFlags ? [.. kept.Select(index => cloud[index].Hidden)] : [];
+                using (PointCloudUnsafeLock channels = cloud.GetUnsafeLock(writable: true)) {
+                    Gathered(channels.PointArray(out int points), points, kept);
+                    Gathered(channels.NormalArray(out int normals), normals, kept);
+                    Gathered(channels.ColorArray(out int colors), colors, kept);
+                    Gathered(channels.ValueArray(out int values), values, kept);
+                }
+
+                hidden.ForEach((flag, at) => cloud[at].Hidden = flag);
+                return cloud.RemoveRange(Enumerable.Range(kept.Length, held.Count)) == held.Count;
+            }),
         };
+
+    // --- [REMOVAL]
+
+    private static unsafe void Gathered<T>(T* channel, int length, int[] kept) where T : unmanaged
+        => kept.Where(index => index < length).ForEach((index, at) => channel[at] = channel[index]);
 
     // --- [NORMALS]
 

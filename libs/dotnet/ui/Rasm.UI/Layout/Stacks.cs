@@ -34,11 +34,12 @@ internal static partial class Layouts {
     // --- [STACKS]
 
     private static LayoutNode Stacked(AvailableSpace available, View.Flex stack) {
+        AvailableSpace across = new(available.Pass, available.Layout, stack.Axis.Cross);
         Seq<(LayoutNode Child, int Line)> placed = ((stack.Wraps, available.Along == stack.Axis, stack.Axis == PhysicalAxis.Vertical) switch {
             (false, true, _) => Seq(Along(available, available.Layout.Members, stack.Align)),
             (false, false, _) or (true, false, true) => Seq(Across(available, available.Layout.Members, stack.Baseline, available.Along.Of(stack.Align))),
             (true, true, var upright) => Lines(available.Layout, stack).Map(line => Along(available, upright
-                ? line.Members.Map(child => Aligned(available with { Along = stack.Axis.Cross }, child, line.Start, line.Extent, stack.Axis.Cross.Of(stack.Align))).Strict()
+                ? line.Members.Map(child => Aligned(across, child, line.Start, line.Extent, stack.Axis.Cross.Of(stack.Align))).Strict()
                 : line.Members, stack.Align)),
             (true, false, false) => Lines(available.Layout, stack).Map(line => Across(available with { Start = line.Start, Space = line.Extent }, line.Members, stack.Baseline, available.Along.Of(stack.Align))),
         }).Map(static (line, index) => line.Map(child => (Child: child, Line: index))).Flatten().Strict();

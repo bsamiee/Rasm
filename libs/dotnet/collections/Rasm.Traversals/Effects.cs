@@ -24,4 +24,17 @@ public static class Effects {
                 from result in IO.lift((outcome, cleaned).Apply(static (value, _) => value).As())
                 select result).Uninterrupted);
     }
+
+    // --- [RESOURCES]
+
+    extension<T>(K<IO, T> acquire) {
+        public IO<TResult> Using<TResult>(Func<T, K<IO, TResult>> body, Func<T, K<IO, Unit>> release)
+            => IO.env.Bind(scope => IO.liftVAsync(() => acquire.RunAsync(scope))
+                .Bind(held => IO.liftVAsync(() => body(held).As().Bracket().RunAsync(scope)).Ensuring(release(held)))
+                .Uninterrupted);
+    }
+
+    extension<T>(K<IO, T> acquire) where T : IAsyncDisposable {
+        public IO<TResult> Using<TResult>(Func<T, K<IO, TResult>> body) => acquire.Using(body, static held => IO.liftVAsync(() => held.DisposeAsync().ToUnit()));
+    }
 }

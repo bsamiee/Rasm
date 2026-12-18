@@ -7,18 +7,37 @@ namespace Rasm.UI.Tests.Editing;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class KeyTests {
-    [Fact]
-    public void EscapingSeparatesLiteralNamesFromOrdinalsAndNestedPaths()
-        => Gen.UInt.Sample(static index => {
-            Key.Ordinal ordinal = new(index);
-            Key.Named literal = new(ordinal.Identifier);
-            Key.Named first = new("a\\");
-            Key.Named second = new("b");
-            Key split = ordinal.Under(second.Under(first));
-            Key quoted = ordinal.Under(new Key.Named("a\\/b"));
+    private static readonly Gen<Key> s_segment = Gen.OneOf<Key>(
+        Gen.String[Gen.Char["#@/\\a1"], 0, 3].Select(static Key (name) => new Key.Named(name)),
+        Gen.UInt[0, 2].Select(static Key (index) => new Key.Ordinal(index)),
+        Gen.UInt[0, 2].Select(static Key (index) => new Key.Position(index)),
+        Gen.Const<Key>(Key.Slot.Handle));
 
-            Assert.NotEqual(ordinal.Identifier, literal.Identifier, StringComparer.Ordinal);
-            Assert.NotEqual(split.Identifier, quoted.Identifier, StringComparer.Ordinal);
+    private static readonly Gen<Key> s_key = Gen.OneOf(
+        s_segment,
+        Gen.OneOf(s_segment, s_segment.Array[0, 2].Select(static Key (segments) => new Key.Path(toSeq(segments))))
+            .Array[0, 3]
+            .Select(static Key (segments) => new Key.Path(toSeq(segments))));
+
+    [Fact]
+    public void KeysShareAnIdentifierExactlyWhenTheyAreEqual()
+        => s_key.Select(s_key).Sample(static (left, right) =>
+            Assert.Equal(left == right, string.Equals(left.Identifier, right.Identifier, StringComparison.Ordinal)), iter: 4096);
+
+    [Fact]
+    public void PrintingAKeyEndsAndShowsItsIdentifier()
+        => s_key.Sample(static key => Assert.Contains(key.Identifier, key.ToString(), StringComparison.Ordinal));
+
+    [Fact]
+    public void RereadingADeepIdentifierAllocatesNothing()
+        => Gen.Int[1, 96].Sample(static depth => {
+            Key deep = toSeq(Enumerable.Range(0, depth)).Fold<Key>(Key.Slot.Handle, static (inner, index) => new Key.Ordinal((uint)index).Under(inner));
+            string first = deep.Identifier;
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            string again = deep.Identifier;
+
+            Assert.Equal(before, GC.GetAllocatedBytesForCurrentThread());
+            Assert.Same(first, again);
         });
 
     [Fact]

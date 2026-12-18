@@ -3,7 +3,6 @@ using System.Reflection;
 using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Display.Modes;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns.Licenses;
@@ -83,8 +82,8 @@ public sealed class PlugInBody {
 
     internal PlugInBody(PlugIn host, Assembly assembly, PlugInDefinition definition, Seq<HostView> kindViews, HostMembers members, Seq<Registration> registered) {
         (_host, _assembly, _members, _catalog, _registered) = (host, assembly, members, new ViewCatalog(definition, definition.Views + kindViews), registered);
-        _ = Session.Run(Telemetry.Bind(host, assembly, definition.Instrumentation) >> Licensing.Held(members, definition.License).Scoped(), $"{nameof(PlugIn)}.{nameof(Session.Bind)}")
-            .ThrowIfFail();
+        _ = Session.Run(Telemetry.Bind(host, assembly, definition.Instrumentation) >> Licensing.Held(members, definition.License).Scoped(),
+            $"{nameof(PlugIn)}.{nameof(Session.Bind)}").ThrowIfFail();
     }
 
     // --- [IDENTITY]
@@ -166,11 +165,7 @@ public sealed class PlugInBody {
     public static void OnShutdown() => ignore(Session.Run(Session.Close));
 
     public void CreateCommands()
-        => ignore(Session.Run(Calls.Each(_catalog.Definition.Commands.Map((definition, index) =>
-            from command in IO.lift(definition.Realized)
-            from registered in IO.lift(() => Fault.Unless(_members.RegisterCommand(command), RhinoReason.Declined, definition.EnglishName, index))
-            from configured in IO.lift(() => definition.Configured(command))
-            select unit))));
+        => ignore(Session.Run(Calls.Each(_catalog.Definition.Commands.Map((definition, index) => definition.Registered(_members.RegisterCommand, index)))));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

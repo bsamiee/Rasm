@@ -132,6 +132,16 @@ public closed record Motion {
 
     public sealed record Rotate(Bound By, Plane Plane) : Motion {
         public Axes Axes { get; init; } = Axes.Z;
+
+        internal Plane Pivot(ScalarScope scope) => new(Origin.Map(origin => origin.Value(scope)).IfNone(Plane.Origin), Axes.Along(Plane).Head.IfNone(Plane.ZAxis));
+
+        internal Option<Circle> Turning(ScalarScope scope, Point3d at)
+            => Pivot(scope) switch {
+                var pivot => ((at - pivot.Origin) - (at - pivot.Origin) * pivot.ZAxis * pivot.ZAxis) switch {
+                    var reach when reach.Length > Rhino.RhinoMath.ZeroTolerance => Some(new Circle(new Plane(at - reach, reach, Vector3d.CrossProduct(pivot.ZAxis, reach)), reach.Length)),
+                    _ => None,
+                },
+            };
     }
 
     public sealed record Scale(Bound By, Plane Plane, Axes Axes) : Motion;
@@ -199,8 +209,9 @@ public closed record Motion {
             Translate { Plane: var plane, Axes: var axes } => Transform.Translation(axes.Along(plane)
                 .Zip(held.Map((row, index) => Mapped(scope, index, row.Range, row.Value)))
                 .Fold(Vector3d.Zero, static (offset, pair) => offset + pair.First * pair.Second)),
-            Rotate { Plane: var plane, Axes: var axes } => held.Head.Map(row => Transform.Rotation(
-                Mapped(scope, 0, row.Range, row.Value), axes.Along(plane).Head.IfNone(plane.ZAxis), Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin)))
+            Rotate turn => held.Head.Map(row => turn.Pivot(scope) switch {
+                    var pivot => Transform.Rotation(Mapped(scope, 0, row.Range, row.Value), pivot.ZAxis, pivot.Origin),
+                })
                 .ToFin(Fault.Of(RhinoReason.Missing, By.Key)),
             Scale { Plane: var plane, Axes: var axes } => Scaled(plane, axes, held.Map((row, index) => Mapped(scope, index, row.Range, row.Value))),
             Along { Rail: var rail, FollowsTangent: true } => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
@@ -221,7 +232,7 @@ public closed record Motion {
     private static double Factor(Axes axes, Axes axis, Seq<double> factors)
         => (axes.Mask & axis.Mask) switch {
             0u => 1d,
-            _ => factors.At(System.Numerics.BitOperations.PopCount(axes.Mask & (axis.Mask - 1u))).IfNone(1d),
+            _ => (factors.At(System.Numerics.BitOperations.PopCount(axes.Mask & (axis.Mask - 1u))) || factors.Last).IfNone(1d),
         };
 
     internal Fin<Seq<double>> Moved(ScalarScope scope, Seq<(Interval Range, double Value)> held, Point3d start, Point3d end)
@@ -229,22 +240,19 @@ public closed record Motion {
             Translate { Plane: var plane, Axes: var axes } => axes.Along(plane)
                 .Zip(held)
                 .Map((pair, index) => pair.Second.Value + (end - start) * pair.First / Slope(scope, index, pair.Second.Range)),
-            Rotate { Plane: var plane, Axes: var axes } => held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key)).Bind<Seq<double>>(row => {
-                Vector3d axis = axes.Along(plane).Head.IfNone(plane.ZAxis);
-                Point3d center = Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin);
-                double angle = Vector3d.VectorAngle(start - center, end - center, new Plane(center, axis));
-                return Rhino.RhinoMath.IsValidDouble(angle)
-                    ? Seq(row.Value + angle / Slope(scope, 0, row.Range))
-                    : Fault.Of(RhinoReason.Declined, (start, end, center));
-            }),
+            Rotate turn => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
+                           let pivot = turn.Pivot(scope)
+                           let angle = Vector3d.VectorAngle(start - pivot.Origin, end - pivot.Origin, pivot)
+                           from turned in Fault.Unless(Rhino.RhinoMath.IsValidDouble(angle), RhinoReason.Declined, (start, end, pivot))
+                           select Seq(row.Value + double.Ieee754Remainder(angle, double.Tau) / Slope(scope, 0, row.Range)),
             Scale { Plane: var plane } => (start - plane.Origin).Length switch {
                 0d => held.Map(static row => row.Value),
                 var reach => held.Map(row => row.Value * (end - plane.Origin).Length / reach),
             },
             Along { Rail: var rail } => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
                                         from value in rail.Closest(scope, end)
-                                        let origin = Spans.At(0).Map(span => span.From.Value(scope)).IfNone(row.Range.T0)
-                                        select (row.Range.T0 + (value - origin) / Slope(scope, 0, row.Range)).Cons(held.Tail.Map(static rest => rest.Value)),
+                                        select Spans.At(0).Map(span => row.Range.T0 + (value - span.From.Value(scope)) / Slope(scope, 0, row.Range)).IfNone(value)
+                                            .Cons(held.Tail.Map(static rest => rest.Value)),
             Outward outward => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
                                from station in outward.Station(scope, Some(start))
                                select Seq(row.Value + (end - start) * station.ZAxis / Slope(scope, 0, row.Range)),
@@ -339,8 +347,8 @@ public sealed record Drag(params Seq<Motion> Motions) {
         => Motions switch {
             [Motion.Translate { Plane: var plane, Axes: var axes }] when axes.Along(plane) is [var along] => new GuideConstraint.OnLine(new Line(at, along)),
             [Motion.Translate { Plane: var plane, Axes: var axes }] when axes.Along(plane) is [var first, var second] => new GuideConstraint.OnPlane(new Plane(at, first, second)),
-            [Motion.Rotate { Plane: var plane } turn] => new GuideConstraint.OnCircle(new Circle(plane
-                with { Origin = turn.Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin) }, at.DistanceTo(plane.Origin))),
+            [Motion.Rotate turn] => turn.Turning(scope, at).Map(static circle => (GuideConstraint)new GuideConstraint.OnCircle(circle))
+                .IfNone(() => new GuideConstraint.OnPlane(turn.Pivot(scope))),
             [Motion.Along { Rail: var rail }] => rail.Shaped(scope).ToOption().Map<GuideConstraint>(static curve => new GuideConstraint.OnGeometry(curve)),
             [Motion.Outward outward] => outward.Station(scope, Some(at)).ToOption().Map<GuideConstraint>(station => new GuideConstraint.OnLine(new Line(at, station.ZAxis))),
             [Motion.Rotate { Plane: var plane }, Motion.Translate] => new GuideConstraint.OnPlane(plane with { Origin = at }),

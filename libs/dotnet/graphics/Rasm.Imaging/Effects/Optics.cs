@@ -238,7 +238,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
         PixelPass input, PixelExtent frame, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power, VaryingNumber radius)
         => from valid in Fault.Unless(aspect is >= 0f and < float.PositiveInfinity && (float)feather > 0f, ImagingReason.Range, (aspect, feather))
            from region in aspect switch {
-               > 0f => DistanceField.Ellipse.Validated(new Vector2(extent / aspect, extent), 2f).Map(static DistanceField (ellipse) => ellipse),
+               > 0f => DistanceField.Ellipse.Validated(new Vector2(extent * aspect, extent), 2f).Map(static DistanceField (ellipse) => ellipse),
                _ => new DistanceField.Box(new Vector2(float.PositiveInfinity, extent), 0f),
            }
            from focal in Bokeh.Focal(input, Aperture, Fringe, frame, region, placement.Frame(frame), feather, power, radius, CatEye, (float)Swirl.Radians, Highlights)

@@ -35,7 +35,7 @@ public sealed partial class Interpolation {
     private Option<PhysicalAxis> Bump { get; init; }
 
     internal void Edges(SKPathBuilder path, SKPoint[] knots, Func<SKPoint[], double[]> at, float density, bool closed)
-        => (Spline.Filter(_ => knots.Length >= 3).Map(spline => Fitted(knots, at, spline, closed)) || Bump.Filter(_ => knots.Length >= 2).Map(along => Bumped(knots, along))).Match(
+        => (Spline.Filter(_ => knots.Length >= 3).Bind(spline => Fitted(knots, at, spline, closed)) || Bump.Filter(_ => knots.Length >= 2).Map(along => Bumped(knots, along))).Match(
             Some: controls => {
                 path.MoveTo(knots[0]);
                 controls.ForEach((held, index) => path.CubicTo(held.First, held.Second, knots[(index + 1) % knots.Length]));
@@ -46,17 +46,18 @@ public sealed partial class Interpolation {
     internal static double[] Chords(SKPoint[] knots)
         => [.. Enumerable.Range(0, knots.Length).Select(index => (double)SKPoint.Distance(knots[int.Max(0, index - 1)], knots[index])).Scan(static (length, step) => length + step)];
 
-    private static (Vector2 First, Vector2 Second)[] Fitted(SKPoint[] knots, Func<SKPoint[], double[]> at, Func<double[], double[], CubicSpline> spline, bool closed) {
+    private static Option<(Vector2 First, Vector2 Second)[]> Fitted(SKPoint[] knots, Func<SKPoint[], double[]> at, Func<double[], double[], CubicSpline> spline, bool closed) {
         int overlap = closed ? int.Min(knots.Length, 8) : 0;
         SKPoint[] wound = [.. knots[^overlap..], .. knots, .. knots[..overlap]];
-        double[] along = at(wound);
-        CubicSpline across = spline(along, System.Array.ConvertAll(wound, static knot => (double)knot.X));
-        CubicSpline up = spline(along, System.Array.ConvertAll(wound, static knot => (double)knot.Y));
-        Vector2[] tangents = System.Array.ConvertAll(along, held => new Vector2((float)across.Differentiate(held), (float)up.Differentiate(held)));
-        return [.. Enumerable.Range(overlap + 1, knots.Length - (closed ? 0 : 1)).Select(index => {
-            float third = (float)((along[index] - along[index - 1]) / 3d);
-            return ((Vector2)wound[index - 1] + tangents[index - 1] * third, (Vector2)wound[index] - tangents[index] * third);
-        })];
+        return Some(at(wound)).Filter(static along => Enumerable.Range(1, along.Length - 1).All(index => along[index - 1] < along[index])).Map<(Vector2 First, Vector2 Second)[]>(along => {
+            CubicSpline across = spline(along, System.Array.ConvertAll(wound, static knot => (double)knot.X));
+            CubicSpline up = spline(along, System.Array.ConvertAll(wound, static knot => (double)knot.Y));
+            Vector2[] tangents = System.Array.ConvertAll(along, held => new Vector2((float)across.Differentiate(held), (float)up.Differentiate(held)));
+            return [.. Enumerable.Range(overlap + 1, knots.Length - (closed ? 0 : 1)).Select(index => {
+                float third = (float)((along[index] - along[index - 1]) / 3d);
+                return ((Vector2)wound[index - 1] + tangents[index - 1] * third, (Vector2)wound[index] - tangents[index] * third);
+            })];
+        });
     }
 
     private static (Vector2 First, Vector2 Second)[] Bumped(SKPoint[] knots, PhysicalAxis along)
@@ -353,7 +354,7 @@ public closed record Figure : IInterpolated<Figure> {
         private protected override Option<(AxisRange Domain, Samples Values)> Sampled => (Domain, Samples);
 
         internal override Reach Reached(PhysicalAxis along)
-            => along.Switch(this, horizontal: static curve => Reach.Of(curve.Domain.From, curve.Domain.To), vertical: static curve => curve.Fill.Map(static floor => floor.Reach).IfNone(Reach.Empty).Joined(curve.Samples.Reach));
+            => along.Switch(this, horizontal: static curve => curve.Samples.Spanned(curve.Domain, 0d), vertical: static curve => curve.Fill.Map(static floor => floor.Reach).IfNone(Reach.Empty).Joined(curve.Samples.Reach));
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) {
             Samples placed = Samples.On(frame.Plane.Dimension(PhysicalAxis.Vertical));
@@ -508,10 +509,7 @@ public closed record Figure : IInterpolated<Figure> {
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) => Interior(path, frame, pen);
 
         internal override Reach Reached(PhysicalAxis along)
-            => along.Switch(this, horizontal: static bars => {
-                double half = bars.Values.Slot(bars.Domain) / 2d;
-                return Reach.Of((float)(bars.Domain.From - half), (float)(bars.Domain.To + half));
-            }, vertical: static bars => bars.Floor.Reach.Joined(bars.Values.Reach));
+            => along.Switch(this, horizontal: static bars => bars.Values.Spanned(bars.Domain, 0.5d), vertical: static bars => bars.Floor.Reach.Joined(bars.Values.Reach));
 
         internal override void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) {
             PlotPlane plane = frame.Plane;

@@ -1,3 +1,4 @@
+using Microsoft.VisualStudio.Threading;
 using Rasm.Data.Files;
 using Rasm.Testing;
 using Xunit;
@@ -18,6 +19,18 @@ public sealed class FilePublicationTests(Fixtures fixtures) {
         _ = await Expect.FailReasonAsync(write, DataReason.Taken);
         Assert.Equal("winner", await File.ReadAllTextAsync(target, token));
         Assert.Equal(target, FilePath.From(Assert.Single(Directory.EnumerateFiles(target.Folder.To(), "*", SearchOption.AllDirectories))).ThrowIfFail());
+    }
+
+    [Fact(Timeout = 15000)]
+    public async Task AFailedEncodingWithBufferedBytesReleasesItsStagingFileOnTheThreadThatAwaitsIt() {
+        FilePath target = FilePath.From(await fixtures.PathAsync("frame")).ThrowIfFail();
+        IO<Unit> write = FilePublication.Write(target, stream =>
+            IO.liftAsync(env => stream.WriteAsync("buffered"u8.ToArray(), env.Token).AsTask().ToUnit()) >> IO.fail<Unit>(Fault.Of(DataReason.Invalid, target)));
+
+        Fin<Unit> outcome = await Task.Factory.StartNew(() => new JoinableTaskContext().Factory.Run(() => Expect.RunSafeAsync(write)),
+            TestContext.Current.CancellationToken, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        _ = Expect.FailedReason(outcome, DataReason.Invalid);
+        Assert.Empty(Directory.EnumerateFiles(target.Folder.To(), "*", SearchOption.AllDirectories));
     }
 
     [Fact]
@@ -53,5 +66,18 @@ public sealed class FilePublicationTests(Fixtures fixtures) {
         Assert.Equal("previous", await File.ReadAllTextAsync(At("first"), token));
         Assert.False(File.Exists(At("second")));
         Assert.False(File.Exists(At("third")));
+    }
+
+    [Fact]
+    public async Task TargetsDifferingOnlyByCaseAreRefusedBeforeEitherIsWritten() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        FilePath At(string name) => FilePath.From(Path.Join(folder.FullName, name)).ThrowIfFail();
+        await File.WriteAllTextAsync(At("upper"), "first", token);
+        await File.WriteAllTextAsync(At("lower"), "second", token);
+
+        _ = await Expect.FailReasonAsync(FilePublication.Together([(At("upper"), At("A.txt")), (At("lower"), At("a.txt"))], FileWriteMode.Overwrite), DataReason.Invalid);
+        Assert.False(File.Exists(At("A.txt")));
+        Assert.False(File.Exists(At("a.txt")));
     }
 }

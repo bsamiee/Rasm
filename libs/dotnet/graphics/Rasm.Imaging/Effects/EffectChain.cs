@@ -106,7 +106,8 @@ public sealed record EffectChain {
 public sealed record EffectStep(Effect Effect, PixelPass Input, EffectResult Result, PixelPass Mixed, EffectContext Context) {
     public Option<ColorTransform> Color
         => Effect.Plain && Result is EffectResult.Picture { Pass: PixelPass.Point point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty
-            ? Some(point.Transform) : None;
+            ? Some(point.Exposed(Effect.Exposure) is PixelPass.Point exposed && !ReferenceEquals(exposed, point) ? ColorTransform.Of([point.Transform, exposed.Transform]) : point.Transform)
+            : None;
 }
 
 public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, PixelPass Root, EffectContext Context) {

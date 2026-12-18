@@ -27,6 +27,15 @@ public sealed class CurvesTests {
             Assert.Equal(4 * radius * double.Pow(double.Sin(angle), 3), point.Y, 1e-11);
         });
 
+    [Fact]
+    public void EveryJoinOfAnEpicycloidIsOneOfItsCuspsOnTheFixedCircle()
+        => Gen.Int[1, 12].Select(Gen.Int[1, 12]).Sample(static (teeth, wheel) => {
+            AnalyticCurve epicycloid = AnalyticCurve.Trochoid.Validated(new Roll.Outside(teeth, wheel), 1d, 1d).ThrowIfFail();
+
+            Assert.Equal(teeth / (int)Euclid.GreatestCommonDivisor(teeth, wheel) + 1, epicycloid.Joins.Count);
+            Assert.All(epicycloid.Joins, join => Assert.Equal((double)teeth / wheel, epicycloid.At(join).Length(), 1e-9));
+        });
+
     [Theory]
     [InlineData(3, 3)]
     [InlineData(6, 3)]

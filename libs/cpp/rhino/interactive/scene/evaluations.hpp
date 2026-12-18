@@ -31,7 +31,10 @@ namespace rhino::interactive::scene {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Clock : std::chrono::steady_clock {
-    static auto after(time_point since, double seconds) noexcept -> time_point { return since + std::chrono::duration_cast<duration>(std::chrono::duration<double>{seconds}); }
+    static auto after(time_point since, double seconds) noexcept -> time_point {
+        const std::chrono::duration<double> span{seconds};
+        return span < time_point::max() - since ? since + std::chrono::duration_cast<duration>(span) : time_point::max();
+    }
 
     static auto elapsed(time_point since, time_point now) noexcept -> double { return std::chrono::duration<double>(std::max(now - since, duration::zero())).count(); }
 };
@@ -536,8 +539,6 @@ auto refresh(List& list, Evaluation& evaluation [[clang::lifetimebound]], const 
 
 auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&;
 
-auto frame_serial() -> unsigned int;
-
 auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&>;
 
 auto take(const List_snapshot& list, Evaluation& evaluation, const View& view) -> void;
@@ -623,7 +624,7 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
 
 auto render_form(Solid& solid [[clang::lifetimebound]], CRhinoCacheHandle& filled, std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&>;
 
-auto draw(const List_snapshot& list, Scene& state, const Reader& reader, std::uint32_t primitive, std::uint32_t copy, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw(Scene& state, const Reader& reader, std::uint32_t primitive, std::uint32_t copy, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 

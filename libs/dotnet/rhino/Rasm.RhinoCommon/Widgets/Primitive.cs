@@ -108,6 +108,9 @@ public closed record Primitive {
         public DimensionStyle.ArrowType End { get; init; }
         public Option<Gradient> Fill { get; init; }
         public Option<(double Pitch, double Angle)> Hatch { get; init; }
+
+        internal Arc Swept(ScalarScope scope)
+            => new(new Circle(Plane with { Origin = Origin.Map(origin => origin.Value(scope)).IfNone(Plane.Origin) }, Outer.Value(scope)), new Interval(From.Value(scope), To.Value(scope)));
     }
 
     public sealed record Path(params Seq<ScalarPoint> Through) : Primitive {
@@ -205,23 +208,26 @@ public closed record Primitive {
 
     // --- [POSITIONS]
 
-    internal Seq<ScalarPoint> Positions
+    internal Seq<Point3d> Positions(ScalarScope scope)
         => this switch {
-            Path { Through: var through } => through,
-            Sector { Plane: var plane, Outer: var outer, From: var from, To: var to, Origin: var origin }
-                => Seq(origin.IfNone(plane.Origin), ScalarPoint.Polar(plane, outer, from), ScalarPoint.Polar(plane, outer, to)),
-            Label { At: var at } => [at],
-            Field surface => Seq<ScalarPoint>(surface.Plane.PointAt(surface.Bounds.X.T0, surface.Bounds.Y.T0), surface.Plane.PointAt(surface.Bounds.X.T1, surface.Bounds.Y.T1)),
-            Burst burst => [burst.At],
-            Inset inset => [inset.Center],
-            Painting { At: var at } => [at],
-            Image { At: var at } => [at],
-            Grip { At: var at } => [at],
+            Path { Through: var through } => through.Map(place => place.Value(scope)),
+            Sector sector => sector.Swept(scope) switch {
+                var arc => arc.Center.Cons(toSeq(arc.BoundingBox().GetCorners())),
+            },
+            Label { At: var at } => [at.Value(scope)],
+            Field surface => toSeq(new Rectangle3d(surface.Plane, surface.Bounds.X, surface.Bounds.Y).ToPolyline()),
+            Burst burst => [burst.At.Value(scope)],
+            Inset inset => [inset.Center.Value(scope)],
+            Painting { At: var at } => [at.Value(scope)],
+            Image { At: var at } => [at.Value(scope)],
+            Grip { At: var at } => [at.Value(scope)],
             Geometry { Value: var geometry } => geometry.GetBoundingBox(accurate: false) switch {
-                { IsValid: true } box => Seq<ScalarPoint>(box.Min, box.Max),
+                { IsValid: true } box => toSeq(box.GetCorners()),
                 _ => [],
             },
-            Ruler { Rail.Shape: var shape } => shape.Match(Left: static curve => Seq<ScalarPoint>(curve.PointAtStart, curve.PointAtEnd), Right: static path => path.Through),
+            Ruler { Rail.Shape: var shape } => shape.Match(
+                Left: static curve => curve.PointAtStart.Cons(toSeq(curve.GetBoundingBox(accurate: false).GetCorners())),
+                Right: path => path.Through.Map(place => place.Value(scope))),
             Built or Samples or Shape or Object or CameraPicture => [],
         };
 }

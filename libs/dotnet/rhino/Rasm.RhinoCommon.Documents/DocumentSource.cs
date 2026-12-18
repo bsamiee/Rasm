@@ -72,7 +72,7 @@ public closed record DocumentSource {
                 .Bind(static held => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(held), subject: held))
             : Fault.Of(RhinoReason.Unsupported, source));
 
-    private static IO<RhinoDoc> Owned(IO<RhinoDoc> open) => use(open, static held => IO.lift(held.Dispose).OnMainThread).Uninterrupted;
+    private static IO<RhinoDoc> Owned(IO<RhinoDoc> open) => Scopes.Acquired(open, static held => IO.lift(held.Dispose).OnMainThread);
 
     private static IO<RhinoDoc> Created(Option<FilePath> template)
         => IO.lift(() => Conversions.Required(RhinoDoc.CreateHeadless(Conversions.Unset(template.Map(static path => path.To())))))

@@ -111,21 +111,17 @@ internal sealed record Asked<T>(string Text, Option<PromptOptions<T>> Options, A
 
     private IO<T> Routed<TGetter>(TGetter getter, GetResult result, PromptWake wake, Func<TGetter, Seq<Route<T>>> own, Seq<Route<T>> accepted, Seq<PromptOption<T>> options)
         where TGetter : GetBaseClass
-        => (wake.Failure.Case, result) switch {
-            (Error error, _) => IO.fail<T>(error),
-            (_, GetResult.Cancel) => IO.fail<T>(Errors.Cancelled),
-            (_, GetResult.ExitRhino) => IO.fail<T>(Fault.Of(RhinoReason.Exited, Text)),
-            (_, GetResult.Option) => Refused(Chosen(getter, options)),
+        => wake.Failure.Match(Some: IO.fail<T>, None: () => result switch {
+            GetResult.Cancel => IO.fail<T>(Errors.Cancelled),
+            GetResult.ExitRhino => IO.fail<T>(Fault.Of(RhinoReason.Exited, Text)),
+            GetResult.Option => Refused(Chosen(getter, options)),
             _ => Routed(result, own(getter).Find(route => route.Result == result) || accepted.Find(route => route.Result == result)),
-        };
+        });
 
     private IO<T> Routed(GetResult result, Option<Route<T>> route)
-        => (result, route.Case) switch {
-            (GetResult.CustomMessage or GetResult.Timeout, Route<T> found) => found.Then,
-            (_, Route<T> found) => Refused(found.Then),
-            (GetResult.Nothing, _) => Nothing,
-            _ => IO.fail<T>(Fault.Of(RhinoReason.Declined, (Text, result))),
-        };
+        => route.Match(
+            Some: found => result is GetResult.CustomMessage or GetResult.Timeout ? found.Then : Refused(found.Then),
+            None: () => result is GetResult.Nothing ? Nothing : IO.fail<T>(Fault.Of(RhinoReason.Declined, (Text, result))));
 
     private static IO<T> Chosen(GetBaseClass getter, Seq<PromptOption<T>> options)
         => from chosen in IO.lift(() => Conversions.Required(getter.Option()))

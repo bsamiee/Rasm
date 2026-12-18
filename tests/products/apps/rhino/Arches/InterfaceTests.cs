@@ -12,7 +12,7 @@ using Xunit;
 
 namespace Arches.Tests;
 
-public sealed class InterfaceTests(Springings feet) {
+public sealed class InterfaceTests {
     public static TheoryData<string, double, double, IFaultReason> Limits
         => new() {
             { nameof(ArchType.Segmental), 5d, 5.001, ArchReason.HalfCirclePassed },
@@ -43,7 +43,7 @@ public sealed class InterfaceTests(Springings feet) {
     [Theory]
     [MemberData(nameof(Limits), DisableDiscoveryEnumeration = true)]
     public void TheCrownStopsAtTheLastConstructibleRiseAndTypingPastItExplainsWhy(string type, double limit, double past, IFaultReason reason) {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.Get(type)), feet.Span), [], 1d);
+        ArchState state = new(new Arch(ArchShape.First(ArchType.Get(type)), Springings.Span), [], 1d);
         ArchReason expected = Assert.IsType<ArchReason>(reason);
         Expect.FailedReason(ArchGuides.Rise.Written(state, past), expected);
         (double stop, Option<Error> refused) = ArchGuides.Rise.Domain(state).Nearest(past);
@@ -55,12 +55,11 @@ public sealed class InterfaceTests(Springings feet) {
 
     [Fact]
     public void TheFiveCenteredProfileStopsBeforeItsMiddleCentersCanNoLongerMeet() {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.PseudoElliptical), feet.Span), [], 1d);
+        ArchState state = new(new Arch(ArchShape.First(ArchType.PseudoElliptical), Springings.Span), [], 1d);
         Arch last = ArchGuides.Rise.Written(state, 1.4).ThrowIfFail().Arch;
         Assert.Equal(3, last.Shape.Profile.Line.Arcs.Count);
         RhinoHost.PointsClose(new(0d, 1.4, 0d), last.At(last.Shape.Profile.Line.At(1d)), 1e-8);
-        Error refusal = ArchGuides.Rise.Written(state, 1.399).RequireFailure();
-        Assert.Equal("Flatter and its five centers no longer meet", refusal.Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail().Message);
+        Expect.FailedReason(ArchGuides.Rise.Written(state, 1.399), ArchReason.CentersMiss);
     }
 
     [Fact]
@@ -83,8 +82,8 @@ public sealed class InterfaceTests(Springings feet) {
 
     [Fact]
     public void AFixedBasketHandleChangesSpanAboutItsMiddleWhenTheCrownCrossesTheFloor()
-        => Gen.Int[1, 100].Sample(rise => {
-            ArchState state = new(new Arch(ArchShape.First(ArchType.BasketHandle), feet.Span), [], 1d);
+        => Gen.Int[1, 100].Sample(static rise => {
+            ArchState state = new(new Arch(ArchShape.First(ArchType.BasketHandle), Springings.Span), [], 1d);
             Arch moved = ArchGuides.Rise.Written(state, -rise).ThrowIfFail().Arch;
             Assert.Equal(0d, moved.Span.Start.X + moved.Span.End.X, 1e-9);
             Assert.Equal(4d * rise / (3d - double.Sqrt(3d)), moved.Length, 1e-9);
@@ -93,7 +92,7 @@ public sealed class InterfaceTests(Springings feet) {
 
     [Fact]
     public void RemovingTheKeyRestoresEqualVoussoirsAndAllowsAnEvenCount() {
-        ArchState plain = new(feet.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 4 } }, [], 1d);
+        ArchState plain = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 4 } }, [], 1d);
         ArchState keyed = ArchGuides.Keystone.Written(plain, value: true).ThrowIfFail();
         RingSection section = keyed.Arch.Section.ToFin().ThrowIfFail();
         Assert.Equal(5, section.Stones.Count);
@@ -107,21 +106,21 @@ public sealed class InterfaceTests(Springings feet) {
 
     [Fact]
     public void AKeyCannotRoundTheLastAvailableStoneUpPastTheJointLimit() {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.Flat), feet.Span) { Ring = new ArchRing(1d, 2d) { Count = 7, Joint = 0.5, Keystone = true } }, [], 1d);
+        ArchState state = new(new Arch(ArchShape.First(ArchType.Flat), Springings.Span) { Ring = new ArchRing(1d, 2d) { Count = 7, Joint = 0.5, Keystone = true } }, [], 1d);
         Expect.FailedReason(ArchGuides.Count.Written(state, 8), ArchReason.StonesThin);
         Expect.FailedReason(ArchGuides.Count.Written(state, 1), ArchReason.KeystoneAlone);
     }
 
     [Fact]
     public void AKeelRefusesAnOffsetThatWouldEraseItsHollowQuarterCircle() {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.Keel), feet.Span) { Ring = new ArchRing(1d, 2d) }, [], 1d);
+        ArchState state = new(new Arch(ArchShape.First(ArchType.Keel), Springings.Span) { Ring = new ArchRing(1d, 2d) }, [], 1d);
         Expect.FailedReason(ArchGuides.Ring.Written(state, 2.5), ArchReason.HollowPassed);
         Expect.FailedReason(ArchGuides.Foot.Written(state, 2.5), ArchReason.HollowPassed);
     }
 
     [Fact]
     public void AnOgeeRefusesAKeystoneProjectionPastItsHollowCrownCenter() {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.ThreeCenteredOgee), feet.Span) {
+        ArchState state = new(new Arch(ArchShape.First(ArchType.ThreeCenteredOgee), Springings.Span) {
             Ring = new ArchRing(4d, 2d) { Count = 13, Keystone = true },
         }, [], 1d);
         Expect.FailedReason(ArchGuides.KeyProjection.Written(state, 1.5), ArchReason.HollowPassed);
@@ -129,7 +128,7 @@ public sealed class InterfaceTests(Springings feet) {
 
     [Fact]
     public void ThickeningTheFeetMayWidenAnAutomaticPierButCannotOverlapAFixedOne() {
-        Arch arch = feet.Semicircle with { Ring = new ArchRing(1d, 2d), Row = new ArchRow(2) };
+        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d), Row = new ArchRow(2) };
         ArchState automatic = new(arch, [], 1d);
         Arch wider = ArchGuides.Foot.Written(automatic, 1.5).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(8d, 0d, 0d), wider.Stood[1].Span.Start, 1e-9);
@@ -167,7 +166,7 @@ public sealed class InterfaceTests(Springings feet) {
     [Theory]
     [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
     public void AHandleStopsAtThePhysicalLimitThatTypingPastItNames(Key key, double limit, double beyond, IFaultReason reason) {
-        ArchState state = new(feet.Semicircle with { Ring = new ArchRing(1d, 10d) { Count = 9, Keystone = true }, Row = new ArchRow(2) }, [], 1d);
+        ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 10d) { Count = 9, Keystone = true }, Row = new ArchRow(2) }, [], 1d);
         Property<ArchState, double> part = Assert.Single(ArchParts.All.OfType<Handle<ArchState, double>>(),
             handle => handle.Offered(state) && handle.Value.Key == key).Member;
         Expect.FailedReason(part.Written(state, beyond), Assert.IsType<ArchReason>(reason));
@@ -182,7 +181,7 @@ public sealed class InterfaceTests(Springings feet) {
     [Theory]
     [MemberData(nameof(Profiles))]
     public void AReachableLandmarkHasTheSameGeometryInBothUnitSystems(string type) {
-        Arch arch = new(ArchShape.First(ArchType.Get(type)), feet.Span) {
+        Arch arch = new(ArchShape.First(ArchType.Get(type)), Springings.Span) {
             Ring = new ArchRing(0.75, 1d) { Foot = 1.125, Keystone = true }, Row = new ArchRow(2),
         };
         ArchState state = new(arch, [], 0.1);
@@ -207,7 +206,7 @@ public sealed class InterfaceTests(Springings feet) {
 
     [Fact]
     public void APointedRingOffersEachExtradosCornerAsAnEditableChoice() {
-        Arch arch = new(ArchShape.First(ArchType.Lancet), feet.Span) { Ring = new ArchRing(1d, 2d) };
+        Arch arch = new(ArchShape.First(ArchType.Lancet), Springings.Span) { Ring = new ArchRing(1d, 2d) };
         ArchState pointed = new(arch, [], 1d);
         Handle<ArchState, ArcCorner> handle = Assert.Single(ArchParts.All.OfType<Handle<ArchState, ArcCorner>>());
         Assert.True(handle.Offered(pointed));
@@ -223,7 +222,7 @@ public sealed class InterfaceTests(Springings feet) {
 
     [Fact]
     public void AJackOffersItsSkewbackInsteadOfAFootAndCannotSlidePastEitherEnd() {
-        ArchState jack = new(new Arch(ArchShape.First(ArchType.Flat), feet.Span) { Ring = new ArchRing(1d, 2d) }, [], 1d);
+        ArchState jack = new(new Arch(ArchShape.First(ArchType.Flat), Springings.Span) { Ring = new ArchRing(1d, 2d) }, [], 1d);
         Seq<Handle<ArchState>> offered = ArchParts.All.Filter(handle => handle.Offered(jack));
         Assert.DoesNotContain(offered, static handle => handle.Value.Key == ArchGuides.Foot.Key);
         Assert.Contains(offered, static handle => handle.Value.Key == ArchGuides.Slope.Key);
@@ -233,7 +232,7 @@ public sealed class InterfaceTests(Springings feet) {
 
     [Fact]
     public void ChangingRelativesKeepsOnlyTheProportionsTheNextTypeCanTake() {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.Horseshoe).Risen(-1.2), feet.Span), [], 1d);
+        ArchState state = new(new Arch(ArchShape.First(ArchType.Horseshoe).Risen(-1.2), Springings.Span), [], 1d);
         ArchState lobed = ArchGuides.Type.Written(state, ArchType.LobedHorseshoe).ThrowIfFail();
         Assert.Equal(9, lobed.Lobes);
         RhinoHost.PointsClose(new(0d, -12d, 0d), lobed.Arch.At(lobed.Arch.Shape.Profile.Line.At(1d)), 1e-8);
@@ -246,8 +245,8 @@ public sealed class InterfaceTests(Springings feet) {
 
     [Fact]
     public void RepeatedEditsKeepTheGothicTypeDeterminedByItsCompassRadius()
-        => Gen.Bool.Select(Gen.Int[2, 16], Gen.OneOf(-1d, 1d)).Array[2, 14].Sample(edits => {
-            ArchState start = new(new Arch(ArchShape.First(ArchType.Equilateral), feet.Span), [], 1d);
+        => Gen.Bool.Select(Gen.Int[2, 16], Gen.OneOf(-1d, 1d)).Array[2, 14].Sample(static edits => {
+            ArchState start = new(new Arch(ArchShape.First(ArchType.Equilateral), Springings.Span), [], 1d);
             Seq<(ArchState Held, double Span, double Ratio)> states = toSeq(edits).Scan(
                 (Held: start, Span: 10d, Ratio: double.Sqrt(3d) / 2d), static (previous, edit) => {
                     (bool resize, int size, double side) = edit;
@@ -256,7 +255,7 @@ public sealed class InterfaceTests(Springings feet) {
                         ? (ArchGuides.Span.Written(previous.Held, size).ThrowIfFail(), size, previous.Ratio)
                         : (ArchGuides.Rise.Written(previous.Held, previous.Span * ratio).ThrowIfFail(), previous.Span, ratio);
                 });
-            Assert.All(states.Tail, row => {
+            Assert.All(states.Tail, static row => {
                 Arch arch = row.Held.Arch;
                 RhinoHost.PointsClose(new(-5d + row.Span, 0d, 0d), arch.Span.End, 1e-8);
                 RhinoHost.PointsClose(new(-5d + row.Span / 2d, row.Span * row.Ratio, 0d), arch.At(arch.Shape.Profile.Line.At(1d)), 1e-8);
@@ -269,9 +268,9 @@ public sealed class InterfaceTests(Springings feet) {
 
     [Fact]
     public void AnEchoNamesTheFirstChangeInTheOrderTheDesignReadsThem() {
-        ArchState plain = new(new Arch(ArchShape.First(ArchType.Semicircular), feet.Span), [], 1d);
-        ArchState before = plain.With(plain.Arch with { Ring = Some(plain.Stone) });
-        ArchState jointed = before.With(before.Arch with { Ring = Some(before.Stone with { Joint = 2d * before.Stone.Joint }) });
+        ArchState plain = new(new Arch(ArchShape.First(ArchType.Semicircular), Springings.Span), [], 1d);
+        ArchState before = plain.With(plain.Arch with { Ring = Some(plain.Stone with { Joint = 0.01d }) });
+        ArchState jointed = before.With(before.Arch with { Ring = Some(before.Stone with { Joint = 0.02d }) });
         ArchState both = jointed.With(jointed.Arch with { Span = jointed.Arch.Span.Reaching(1.5d * jointed.Span).ThrowIfFail() });
         static Option<string> Named(Widget echo)
             => echo.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Label))

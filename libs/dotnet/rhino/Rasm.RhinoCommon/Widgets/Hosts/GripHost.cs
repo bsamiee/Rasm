@@ -17,8 +17,8 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
     // --- [STATE]
 
     private static readonly Lazy<Unit> s_enabled = new(static () => fun(static () => RegisterGripsEnabler(
-        static owner => Optional(owner.Document?.RuntimeData.TryGetValue<Func<GripHost<TState>>>((typeof(WidgetHost.Grips), owner.Id)))
-            .Iter(made => ignore(owner.EnableCustomGrips(made()))),
+        static owner => Optional(owner.Document?.RuntimeData.TryGetValue<Func<RhinoObject, bool>>((typeof(WidgetHost.Grips), owner.Id)))
+            .Iter(attach => ignore(attach(owner))),
         typeof(GripHost<TState>)))());
 
     private readonly RhinoDoc _document;
@@ -46,18 +46,20 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
                : Fault.Of(RhinoReason.Mismatched, source.Host)).OnMainThread
            from enabled in IO.lift(static () => s_enabled.Value).OnMainThread
            let key = (typeof(WidgetHost.Grips), owner.Id)
-           let made = fun(() => Session.Run(defined.Map(held => new GripHost<TState>(source, document, defined, painted.Shown, held.Widget))).ThrowIfFail())
+           let attach = fun((RhinoObject held) => Session.Run(defined.Map(row => new GripHost<TState>(source, document, defined, painted.Shown, row.Widget))).ThrowIfFail() switch {
+               var grips => held.EnableCustomGrips(grips) || ignore(fun(grips.Dispose)()).Return(false),
+           })
            from registered in Scopes.Acquired(
-               IO.lift(() => Fault.Unless(document.RuntimeData.TryAdd(key, made), RhinoReason.Taken, key.Id)).OnMainThread,
+               IO.lift(() => Fault.Unless(document.RuntimeData.TryAdd(key, attach), RhinoReason.Taken, key.Id)).OnMainThread,
                _ => IO.lift(() => ignore(document.RuntimeData.Remove(key))).OnMainThread)
-           from grips in Scopes.Acquired(Calls.Accepted(() => owner.EnableCustomGrips(made())).OnMainThread,
+           from grips in Scopes.Acquired(Calls.Accepted(() => attach(owner)).OnMainThread,
                _ => IO.lift(() => Optional(document.Objects.FindId(key.Id))
                    .Filter(static held => held.EnabledGripsId == typeof(GripHost<TState>).GUID).Iter(static held => held.GripsOn = false)).OnMainThread)
            select (painted.Shown with { Unserved = needs }, painted.Refreshed.Bind(_ => Regripped(document, key.Id)));
 
     private static IO<Unit> Regripped(RhinoDoc document, Guid owner)
-        => IO.lift(() => (Dragging(), document.Objects.FindId(owner), document.RuntimeData.TryGetValue<Func<GripHost<TState>>>((typeof(WidgetHost.Grips), owner))) switch {
-            (false, { } held, { } made) => ignore(held.EnableCustomGrips(made())),
+        => IO.lift(() => (Dragging(), document.Objects.FindId(owner), document.RuntimeData.TryGetValue<Func<RhinoObject, bool>>((typeof(WidgetHost.Grips), owner))) switch {
+            (false, { } held, { } attach) => ignore(attach(held)),
             _ => unit,
         }).OnMainThread;
 
@@ -85,9 +87,8 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
             .IfFail(_ => OwnerObject.Geometry.Duplicate());
 
     protected override GripObject NeighborGrip(int gripIndex, int dr, int ds, int dt, bool wrap)
-        => (gripIndex + dr + ds + dt, GripCount) switch {
-            (var at, > 0 and var count) when wrap => Grip((at % count + count) % count),
-            (var at, var count) when at >= 0 && at < count => Grip(at),
+        => (ds, dt, gripIndex + dr) switch {
+            (0, 0, var at) when at >= 0 && at < GripCount => Grip(at),
             _ => base.NeighborGrip(gripIndex, dr, ds, dt, wrap),
         };
 }

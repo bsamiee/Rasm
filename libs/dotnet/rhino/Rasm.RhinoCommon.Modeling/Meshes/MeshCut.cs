@@ -9,10 +9,16 @@ namespace Rasm.RhinoCommon.Modeling.Meshes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record MeshCutting {
-    public Option<bool> SplitAtCoplanar { get; init; }
+public enum HostSetting {
+    Kept,
+    Enabled,
+    Disabled,
+}
 
-    public Option<bool> CreateNgons { get; init; }
+public sealed record MeshCutting {
+    public HostSetting SplitAtCoplanar { get; init; }
+
+    public HostSetting CreateNgons { get; init; }
 
     public bool CompleteOpenCuts { get; init; }
 
@@ -24,8 +30,8 @@ public sealed record MeshCutting {
                options.Tolerance = conditions.Tolerances.MeshIntersection;
                options.CancellationToken = token;
                options.TextLog = log;
-               SplitAtCoplanar.Iter(split => options.SplitAtCoplanar = split);
-               CreateNgons.Iter(ngons => options.CreateNgons = ngons);
+               options.SplitAtCoplanar = SplitAtCoplanar is HostSetting.Kept ? options.SplitAtCoplanar : SplitAtCoplanar is HostSetting.Enabled;
+               options.CreateNgons = CreateNgons is HostSetting.Kept ? options.CreateNgons : CreateNgons is HostSetting.Enabled;
                options.CompleteOpenCuts = CompleteOpenCuts;
                options.RequestOpenCutEnds = true;
                conditions.Progress.Iter(reporter => options.ProgressReporter = reporter);

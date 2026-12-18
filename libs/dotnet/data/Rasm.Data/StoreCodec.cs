@@ -9,6 +9,7 @@ using System.Text.Json.Serialization.Metadata;
 using Nerdbank.MessagePack;
 using NodaTime;
 using NodaTime.Serialization.SystemTextJson;
+using NodaTime.Text;
 using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
 using PolyType.SourceGenModel;
@@ -204,10 +205,14 @@ public sealed class DurationMarshaler : IMarshaler<NodaTime.Duration, Int128> {
     public NodaTime.Duration Unmarshal(Int128 value) => NodaTime.Duration.FromNanoseconds(value);
 }
 
-public sealed class LocalDateMarshaler : IMarshaler<LocalDate, DateOnly> {
-    public DateOnly Marshal(LocalDate value) => value.ToDateOnly();
+public sealed class LocalDateMarshaler : IMarshaler<LocalDate, string> {
+    public string Marshal(LocalDate value) => LocalDatePattern.FullRoundtrip.Format(value);
 
-    public LocalDate Unmarshal(DateOnly value) => LocalDate.FromDateOnly(value);
+    public LocalDate Unmarshal(string? value)
+        => value switch {
+            { } text => LocalDatePattern.FullRoundtrip.Parse(text).Value,
+            null => throw new FormatException($"{nameof(LocalDate)} received nil"),
+        };
 }
 
 public sealed class IndexMarshaler : IMarshaler<Index, (int Value, bool IsFromEnd)> {

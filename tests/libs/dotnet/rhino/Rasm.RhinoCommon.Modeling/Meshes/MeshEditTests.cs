@@ -10,6 +10,7 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MeshEditTests {
+
     // --- [SPLITS]
 
     [Fact]
@@ -65,6 +66,20 @@ public sealed class MeshEditTests {
             Assert.All(corners, point => Assert.Contains(point, boundary));
             Assert.Equal(1 << (2 * level), refined.Faces.TriangleCount);
         }, iter: 16);
+
+    [Fact]
+    public async Task FixedLoopRefinementKeepsDoublePrecisionBoundaryVerticesExact() {
+        double offset = 1 << 24;
+        Point3d[] corners = [new(offset + 1d, 0, 0), new(offset + 5d, 0, 0), new(offset + 1d, 3, 0)];
+        using Mesh input = WithFaces(corners, [new MeshFace(0, 1, 2)]);
+        input.Vertices.UseDoublePrecisionVertices = true;
+        Assert.All(corners, (corner, index) => Assert.True(input.Vertices.SetVertex(index, corner)));
+        Assert.All(corners, (corner, index) => Assert.Equal(corner, input.Vertices.Point3dAt(index)));
+        using Mesh refined = await RhinoHost.RunAsync(new MeshEdit.Refine(new Refinement.Loop(LoopFormula.Loop), 1) {
+            NakedEdges = CreaseEdges.NakedFixed,
+        }.Run(ModelGrid.Model, input).Bind(static made => made.Only));
+        Assert.All(corners, (corner, index) => Assert.Equal(corner, refined.Vertices.Point3dAt(index)));
+    }
 
     // --- [FACE_GEOMETRY]
 

@@ -41,15 +41,15 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         };
 
     internal Fin<Unit> LayerAt(int index) {
-        static Fin<Unit> Added(int index, Func<int> add)
-            => Fault.Unless(Enumerable.Range(0, checked(index + 1)).Select(_ => add())
+        static Fin<Unit> Added(int index, int count, Func<int> add)
+            => Fault.Unless(index >= count && Enumerable.Range(count, checked(index - count + 1)).Select(_ => add())
                 .FirstOrDefault(added => added < 0 || added >= index, -1) == index, RhinoReason.Declined, index);
 
         return this switch {
             RhinoDoc document when document.Layers.FindIndex(index) is { IsDeleted: false } => unit,
             File3dm file when file.AllLayers.FindIndex(index) is { IsDeleted: false } => unit,
-            RhinoDoc document => Added(index, document.Layers.Add),
-            File3dm file => Added(index, () => file.AllLayers.Count is 0
+            RhinoDoc document => Added(index, document.Layers.Count, document.Layers.Add),
+            File3dm file => Added(index, file.AllLayers.Count, () => file.AllLayers.Count is 0
                 ? file.AllLayers.AddDefaultLayer(nameof(Layer.Default), System.Drawing.Color.Black)
                 : file.AllLayers.AddLayer($"{nameof(Layer)} {file.AllLayers.Count}", file.AllLayers.FindIndex(0)?.Color ?? System.Drawing.Color.Black)),
         };
@@ -181,15 +181,14 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
     }
 
     private IO<Seq<Guid>> Reconciled(BakeTarget target, Seq<(BakeKey Key, Guid Id, BakeDataState State)> earlier)
-        => (from layers in IO.lift(() => Seq(0, Fallback.Map(static attributes => attributes.LayerIndex).IfNone(0))
-                .Filter(static index => index >= 0).Distinct().Traverse(target.LayerAt).As())
+        => (from baseline in target.Attributes(this)
+            from layered in when(baseline.LayerIndex >= 0, IO.lift(() => target.LayerAt(baseline.LayerIndex))).As()
             let slots = toHashMap(
                 from groupRows in earlier.GroupBy(static row => (row.Key.TwigIndex, row.Key.ItemIndex, row.Key.PartIndex))
                 let rows = toSeq(groupRows)
                 let skip = Edited is StashOverwriteMode.Skip && rows.Exists(static row => row.State is BakeDataState.Expired)
                 let prior = rows.Find(row => Edited is StashOverwriteMode.Overwrite || row.State is BakeDataState.Valid).Map(static row => row.Id)
                 select (groupRows.Key, (Skip: skip, Prior: prior)))
-            from baseline in target.Attributes(this)
             let assistants = memoUnsafe(static (Type type) => Optional(TypeAssistantServer.FindByType(type)).Filter(static assistant => assistant.ZupportsBake))
             let entries = toSeq(
                 from twig in Values.AllTwigs.Index()

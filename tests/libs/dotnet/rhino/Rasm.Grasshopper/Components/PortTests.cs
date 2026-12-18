@@ -58,7 +58,7 @@ internal sealed class Capacity : IDefined<ObjectDefinition> {
 internal sealed class Quantities : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x2c185115, 0x8037, 0x43ba, 0xa4, 0x18, 0xd8, 0x89, 0xaf, 0x5e, 0x0d, 0x7a),
-        static (Tree<int> counts, CancellationToken token) => counts.ConvertItems(static count => count * 2, token)) {
+        static (Tree<int> counts, CancellationToken token) => counts.ConvertItems(static count => count * 2, token: token)) {
         Ports = static ports => ports.With<int>(Side.Input, ports.Inputs[0].Key, static port => port with {
             Rules = [new Rule<int>.Rectify(static count => count >= 0, static count => -count, nameof(Quantities))],
         }),
@@ -78,7 +78,7 @@ internal sealed class SignedCount : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x47110ee3, 0x7648, 0x4f95, 0x81, 0x7f, 0xb9, 0x21, 0x69, 0x68, 0x86, 0x80),
         static (Grid value) => value) {
-        Ports = static ports => ports.With(static (Frame frame) => frame.Count,
+        Ports = static ports => ports.With<int>(static (Frame frame) => frame.Count,
             static port => port with { Rules = [new Rule<int>.Verify(static count => count > 0, nameof(Frame))] }),
     };
 }
@@ -89,7 +89,7 @@ internal sealed class Stack : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x07674397, 0xfcf7, 0x42eb, 0x9f, 0x26, 0xe7, 0x84, 0x07, 0x39, 0xd1, 0x21),
         static (Bundle<int> stack) => stack.Items.Count) {
-        Ports = static ports => ports.With(static (Bundle<int> stack) => stack.Items,
+        Ports = static ports => ports.With<int>(static (Bundle<int> stack) => stack.Items,
             static port => port with { Placement = new Placement.Repeated(Minimum: 2, Maximum: 3) }),
     };
 }
@@ -225,8 +225,7 @@ public sealed class PortTests {
         => RhinoHost.RunAsync(IO.lift(static () => {
             Hosted.Object declaration = Assert.IsType<Hosted.Object>(Hosting.Object<SignedCount>());
             Fault<RhinoReason> failure = Expect.FailedReason(declaration.Host(), RhinoReason.Missing);
-            (Type owner, Expression<Func<Frame, int>> member) = Assert.IsType<(Type, Expression<Func<Frame, int>>)>(failure.Subject);
-            Assert.Equal(typeof(Frame), owner);
+            Expression<Func<Frame, int>> member = Assert.IsType<Expression<Func<Frame, int>>>(failure.Subject, exactMatch: false);
             Assert.Equal(nameof(Frame.Count), Assert.IsType<MemberExpression>(member.Body, exactMatch: false).Member.Name);
         }).OnMainThread);
 

@@ -182,7 +182,7 @@ internal static class ArchMenu {
         bool keyed = current.Stone.Keystone;
         bool row = current.Bays > 1;
         StateEdit Run(CommandDefinition command) => new((on, at) => close.Ran(on, at) >> MainLoop.Post((Macro.Of(command) with { FromMenu = true }).Run(state.Document)));
-        Fin<ArchState> Stones(ArchState held) => ArchGuides.Ring.Written(held, stone ? 0d : held.Stone.Crown);
+        Fin<ArchState> Stones(ArchState held) => ArchGuides.Ring.Written(held, stone ? 0d : held.Stone.Crown * held.Metres);
         Fin<ArchState> Key(ArchState held) => ArchGuides.Keystone.Written(held, !keyed);
         Fin<ArchState> Bays(ArchState held) => ArchGuides.Bays.Written(held, row ? 1 : 3);
         Fin<ArchState> Pin(ArchState held) => held with { Thrust = !held.Thrust };

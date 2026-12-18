@@ -448,11 +448,12 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
            let time = Clock.At(context).Held
            from sparks in Sparks.Traverse(scatter => context.Scattered(input, scatter, NoiseSequence.NoiseTexture, time, period: 1u)).As()
            from leaks in Leaks.Traverse(scatter => context.Scattered(input, scatter, NoiseSequence.NoiseTexture, time, period: 2u)).As()
+           from incandescence in Incandescence.Traverse(emission => emission.Glow(context.Working, radiance: 4f * Cooling)).As()
            let frame = Placement.Frame(context.Extent)
            let lighting = double.SinCos(Lighting.Radians)
            let field = new ProceduralField.NoiseLayer(
                noise, WarpBasis, Warp, time.TotalSeconds, frame, HashSeed.Of(NoiseSequence.NoiseTexture, Seed), colors,
-               Incandescence.Map(emission => emission.Glow(context.Working, radiance: 4f * Cooling)), context.Encoding,
+               incandescence, context.Encoding,
                VortexShape, Envelope, Extinction, Contrast, Flame, Lean, Flicker,
                new Vector2((float)lighting.Cos * noise.ScaleX, (float)lighting.Sin * noise.ScaleY), Shadow, SourceHeight.Share, Placement.Shares(context.Extent),
                sparks.Map(placed => placed with { Travel = new Vector2(noise.DriftX, noise.DriftY) * (float)time.TotalSeconds }),
@@ -778,6 +779,7 @@ public sealed record ParticleField(
                     Density = Elements.Density.Map(density => (float)(1d - double.Pow(1d - density, rain.Count))),
                 }
                 from elements in context.Scattered(input, scatter, NoiseSequence.ParticleField, Clock.At(context).Held, reach: 0f)
+                from emission in Emission.Glow(context.Working, radiance: 4f * Cooling)
                 let extent = new Vector2(context.Extent.Width, context.Extent.Height) / context.Extent.ShortSide
                 let emitter = Emitter.Map(at => new Vector4((at.Vector - Vector2.One / 2f) * extent, EmitterRadius,
                     Floor.Map(floor => ((float)floor - 0.5f) * extent.Y).IfNone(float.PositiveInfinity))).IfNone(Vector4.Zero)
@@ -785,7 +787,7 @@ public sealed record ParticleField(
                 select Some(context.Layer(new ProceduralField.Particles(
                         elements, Softness, velocity, Basis, Eddy, Evolution, ratio, DepthVariation, Focus, Aperture, Fringe, Shutter.TotalSeconds, Fade, Covering,
                         inks.Colors, inks.Coating,
-                        Emission.Glow(context.Working, radiance: 4f * Cooling), Incandescence, Twinkle, TwinkleRate, sway, Defocus.Share, Radiance, Cooling, Covering ? Haze : 0f,
+                        emission, Incandescence, Twinkle, TwinkleRate, sway, Defocus.Share, Radiance, Cooling, Covering ? Haze : 0f,
                         occlusion, context.Integration, context.Encoding, emitter, (float)Launch.Radians, Rim, CatEye, rain.Limit,
                         (float)(Gravity.MetersPerSecondSquared.ToDouble() / FrameHeight.Meters.ToDouble())),
                     layer => context.Diffused(layer, input, Diffusion)));
@@ -793,7 +795,7 @@ public sealed record ParticleField(
 
 public sealed record Lightning(
     [property: Range(0, ProceduralField.Bolt.Levels)] int Depth = ProceduralField.Bolt.Levels, float Displacement = 0.36f,
-    [property: Range(0, int.MaxValue)] int Branches = 16, float Reach = 0.46f, float Taper = 0.48f,
+    [property: Range(0, (1 << ProceduralField.Bolt.Levels) - 1)] int Branches = 16, float Reach = 0.46f, float Taper = 0.48f,
     [property: Description("Flashes each second")] float Speed = 5f,
     int Seed = 0) : IEffect<Lightning>, IDomains<Lightning> {
     public static Seq<DomainRule<Lightning>> Domains { get; } = [

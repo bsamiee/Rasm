@@ -3,6 +3,7 @@ using MathNet.Numerics.LinearAlgebra;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Surfaces;
+using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
@@ -25,15 +26,16 @@ public sealed class SurfaceFormTests {
         });
 
     [Theory]
-    [InlineData(0d)]
-    [InlineData(-1d)]
-    [InlineData(double.NaN)]
-    [InlineData(double.PositiveInfinity)]
-    public void ACompletePatchGridStillRequiresIncreasingFiniteParameters(double end) {
+    [InlineData(0d, 0d)]
+    [InlineData(0d, -1d)]
+    [InlineData(0d, double.NaN)]
+    [InlineData(0d, double.PositiveInfinity)]
+    [InlineData(RhinoMath.UnsetValue, 1d)]
+    public void ACompletePatchGridStillRequiresIncreasingValidParameters(double start, double end) {
         Seq<(Point3d, Vector3d, Vector3d, Vector3d)> stations =
             toSeq(Enumerable.Repeat((Point3d.Origin, Vector3d.XAxis, Vector3d.YAxis, Vector3d.Zero), 4));
 
-        _ = Expect.FailedReason(HermiteGrid.Validated([0d, 1d], [0d, end], stations), RhinoReason.OutOfRange);
+        _ = Expect.FailedReason(HermiteGrid.Validated([0d, 1d], [start, end], stations), RhinoReason.OutOfRange);
     }
 
     // --- [INTERPOLATION]

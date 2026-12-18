@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -9,7 +10,7 @@ namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class ObjectEditsTests {
+public sealed class ObjectEditsTests(Fixtures fixtures) {
 
     // --- [REPLACEMENTS]
 
@@ -130,14 +131,16 @@ public sealed class ObjectEditsTests {
     // --- [SECTIONS]
 
     [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task ASliceAcrossTwoSolidsReturnsTheirDistinctPerimetersInTargetOrder() {
-        double[] lengths = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        double[] lengths = await RhinoHost.RunAsync((
             from first in use(static () => Brep.CreateFromBox(new BoundingBox(0, 0, -1, 2, 3, 1)))
             from second in use(static () => Brep.CreateFromBox(new BoundingBox(5, 0, -1, 10, 7, 1)))
             let one = doc.Objects.AddBrep(first)
             let two = doc.Objects.AddBrep(second)
             from cuts in ObjectEdits.Sections(doc, new ObjectTarget.Ids([two, one]), Plane.WorldXY, nameof(Plane.WorldXY))
-            select cuts.Map(static cut => Assert.IsType<Curve>(cut.Geometry, exactMatch: false).GetLength()).ToArray()));
+            select cuts.Map(static cut => Assert.IsType<Curve>(cut.Geometry, exactMatch: false).GetLength()).ToArray()).Bracket().OnMainThread);
 
         Assert.Equal(2, lengths.Length);
         Assert.Equal(24d, lengths[0], ModelGrid.Model.Absolute);

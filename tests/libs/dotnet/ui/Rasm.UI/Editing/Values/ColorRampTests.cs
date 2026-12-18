@@ -12,13 +12,16 @@ public sealed class ColorRampTests {
 
     // --- [SAMPLING]
 
-    [Fact]
-    public void AdaptiveStopsRetainTheSourceMapsFullPrecision() {
-        ColorRamp ramp = new ColorRamp.Mapped(Colourmaps.Viridis);
+    private sealed class RedToBlue : Colourmap {
+        public override Unicolour Map(double x) => Css.Red.Mix(Css.Blue, ColourSpace.Rgb, x);
+    }
 
-        Assert.NotEmpty(ramp.Stops);
-        Assert.All(ramp.Stops, static stop => Assert.Equal(Colourmaps.Viridis.Map((float)stop.At).Rgb.Tuple,
-            Assert.IsType<ColorValue.Fixed>(stop.Color).Color.Rgb.Tuple));
+    [Fact]
+    public void RestoppingAMappedRampKeepsTheMapsRgbInterpolation() {
+        ColorRamp mapped = new ColorRamp.Mapped(new RedToBlue());
+        ColorRamp restopped = mapped.WithStops(mapped.Stops);
+
+        Assert.Equal((0.5d, 0d, 0.5d), Assert.Single(restopped.At(Fraction.Half).Bind(static color => color.Literal).ToSeq()).Rgb.Tuple);
     }
 
     // --- [BANDS]

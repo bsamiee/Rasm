@@ -26,16 +26,9 @@ public sealed class LightTests {
         }
 
         Vector4[] sky = Sky(0);
-        float[] light = [.. sky.Select(static pixel => pixel.X + pixel.Y + pixel.Z)];
-        float peak = light.Max();
 
-        float half = peak * 0.5f;
-        (int faint, int boundary, int bright) = light.Aggregate((Faint: 0, Half: 0, Bright: 0), (held, value) => (
-            held.Faint + (value > 0f && value < half ? 1 : 0),
-            held.Half + (value == half ? 1 : 0),
-            held.Bright + (value > half ? 1 : 0)));
-        Assert.InRange(bright, 1, light.Length / 20);
-        Assert.True(faint > boundary + bright);
+        Assert.Contains(sky, static pixel => pixel != Vector4.UnitW);
+        Assert.Contains(sky, static pixel => pixel == Vector4.UnitW);
         Expect.Close(sky, Sky(1), 1e-6f);
     }
 

@@ -118,9 +118,9 @@ internal sealed partial class ArchRail {
                    ArchReason.Degenerate, (span, pier)))
            from curve in Curve
            let steps = Steps(span, pier)
-           let last = steps.Count * (count - 1) + 1
-           from stations in Walked(curve, steps, last, 4d * count * RhinoMath.SqrtEpsilon)
-           from whole in Fault.Unless(stations.Count > last, ArchReason.CurveShort, (span, pier, count))
+           from last in Last(steps, count)
+           from stations in Walked(curve, steps, last + 1, 4d * count * RhinoMath.SqrtEpsilon)
+           from whole in Fault.Unless(stations.Count > last + 1, ArchReason.CurveShort, (span, pier, count))
            select toSeq(Range(0, count)).Map(bay => steps.Count * bay).Map(foot => new Line(curve.PointAt(stations[foot]), curve.PointAt(stations[foot + 1]))).Strict();
 
     public Fin<double> Span(double pier, int count)
@@ -144,14 +144,16 @@ internal sealed partial class ArchRail {
         };
     }
 
-    private static double Overshoot(Curve curve, Seq<double> steps, int count) {
-        int last = steps.Count * (count - 1);
-        return Walked(curve, steps, last, RhinoMath.SqrtEpsilon).ToOption().Bind(stations => stations.At(last))
+    private static double Overshoot(Curve curve, Seq<double> steps, int count)
+        => Last(steps, count).ToOption()
+            .Bind(last => Walked(curve, steps, last, RhinoMath.SqrtEpsilon).ToOption().Bind(stations => stations.At(last)))
             .Map(start => curve.PointAtEnd.DistanceTo(curve.PointAt(start)) - steps[0])
             .IfNone(-steps[0]);
-    }
 
     private static Seq<double> Steps(double span, double pier) => pier > 0d ? [span, pier] : [span];
+
+    private static Fin<int> Last(Seq<double> steps, int count)
+        => count - 1 < int.MaxValue / steps.Count ? steps.Count * (count - 1) : Fault.Of(ArchReason.CurveShort, count);
 
     private static Fin<Seq<double>> Walked(Curve curve, Seq<double> steps, int last, double share)
         => Tolerances.Validated(steps[0] * share, RhinoMath.SqrtEpsilon, RhinoMath.DefaultAngleTolerance)

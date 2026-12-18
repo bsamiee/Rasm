@@ -191,6 +191,9 @@ internal sealed record SqliteTable(EntityDescriptor Descriptor, string RowId, Se
             .Choose(static column => column.Source.Map(source => (Column: column.Name.Quoted(), Source: source)));
         return [
             Created(staged),
+            .. toSeq(Descriptor.Columns).Exists(static column => column.IsIdentity)
+                ? Seq($"INSERT INTO sqlite_sequence(name, seq) SELECT {staged.Quoted('\'')}, seq FROM sqlite_sequence WHERE name = {table.Quoted('\'')}")
+                : [],
             .. copied.IsEmpty
                 ? Seq($"INSERT INTO {staged.Quoted()}(rowid) SELECT rowid FROM {table.Quoted()}")
                 : Seq(
@@ -400,8 +403,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                    .Select(static table => (table.Key, toHashSet(table)))));
 
     private IO<Seq<SchemaStep>> Applied(DataConnection db, SchemaMode mode)
-        => (
-                from transaction in useAsync(IO.liftAsync(env => db.BeginTransactionAsync(env.Token)))
+        => IO.liftAsync(env => db.BeginTransactionAsync(env.Token)).Using(_ =>
                 from plan in Planned(db)
                 from steps in IO.lift(StoreSchema.Gate(mode, plan.Steps.Map(static row => row.Step).Strict()))
                 from ran in steps
@@ -418,7 +420,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                 from sound in IO.lift(Fault.Unless(orphans is [], DataReason.SchemaBlocked, toSeq(orphans)))
                 from recorded in when(!steps.IsEmpty, Record(db, plan.Recorded))
                 from committed in IO.liftAsync(env => db.CommitTransactionAsync(env.Token).ToUnit())
-                select steps).Bracket();
+                select steps);
 
     private static IO<Unit> Record(DataConnection db, Seq<SqliteObject> ledger)
         => from created in IO.liftAsync(env => db.CreateTableAsync<SqliteObject>(tableOptions: TableOptions.CreateIfNotExists, token: env.Token))
@@ -487,7 +489,8 @@ internal static class SqliteStorage {
         Stored(StrictType.Blob, static vector => Bytes(vector), static (byte[] bytes) => Coordinates(bytes)),
         Stored(StrictType.Integer, static instant => instant.ToUnixTimeTicks(), static (long ticks) => Instant.FromUnixTimeTicks(ticks)),
         Stored(StrictType.Integer, static span => span.ToInt64Nanoseconds(), static (long nanoseconds) => NodaTime.Duration.FromNanoseconds(nanoseconds)),
-        Stored(StrictType.Text, LocalDatePattern.Iso.Format, static (string text) => LocalDatePattern.Iso.Parse(text).Value),
+        Stored(StrictType.Text, static (LocalDate date) => LocalDatePattern.Iso.Format(date.WithCalendar(CalendarSystem.Iso)),
+            static (string text) => LocalDatePattern.Iso.Parse(text).Value),
         Stored(StrictType.Text, static exact => exact.ToString("G29", CultureInfo.InvariantCulture),
             static (string text) => decimal.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture)),
         Stored(StrictType.Text, static whole => whole.ToString(CultureInfo.InvariantCulture), static (string text) => ulong.Parse(text, CultureInfo.InvariantCulture)),
@@ -573,6 +576,7 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
                    (typeof(T), specs))
                let alias = typed.Find(row => keys.Count is 1 && row.Column.IsPrimaryKey && row.Type == StrictType.Integer).Map(static row => row.Column)
                let rowId = alias.Map(static column => column.ColumnName).IfNone(searched ? "_rowid" : dialect.RowIdColumn)
+               let unique = alias.IsNone && searched
                from valid in Fault.Unless(
                    typed.ForAll(row => !row.Column.IsIdentity || alias.Exists(key => key == row.Column))
                        && (!searched || alias.IsSome || !typed.Exists(row => string.Equals(row.Column.ColumnName, rowId, StringComparison.OrdinalIgnoreCase))),
@@ -591,7 +595,7 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
                select new SqliteTable(
                    table,
                    rowId,
-                   (alias.IsNone && searched
+                   (unique
                        ? Seq(new SqliteColumn(
                            new SqliteObject(SqliteObjectKind.RowId, table.Name.Name, rowId, $"{rowId.Quoted()} INTEGER PRIMARY KEY"),
                            rowId.Quoted(),
@@ -603,12 +607,13 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
                            row.Column,
                            row.Type,
                            alias,
+                           unique,
                            toSeq(clauses[row.Column]),
                            renamed.Find(rename => rename.Column == row.Column).Map(static rename => rename.Former),
                            retyped.Exists(column => column == row.Column) ? SqliteChange.Rebuilt : SqliteChange.Refused)),
                    (alias.IsSome || keys.IsEmpty
                        ? []
-                       : Seq($"{(searched ? "UNIQUE" : "PRIMARY KEY")} ({string.Join(", ", keys.Map(static key => key.ColumnName.Quoted()))})"))
+                       : Seq($"{(unique ? "UNIQUE" : "PRIMARY KEY")} ({string.Join(", ", keys.Map(static key => key.ColumnName.Quoted()))})"))
                        + lowered.Bind(static part => part.Constraints),
                    lowered.Bind(static part => part.Parts),
                    lowered.Choose(static part => part.Lexical).Head,
@@ -622,11 +627,11 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
             => table.Described(rename.MemberName).Map(column => (Column: column, rename.Former));
     }
 
-    private static SqliteColumn Column<T>(ColumnDescriptor column, StrictType type, Option<ColumnDescriptor> alias,
+    private static SqliteColumn Column<T>(ColumnDescriptor column, StrictType type, Option<ColumnDescriptor> alias, bool unique,
         Seq<(ColumnDescriptor Column, SchemaSpec<T> Spec, string Text)> clauses, Option<string> former, SqliteChange modification) where T : class {
         string owner = column.EntityDescriptor.Name.Name;
         string quoted = column.ColumnName.Quoted();
-        bool required = !column.CanBeNull && !column.IsPrimaryKey;
+        bool required = column.IsPrimaryKey ? unique : !column.CanBeNull;
         bool generated = clauses.Exists(static clause => clause.Spec is SchemaSpec<T>.Computed or SchemaSpec<T>.Stored);
         bool filled = clauses.Exists(static clause => clause.Spec is SchemaSpec<T>.Default);
         string primary = (alias.Exists(held => held == column), column.IsIdentity) switch {
@@ -707,7 +712,7 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
                             .Cons(Triggers(
                                 table.Name.Name,
                                 index,
-                                $"{column.ColumnName.Quoted()}, {rowId.Quoted()}",
+                                Seq(column.ColumnName.Quoted(), rowId.Quoted()),
                                 $"INSERT INTO {index.Quoted()}(rowid, embedding) SELECT new.{rowId.Quoted()}, new.{column.ColumnName.Quoted()} "
                                 + $"WHERE new.{column.ColumnName.Quoted()} IS NOT NULL",
                                 $"DELETE FROM {index.Quoted()} WHERE rowid = old.{rowId.Quoted()}")),
@@ -756,7 +761,8 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
         => table.Described(member.MemberName).Map(column => new Definition<T>([], [(column, spec, text)]));
 
     private static Definition<T> Lexical<T>(string table, string rowId, string index, Seq<(ColumnDescriptor Column, double Weight)> columns, string tokenizer) where T : class {
-        string listed = string.Join(", ", columns.Map(static entry => entry.Column.ColumnName.Quoted()));
+        Seq<string> quoted = columns.Map(static entry => entry.Column.ColumnName.Quoted());
+        string listed = string.Join(", ", quoted);
         return new(
             new SqliteObject(
                     SqliteObjectKind.Lexical,
@@ -767,7 +773,7 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
                 .Cons(Triggers(
                     table,
                     index,
-                    $"{listed}, {rowId.Quoted()}",
+                    quoted.Add(rowId.Quoted()),
                     $"INSERT INTO {index.Quoted()}(rowid, {listed}) "
                     + $"VALUES (new.{rowId.Quoted()}, {string.Join(", ", columns.Map(static entry => $"new.{entry.Column.ColumnName.Quoted()}"))})",
                     $"INSERT INTO {index.Quoted()}({index.Quoted()}, rowid, {listed}) "
@@ -775,16 +781,17 @@ file sealed class TableReader(MappingSchema mapping, SqlDialect dialect, Option<
             Lexical: new SqliteLexical(index, columns));
     }
 
-    private static Seq<SqliteObject> Triggers(string table, string index, string columns, string insert, string delete)
+    private static Seq<SqliteObject> Triggers(string table, string index, Seq<string> watched, string insert, string delete)
         => Seq(
-                (Suffix: "ai", Event: "INSERT", Body: insert),
-                (Suffix: "ad", Event: "DELETE", Body: delete),
-                (Suffix: "au", Event: $"UPDATE OF {columns}", Body: $"{delete}; {insert}"))
+                (Suffix: "ai", Event: $"INSERT ON {table.Quoted()}", Body: insert),
+                (Suffix: "ad", Event: $"DELETE ON {table.Quoted()}", Body: delete),
+                (Suffix: "au", Event: $"UPDATE ON {table.Quoted()} WHEN {string.Join(" OR ", watched.Map(static column => $"old.{column} IS NOT new.{column}"))}",
+                    Body: $"{delete}; {insert}"))
             .Map(row => new SqliteObject(
                 SqliteObjectKind.Trigger,
                 table,
                 $"{index}_{row.Suffix}",
-                $"CREATE TRIGGER {$"{index}_{row.Suffix}".Quoted()} AFTER {row.Event} ON {table.Quoted()} BEGIN {row.Body}; END"));
+                $"CREATE TRIGGER {$"{index}_{row.Suffix}".Quoted()} AFTER {row.Event} BEGIN {row.Body}; END"));
 
     private static Fin<Option<string>> Indexed(VectorIndexKind kind, VectorQuantization quantization, int dimensions)
         => (kind, quantization) switch {

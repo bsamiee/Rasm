@@ -1,4 +1,5 @@
 using CsCheck;
+using LinqToDB.Mapping;
 using Microsoft.Data.Sqlite;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
@@ -17,6 +18,9 @@ public sealed class RemoteSearchTests(Fixtures fixtures) : SearchTests("unicode6
 }
 
 public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode61") {
+    private sealed record Label(string? Code, string Body);
+    private sealed record Memo(int Id, string Body, string Title);
+
     protected override ValueTask<StoreAddress> AddressAsync(StoreSchema schema) => ValueTask.FromResult<StoreAddress>(new SqliteAddress(Schema: schema));
 
     [Fact]
@@ -42,6 +46,34 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         Assert.Empty(await store.Run(SearchIndex.Query<Sheet>(oak, 2)).RunAsync(token));
         _ = await store.Run(SearchIndex.Rebuild<Sheet>()).RunAsync(token);
         Assert.Equal(1, Assert.Single(await store.Run(SearchIndex.Query<Sheet>(oak, 2)).RunAsync(token)).Value.Id);
+    }
+
+    [Fact]
+    public async Task ASearchableTableRefusesARowWithoutItsTextKey() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        StoreSchema labels = StoreSchema.Empty.Entity<Label>(static map => map
+                .HasAttribute(new TableAttribute("labels") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Code),
+            [new SchemaSpec<Label>.Bm25("label_words", [(ColumnRef.Of(static (Label row) => row.Body), 1d)], "unicode61")]);
+        await using Store store = await new SqliteAddress(Schema: labels).Open(Now).RunAsync(token);
+        _ = await Expect.FailReasonAsync(store.Run(Tables.Write<Label>(WriteMode.Insert, [new(Code: null, "oak")])), DataReason.Invalid);
+        Assert.Empty(await store.Run(Tables.Select<Label>()).RunAsync(token));
+    }
+
+    [Fact]
+    public async Task ChangingTheSourceOfAGeneratedIndexedColumnReindexesTheRow() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        StoreSchema memos = StoreSchema.Empty.Entity<Memo>(static map => map
+                .HasAttribute(new TableAttribute("memos") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id), [
+                new SchemaSpec<Memo>.Stored("lowered", ColumnRef.Of(static (Memo row) => row.Title), "lower(Body)"),
+                new SchemaSpec<Memo>.Bm25("memo_words", [(ColumnRef.Of(static (Memo row) => row.Title), 1d)], "unicode61"),
+            ]);
+        await using Store store = await new SqliteAddress(Schema: memos).Open(Now).RunAsync(token);
+        _ = await store.Run(Tables.Write<Memo>(WriteMode.Insert, [new(1, "Oak", "")])).RunAsync(token);
+        _ = await store.Run(Tables.Write<Memo>(WriteMode.Upsert, [new(1, "Elm", "")])).RunAsync(token);
+        SearchMode.Lexical elm = new(SearchQuery.Parse("elm").ThrowIfFail());
+        SearchMode.Lexical oak = new(SearchQuery.Parse("oak").ThrowIfFail());
+        Assert.Equal(1, Assert.Single(await store.Run(SearchIndex.Query<Memo>(elm, 2)).RunAsync(token)).Value.Id);
+        Assert.Empty(await store.Run(SearchIndex.Query<Memo>(oak, 2)).RunAsync(token));
     }
 
     [Theory]

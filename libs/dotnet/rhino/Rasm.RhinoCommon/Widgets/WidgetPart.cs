@@ -84,7 +84,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
 
     internal Point3d Anchor(ScalarScope scope)
         => Placed(scope).Map(moved => moved * Primitives.Filter(static primitive => primitive is not Primitive.Geometry)
-            .Bind(static primitive => primitive.Positions).Head.Map(place => place.Value(scope)).IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
+            .Bind(primitive => primitive.Positions(scope)).Head.IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
 
     internal Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment,
         Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default)

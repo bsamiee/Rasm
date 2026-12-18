@@ -105,13 +105,15 @@ public closed partial record Part {
         private Option<Reply> Commanded(T current, Gesture.Perform perform, HitTarget aim, PlotFrame frame)
             => perform.Act.SwitchPartially(
                 (Drag: this, Current: current, Aim: aim, Frame: frame, perform.Modifiers),
-                @default: static (held, act) => act.Toward.Bind(toward =>
-                    toward.Granularity == Granularity.Step && held.Frame.Plane.Dimensions is [var only] && only.Along == toward.Along
-                        ? held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, toward.Sign * held.Frame.Sign(toward.Along))
-                        : held.Drag.Nudged(held.Current, held.Aim, held.Modifiers, grip =>
-                            toward.Granularity.Distance(Extent(held.Aim, grip.Key), held.Aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing]).Match(
-                            Some: stride => held.Frame.Stepped(grip.At, toward.Along, toward.Sign * held.Frame.Sign(toward.Along), stride),
-                            None: () => held.Frame.Ended(grip.At, toward.Along, toward.Sign)))),
+                @default: static (held, act) => from toward in act.Toward
+                                                 let sign = toward.Sign * held.Frame.Sign(toward.Along)
+                                                 from reply in toward.Granularity == Granularity.Step && held.Frame.Plane.Dimensions is [var only] && only.Along == toward.Along
+                                                     ? held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, sign)
+                                                     : held.Drag.Nudged(held.Current, held.Aim, held.Modifiers, grip =>
+                                                         toward.Granularity.Distance(Extent(held.Aim, grip.Key), held.Aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing]).Match(
+                                                             Some: stride => held.Frame.Stepped(grip.At, toward.Along, sign, stride),
+                                                             None: () => held.Frame.Ended(grip.At, toward.Along, sign)))
+                                                 select reply,
                 increment: static held => held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, 1),
                 decrement: static held => held.Drag.Incrementing(held.Current, held.Aim, held.Frame, held.Modifiers, -1),
                 reset: static held => held.Drag.Stepped(held.Current, start => held.Drag.Value.Default.Map(rest => start with { Value = rest })),

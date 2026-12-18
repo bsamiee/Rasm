@@ -107,9 +107,10 @@ public static class ImageDestination {
         => from properties in use(static () => new NSMutableDictionary())
            from tiff in use(static () => new NSMutableDictionary())
            from exif in use(static () => new NSMutableDictionary())
+           from description in IO.lift(metadata.Description)
            from populated in IO.lift(fun(() => {
                metadata.Software.Iter(value => new CGImagePropertiesTiff(tiff).Software = value);
-               metadata.Description.Iter(value => {
+               description.Iter(value => {
                    using NSString description = new(value);
                    tiff[ImageIO.CGImageProperties.TIFFImageDescription] = description;
                });

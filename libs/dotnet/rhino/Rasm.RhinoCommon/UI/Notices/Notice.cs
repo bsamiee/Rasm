@@ -89,17 +89,17 @@ public closed record Notice {
 
     private static IO<Unit> Bannered(Notification raised, Posted posted)
         => from image in posted.Icon.Traverse(static icon => Icons.Frames(icon, IconSlot.Banner)).As()
-           from banner in use(() => new Eto.Forms.Notification {
+           from banner in Scopes.Acquired(IO.lift(() => new Eto.Forms.Notification {
                Title = raised.Title,
                Message = (Conversions.Present(raised.Description) | Optional(raised.Message)).ValueUnsafe(),
                UserData = Conversions.Unset(posted.Reveals.Map(static panel => panel.Identity.GUID.ToString("D", CultureInfo.InvariantCulture))),
                ContentImage = image.ValueUnsafe(),
-           }, static notice => IO.lift(notice.Dispose).OnMainThread)
+           }), static notice => IO.lift(notice.Dispose).OnMainThread)
            from shown in IO.lift(() => banner.Show())
            select unit;
 
     private static IO<Unit> Trayed(Tray tray)
-        => from indicator in use(() => new Eto.Forms.TrayIndicator { Title = tray.Presentation.Text }, static tray => IO.lift(tray.Dispose).OnMainThread)
+        => from indicator in Scopes.Acquired(IO.lift(() => new Eto.Forms.TrayIndicator { Title = tray.Presentation.Text }), static tray => IO.lift(tray.Dispose).OnMainThread)
            from themed in tray.Presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => indicator.Image = frames)).As()
            from menu in Menu(tray.Groups)
            from assigned in IO.lift(() => indicator.Menu = menu)

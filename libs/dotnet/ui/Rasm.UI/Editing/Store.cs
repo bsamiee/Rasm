@@ -174,8 +174,8 @@ public static class StateSource {
                 from ones in first.Read
                 from twos in second.Read
                 from staged in IO.lift((
-                        Staged(first, commit.Name, ones, one => twos.Head.Map(two => commit.Change(combine(one, two)).Map(state => split(state).Item1)).IfNone(() => one)),
-                        Staged(second, commit.Name, twos, two => ones.Head.Map(one => commit.Change(combine(one, two)).Map(state => split(state).Item2)).IfNone(() => two)))
+                        Staged(first, commit.Name, ones, one => Agreed(one, twos.Map(two => commit.Change(combine(one, two)).Map(state => split(state).Item1)))),
+                        Staged(second, commit.Name, twos, two => Agreed(two, ones.Map(one => commit.Change(combine(one, two)).Map(state => split(state).Item2)))))
                     .Apply(static (left, right) => left >> right).As())
                 from written in staged
                 select unit) {
@@ -236,6 +236,13 @@ public static class StateSource {
 
     private static Fin<IO<Unit>> Staged<T>(StateSource<T> part, string name, Seq<T> held, Func<T, Fin<T>> change) where T : notnull
         => held.TraverseM(change).As().Map(next => when(next != held, part.Write(new Commit<T>(name, change))).As());
+
+    private static Fin<T> Agreed<T>(T held, Seq<Fin<T>> projected) where T : notnull
+        => projected.Traverse(static result => result).As().Bind(values => values.Distinct() switch {
+            [] => Fin.Succ(held),
+            [var only] => Fin.Succ(only),
+            var many => Fault.Of(UIReason.Unfit, (held, many)),
+        });
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

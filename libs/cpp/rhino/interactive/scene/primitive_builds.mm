@@ -162,9 +162,8 @@ auto curve_through(const std::ranges::sized_range auto& source, int degree, rhin
     const auto nonlinear = [&] -> std::unique_ptr<ON_Curve> {
         const int usable_degree = std::clamp(degree, 1, count - 1);
         const auto control = [&] -> std::unique_ptr<ON_Curve> {
-            const int order = std::min(usable_degree + 1, count);
             auto curve = std::make_unique<ON_NurbsCurve>();
-            const bool made = closed ? curve->CreatePeriodicUniformNurbs(3, order, count, points.Array()) : curve->CreateClampedUniformNurbs(3, order, count, points.Array());
+            const bool made = closed ? curve->CreatePeriodicUniformNurbs(3, usable_degree + 1, count, points.Array()) : curve->CreateClampedUniformNurbs(3, usable_degree + 1, count, points.Array());
             return made ? std::unique_ptr<ON_Curve>{std::move(curve)} : nullptr;
         };
         return magic_enum::enum_flags_test(flags, rhino_path_flags_interpolated) ? std::unique_ptr<ON_Curve>{RhinoInterpCurve(usable_degree, points, nullptr, nullptr, closed ? 3 : 0)} : control();
@@ -213,7 +212,7 @@ auto grade(decltype(Primitive_cache::fill) hatch, const std::optional<Primitive_
     return hatch;
 }
 
-auto fill_of(const Reader& reader, rhino_range fill, const ON_Plane& plane, std::span<const Stroke> loops) -> decltype(Primitive_cache::fill) {
+auto fill_of(const std::optional<Primitive_cache::Gradient>& gradient, const ON_Plane& plane, std::span<const Stroke> loops) -> decltype(Primitive_cache::fill) {
     const ON_Xform local = ON_Xform::RotationTransformation(plane, ON_xy_plane);
     decltype(Primitive_cache::fill) hatch = std::make_unique<ON_Hatch>();
     hatch->SetPlane(plane);
@@ -226,7 +225,7 @@ auto fill_of(const Reader& reader, rhino_range fill, const ON_Plane& plane, std:
         };
         return flat && flat->Transform(local) && flat->ChangeDimension(2) && append();
     });
-    return complete && hatch->LoopCount() > 0 ? grade(std::move(hatch), gradient_of(reader, fill)) : nullptr;
+    return complete && hatch->LoopCount() > 0 ? grade(std::move(hatch), gradient) : nullptr;
 }
 
 // --- [SHAPES]
@@ -290,12 +289,11 @@ auto record_shape(const rhino_shape& shape) -> std::vector<Stroke> {
 
 // --- [BUILDS]
 
-auto outlined(const Reader& reader, rhino_range fill, std::vector<Stroke> strokes) -> Primitive_cache {
+auto outlined(const std::optional<Primitive_cache::Gradient>& gradient, std::vector<Stroke> strokes) -> Primitive_cache {
     ON_Plane plane;
     const bool closed = !strokes.empty() && strokes.front().curve->IsClosed();
-    auto hatched = closed && strokes.front().curve->IsPlanar(&plane) ? fill_of(reader, fill, plane, strokes) : nullptr;
-    const bool unhatched = !strokes.empty() && !hatched;
-    return {.strokes = std::move(strokes), .fill = std::move(hatched), .stroke_gradient = unhatched ? gradient_of(reader, fill) : std::nullopt};
+    auto hatched = closed && strokes.front().curve->IsPlanar(&plane) ? fill_of(gradient, plane, strokes) : nullptr;
+    return {.strokes = std::move(strokes), .fill = std::move(hatched)};
 }
 
 auto needs_render_mesh(const ON_BrepFace& face) -> bool { return face.Mesh(ON::render_mesh) == nullptr; }
@@ -315,7 +313,7 @@ auto meshed_form(const ON_Brep& source, const ON_MeshParameters& parameters) -> 
     return form;
 }
 
-auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geometry, rhino_range fill) -> Primitive_cache {
+auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geometry, const std::optional<Primitive_cache::Gradient>& gradient) -> Primitive_cache {
     const ON_wString& texture = text_of(reader.rows(), geometry.texture);
     const auto textured = [&] {
         ON_Material material;
@@ -332,13 +330,13 @@ auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geomet
         };
     };
     return reader.rows().geometries[geometry.geometry].visit(values::Overloaded{
-        [&](const std::shared_ptr<const ON_Curve>& curve) { return outlined(reader, fill, stroke_of(std::unique_ptr<ON_Curve>{curve->DuplicateCurve()}, {})); },
+        [&](const std::shared_ptr<const ON_Curve>& curve) { return outlined(gradient, stroke_of(std::unique_ptr<ON_Curve>{curve->DuplicateCurve()}, {})); },
         [&](const std::shared_ptr<const ON_Hatch>& hatch) {
             std::vector<Stroke> strokes = std::views::indices(hatch->LoopCount())
                                           | std::views::transform([&hatch](int loop) { return Stroke{.curve = std::unique_ptr<ON_Curve>{hatch->LoopCurve3d(loop)}}; })
                                           | std::ranges::to<std::vector>();
             std::erase_if(strokes, [](const Stroke& stroke) { return stroke.curve == nullptr; });
-            return Primitive_cache{.strokes = std::move(strokes), .fill = grade(decltype(Primitive_cache::fill){hatch->Duplicate()}, gradient_of(reader, fill))};
+            return Primitive_cache{.strokes = std::move(strokes), .fill = grade(decltype(Primitive_cache::fill){hatch->Duplicate()}, gradient)};
         },
         [&](const std::shared_ptr<const ON_Mesh>&) { return shaded(nullptr, {}); },
         [&](const std::shared_ptr<const ON_Brep>& brep) { return shaded(brep, {}); },
@@ -353,7 +351,7 @@ auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geomet
     });
 }
 
-auto build_sector(const Reader& reader, const rhino_sector& sector, rhino_range fill) -> Primitive_cache {
+auto build_sector(const Reader& reader, const rhino_sector& sector, const std::optional<Primitive_cache::Gradient>& gradient) -> Primitive_cache {
     const double inner = evaluate(reader, sector.inner);
     const double outer = evaluate(reader, sector.outer);
     const double from = evaluate(reader, sector.from);
@@ -366,9 +364,7 @@ auto build_sector(const Reader& reader, const rhino_sector& sector, rhino_range 
     const auto arc = [&] {
         std::unique_ptr<ON_Curve> curve = arc_at(outer);
         const bool directed = from <= to || curve->Reverse();
-        auto strokes = stroke_of(directed ? std::move(curve) : nullptr, heads_of(sector.start_arrow, sector.end_arrow));
-        const bool stroked = !strokes.empty();
-        return Primitive_cache{.strokes = std::move(strokes), .stroke_gradient = stroked ? gradient_of(reader, fill) : std::nullopt};
+        return Primitive_cache{.strokes = stroke_of(directed ? std::move(curve) : nullptr, heads_of(sector.start_arrow, sector.end_arrow))};
     };
     const auto region = [&] {
         std::unique_ptr<ON_Curve> hub = inner > 0.0 ? arc_at(inner) : nullptr;
@@ -385,28 +381,25 @@ auto build_sector(const Reader& reader, const rhino_sector& sector, rhino_range 
             return stroke_of(found ? std::move(boundary) : nullptr, {});
         };
         auto loops = full ? annulus() : wedge();
-        auto hatched = fill_of(reader, fill, plane, loops);
+        auto hatched = fill_of(gradient, plane, loops);
         return Primitive_cache{.strokes = std::move(loops), .fill = std::move(hatched)};
     };
     return outer <= 0.0 ? Primitive_cache{} : equal(outer, inner) ? arc() : region();
 }
 
-auto build_path(const Reader& reader, const rhino_path& path, rhino_range fill) -> Primitive_cache {
+auto build_path(const Reader& reader, const rhino_path& path, const std::optional<Primitive_cache::Gradient>& gradient) -> Primitive_cache {
     auto curve = path.places.count > 0U ? curve_of(reader, path.places, path.degree, path.flags) : curve_through(samples_of(reader, path), path.degree, path.flags);
-    return outlined(reader, fill, stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow)));
+    return outlined(gradient, stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow)));
 }
 
-auto cache_of(const Reader& reader, std::uint32_t primitive) -> Primitive_cache {
-    const Primitive& row = reader.rows().primitives[primitive];
+auto cache_of(const Reader& reader, const Primitive& row, const std::optional<Primitive_cache::Gradient>& gradient) -> Primitive_cache {
     return row.shape.visit(values::Overloaded{
-        [&reader, fill = row.fill](const rhino_geometry_primitive& geometry) { return build_geometry(reader, geometry, fill); },
-        [&reader, fill = row.fill](const rhino_sector& sector) { return build_sector(reader, sector, fill); },
-        [&reader, fill = row.fill](const rhino_path& path) { return build_path(reader, path, fill); },
-        [&reader, fill = row.fill](const rhino_ruler& ruler) {
+        [&](const rhino_geometry_primitive& geometry) { return build_geometry(reader, geometry, gradient); },
+        [&](const rhino_sector& sector) { return build_sector(reader, sector, gradient); },
+        [&](const rhino_path& path) { return build_path(reader, path, gradient); },
+        [&reader](const rhino_ruler& ruler) {
             const auto track = track_of(reader, ruler.rail);
-            auto strokes = stroke_of(track ? ruler_curve_of(reader, ruler, *track) : nullptr, {});
-            const bool stroked = !strokes.empty();
-            return Primitive_cache{.strokes = std::move(strokes), .stroke_gradient = stroked ? gradient_of(reader, fill) : std::nullopt};
+            return Primitive_cache{.strokes = stroke_of(track ? ruler_curve_of(reader, ruler, *track) : nullptr, {})};
         },
         [](const rhino_shape& shape) { return Primitive_cache{.strokes = record_shape(shape)}; },
         [](const values::One_of<rhino_place, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset> auto&) static { return Primitive_cache{}; }
@@ -487,7 +480,9 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
     Primitive_cache& held = reader.cache(primitive);
     const Primitive_key key{.defined = reader.list().defined, .values = digest_of(reader, reader.rows().primitives[primitive]), .primitive = primitive};
     const auto rebuilt = [&] -> const Primitive_cache& {
-        Primitive_cache built = cache_of(reader, primitive);
+        const Primitive& stated = reader.rows().primitives[primitive];
+        std::optional<Primitive_cache::Gradient> gradient = gradient_of(reader, stated.fill);
+        Primitive_cache built = cache_of(reader, stated, gradient);
         std::ranges::for_each(built.strokes, [](Stroke& stroke) {
             const bool arrowed = std::ranges::any_of(stroke.heads, [](ON_Arrowhead::arrow_type head) static { return head != ON_Arrowhead::arrow_type::None; });
             double length = 0.0;
@@ -495,7 +490,6 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
             stroke.bounds = stroke.curve->BoundingBox();
             stroke.length = arrowed && stroke.curve->GetLength(&length) ? std::optional{length} : std::nullopt;
         });
-        const Primitive& stated = reader.rows().primitives[primitive];
         const auto hatch_pattern = [&] {
             ON_HatchLine line;
             line.SetAngleRadians(stated.hatch_angle);
@@ -505,9 +499,11 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
             pattern->AddHatchLine(line);
             return pattern;
         };
+        built.stroke_gradient = std::move(gradient);
         built.hatch = built.fill && stated.hatch_pitch > 0.0 ? hatch_pattern() : nullptr;
         built.bounds = extent_of(reader, primitive, built);
         built.marks = std::move(held.marks);
+        built.text = std::move(held.text);
         built.capture = as<rhino_inset>(stated) ? std::move(held.capture) : nullptr;
         built.key = key;
         held = std::move(built);

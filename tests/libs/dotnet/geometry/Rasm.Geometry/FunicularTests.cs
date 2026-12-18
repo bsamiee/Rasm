@@ -12,7 +12,8 @@ public sealed class FunicularTests {
     // --- [LOADS]
 
     [Fact]
-    public void AnEmptyOutlineCannotSupplyTheWeightOfAVoussoir() => Load.Region([], 1d).RequireFailure().Single<GeometryError.Cardinality<int>>();
+    public void AClosedOutlineOfTwoPointsCannotSupplyTheWeightOfAVoussoir()
+        => Load.Region([new(1, 2), new(4, 6), new(1, 2)], 1d).RequireFailure().Single<GeometryError.Cardinality<int>>();
 
     [Fact]
     public void AFiniteAreaAndDensityCannotAuthorizeAnInfiniteForce()
@@ -41,12 +42,23 @@ public sealed class FunicularTests {
         });
 
     [Fact]
-    public void AnObliqueLoadBalancesForceAndMomentAcrossUnequalSupportHeights() {
-        Funicular span = Funicular.Through([new(new(4, 6), new(3, -5))], Complex.Zero, new(10, 2), 7).ThrowIfFail();
+    public void EachThrustSegmentRunsAlongItsForceAndBendsOnlyOnTheLineOfActionOfALoad()
+        => Gen.Double[1d, 9d].Select(Gen.Double[-2d, 2d], Gen.Double[-1d, 1d], Gen.Double[-10d, -4d], static (x, y, push, weight) => new Load(new(x, y), new(push, weight)))
+            .Array[1, 5].Select(Gen.Double[-1d, 1d], Gen.Double[100d, 200d]).Sample(static (applied, rise, thrust) => {
+                static double Offline(Complex point, Complex through, Complex direction)
+                    => double.Abs((Complex.Conjugate(point - through) * direction).Imaginary) / Complex.Abs(direction);
+                Seq<Load> loads = toSeq(applied);
 
-        Assert.Equal(new Complex(-3, 5), span.Start.Force + span.End.Force);
-        Assert.Equal(38d, 10 * span.End.Force.Imaginary - 2 * span.End.Force.Real, 1e-12);
-    }
+                Funicular polygon = Funicular.Through(loads, Complex.Zero, new(10d, rise), thrust).ThrowIfFail();
+
+                Assert.Equal(thrust, polygon.Horizontal, 1e-12);
+                Assert.All(loads.Map(static (load, index) => (Load: load, Index: index)), row => {
+                    Expect.Close(row.Load.Force, polygon.Forces[row.Index + 1] - polygon.Forces[row.Index], 1e-9, static (a, b) => Complex.Abs(a - b));
+                    Assert.Equal(0d, Offline(polygon.Vertices[row.Index + 1], row.Load.At, row.Load.Force), 1e-9);
+                });
+                Assert.All(polygon.Forces.Map(static (force, index) => (Force: force, Index: index)), row =>
+                    Assert.Equal(0d, Offline(polygon.Vertices[row.Index + 1], polygon.Vertices[row.Index], row.Force), 1e-9));
+            });
 
     [Fact]
     public void ALoadParallelToTheIncomingForceIdentifiesTheIndeterminateKink() {

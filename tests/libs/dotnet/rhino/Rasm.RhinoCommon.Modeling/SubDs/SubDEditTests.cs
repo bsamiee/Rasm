@@ -17,7 +17,7 @@ public sealed class SubDEditTests {
     [InlineData((SubDPatchStyle)byte.MaxValue)]
     public async Task AnInvalidHolePatchStyleIsRefusedEvenWithoutTheNativeEditor(SubDPatchStyle style) {
         using SubD caps = Caps(new MeshFace(4, 5, 6, 7));
-        SubDChain boundary = ExposedBoundary(caps.Faces.First());
+        SubDChain boundary = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(caps.Faces.First().EdgeAt(0).Id))));
         SubDEdit.Patch patch = new(boundary.Edges.Map(static edge => edge.Edge)) { Style = style };
         _ = await Expect.FailReasonAsync(patch.Run(ModelGrid.Model, caps), RhinoReason.Invalid);
     }
@@ -110,7 +110,7 @@ public sealed class SubDEditTests {
         Assert.NotNull(source);
         Plane mirror = new(Point3d.Origin, direction * Vector3d.XAxis);
         SubDEdit.Symmetric reflection = new(new SubDSymmetry.Reflection(mirror));
-        Point3d[] front = [.. source.Vertices.Select(static vertex => vertex.ControlNetPoint).Where(point => mirror.DistanceTo(point) > 0d)];
+        Point3d[] front = [.. source.Vertices.Select(static vertex => vertex.ControlNetPoint).Where(point => mirror.DistanceTo(point) > ModelGrid.Model.Absolute)];
         using SubD reflected = await RhinoHost.RunAsync(RhinoHost.Bound(reflection.Run(ModelGrid.Model, source).Bind(static shapes => shapes.Only)));
         Point3d[] actual = [.. reflected.Vertices.Select(static vertex => vertex.ControlNetPoint)];
         Transform flip = Transform.Mirror(mirror);
@@ -128,7 +128,9 @@ public sealed class SubDEditTests {
     public async Task ABridgeRefusesTwoStartsOnTheSameBoundary() {
         using SubD caps = Caps(new MeshFace(4, 5, 6, 7));
         SubDFace bottom = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 0d);
-        SubDEdit.Bridge bridge = new(ExposedBoundary(bottom), ExposedBoundary(bottom, start: 1));
+        SubDChain first = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(bottom.EdgeAt(0).Id))));
+        SubDChain second = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(bottom.EdgeAt(1).Id))));
+        SubDEdit.Bridge bridge = new(first, second);
         _ = await Expect.FailReasonAsync(bridge.Run(ModelGrid.Model, caps), RhinoReason.Repeated);
         Assert.Equal(2, caps.Faces.Count);
     }
@@ -138,7 +140,9 @@ public sealed class SubDEditTests {
         using SubD caps = Caps(new MeshFace(4, 5, 6));
         SubDFace bottom = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 0d);
         SubDFace top = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 8d);
-        SubDEdit.Bridge bridge = new(ExposedBoundary(bottom), ExposedBoundary(top));
+        SubDChain lower = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(bottom.EdgeAt(0).Id))));
+        SubDChain upper = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(top.EdgeAt(0).Id))));
+        SubDEdit.Bridge bridge = new(lower, upper);
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(bridge.Run(ModelGrid.Model, caps), RhinoReason.Mismatched);
         Assert.Equal((4, 3), Assert.IsType<(int, int)>(fault.Subject));
     }
@@ -148,7 +152,9 @@ public sealed class SubDEditTests {
         using SubD caps = Caps(new MeshFace(4, 5, 6, 7));
         SubDFace bottom = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 0d);
         SubDFace top = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 8d);
-        SubDEdit.Bridge bridge = new(ExposedBoundary(bottom, Baseline(bottom)), ExposedBoundary(top, Baseline(top)));
+        SubDChain lower = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(bottom.EdgeAt(Baseline(bottom)).Id))));
+        SubDChain upper = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(top.EdgeAt(Baseline(top)).Id))));
+        SubDEdit.Bridge bridge = new(lower, upper);
         using SubD bridged = await RhinoHost.RunAsync(bridge.Run(ModelGrid.Model, caps).Bind(static made => made.Only));
         SubDEdge[] connecting = [.. bridged.Edges.Where(static edge => edge.VertexFrom.ControlNetPoint.Z != edge.VertexTo.ControlNetPoint.Z)];
         Assert.Equal(4, connecting.Length);
@@ -166,11 +172,6 @@ public sealed class SubDEditTests {
     }
 
     // --- [CAPS]
-
-    private static SubDChain ExposedBoundary(SubDFace face, int start = 0)
-        => new(toSeq(Enumerable.Range(0, face.EdgeCount)
-            .Select(offset => (start + face.EdgeCount - offset) % face.EdgeCount)
-            .Select(index => (face.EdgeAt(index).Id, face.EdgeDirectionMatchesFaceOrientation(index)))), Closed: true);
 
     private static SubD Caps(MeshFace top) {
         using Mesh mesh = new();

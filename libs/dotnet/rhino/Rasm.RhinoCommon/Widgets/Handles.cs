@@ -446,8 +446,8 @@ public static class Handles {
         => new(height, gap, items.Map(item => (width(item), fun((WidgetPart plate, Vector2d center) => place(item, plate, center)))).Strict());
 
     public static Fin<Widget> Strip(RhinoViewport viewport, SolvedTheme theme, Point3d at, Readout resting, Vector2d extent, Vector2d padding, double clearance,
-        WidgetStyle style, StateEdit dismiss, params Seq<StripRow> rows) {
-        double dpi = viewport.ParentView.DisplayPipeline.DpiScale;
+        WidgetStyle style, StateEdit dismiss, params Seq<StripRow> rows)
+        => Optional(viewport.ParentView).Map(static view => view.DisplayPipeline.DpiScale).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id)).Bind(dpi => {
         (double room, double tall) = (viewport.Size.Width / dpi, viewport.Size.Height / dpi);
         double width = double.Min(extent.X, room - 2d * padding.X);
         double inside = width - 2d * padding.X;
@@ -484,7 +484,7 @@ public static class Handles {
                         Menus = [(viewport.Id, new System.Drawing.RectangleF((float)(left * dpi), (float)(top * dpi), (float)(width * dpi), (float)(height * dpi)), dismiss)],
                     } + Monoid.combine(tiles.Map(static tile => (Widget)tile)) + Caption(tiles, resting, at, placed(frames[^1]));
                 }));
-    }
+        });
 
     private static Fin<Seq<View>> Line(StripRow row, int start, double inside)
         => row.Items.IsEmpty
@@ -602,7 +602,7 @@ public static class Handles {
             Bar = (at, half) => new Primitive.Path(center.Around(plane, radius - half * point, motion.Mapped(row, at)),
                 center.Around(plane, radius + half * point, motion.Mapped(row, at))),
             Place = Some<Func<Scalar, ScalarPoint>>(At),
-            Whole = double.IsFinite(row.Range.Length)
+            Whole = row.Range.IsValid && double.IsFinite(row.Range.Length)
                 ? Some<(Scalar, Scalar)>((row.Scale.Signed ? -row.Range.T1 : row.Range.T0, row.Range.T1))
                 : Some<(Scalar, Scalar)>((-double.Pi, double.Pi)),
         };
@@ -626,5 +626,5 @@ public static class Handles {
     internal static Option<Interval> Ranged(Bound bound)
         => bound.Rows.ToOption().Bind(static rows => rows.Head)
             .Map(static row => row.Range)
-            .Filter(static range => double.IsFinite(range.Length));
+            .Filter(static range => range.IsValid && double.IsFinite(range.Length));
 }

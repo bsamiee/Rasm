@@ -48,7 +48,7 @@ public static class Captures {
                 from published in FilePublication.Together(staged, files.Mode)
                 select rows,
             CaptureDestination.Streams { Open: var open } => planned.Items.Map((item, index) =>
-                use(open(index)).Bind(stream => Streamed(item, planned.Extension, stream)).Bracket())
+                open(index).Using(stream => Streamed(item, planned.Extension, stream)))
                     .MapM(static write => write).Map(static _ => Seq<(OutputName Name, FilePath Path)>()),
         }).Bracket();
 
@@ -84,8 +84,7 @@ public static class Captures {
             Left: encode => encode(stream),
             Right: _ =>
                 from path in Staged(item, extension, FolderPath.Create(Path.GetTempPath()))
-                from source in use(() => File.OpenRead(path.To()))
-                from copied in IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit())
+                from copied in IO.lift(() => File.OpenRead(path.To())).Using(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit()))
                 select copied);
 
     private static IO<FilePath> Staged(Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>> item, FileExtension extension, FolderPath folder)

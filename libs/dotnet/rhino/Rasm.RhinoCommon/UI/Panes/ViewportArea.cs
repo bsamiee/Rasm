@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
-using ObjCRuntime;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -163,7 +162,7 @@ internal sealed partial class ViewportArea : IDisposable {
 
     private IO<Unit> Covered
         => from views in IO.lift(() => toSeq(_doc.Views.GetViewList(ViewTypeFilter.All)).Filter(_viewports)
-               .Map(view => (Key: (Key)new Key.Ordinal(view.RuntimeSerialNumber), Seat: (View: view, Content: Content(view))))
+               .Map(view => (Key: (Key)new Key.Ordinal(view.RuntimeSerialNumber), Seat: (View: view, Content: Viewports.Content(view))))
                .Strict())
            let held = toHashMap(views)
            let beneath = held.Map(static seat => Shades(seat.View))
@@ -215,9 +214,6 @@ internal sealed partial class ViewportArea : IDisposable {
 
     // --- [READS]
 
-    private static unsafe Option<nint> Content(RhinoView view)
-        => Native.Value<nint>(view, content => HostNative.rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();
-
     private static unsafe Option<float> AxesSide
         => Native.Value<rhino_world_axes_icon>(nameof(AxesSide), static icon => HostNative.rhino_world_axes_icon_read(icon)).ToOption()
             .Map(static icon => 2f * icon.axis_length + 4f * icon.label_radius);
@@ -225,8 +221,9 @@ internal sealed partial class ViewportArea : IDisposable {
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Covering(AppKitPaneHost host, HashMap<Key, (RhinoView View, Option<nint> Content)> views)
         => host.Cover(
-            toSeq(views.Values).Filter(static seat => !seat.View.Floating).Choose(static seat => seat.Content.Bind(Viewed)).Choose(static view => Optional(view.Window)).Head,
-            toHashMap(views.AsIterable().Choose(static seat => seat.Value.Content.Bind(Viewed).Map(content => (seat.Key, content)))));
+            toSeq(views.Values).Filter(static seat => !seat.View.Floating).Choose(static seat => seat.Content.Bind(Viewports.Viewed))
+                .Choose(static view => Optional(view.Window)).Head,
+            toHashMap(views.AsIterable().Choose(static seat => seat.Value.Content.Bind(Viewports.Viewed).Map(content => (seat.Key, content)))));
 
     [SupportedOSPlatform("windows")]
     private static Eto.Forms.Window Root(Eto.Forms.Window main, RhinoView view)
@@ -239,12 +236,9 @@ internal sealed partial class ViewportArea : IDisposable {
     [SupportedOSPlatform("windows")]
     private static partial nint GetAncestor(nint hwnd, GET_ANCESTOR_FLAGS gaFlags);
 
-    [SupportedOSPlatform("macos")]
-    private static Option<NSView> Viewed(nint content) => Optional(Runtime.GetNSObject<NSView>(content, owns: false));
-
     private static Seq<SKRect> Occupied(Held held, StageRegion region, Option<float> axes)
         => held.Views.Find(region.Key).ToSeq().Bind(seat => OperatingSystem.IsMacOS() switch {
-            true => seat.Content.Bind(Viewed).ToSeq().Bind(view => Subviews(view, region.Frame)),
+            true => seat.Content.Bind(Viewports.Viewed).ToSeq().Bind(view => Subviews(view, region.Frame)),
             false => [],
         }
             + axes.Filter(_ => seat.View.ActiveViewport.WorldAxesVisible).Map(side => LowerLeft(seat.View, region, side)).ToSeq());

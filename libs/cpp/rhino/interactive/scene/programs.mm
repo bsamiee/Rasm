@@ -54,13 +54,15 @@ struct Edge {
 
 // --- [PROGRAMS]
 
+auto framed(const rhino_operation& operation) -> bool { return operand_of(operation.kind) == Operand::placed || operation.kind == rhino_operation_kind_screen; }
+
 auto operand_in(const Rows& rows, const rhino_operation& operation) -> std::expected<Operand, values::Rhino_error> {
     return values::require(std::to_underlying(operation.kind) < magic_enum::enum_count<rhino_operation_kind>(), values::Rhino_error::invalid).and_then([&] {
         const Operand operand = operand_of(operation.kind);
         const bool parted = operand == Operand::placed || operand == Operand::part;
         const bool second = operation.kind != rhino_operation_kind_taken || operation.second < rows.parts.size();
         const bool named = parted ? operation.component < rows.parts.size() && second : operand != Operand::component || operation.component < rows.components.size();
-        return values::require((operand != Operand::placed && operation.kind != rhino_operation_kind_screen) || operation.axis < coordinates, values::Rhino_error::invalid)
+        return values::require(!framed(operation) || operation.axis < coordinates, values::Rhino_error::invalid)
             .and_then([named] { return values::require(named, values::Rhino_error::out_of_range); })
             .transform([operand] { return operand; });
     });
@@ -91,9 +93,8 @@ auto measure_programs(Rows rows) -> std::expected<Rows, Refusal> {
     const auto measure = [&](rhino_range program) {
         return depth_of(rows, program)
             .transform([&, program](std::size_t depth) {
-                const bool relative = std::ranges::any_of(slice(rows.operations, program), [](const rhino_operation& operation) { return operand_of(operation.kind) == Operand::placed; });
                 measured[last_of(program)] = program;
-                rows.programs[last_of(program)] = relative ? Program::relative : Program::shared;
+                rows.programs[last_of(program)] = std::ranges::any_of(slice(rows.operations, program), framed) ? Program::relative : Program::shared;
                 rows.stack = std::max(rows.stack, depth);
             })
             .transform_error(refused_in(rhino_display_pool_operations, program.first));

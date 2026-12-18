@@ -167,6 +167,20 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
             Default = Default.Bind(read),
         };
 
+    public Bound<T> Above(Bound<T> low) => Scaled(scale => low.Value.Bind(Domain<T>.Number).Map(end => scale.Above(end)).IfNone(scale));
+
+    public Bound<T> Below(Bound<T> high) => Scaled(scale => high.Value.Bind(Domain<T>.Number).Map(end => scale.Below(end)).IfNone(scale));
+
+    public Bound<T> Within(double low, double high) => Scaled(scale => scale.Within(low, high));
+
+    private Bound<T> Scaled(Func<Scale, Scale> change)
+        => this with {
+            Domain = new Domain<T>.Measured(change(Domain switch {
+                Domain<T>.Measured { Scale: var scale } => scale,
+                Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File => Scale.Free,
+            })),
+        };
+
     public Bound<T> Rescaled(double factor)
         => Domain.Times(factor).Map(times => Focused(value => Domain<T>.Multiplied(value, times).ToOption(), (_, value) => Domain<T>.Multiplied(value, 1d / times)) with {
             Domain = Domain.Rescaled(times),
@@ -185,19 +199,6 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
 
 public static class Property {
     private static readonly Seq<Scale> s_presets = [Scale.Free, Scale.Count, Scale.Percent, Scale.Length, Scale.Angle];
-
-    // --- [ENDS]
-
-    extension(Bound<double> value) {
-        public Bound<double> Above(Bound<double> low) => value.Scaled(scale => low.Value.Map(end => scale.Above(end)).IfNone(scale));
-
-        public Bound<double> Below(Bound<double> high) => value.Scaled(scale => high.Value.Map(end => scale.Below(end)).IfNone(scale));
-
-        public Bound<double> Within(double low, double high) => value.Scaled(scale => scale.Within(low, high));
-
-        private Bound<double> Scaled(Func<Scale, Scale> change)
-            => value with { Domain = new Domain<double>.Measured(change(value.Domain is Domain<double>.Measured { Scale: var scale } ? scale : Scale.Free)) };
-    }
 
     // --- [MEMBERS]
 

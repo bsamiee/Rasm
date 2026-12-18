@@ -47,29 +47,8 @@ auto ruler_label(const scene::Reader& reader, const rhino_ruler& ruler, double v
     return match == labels.end() ? std::nullopt : std::optional{*match};
 }
 
-auto gather(std::vector<Candidate>& candidates, const scene::Reader& reader, std::uint32_t component, const ON_Interval& limit, const ON_2dPoint& at, double radius) -> void {
-    const scene::Rows& rows = reader.rows();
-    const ON_Xform& gauge = reader.evaluation().screen;
-    const auto within = std::views::filter([&limit](const Candidate& candidate) { return limit.Includes(candidate.value); });
-    const auto reached = [&](const Located_ruler& ruler) {
-        const ON_Xform placed = gauge * reader.at(rows.owners[ruler.primitive]).placement().frame.sized;
-        return magic_enum::enum_flags_test(ruler.row.get().flags, rhino_ruler_flags_snaps) && std::ranges::any_of(reader.cache(ruler.primitive).marks.lines, [&](const ON_Line& line) {
-            return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= radius;
-        });
-    };
-    const rhino_component& row = rows.components[component];
-    const auto on_side = [&rows](double side) { return [&rows, side](std::uint32_t index) { return Candidate{.value = side * rows.landmarks[index].at, .landmark = index}; }; };
-    const rhino_range opposite = scene::scale_of(row).mirrored ? row.landmarks : rhino_range{};
-    candidates.assign_range(scene::indices_of(row.landmarks) | std::views::transform(on_side(1.0)) | within);
-    candidates.append_range(scene::indices_of(opposite) | std::views::transform(on_side(-1.0)) | within);
-    candidates.append_range(rest_of(reader.list(), component) | std::views::transform([](double rest) { return Candidate{.value = rest}; }) | within);
-    candidates.append_range(rulers_of(rows, reader.part(), component) | std::views::filter(reached) | std::views::transform([&reader](const Located_ruler& ruler) {
-        return reader.cache(ruler.primitive).marks.values | std::views::transform([ruler](double value) { return Candidate{.value = value, .ruler = ruler}; });
-    }) | std::views::join | within);
-}
-
-auto digest_of(std::ranges::input_range auto&& values) -> std::uint64_t {
-    return std::ranges::fold_left(values, std::uint64_t{}, [](std::uint64_t digest, double value) static { return scene::mixed(digest, std::bit_cast<std::uint64_t>(value)); });
+auto digest_of(std::ranges::input_range auto&& values, std::uint64_t seed) -> std::uint64_t {
+    return std::ranges::fold_left(values, seed, [](std::uint64_t digest, double value) static { return scene::mixed(digest, std::bit_cast<std::uint64_t>(value)); });
 }
 
 }
@@ -86,9 +65,19 @@ auto name_of(const scene::Reader& reader, const Magnet& magnet, std::optional<co
 }
 
 auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag, std::uint32_t component, std::span<double> trial, const ON_Interval& limit) -> std::optional<Magnet> {
+    const scene::Rows& rows = reader.rows();
+    const rhino_component& row = rows.components[component];
     const ON_Xform& gauge = reader.evaluation().screen;
     const double pickbox_radius = style_of(reader, reader.row().style).pickbox_radius;
-    gather(drag.candidates, reader, component, limit, ON_2dPoint{gauge * drag.sampled}, pickbox_radius);
+    const ON_2dPoint at{gauge * drag.sampled};
+    const auto rest = rest_of(reader.list(), component);
+    const auto reached = [&](const Located_ruler& ruler) {
+        const ON_Xform placed = gauge * reader.at(rows.owners[ruler.primitive]).placement().frame.sized;
+        return magic_enum::enum_flags_test(ruler.row.get().flags, rhino_ruler_flags_snaps) && std::ranges::any_of(reader.cache(ruler.primitive).marks.lines, [&](const ON_Line& line) {
+            return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= pickbox_radius;
+        });
+    };
+    auto snapping = rulers_of(rows, reader.part(), component) | std::views::filter(reached);
     const auto nearest = [&] -> std::optional<Magnet> {
         const std::span<const rhino_motion> motions = carriers_of(base.rows(), base.part());
         const auto moves = [component](const rhino_motion& motion) { return scene::contains(motion.components, component); };
@@ -106,27 +95,43 @@ auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag,
         const boost::scope::scope_exit restored{[&] noexcept { trial[component] = asked; }};
         trial[component] = 0.0;
         const Anchor_key key{
+            .rows = reader.list().rows,
             .before = before,
             .after = after,
+            .limit = limit,
             .component = component,
-            .held = digest_of(varied | std::views::transform([trial](const rhino_motion& motion) { return scene::slice(trial, motion.components); }) | std::views::join),
-            .candidates = digest_of(drag.candidates | std::views::transform(&Candidate::value))
+            .held = digest_of(varied | std::views::transform([trial](const rhino_motion& motion) { return scene::slice(trial, motion.components); }) | std::views::join, 0U),
+            .marks = std::ranges::fold_left(snapping, std::uint64_t{}, [&reader](std::uint64_t digest, const Located_ruler& ruler) {
+                return digest_of(reader.cache(ruler.primitive).marks.values, scene::mixed(digest, ruler.primitive));
+            })
         };
-        const Anchors& anchors = scene::current(
-            drag.anchors, key, [&](const Anchor_key&) { return drag.candidates | std::views::transform(&Candidate::value) | std::views::transform(seen) | std::ranges::to<std::vector>(); });
+        const Anchors& anchors = scene::current(drag.anchors, key, [&](const Anchor_key&) {
+            const auto within = std::views::filter([&limit](const Candidate& candidate) { return limit.Includes(candidate.value); });
+            const auto on_side = [&rows](double side) { return [&rows, side](std::uint32_t index) { return Candidate{.value = side * rows.landmarks[index].at, .landmark = index}; }; };
+            const rhino_range opposite = scene::scale_of(row).mirrored ? row.landmarks : rhino_range{};
+            drag.candidates.assign_range(scene::indices_of(row.landmarks) | std::views::transform(on_side(1.0)) | within);
+            drag.candidates.append_range(scene::indices_of(opposite) | std::views::transform(on_side(-1.0)) | within);
+            drag.candidates.append_range(rest | std::views::transform([](double value) { return Candidate{.value = value}; }) | within);
+            drag.candidates.append_range(snapping | std::views::transform([&reader](const Located_ruler& ruler) {
+                return reader.cache(ruler.primitive).marks.values | std::views::transform([ruler](double value) { return Candidate{.value = value, .ruler = ruler}; });
+            }) | std::views::join | within);
+            return drag.candidates | std::views::transform(&Candidate::value) | std::views::transform(seen) | std::ranges::to<std::vector>();
+        });
         const auto distances = anchors.points | std::views::transform([&origin](const ON_2dPoint& point) { return std::fmin(point.DistanceTo(origin), ON_DBL_MAX); });
         const auto found = std::ranges::min_element(distances);
-        const Candidate& pull = drag.candidates[static_cast<std::size_t>(found - distances.begin())];
-        return *found > pickbox_radius ? std::nullopt
-                                       : std::optional{Magnet{
-                                             .rows = reader.list().rows,
-                                             .landmark = pull.landmark,
-                                             .ruler = pull.ruler.transform([](const Located_ruler& ruler) { return ruler.primitive; }),
-                                             .component = component,
-                                             .value = pull.value
-                                         }};
+        const auto pulled = [&] {
+            const Candidate& pull = drag.candidates[static_cast<std::size_t>(found - distances.begin())];
+            return Magnet{
+                .rows = reader.list().rows,
+                .landmark = pull.landmark,
+                .ruler = pull.ruler.transform([](const Located_ruler& ruler) { return ruler.primitive; }),
+                .component = component,
+                .value = pull.value
+            };
+        };
+        return found == distances.end() || *found > pickbox_radius ? std::nullopt : std::optional{pulled()};
     };
-    return drag.candidates.empty() ? std::nullopt : nearest();
+    return row.landmarks.count != 0U || rest.has_value() || snapping.begin() != snapping.end() ? nearest() : std::nullopt;
 }
 
 }

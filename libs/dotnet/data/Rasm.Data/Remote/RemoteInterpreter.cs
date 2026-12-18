@@ -150,7 +150,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
         => Streamed(StoreCapabilities.Blobs, new StreamRequest.ReadBlob(key, read)).Map(stream => (
                 from response in use(connection.Sent(new Frame.Open(stream)))
                 from opened in use(connection.Opened(response, static frame => frame.Acknowledged<Reply.Blobs>()),
-                    static held => IO.liftVAsync(() => held.Body.CompleteAsync().ToUnit()))
+                    static held => IO.lift(() => held.Body.Complete()))
                 from found in IO.lift(Solo(opened.Reply.Value))
                 from result in found.Match(
                     Some: meta => Piped(key, response, opened.Body, read, meta).Map(content => Some((Meta: meta, Content: content))),
@@ -172,7 +172,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
             BlobSource.Writer { Encode: var encode } => Uploaded(target, headers, when, writer => (
                 from pipe in IO.lift(static () => new Pipe(new PipeOptions(useSynchronizationContext: false)))
                 from encoding in use(Frame.Completed(pipe.Writer, IO.lift(() => encode(pipe.Writer.AsStream())).Flatten()).IfFail(unit).Fork(), static fork => fork.Cancel)
-                from reader in useAsync(() => pipe.Reader.AsStream())
+                from reader in use(() => pipe.Reader.AsStream(), static stream => IO.lift(stream.Dispose))
                 from pumped in Frame.Pump(reader, writer)
                 select pumped).Bracket()),
         };
@@ -255,7 +255,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
         => Streamed(required, stream).Map(opened => IO.pure(new Source<PipeReader>(SourceT.liftIO<IO, PipeReader>(
                     from response in use(connection.Sent(new Frame.Open(opened)))
                     from ack in use(connection.Opened(response, static frame => frame.Acknowledged<Reply.Void>()),
-                        static held => IO.liftVAsync(() => held.Body.CompleteAsync().ToUnit()))
+                        static held => IO.lift(() => held.Body.Complete()))
                     select ack.Body))
                 .Bind(body => Frame.Received<Frame.Noticed>(body, connection.Refused))
                 .Map(static frame => frame.Notice))

@@ -23,7 +23,7 @@ internal static class WallOpening {
     public static Fin<Brep> Solid(RhinoObject found)
         => (Walled(found), found.Geometry) switch {
             (true, Brep brep) => brep,
-            (true, Extrusion extrusion) => extrusion.ToBrep(),
+            (true, Extrusion extrusion) => Conversions.Required(extrusion.ToBrep(), subject: found.Id),
             _ => Fault.Of(RhinoReason.Unsupported, found.ObjectType),
         };
 

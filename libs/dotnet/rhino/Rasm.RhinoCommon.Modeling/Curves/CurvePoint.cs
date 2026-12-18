@@ -70,10 +70,23 @@ public static class CurvePoints {
             => from t in curve.Parameter(at)
                from supported in Fault.Unless(order >= 0, RhinoReason.OutOfRange, order)
                from direction in Conversions.Known(side)
-               from jet in Conversions.Required(curve.DerivativeAt(t, order, direction))
-               from complete in Fault.Unless(jet.Length - 1 == order, RhinoReason.Mismatched, (order, jet.Length))
-               select new CurvePoint(
-                   t, new Point3d(jet[0]), curve.TangentAt(t), curve.CurvatureAt(t), curve.TorsionAt(t),
-                   curve.JerkAt(t), curve.YankAt(t), toSeq(jet).Tail.Strict());
+               let domain = curve.Domain
+               from station in (direction switch {
+                   CurveEvaluationSide.Below when t > domain.T0 => Some(new Interval(domain.T0, t)),
+                   CurveEvaluationSide.Above when t < domain.T1 => Some(new Interval(t, domain.T1)),
+                   _ => Option<Interval>.None,
+               }).Match(
+                   Some: span => Conversions.Required(curve.Trim(span)).Bind(piece => {
+                       using (piece) return Evaluated(piece, t, order, direction);
+                   }),
+                   None: () => Evaluated(curve, t, order, direction))
+               select station;
     }
+
+    private static Fin<CurvePoint> Evaluated(Curve curve, double t, int order, CurveEvaluationSide side)
+        => from jet in Conversions.Required(curve.DerivativeAt(t, order, side))
+           from complete in Fault.Unless(jet.Length - 1 == order, RhinoReason.Mismatched, (order, jet.Length))
+           select new CurvePoint(
+               t, new Point3d(jet[0]), curve.TangentAt(t), curve.CurvatureAt(t), curve.TorsionAt(t),
+               curve.JerkAt(t), curve.YankAt(t), toSeq(jet).Tail.Strict());
 }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Data;
 using System.Text;
 using NodaTime;
@@ -266,12 +267,12 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         Func<Seq<string>, IO<(Seq<TRow> Live, Seq<RedisValue> Ghosts)>> verify,
         Func<string, RedisValue[], Fin<Option<TRow>>> pendingOf,
         Func<TRow, string> keyOf) {
-        Option<string> prefix = page.Prefix.Filter(static text => text.Length > 0);
-        Option<byte[]> encoded = prefix.Map(static text => Encoding.UTF8.GetBytes(text));
+        Option<byte[]> encoded = page.Prefix.Filter(static text => text.Length > 0).Map(static text => Encoding.UTF8.GetBytes(text));
         RedisValue upper = encoded.Map(static bytes => (RedisValue)(byte[])[.. bytes, byte.MaxValue]).IfNone(RedisValue.Null);
         Exclude stop = upper.IsNull ? Exclude.None : Exclude.Stop;
-        Option<string> after = page.After.Filter(key => encoded.ForAll(bytes => Encoding.UTF8.GetBytes(key).AsSpan().SequenceCompareTo(bytes) >= 0));
-        RedisValue start = (after || prefix).Map(static key => (RedisValue)key).IfNone(RedisValue.Null);
+        Option<byte[]> bound = page.After.Map(static key => Encoding.UTF8.GetBytes(key));
+        Option<byte[]> after = bound.Filter(held => encoded.ForAll(bytes => held.AsSpan().SequenceCompareTo(bytes) >= 0));
+        RedisValue start = (after || encoded).Map(static bytes => (RedisValue)bytes).IfNone(RedisValue.Null);
         int chunk = page.Limit.Map(limit => Math.Min(limit, pageSize)).IfNone(pageSize);
         IO<Seq<TRow>> read =
             from cells in IO.lift(() => commands is CommandScope.Transaction open ? open.Cells.Value : HashMap<(Keyspace Space, string Key), RedisValue[]>())
@@ -282,7 +283,12 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             from live in +Monad.recur(
                 (Cursor: start, Exclude: after.IsSome ? Exclude.Start | stop : stop, Found: Seq<TRow>()),
                 state => NextPage(state, cells))
-            select page.Over(live + pending.Somes(), keyOf);
+            let rows = (live + pending.Somes())
+                .Map(row => (Row: row, Key: Encoding.UTF8.GetBytes(keyOf(row))))
+                .Filter(row => encoded.ForAll(bytes => row.Key.AsSpan().StartsWith(bytes)) && bound.ForAll(bytes => row.Key.AsSpan().SequenceCompareTo(bytes) > 0))
+                .OrderBy(static row => row.Key, Comparer<byte[]>.Create(static (left, right) => left.AsSpan().SequenceCompareTo(right)))
+                .Select(static row => row.Row)
+            select toSeq(page.Limit.Fold(rows, static (found, count) => found.Take(count))).Strict();
         IO<Seq<TRow>> result = read.MapFail(ValkeyConnection.Faulted);
         return commands is CommandScope.Batch ? IO.pure(result) : result.Map(IO.pure);
 

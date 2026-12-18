@@ -27,7 +27,7 @@ internal sealed class Spacing : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0xab7f8ddb, 0x781a, 0x4f33, 0x94, 0xb0, 0x14, 0x27, 0xd1, 0x6d, 0x63, 0x21),
         static (Frame frame, Grid grid) => grid.Count - frame.Count) {
-        Ports = static ports => ports.With(static (Frame frame) => frame.Count, static port => port with {
+        Ports = static ports => ports.With<int>(static (Frame frame) => frame.Count, static port => port with {
             Rules = [new Rule<int>.Verify(static count => count > 0, nameof(Frame))],
         }),
     };
@@ -42,7 +42,7 @@ internal sealed class CutLength : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
         new(0x14eea814, 0x88c2, 0x449a, 0xb6, 0x55, 0x6d, 0x4c, 0x12, 0x08, 0xd5, 0x89),
         static (int length, Frame frame) => length - frame.Count) {
-        Ports = static ports => ports.With(static (Frame frame) => frame.Count,
+        Ports = static ports => ports.With<int>(static (Frame frame) => frame.Count,
             static port => port with { Placement = new Placement.Pinned(Allowance.Definition.Id), Default = Some(2) }),
     };
 }

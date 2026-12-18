@@ -47,7 +47,7 @@ public static partial class FilePublication {
 
     private static Fin<Unit> Independent(Seq<(FilePath Staged, FilePath Target)> files)
         => toSeq(files.Bind(static file => Seq(file.Staged.To(), file.Target.To()))
-                .CountBy(identity, OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
+                .CountBy(identity, StringComparer.OrdinalIgnoreCase))
             .Traverse(static count => Fault.Unless(count.Value is 1, DataReason.Invalid, (Path: count.Key, Uses: count.Value)))
             .As()
             .Map(static _ => unit);
@@ -87,19 +87,15 @@ public static partial class FilePublication {
         => Answered(folder,
             from created in IO.lift(() => Directory.CreateDirectory(folder))
             from path in IO.lift(() => Scratch(folder))
-            from scope in IO.env
             from result in IO.lift(() => new FileStream(path, new FileStreamOptions {
                 Mode = FileMode.CreateNew,
                 Access = FileAccess.Write,
                 Share = FileShare.None,
                 Options = FileOptions.Asynchronous,
             }))
-                .Bind(file => useAsync(IO.pure(file))
-                    .Bind(stream => IO.liftVAsync(() => Encoded(stream, durability, encode).Bracket().RunAsync(scope)))
-                    .Bracket()
-                    .Bind(value => IO.liftVAsync(() => publish(path, value).RunAsync(scope)))
-                    .Ensuring(IO.lift(() => File.Delete(path))))
-                .Uninterrupted
+                .Using(stream => Encoded(stream, durability, encode))
+                .Bind(value => publish(path, value))
+                .Ensuring(IO.lift(() => File.Delete(path)))
             select result);
 
     private static IO<T> Encoded<T>(FileStream stream, Durability durability, Func<Stream, IO<T>> encode)
@@ -146,7 +142,7 @@ public static partial class FilePublication {
                     .Bracket()),
         };
 
-    internal static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path)
+    public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path)
         => OperatingSystem.IsWindows()
             ? IO.lift(() => WindowsIdentity(path))
             : IO.lift(Fin<Option<(ulong VolumeId, ulong FileId)>> () => StatUnix(path, follow: false) switch {

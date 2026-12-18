@@ -84,9 +84,7 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
                 return values::elements_of(unweld.vertices, unweld.count)
                     .and_then([&](std::span<const std::int32_t> vertices) {
                         return values::require(!vertices.empty(), values::Rhino_error::declined)
-                            .and_then([&] {
-                                return values::require(std::ranges::all_of(vertices, std::bind_back(inside, mesh.Topology().TopVertexCount())), values::Rhino_error::out_of_range);
-                            })
+                            .and_then([&] { return values::require(std::ranges::all_of(vertices, std::bind_back(inside, mesh.Topology().TopVertexCount())), values::Rhino_error::out_of_range); })
                             .and_then([&] { return values::simple_array_of(vertices); });
                     })
                     .and_then([&](ON_SimpleArray<int> vertices) { return values::adopt(std::unique_ptr<ON_Geometry>{RhinoUnWeldMeshVertexes(mesh, std::move(vertices), unweld.modifies_normals)}); });
@@ -229,7 +227,12 @@ auto field_of(const ON_Mesh& mesh, rhino_mesh_field field, ON_SimpleArray<double
         values::Overloaded{
             [&](magic_enum::enum_constant<rhino_mesh_field_voronoi>) { return voronoi(false); },
             [&](magic_enum::enum_constant<rhino_mesh_field_topology_voronoi>) { return voronoi(true); },
-            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian>) { return accepted(RhinoDiscreteGaussianMeshCurvature(mesh, samples, &angle_defect)); },
+            [&](magic_enum::enum_constant<rhino_mesh_field_gaussian>) {
+                ON_Mesh welded{mesh};
+                ON_SimpleArray<double> welded_samples;
+                welded.CombineIdenticalVertices(true, true);
+                return accepted(RhinoDiscreteGaussianMeshCurvature(mesh, samples) && RhinoDiscreteGaussianMeshCurvature(welded, welded_samples, &angle_defect));
+            },
             [&](magic_enum::enum_constant<rhino_mesh_field_gaussian_boundary>) { return accepted(RhinoDiscreteGaussianMeshCurvatureIncludingNaked(mesh, samples)); },
             [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean>) { return accepted(RhinoDihedralMeanMeshCurvature(mesh, samples)); },
             [&](magic_enum::enum_constant<rhino_mesh_field_dihedral_mean_boundary>) { return accepted(RhinoDihedralMeanMeshCurvatureIncludingNaked(mesh, samples)); },

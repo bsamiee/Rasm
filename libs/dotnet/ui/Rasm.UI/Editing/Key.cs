@@ -11,22 +11,15 @@ public closed record Key {
     private const string Joint = "/";
     private const string Escape = "\\";
 
-    public string Identifier
-        => this switch {
-            Named { Name: var name } => (name is [Prefix, ..] ? $"{Prefix}{name}" : name)
-                .Replace(Escape, Escape + Escape, StringComparison.Ordinal)
-                .Replace(Joint, Escape + Joint, StringComparison.Ordinal),
-            Ordinal { Index: var index } => $"{Prefix}{index}",
-            Position { Index: var index } => $"{Prefix}{Seat}{index}",
-            Slot slot => $"{Prefix}{slot.Name}",
-            Path { Segments: var segments } => $"{Prefix}{string.Concat(segments.Map(static segment => Joint + segment.Identifier))}",
-        };
+    private protected Key(string identifier) => Identifier = identifier;
+
+    public string Identifier { get; }
 
     public Key Under(Key outer) => new Path([outer, this]);
 
     internal bool Ends(Seq<Key> path) => new Path(path) == this || path.Last == Some(this);
 
-    public Key Caption => new Path([this, new Named(nameof(Caption))]);
+    public Key Caption() => new Path([this, new Named(nameof(Caption))]);
 
     internal Option<int> Place
         => this switch {
@@ -44,16 +37,31 @@ public closed record Key {
             _ => this == outer,
         };
 
-    public sealed record Named(string Name) : Key;
+    private static Seq<Key> Flattened(Seq<Key> segments)
+        => segments
+            .Bind(static segment => segment switch {
+                Path { Segments: var inner } => inner,
+                Named or Ordinal or Position or Slot => [segment],
+            })
+            .Strict();
 
-    public sealed record Ordinal(uint Index) : Key;
+    public sealed record Named(string Name) : Key((Name is [Prefix, ..] ? $"{Prefix}{Name}" : Name)
+        .Replace(Escape, Escape + Escape, StringComparison.Ordinal)
+        .Replace(Joint, Escape + Joint, StringComparison.Ordinal)) {
+        public string Name { get; } = Name;
+    }
 
-    public sealed record Position(uint Index) : Key;
+    public sealed record Ordinal(uint Index) : Key($"{Prefix}{Index}") {
+        public uint Index { get; } = Index;
+    }
+
+    public sealed record Position(uint Index) : Key($"{Prefix}{Seat}{Index}") {
+        public uint Index { get; } = Index;
+    }
 
     public sealed record Slot : Key {
-        private Slot([CallerMemberName] string name = "") => Name = JsonNamingPolicy.CamelCase.ConvertName(name);
+        private Slot([CallerMemberName] string name = "") : base($"{Prefix}{JsonNamingPolicy.CamelCase.ConvertName(name)}") { }
 
-        internal string Name { get; }
         public static Key Handle { get; } = new Slot();
         internal static Key Edge { get; } = new Slot();
         internal static Key Tools { get; } = new Slot();
@@ -72,13 +80,8 @@ public closed record Key {
         internal static Key Overflow { get; } = new Slot();
     }
 
-    public sealed record Path(Seq<Key> Segments) : Key {
-        public Seq<Key> Segments { get; } = Segments
-            .Bind(static segment => segment switch {
-                Path { Segments: var inner } => inner,
-                Named or Ordinal or Position or Slot => [segment],
-            })
-            .Strict();
+    public sealed record Path(Seq<Key> Segments) : Key($"{Prefix}{string.Concat(Flattened(Segments).Map(static segment => Joint + segment.Identifier))}") {
+        public Seq<Key> Segments { get; } = Flattened(Segments);
     }
 }
 

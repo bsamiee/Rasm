@@ -25,8 +25,7 @@ internal sealed record Elbow(Line Lower, Line Upper) : IDefined<TypeDefinition>,
 
     public LineCurve Second { get; } = new(Upper);
 
-    private Elbow Mapped(Func<Point3d, Point3d> map)
-        => new(new Line(map(First.PointAtStart), map(First.PointAtEnd)), new Line(map(Second.PointAtStart), map(Second.PointAtEnd)));
+    private Elbow Mapped(Func<Point3d, Point3d> map) => new(new Line(map(First.PointAtStart), map(First.PointAtEnd)), new Line(map(Second.PointAtStart), map(Second.PointAtEnd)));
 
     public void Dispose() {
         First.Dispose();

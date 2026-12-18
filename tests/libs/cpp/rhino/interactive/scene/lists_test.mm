@@ -246,11 +246,18 @@ TEST_CASE_METHOD(Display, "Authored part ranges must cover each primitive exactl
 }
 
 TEST_CASE_METHOD(Display, "A retained curve survives changes to the caller's geometry and refusal of a missing slot", "[rhino][lists]") {
+    const bool edged = GENERATE(false, true);
+    CAPTURE(edged);
     const Scene scene{};
     auto list = scene.list();
     const ON_3dPoint end{5.0, 6.0, 7.0};
-    ON_LineCurve source{ON_3dPoint::Origin, end};
-    std::array<const void*, 1> geometry{&source};
+    ON_LineCurve line{ON_3dPoint::Origin, end};
+    const std::array corners{ON_3dPoint::Origin, ON_3dPoint{end.x, 0.0, 0.0}, ON_3dPoint{end.x, end.y, 0.0}, ON_3dPoint{0.0, end.y, 0.0}, ON_3dPoint{0.0, 0.0, end.z}, ON_3dPoint{end.x, 0.0, end.z}, end, ON_3dPoint{0.0, end.y, end.z}};
+    const std::unique_ptr<ON_Brep> brep{ON_BrepBox(corners.data())};
+    REQUIRE(brep != nullptr);
+    const ON_Curve& source = edged ? static_cast<const ON_Curve&>(brep->m_E[0]) : line;
+    const ON_BoundingBox held = source.BoundingBox();
+    std::array<const void*, 1> geometry{static_cast<const ON_Geometry*>(&source)};
     const std::array primitives{rhino_primitive{.data = {.geometry = {}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_geometry, .reserved = 0U}};
     std::array parts{part_at()};
     parts.front().primitives.count = 1U;
@@ -258,7 +265,7 @@ TEST_CASE_METHOD(Display, "A retained curve survives changes to the caller's geo
     populate(list, rhino_display_pool_primitives, primitives);
     populate(list, rhino_display_pool_geometries, geometry);
     REQUIRE(rhino_display_list_add(owner.get(), &list, callbacks, &handle) == rhino_status_done);
-    REQUIRE(source.SetEndPoint(ON_3dPoint{17.0, 19.0, 23.0}));
+    REQUIRE((edged ? brep->Transform(ON_Xform::TranslationTransformation(17.0, 19.0, 23.0)) : line.SetEndPoint(ON_3dPoint{17.0, 19.0, 23.0})));
     geometry.front() = nullptr;
     REQUIRE(rhino_display_list_define(owner.get(), handle, &list) == rhino_status_done);
     const std::array<const void*, 2> missing{};
@@ -266,7 +273,8 @@ TEST_CASE_METHOD(Display, "A retained curve survives changes to the caller's geo
     CHECK(rhino_display_list_define(owner.get(), handle, &list) == rhino_status_out_of_range);
     rhino_bounding_box bounds{};
     REQUIRE(rhino_display_list_bounds_read(owner.get(), handle, &bounds) == rhino_status_done);
-    CHECK(std::bit_cast<ON_3dPoint>(bounds.max) == end);
+    CHECK(std::bit_cast<ON_3dPoint>(bounds.min) == held.m_min);
+    CHECK(std::bit_cast<ON_3dPoint>(bounds.max) == held.m_max);
 }
 
 TEST_CASE_METHOD(Display, "A drag distance may end at the last scalar but cannot wrap into the pool", "[rhino][lists]") {
@@ -386,7 +394,7 @@ TEST_CASE_METHOD(Display, "Color component overrides are absent or exactly four 
     CHECK(refusal.status == want);
 }
 
-TEST_CASE_METHOD(Display, "Motion axes and spans match named components except for uniform scale", "[rhino][lists]") {
+TEST_CASE_METHOD(Display, "A motion names at least one component and its axes and spans match them except for uniform scale", "[rhino][lists]") {
     const auto [kind, axes, components, spans, want] = GENERATE(table<rhino_motion_kind, std::uint32_t, std::uint32_t, std::uint32_t, rhino_status>(
         {{rhino_motion_kind_translate, 7U, 3U, 6U, rhino_status_done},
             {rhino_motion_kind_scale, 7U, 1U, 2U, rhino_status_done},
@@ -395,7 +403,9 @@ TEST_CASE_METHOD(Display, "Motion axes and spans match named components except f
             {rhino_motion_kind_translate, 3U, 1U, 0U, rhino_status_invalid},
             {rhino_motion_kind_scale, 7U, 2U, 0U, rhino_status_invalid},
             {rhino_motion_kind_translate, 1U, 1U, 4U, rhino_status_invalid},
-            {rhino_motion_kind_along, 1U, 0U, 0U, rhino_status_invalid}}));
+            {rhino_motion_kind_along, 1U, 0U, 0U, rhino_status_invalid},
+            {rhino_motion_kind_translate, 0U, 0U, 0U, rhino_status_invalid},
+            {rhino_motion_kind_rotate, 0U, 0U, 0U, rhino_status_invalid}}));
     CAPTURE(magic_enum::enum_name(kind), axes, components, spans);
     const Scene scene{};
     auto list = scene.list();

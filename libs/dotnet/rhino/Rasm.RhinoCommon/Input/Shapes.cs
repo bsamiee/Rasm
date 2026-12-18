@@ -154,10 +154,10 @@ public sealed record SpiralRequest(SpiralKind Kind) : ShapeRequest<NurbsCurve> {
         });
 }
 
-public sealed record SurfaceCurveRequest(Surface Surface) : ShapeRequest<(Curve Curve, ObjRef Surface, Seq<Point2d> Parameters)> {
-    private protected override IO<(Result Result, (Curve Curve, ObjRef Surface, Seq<Point2d> Parameters) Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => (RhinoGet.GetInterpolatedCurveOnSurface(Surface, out Curve curve, out ObjRef surface, out Point2d[] parameters),
-            (curve, surface, toSeq(parameters ?? []))));
+public sealed record SurfaceCurveRequest(Option<Surface> Surface) : ShapeRequest<(Curve Curve, Option<ObjRef> Surface, Seq<Point2d> Parameters)> {
+    private protected override IO<(Result Result, (Curve Curve, Option<ObjRef> Surface, Seq<Point2d> Parameters) Shape)> Got(RhinoDoc doc, string prompt)
+        => IO.lift(() => (RhinoGet.GetInterpolatedCurveOnSurface(Surface.ValueUnsafe(), out Curve curve, out ObjRef surface, out Point2d[] parameters),
+            (curve, Optional(surface), toSeq(parameters ?? []))));
 }
 
 public abstract record RadialRequest<TShape> : ShapeRequest<(TShape Shape, Option<(int Degree, int PointCount)> Deformation)> {

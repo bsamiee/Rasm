@@ -36,7 +36,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             ? Seq((Holds: stated.Secret, Form: ControlForm.Secret), (Holds: stated.Language.IsSome, Form: ControlForm.Code), (Holds: stated.Lines > 1, Form: ControlForm.Paragraph))
                 .Find(static row => row.Holds).Map(static row => row.Form).IfNone(ControlForm.Entry)
             : Form;
-        bool secret = stated.Secret || form == ControlForm.Secret;
+        bool secret = Masked(Value.Domain, Some(form));
         bool search = form == ControlForm.Search;
         TextRules rules = stated with { Secret = secret };
         IO<Unit> cleared = Value.Write(EditPhase.Commit, "");
@@ -76,6 +76,9 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             },
         };
     }
+
+    internal static bool Masked<T>(Domain<T> domain, Option<ControlForm> form) where T : notnull
+        => domain is Domain<T>.Text { Rules.Secret: true } || form.Exists(static held => held == ControlForm.Secret);
 }
 
 public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : notnull {
@@ -200,9 +203,11 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
             || paths.Map<Part>(held => new Part.Browse(rules, Value.Value.Map(held.Read), chosen =>
                 IO.lift(held.Written(chosen)).Bind(value => Value.Write(EditPhase.Commit, value))));
         View shown = paths.Match(
-            Some: held => new TextField(Value.Focused(value =>
-                Some(Form == ControlForm.Path ? held.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(held.Read(value)))),
-                (_, typed) => held.Written(typed))),
+            Some: held => new TextField(Form == ControlForm.Path
+                ? Value.Focused(value => Some(held.Read(value)), (_, typed) => held.Written(typed))
+                : Value.Focused(value => Some(Path.GetFileName(Path.TrimEndingDirectorySeparator(held.Read(value)))),
+                    (value, typed) => held.Written(Optional(Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(held.Read(value))))
+                        .Map(parent => Path.Combine(parent, typed)).IfNone(typed)))),
             None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, MaxLines = 1, Truncation = Fraction.Half }).IfNone(Bound.Blank));
         return new Flex(PhysicalAxis.Horizontal,
             Seq(shown with { BoxSizing = shown.BoxSizing with { Width = Sizing.Fill } })

@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -77,12 +78,16 @@ TEST_CASE("Modifier queries require every requested bit and reject an empty mask
     REQUIRE_THAT(evaluate(Reader{list, evaluation, 0U}, scalar(1U)), Catch::Matchers::WithinAbs(expected, 0.0));
 }
 
-TEST_CASE("A relative position uses the origin of each reading part", "[rhino][evaluation]") {
+TEST_CASE("A position read through the reader's frame differs per reading part", "[rhino][evaluation]") {
     const auto program = scalar(1U);
+    const auto source = GENERATE(-8.0, 12.0);
+    const auto kind = GENERATE(rhino_operation_kind_placed, rhino_operation_kind_screen);
+    const auto offsets = GENERATE(std::array{2.0, 7.0}, std::array{-4.0, 0.5});
+    CAPTURE(source, kind, offsets);
     Rows rows{};
     rows.parts.resize(3U);
     rows.styles.resize(1U);
-    rows.operations = {opcode(rhino_operation_kind_placed, 2U, 0U)};
+    rows.operations = {kind == rhino_operation_kind_placed ? opcode(kind, 2U, 0U) : rhino_operation{.constant = source, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = kind, .second = 0U}};
     rows.scalars = {program};
     rows.scale = 1.0;
     auto prepared = prepare_list_parts(std::move(rows));
@@ -90,8 +95,8 @@ TEST_CASE("A relative position uses the origin of each reading part", "[rhino][e
     List list{values::Registration{rhino_display_callbacks{}}, {}, {}, std::make_shared<const Rows>(std::move(*prepared))};
     Evaluation& evaluation = evaluation_for(list, 0U);
     evaluation.revision = 1U;
-    const auto source = GENERATE(-8.0, 12.0);
-    const auto offsets = GENERATE(std::array{2.0, 7.0}, std::array{-4.0, 0.5});
+    evaluation.screen = ON_Xform::IdentityTransformation;
+    evaluation.unproject = ON_Xform::IdentityTransformation;
     evaluation.placements[2].frame.origin = ON_3dPoint{source, 0.0, 0.0};
     std::ranges::for_each(std::views::enumerate(offsets), [&](const auto& entry) {
         const auto [index, offset] = entry;
@@ -144,6 +149,32 @@ TEST_CASE("Cubic easing follows the time coordinate of the curve and allows over
     REQUIRE(ease(list, 0U, std::array{30.0}, transition, since).has_value());
     static_cast<void>(viewless(list, since + elapsed));
     CHECK_THAT(list.values.front().current, Catch::Matchers::WithinAbs(std::lerp(10.0, 30.0, share), 1e-10));
+}
+
+TEST_CASE("A transition longer than the clock can count settles at the end of time", "[rhino][evaluation]") {
+    const auto seconds = GENERATE(1.0e12, 1.0e300, std::numeric_limits<double>::max());
+    CAPTURE(seconds);
+    rhino_transition transition{};
+    transition.seconds = seconds;
+    transition.easing = rhino_easing_linear;
+    REQUIRE(transition_of(transition).has_value());
+    Rows rows{};
+    rows.scale = 1.0;
+    List list{values::Registration{rhino_display_callbacks{}}, {}, {}, std::make_shared<const Rows>(std::move(rows))};
+    list.values = {{.current = 10.0, .initial = 10.0, .requested = 10.0}};
+    REQUIRE(ease(list, 0U, std::array{30.0}, transition, since).has_value());
+    CHECK(list.settled == Clock::time_point::max());
+}
+
+TEST_CASE("A spring refuses a bounce that leaves it without positive damping", "[rhino][evaluation]") {
+    const auto [bounce, valid] = GENERATE(table<double, bool>({{-0.5, true}, {0.0, true}, {0.9, true}, {-1.0, false}, {1.0, false}, {1.5, false}, {std::numeric_limits<double>::quiet_NaN(), false}}));
+    CAPTURE(bounce);
+    rhino_transition transition{};
+    transition.seconds = 0.5;
+    transition.rest = 0.001;
+    transition.bounce = bounce;
+    transition.easing = rhino_easing_spring;
+    CHECK(transition_of(transition).has_value() == valid);
 }
 
 TEST_CASE("Gradient paint clamps at endpoints and interpolates between authored stops", "[rhino][evaluation]") {

@@ -9,6 +9,7 @@ using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -23,14 +24,11 @@ using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Interfaces;
 using Rhino;
-using Rhino.Render;
 using SkiaSharp;
 using TinyEXR;
 using Xunit;
 
 namespace Darkroom.Tests;
-
-using Rasm.Imaging.Files;
 
 [Collection<Renders>]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
@@ -78,7 +76,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from moved in IO.lift(() => doc.Views.ActiveView.ActiveViewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
             from found in KeptFrames.Find(doc, shot.Id, 0, KeptSize.Print)
             from frame in use(IO.lift(found.ToFin(Error.New("Missing negative"))))
-            from pixels in frame.Read(RenderWindow.StandardChannels.RGBA, Some(new Rectangle(12, 8, 96, 64)))
+            from pixels in frame.Read(Rhino.Render.RenderWindow.StandardChannels.RGBA, Some(new Rectangle(12, 8, 96, 64)))
             select pixels).Bracket().OnMainThread);
 
         (QueuedRender _, Fin<Seq<FilePath>> written) =
@@ -93,7 +91,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             float[] expected = [.. row.ToArray().Select(static (value, lane) => lane % 4 is 3 ? value : value * 2f)];
             Expect.Close(expected, rgba.AsSpan(y * row.Length, row.Length), 0.002f);
         });
-        Header header = Assert.Single(Assert.IsType<TinyEXR.Image>((await ExrFile.LoadFromFileAsync(file.To())).Value).Parts).Header;
+        Header header = Assert.Single(Assert.IsType<TinyEXR.Image>((await ExrFile.LoadFromFileAsync(file.To(), TestContext.Current.CancellationToken)).Value).Parts).Header;
         HeaderAttribute pose = Assert.Single(header.Attributes, static field => string.Equals(field.Name, nameof(CameraView), StringComparison.Ordinal));
         Assert.Equal(camera, JsonSerializer.Deserialize(pose.Data, DictionaryCodec.Info<CameraView>()));
     }
@@ -131,7 +129,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
 
         Seq<string> films = documents[0].Layers.Map(static layer => layer.Name);
         Assert.Contains(poster.Kind.Name, films, StringComparer.Ordinal);
-        Assert.Contains("Light", documents[1].Layers.Map(static layer => layer.Name));
+        Assert.Contains("Light", documents[1].Layers.Map(static layer => layer.Name), StringComparer.Ordinal);
         Seq<string> mattes = documents[2].Layers.Map(static layer => layer.Name);
         Assert.Equal(["Distance", nameof(MatteKind.Objects), "Render"], mattes.Order(StringComparer.Ordinal), StringComparer.Ordinal);
         string[] excluded = [grain.Kind.Name, "Print", nameof(MatteKind.Materials)];
@@ -278,7 +276,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         ColorTransform grade = await RhinoHost.RunAsync(LutFormat.Read(table.To()));
         Assert.Single(grade.Steps.OfType<ColorTransform.Cube>());
         FilePath map = Assert.Single(files, path => path.Extension == new OutputExport.StMap().Extension);
-        Header header = Assert.Single(Assert.IsType<TinyEXR.Image>((await ExrFile.LoadFromFileAsync(map.To())).Value).Parts).Header;
+        Header header = Assert.Single(Assert.IsType<TinyEXR.Image>((await ExrFile.LoadFromFileAsync(map.To(), TestContext.Current.CancellationToken)).Value).Parts).Header;
         Assert.All(header.Channels, static channel => Assert.Equal(PixelType.Float, channel.PixelType));
         CameraView expected = await RhinoHost.RunAsync(new CameraSource.Rendered().Read(doc).OnMainThread);
         HeaderAttribute pose = Assert.Single(header.Attributes, static field => string.Equals(field.Name, nameof(CameraView), StringComparison.Ordinal));

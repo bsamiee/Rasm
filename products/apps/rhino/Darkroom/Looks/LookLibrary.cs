@@ -307,7 +307,7 @@ internal sealed record LookLibrary {
 
     private static IO<Unit> Watching(IO<Unit> notify)
         => Tiers.Bind(tiers => tiers.MapM(row =>
-            from store in useAsync(row.Tier.Address.Open(Now))
+            from store in Scopes.Acquired(row.Tier.Address.Open(Now), static store => IO.liftVAsync(() => store.DisposeAsync().ToUnit()))
             from wanted in store.Run(ChangeNotice.Watch(row.Tier.Collection))
             from started in Serialized(
                 from files in Filed(row.Place, row.Tier)

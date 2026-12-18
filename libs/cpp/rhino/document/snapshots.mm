@@ -35,12 +35,14 @@ namespace {
 
 // --- [LOOKUPS]
 
+auto named(const rhino_text& text) -> std::expected<ON_wString, values::Rhino_error> {
+    return values::wide_text(text).and_then([](ON_wString decoded) static { return values::filled(std::move(decoded), values::Rhino_error::invalid, &ON_wString::IsNotEmpty); });
+}
+
 auto snapshot_at(std::uint32_t serial, const ON_wString& name) -> std::expected<std::reference_wrapper<CRhinoDocProperties>, values::Rhino_error> {
     return document_at(serial).and_then([&name](CRhinoDoc& found) {
         auto& properties = found.Properties();
-        return values::require(name.IsNotEmpty() && !std::ranges::contains(values::view_of(name), L'\0') && properties.SnapshotLookUp(name), values::Rhino_error::missing).transform([&properties] {
-            return std::ref(properties);
-        });
+        return values::require(properties.SnapshotLookUp(name), values::Rhino_error::missing).transform([&properties] { return std::ref(properties); });
     });
 }
 
@@ -59,11 +61,8 @@ auto clients_of(const rhino_snapshot_restore& stated) -> std::expected<std::opti
 auto edit_text(CRhinoDocProperties& properties, const ON_wString& name, const rhino_snapshot_texts& edits) -> std::expected<void, values::Rhino_error> {
     const auto decode = [](const rhino_text_pair& pair) static {
         return values::build_from(
-            [removes = pair.value.units == nullptr](ON_wString key, ON_wString value) {
-                return values::require(key.IsNotEmpty() && !std::ranges::contains(values::view_of(key), L'\0') && !std::ranges::contains(values::view_of(value), L'\0'), values::Rhino_error::invalid)
-                    .transform([&] { return std::pair{std::move(key), removes ? std::optional<ON_wString>{} : std::optional{std::move(value)}}; });
-            },
-            values::wide_text(pair.key),
+            [removes = pair.value.units == nullptr](ON_wString key, ON_wString value) { return std::pair{std::move(key), removes ? std::optional<ON_wString>{} : std::optional{std::move(value)}}; },
+            named(pair.key),
             values::wide_text(pair.value));
     };
     const auto set = [&](const ON_wString& key, std::optional<const ON_wString&> value) {
@@ -102,14 +101,12 @@ auto change_snapshot(CRhinoDocProperties& properties, const ON_wString& name, co
                 });
             },
             [&](magic_enum::enum_constant<rhino_snapshot_change_kind_rename>) {
-                return values::wide_text(change.data.renamed).and_then([&](const ON_wString& renamed) {
-                    return values::require(renamed.IsNotEmpty() && !std::ranges::contains(values::view_of(renamed), L'\0'), values::Rhino_error::invalid).and_then([&] {
-                        return accepted(!properties.SnapshotLookUp(renamed) && (properties.RenameSnapshot(name, renamed) || [&] {
-                            ON_ClassArray<ON_wString> names;
-                            properties.SnapshotNames(names);
-                            return std::ranges::any_of(names, [&renamed](const ON_wString& stored) { return stored.EqualOrdinal(renamed, false); }) && !properties.SnapshotLookUp(name);
-                        }()));
-                    });
+                return named(change.data.renamed).and_then([&](const ON_wString& renamed) {
+                    return accepted(!properties.SnapshotLookUp(renamed) && (properties.RenameSnapshot(name, renamed) || [&] {
+                        ON_ClassArray<ON_wString> names;
+                        properties.SnapshotNames(names);
+                        return std::ranges::any_of(names, [&renamed](const ON_wString& stored) { return stored.EqualOrdinal(renamed, false); }) && !properties.SnapshotLookUp(name);
+                    }()));
                 });
             },
             [&](magic_enum::enum_constant<rhino_snapshot_change_kind_delete>) { return accepted(properties.DeleteSnapshot(name)); },
@@ -172,12 +169,9 @@ constexpr auto valid_size(long width, long height) noexcept -> bool { return wid
 extern "C" rhino_status rhino_snapshot_change_apply(uint32_t document, const rhino_snapshot_change* change) noexcept {
     return values::boundary(
         [document](const rhino_snapshot_change& asked) {
-            return values::wide_text(asked.name).and_then([&](const ON_wString& name) {
-                return values::require(name.IsNotEmpty() && !std::ranges::contains(values::view_of(name), L'\0'), values::Rhino_error::invalid)
-                    .and_then([&] {
-                        return asked.kind == rhino_snapshot_change_kind_save ? document_at(document).transform([](CRhinoDoc& found) static { return std::ref(found.Properties()); })
-                                                                             : snapshot_at(document, name);
-                    })
+            return named(asked.name).and_then([&](const ON_wString& name) {
+                return (
+                    asked.kind == rhino_snapshot_change_kind_save ? document_at(document).transform([](CRhinoDoc& found) static { return std::ref(found.Properties()); }) : snapshot_at(document, name))
                     .and_then([&](CRhinoDocProperties& properties) { return change_snapshot(properties, name, asked); });
             });
         },
@@ -187,7 +181,7 @@ extern "C" rhino_status rhino_snapshot_change_apply(uint32_t document, const rhi
 extern "C" rhino_status rhino_snapshot_read(uint32_t document, const rhino_snapshot_request* request, rhino_rows rows) noexcept {
     return values::boundary(
         [document](const rhino_rows& receiver, const rhino_snapshot_request& asked) {
-            return values::wide_text(asked.name).and_then([&](const ON_wString& name) {
+            return named(asked.name).and_then([&](const ON_wString& name) {
                 values::Text_rows texts;
                 const auto snapshot = snapshot_at(document, name);
                 return values::visit_enumerator(asked.kind,
@@ -231,10 +225,10 @@ extern "C" rhino_status rhino_snapshot_read(uint32_t document, const rhino_snaps
 extern "C" rhino_status rhino_snapshot_camera_read(uint32_t document, rhino_text name, void* viewport) noexcept {
     return values::boundary(
         [document, name](ON_Viewport& camera) {
-            return values::wide_text(name).and_then([&](const ON_wString& named) {
-                return snapshot_at(document, named).and_then([&](const CRhinoDocProperties& properties) {
+            return named(name).and_then([&](const ON_wString& title) {
+                return snapshot_at(document, title).and_then([&](const CRhinoDocProperties& properties) {
                     return values::filled(ON_3dmView{}, values::Rhino_error::missing, [&](ON_3dmView& view) {
-                        return properties.SnapshotsGetView(named, view);
+                        return properties.SnapshotsGetView(title, view);
                     }).transform([&camera](const ON_3dmView& view) { camera = view.m_vp; });
                 });
             });

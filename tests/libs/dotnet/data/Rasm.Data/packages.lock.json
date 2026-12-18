@@ -117,6 +117,15 @@
         "resolved": "18.13.4",
         "contentHash": "R/EkzNp9FRxDC5m81PVtytvlXgy04CKEv6YL4gvcooK1/UcfFfMyN6dec27O4kcmRc7dhooZZ2jkRsE2Ajv9uw=="
       },
+      "Microsoft.VisualStudio.Threading.Only": {
+        "type": "Direct",
+        "requested": "[18.13.4, )",
+        "resolved": "18.13.4",
+        "contentHash": "2SKrtrRZ45LeztBA2xmIJ7IVo3/vz7ULDjKniCMv0O+SVyNdpGJMapOD8BtHDEPQTyqx8kGmT5cDmk4SANQ2yg==",
+        "dependencies": {
+          "Microsoft.VisualStudio.Validation": "17.13.22"
+        }
+      },
       "Nerdbank.MessagePack": {
         "type": "Direct",
         "requested": "[1.5.70-alpha, )",
@@ -639,15 +648,6 @@
         "contentHash": "HmA8NReM+qPtk+CaYVT1WF24r0r0Xs1AXYItMZnjHysmv/5wtWvDamrIE8DCr/gCr4ZjptsmuV0ELoWHwY4l9w==",
         "dependencies": {
           "Microsoft.Testing.Platform": "[2.5.3, 3.0.0)"
-        }
-      },
-      "Microsoft.VisualStudio.Threading.Only": {
-        "type": "CentralTransitive",
-        "requested": "[18.13.4, )",
-        "resolved": "18.13.4",
-        "contentHash": "2SKrtrRZ45LeztBA2xmIJ7IVo3/vz7ULDjKniCMv0O+SVyNdpGJMapOD8BtHDEPQTyqx8kGmT5cDmk4SANQ2yg==",
-        "dependencies": {
-          "Microsoft.VisualStudio.Validation": "17.13.22"
         }
       },
       "Microsoft.VisualStudio.Validation": {

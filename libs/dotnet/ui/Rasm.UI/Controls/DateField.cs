@@ -133,7 +133,7 @@ file sealed record Clock<TDate>(Func<TDate, (int Index, int Count)> Placed, Func
         return new(PhysicalAxis.Vertical,
             new View.Flex(PhysicalAxis.Horizontal,
                 Arrow(-1),
-                new View.Text(LocalDatePattern.Create("Y", culture).WithCalendar(shown.Calendar).Format(shown)) { Role = TypeRole.Title, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
+                new View.Text(YearMonthPattern.Create("G", culture).Format(shown.ToYearMonth())) { Role = TypeRole.Title, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
                 Arrow(1)) {
                 Align = UnitPoint.Center,
             },

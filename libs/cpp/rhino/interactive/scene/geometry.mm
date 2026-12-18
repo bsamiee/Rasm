@@ -23,15 +23,20 @@ namespace {
 
 template <typename... Class>
 auto adopt(const ON_Geometry& source, std::type_identity<std::variant<std::shared_ptr<const Class>...>>) -> std::expected<Geometry, values::Rhino_error> {
-    const std::shared_ptr<const ON_Geometry> duplicate{source.Duplicate()};
+    const values::Overloaded duplicate{
+        [](const ON_Curve& curve) static { return curve.DuplicateCurve(); },
+        [](const ON_Surface& surface) static { return surface.DuplicateSurface(); },
+        [](const auto& held) static { return held.Duplicate(); }
+    };
     const values::Overloaded match{
         [] -> std::expected<Geometry, values::Rhino_error> { return std::unexpected{values::Rhino_error::unsupported}; },
-        [&duplicate]<typename Kind, typename... Rest>(this const auto& self, std::type_identity<Kind>, std::type_identity<Rest>... rest) -> std::expected<Geometry, values::Rhino_error> {
-            const Kind* const typed = Kind::Cast(duplicate.get());
-            return typed != nullptr ? std::expected<Geometry, values::Rhino_error>{std::shared_ptr<const Kind>{duplicate, typed}} : self(rest...);
+        [&source, &duplicate]<typename Kind, typename... Rest>(this const auto& self, std::type_identity<Kind>, std::type_identity<Rest>... rest) -> std::expected<Geometry, values::Rhino_error> {
+            const Kind* const typed = Kind::Cast(&source);
+            const std::shared_ptr<const Kind> held{typed == nullptr ? nullptr : duplicate(*typed)};
+            return held ? std::expected<Geometry, values::Rhino_error>{held} : typed == nullptr ? self(rest...) : std::unexpected{values::Rhino_error::declined};
         }
     };
-    return duplicate ? match(std::type_identity<Class>{}...) : std::unexpected{((Class::Cast(&source) != nullptr) || ...) ? values::Rhino_error::declined : values::Rhino_error::unsupported};
+    return match(std::type_identity<Class>{}...);
 }
 
 }

@@ -86,7 +86,7 @@ public closed record VideoSource {
                });
 
     private static IO<Unit> Watched(Func<(ViewRecorder? Product, string Message)> start, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during)
-        => use(IO.lift(() => Open(start())).OnMainThread, static recorder => IO.lift(recorder.Dispose).OnMainThread)
+        => Scopes.Acquired(IO.lift(() => Open(start())).OnMainThread, static recorder => IO.lift(recorder.Dispose).OnMainThread)
             .Bind(recorder => Run(
                 IO.lift(() => during(IO.lift(() => (recorder.FrameCount, recorder.Duration.ToDuration())).OnMainThread)).Flatten(),
                 IO.lift(() => recorder.Stop() ? Fin.Succ(unit) : Refused(nameof(ViewRecorder), recorder.ErrorMessage)).OnMainThread))

@@ -37,7 +37,7 @@ internal sealed class CacheTiers : IAsyncDisposable {
             DistributedCacheKeyModifierMode = CacheKeyModifierMode.Suffix,
             ReThrowOriginalExceptions = valkey.IsSome,
         };
-        _ = prefix.Iter(key => options.CacheKeyPrefix = key);
+        _ = prefix.Iter(key => options.CacheKeyPrefix = Scoped(key, ""));
         Valkey = valkey;
         DefaultPolicy = address.DefaultPolicy;
         options.DefaultEntryOptions = DefaultPolicy.Fold(options.DefaultEntryOptions.SetDurationInfinite(), Entry);

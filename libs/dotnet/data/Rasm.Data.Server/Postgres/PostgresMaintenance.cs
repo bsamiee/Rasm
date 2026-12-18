@@ -31,7 +31,7 @@ internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchem
         string kept = "SELECT unnest(to_regclass(root) || ARRAY(SELECT relid FROM pg_partition_tree(to_regclass(root))))"
             + $" FROM unnest({SqlCheck.Listed(relations)}) AS root";
         string silent = retention.SilentSubscribers.Match(
-            Some: span => $"(database = current_database() AND starts_with(slot_name, {SqlCheck.Literal(PostgresSources.Slot(sources.Address, ""))})"
+            Some: span => $"(database = current_database() AND starts_with(slot_name, {PostgresSources.Owner(sources.Address)})"
                 + $" AND inactive_since <= {(at - span).ToDateTimeOffset().FormatSqlValue()})",
             None: static () => "false");
         return from probe in IO.liftAsync(env => db.QueryToArrayAsync(

@@ -237,7 +237,7 @@ public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Fami
     private Effect<T> Opened(Guid id, T state) => new(id, this, state) { Exposure = Exposure.IfNone(0f) };
 }
 
-public abstract record Effect(Guid Id, EffectKind Kind) : IDomains<Effect> {
+public abstract record Effect(Guid Id) : IDomains<Effect> {
     public static Seq<DomainRule<Effect>> Domains { get; } = [
         DomainRule.Of(static (Effect effect) => effect.Mix, static _ => Scale.Percent),
         DomainRule.Of(static (Effect effect) => effect.Exposure, static _ => Scale.Free.Within(-10d, 10d)),
@@ -256,6 +256,8 @@ public abstract record Effect(Guid Id, EffectKind Kind) : IDomains<Effect> {
     public bool Runs => On && Mix is not 0f;
     internal float Mixed => Kind.Mixes ? Mix : 1f;
     internal Fin<Effect> Supported => Fault.Unless((Kind.Mixes || Plain) && (Kind.Exposure.IsSome || Exposure is 0f), ImagingReason.Unsupported, Kind.Id).Map(_ => this);
+
+    public abstract EffectKind Kind { get; }
 
     public abstract EffectNeeds Needs { get; }
 
@@ -279,10 +281,15 @@ public abstract record EffectReader<TResult> {
     public abstract TResult Read<T>(Effect<T> effect) where T : class, IEffect<T>;
 }
 
-public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id, Of) where T : class, IEffect<T> {
+public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) where T : class, IEffect<T> {
+    public override EffectKind Kind => Of;
+
     public override EffectNeeds Needs
         => Runs
-            ? Motions.Fold(State.Needs + EffectNeeds.FromLeaves(State) + Where.Needs, static (needs, motion) => needs + motion.Clock.Needs)
+            ? State.Cons(toSeq(Motions.Bind(static motion => motion.Curve is MotionCurve.Keys { Points: var keys } ? keys.Map(static key => key.Time) : []).Distinct())
+                    .Choose(time => Motions.FoldM(State, (held, motion) => motion.Moved(held, time)).As().ToOption()))
+                .Fold(Where.Needs, static (needs, state) => needs + state.Needs + EffectNeeds.FromLeaves(state))
+                + Motions.Fold(EffectNeeds.None, static (needs, motion) => needs + motion.Clock.Needs)
             : EffectNeeds.None;
 
     public override TResult Read<TResult>(EffectReader<TResult> reader) => reader.Read(this);

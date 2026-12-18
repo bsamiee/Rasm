@@ -174,7 +174,8 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
         IO<Seq<MaintenanceStep>> Finished(Instant before)
             => Removed<WorkRow, TId>(db, mode, rows => rows
                 .Where(static row => row.Status != WorkStatus.Ready && row.Status != WorkStatus.Leased)
-                .Where(row => row.UpdatedAt <= before && (row.HeldKey == null || row.DedupeFor == null || MaintenanceSql.Passed(row.UpdatedAt, row.DedupeFor, at))));
+                .Where(row => row.UpdatedAt <= before
+                    && (row.HeldKey == null || row.DedupeFor == null || MaintenanceSql.Passed(row.UpdatedAt, row.DedupeFor, at, NodaConstants.NanosecondsPerTick))));
     }
 
     private IO<Seq<MaintenanceStep>> Removed<TRow, TId>(DataConnection db, MaintenanceMode mode, Func<IQueryable<TRow>, IQueryable<TRow>> spent) where TRow : class {
@@ -248,6 +249,6 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
 
 file static class MaintenanceSql {
     [Sql.Expression(ProviderName.PostgreSQL, "{0} + {1} <= {2}", ServerSideOnly = true, IsPredicate = true)]
-    [Sql.Expression(ProviderName.SQLite, "{0} + {1} / 100 <= {2}", ServerSideOnly = true, IsPredicate = true)]
-    internal static bool Passed(Instant from, NodaTime.Duration? span, Instant at) => throw new ServerSideOnlyException(nameof(Passed));
+    [Sql.Expression(ProviderName.SQLite, "{0} + {1} / {3} + ({1} % {3} > 0) <= {2}", ServerSideOnly = true, IsPredicate = true)]
+    internal static bool Passed(Instant from, NodaTime.Duration? span, Instant at, long tick) => throw new ServerSideOnlyException(nameof(Passed));
 }

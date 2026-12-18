@@ -141,10 +141,13 @@ internal static class Construction {
 `use(Func<A>)` acquires an `IDisposable` inside the effect, and the end of its scope disposes it on either path:
 - `use(Func<A>, Func<A, IO<Unit>>)` names the release step
 - `Bracket()` releases every `use` inside its receiver and sits on the expression that starts at the first `use`
-- Releases run under a fresh token on success, failure, and cancellation, on the thread ending the scope
+- Releases run under a fresh token on success, failure, and cancellation, and the thread ending the scope blocks on each
+- `use` registers `DisposeAsync` as the release of a value implementing `IAsyncDisposable`
+- Awaiting releases resume on the blocked thread's synchronization context, which deadlocks a UI or host main thread
 - `BracketFail()` releases on failure alone and leaves each resource to whoever receives the value
 - `Finally` and `Bracket(Use:, Fin:)` run cleanup under their receiver's token, so cancelled and `IO.fail` receivers skip it
-- Cleanup that must run takes `use(<acquire>, <release>)` under `Bracket()`
+- Cleanup that must run and finishes synchronously takes `use(<acquire>, <release>)` under `Bracket()`
+- Cleanup that awaits runs as an awaited step after the body, never as a scope release
 
 ```csharp
 internal static class Leases {

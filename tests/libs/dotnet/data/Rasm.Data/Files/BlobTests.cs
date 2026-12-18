@@ -37,6 +37,63 @@ public sealed class FolderDocumentTests(Fixtures fixtures) : DocumentTests {
     }
 
     [Fact]
+    public async Task AReadRacingASchemaChangeNeverPairsOneRevisionsSchemaWithAnothersPayload() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        StoreAddress address = await AddressAsync();
+        await using Store writer = await address.Open(Now).RunAsync(token);
+        await using Store reader = await address.Open(Now).RunAsync(token);
+        EncodedBytes current = new(CodecKind.MsgPack, new byte[] { 0x01 });
+        EncodedBytes future = new(CodecKind.MsgPack, new byte[] { 0x92, 0xc0, 0xc3 });
+        _ = await writer.Run(Document.Put("drafts", "page", current, schemaVersion: 1)).RunAsync(token);
+        async Task<Seq<Fin<Envelope<Stored<int>, Stored<EncodedBytes>>>>> ReadUntil(Task written, Seq<Fin<Envelope<Stored<int>, Stored<EncodedBytes>>>> seen)
+            => await Expect.RunSafeAsync(reader.Run(Document.Get("drafts", "page", Number, 1))) is var read && written.IsCompleted
+                ? seen.Add(read)
+                : await ReadUntil(written, seen.Add(read));
+
+        await Gen.Bool.SampleAsync(async upgraded => {
+            Task<Revision> written = writer.Run(Document.Put("drafts", "page", upgraded ? future : current, schemaVersion: upgraded ? 2 : 1)).RunAsync(token).AsTask();
+            Seq<Fin<Envelope<Stored<int>, Stored<EncodedBytes>>>> reads = await ReadUntil(written, []);
+            _ = await written;
+            Assert.All(reads, read => Assert.True(read.Match(
+                Succ: envelope => envelope switch {
+                    Envelope<Stored<int>, Stored<EncodedBytes>>.Decoded { Value.Value: 1 } => true,
+                    Envelope<Stored<int>, Stored<EncodedBytes>>.Newer { Raw.Value: var raw } => raw.Bytes.Span.SequenceEqual(future.Bytes.Span),
+                    _ => false,
+                },
+                Fail: DataReason.Contended.IsCauseOf), $"{read}"));
+        }, iter: 64, threads: 1);
+    }
+
+    [Fact(Timeout = 30000)]
+    public async Task ADirectoryMovedOntoAWatchedPrefixInvalidatesTheWatch() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FolderAddress address = Assert.IsType<FolderAddress>(await AddressAsync());
+        string drafts = Path.Join(address.Root.To(), "drafts");
+        string parts = Directory.CreateDirectory(Path.Join(drafts, "parts")).FullName;
+        string staged = Directory.CreateDirectory(Path.Join(address.Root.To(), "staged", "parts")).FullName;
+        await File.WriteAllTextAsync(Path.Join(staged, "page.json"), "1", token);
+        await using Store store = await address.Open(Now).RunAsync(token);
+        Source<ChangeNotice> feed = await store.Run(ChangeNotice.Watch("drafts", "parts/")).RunAsync(token);
+        TaskCompletionSource heard = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task pumping = IO.liftAsync(env => File.WriteAllTextAsync(Path.Join(parts, "probe"), nameof(heard), env.Token).ToUnit())
+            .RepeatUntil(_ => heard.Task.IsCompleted)
+            .RunAsync(token)
+            .AsTask();
+
+        Seq<ChangeNotice> notices = await feed.ReduceIO(Seq<ChangeNotice>(), (seen, notice) => (seen.IsEmpty, notice.Key) switch {
+            (true, _) => from stopped in IO.lift(() => heard.TrySetResult())
+                         from pumped in IO.liftAsync(() => pumping.ToUnit())
+                         from moved in IO.lift(() => Directory.Move(parts, Path.Join(drafts, "archive")))
+                         from placed in IO.lift(() => Directory.Move(staged, parts))
+                         from fenced in IO.liftAsync(env => File.WriteAllTextAsync(Path.Join(parts, "fence"), nameof(heard), env.Token).ToUnit())
+                         select Reduced.Continue(seen.Add(notice)),
+            (false, "parts/fence") => IO.pure(Reduced.Done(seen.Add(notice))),
+            _ => IO.pure(Reduced.Continue(seen.Add(notice))),
+        }).RunAsync(token);
+        Assert.Contains(notices, static notice => notice.Kind is ChangeKind.Invalidated);
+    }
+
+    [Fact]
     public async Task ARejectedLastEditLeavesTheLiveViewAndEveryBackingFileUntouched() {
         CancellationToken token = TestContext.Current.CancellationToken;
         FolderAddress address = Assert.IsType<FolderAddress>(await AddressAsync());
@@ -219,6 +276,50 @@ public sealed class FolderBlobTests(Fixtures fixtures) : BlobTests {
 
         _ = await Expect.FailReasonAsync(store.Run(Blob.Read("file", static (_, stream) => IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)),
             new BlobRead.Verified())), DataReason.Corrupt);
+    }
+
+    [Fact]
+    public async Task AVerifiedReadOfExactlyTheRecordedLengthStillRejectsChangedContent() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FolderAddress address = Assert.IsType<FolderAddress>(await AddressAsync());
+        await using Store store = await address.Open(Now).RunAsync(token);
+        _ = await store.Run(Blob.Write(new BlobTarget.Named("file"), new BlobSource.Bytes("safe"u8.ToArray()))).RunAsync(token);
+        string path = Path.Join(address.Root.To(), "file");
+        DateTime written = File.GetLastWriteTimeUtc(path);
+        await File.WriteAllBytesAsync(path, "lost"u8.ToArray(), token);
+        File.SetLastWriteTimeUtc(path, written);
+
+        _ = await Expect.FailReasonAsync(store.Run(Blob.Read("file", static (meta, stream) => IO.lift(() => new byte[meta.ByteCount])
+            .Bind(bytes => IO.liftVAsync(env => stream.ReadExactlyAsync(bytes, env.Token).ToUnit()).Map(_ => bytes)),
+            new BlobRead.Verified())), DataReason.Corrupt);
+    }
+
+    [Fact]
+    public async Task AConsumerThatFailsAfterWritingIsNeverReplayedIntoItsDestination() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        StoreAddress address = await AddressAsync();
+        await using Store store = await address.Open(Now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(2)))).RunAsync(token);
+        _ = await store.Run(Blob.Write(new BlobTarget.Named("file"), new BlobSource.Bytes("part"u8.ToArray()))).RunAsync(token);
+        await using MemoryStream destination = new();
+
+        _ = await Expect.FailReasonAsync(store.Run(Blob.Read("file", (_, stream) => IO.liftAsync(env => stream.CopyToAsync(destination, env.Token).ToUnit())
+            .Bind(static _ => IO.fail<Unit>(Fault.Of(DataReason.Unavailable, nameof(destination)))))), DataReason.Unavailable);
+        Assert.Equal("part"u8.ToArray(), destination.ToArray());
+    }
+
+    [Fact]
+    public async Task AReadRefusedAtTheEndOfFileReleasesTheFileItsSiblingReadOpened() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FolderAddress address = Assert.IsType<FolderAddress>(await AddressAsync());
+        await using Store store = await address.Open(Now).RunAsync(token);
+        _ = await store.Run(Blob.Write(new BlobTarget.Named("first"), new BlobSource.Bytes("one"u8.ToArray()))).RunAsync(token);
+        _ = await store.Run(Blob.Write(new BlobTarget.Named("second"), new BlobSource.Bytes("two"u8.ToArray()))).RunAsync(token);
+        Operation<Option<Unit>> opened = Blob.Read("first", static (_, _) => IO.pure(unit));
+        Operation<Option<Unit>> refused = Blob.Read("second", static (_, _) => IO.pure(unit), new BlobRead.Range("two"u8.Length));
+
+        _ = await Expect.FailReasonAsync(store.Run(Operation.Apply(opened.Map<Func<Option<Unit>, Option<Unit>>>(static _ => static held => held), refused).As()),
+            DataReason.RangeNotSatisfiable);
+        Assert.Null(Record.Exception(() => new FileStream(Path.Join(address.Root.To(), "first"), FileMode.Open, FileAccess.ReadWrite, FileShare.None).Dispose()));
     }
 
     [Fact]

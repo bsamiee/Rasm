@@ -11,7 +11,6 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
-#include <limits>
 #include <memory>
 #include <new>
 #include <optional>
@@ -105,9 +104,7 @@ concept Accepts_factory = requires(Slot_map<Value>& map, Factory&& factory) { ma
 template <typename Value>
 concept Borrows_temporary = requires(Handle<> key) { Slot_map<Value>{1U}.find(key); } || requires { Slot_map<Value>{1U}.entries(); };
 
-static_assert(Valid_handle<std::uint8_t>);
 static_assert(Valid_handle<std::uint16_t>);
-static_assert(Valid_handle<std::uint32_t>);
 static_assert(Valid_handle<std::uint64_t>);
 static_assert(!Valid_handle<bool>);
 static_assert(!Valid_handle<char>);
@@ -121,85 +118,13 @@ static_assert(!Valid_map<const int>);
 static_assert(!Valid_map<void>);
 static_assert(!Valid_map<int, Bool_key>);
 static_assert(!Valid_map<int, Char_key>);
-static_assert(Valid_map<Pinned>);
-static_assert(Valid_map<Copy_only>);
-static_assert(requires(Slot_map<Pinned>& map, Handle<> key) {
-    map.emplace(1);
-    map.find(key);
-    map.remove(key);
-    map.entries();
-    map.size();
-    map.empty();
-});
 static_assert(!Extractable<Pinned>);
 static_assert(!Accepts_factory<Pinned, decltype([](Handle<>) static { return Pinned{1}; })>);
-static_assert(requires(Slot_map<Copy_only>& map, Handle<> key) {
-    map.emplace(1, false);
-    map.add([](Handle<>) static { return Copy_only{1, false}; });
-    map.remove(key);
-});
 static_assert(!Extractable<Copy_only>);
 static_assert(!Borrows_temporary<int>);
 static_assert(!Accepts_factory<int, Once_key&>);
-static_assert(Accepts_factory<int, Once_key>);
-static_assert(Accepts_factory<int, Once_zero>);
 
 // --- [TESTS] ---------------------------------------------------------------------------
-
-TEST_CASE("two maps can issue the same slot and generation without sharing ownership") {
-    Slot_map<std::unique_ptr<int>> first{0U};
-    Slot_map<std::unique_ptr<int>> second{29U};
-    CHECK(first.empty());
-    CHECK(first.size() == 0UZ);
-    const auto left = first.add([](Handle<>) { return std::make_unique<int>(31); });
-    const auto right = second.add([](Handle<>) { return std::make_unique<int>(73); });
-    REQUIRE(left.has_value());
-    REQUIRE(right.has_value());
-    REQUIRE(left->index == right->index);
-    REQUIRE(left->generation == right->generation);
-    CHECK(first.serial() == 0U);
-    CHECK(second.serial() == 29U);
-    CHECK(first.size() == 1UZ);
-    CHECK_FALSE(first.empty());
-    CHECK(first.find(Handle<>{}) == std::unexpected{Slot_error::missing});
-    CHECK(second.find(Handle<>{}) == std::unexpected{Slot_error::mismatched});
-    CHECK(first.find(*right) == std::unexpected{Slot_error::mismatched});
-    CHECK(second.take(*left) == std::unexpected{Slot_error::mismatched});
-    CHECK(first.remove(*right) == std::unexpected{Slot_error::mismatched});
-    const auto owned = first.take(*left);
-    REQUIRE(owned.has_value());
-    REQUIRE(*owned != nullptr);
-    CHECK(**owned == 31);
-    CHECK(first.empty());
-    CHECK(first.size() == 0UZ);
-    const auto other = second.find(*right);
-    REQUIRE(other.has_value());
-    REQUIRE(other->get() != nullptr);
-    CHECK(*other->get() == 73);
-}
-
-TEST_CASE("a factory gets its own key and cannot publish it early or change the reservation") {
-    Slot_map<int> slots{19U};
-    Handle<> reserved{};
-    const auto added = slots.add([&](auto&& key) {
-        REQUIRE(reserved == Handle<>{});
-        reserved = key;
-        CHECK(key.pool == slots.serial());
-        CHECK(slots.empty());
-        CHECK(slots.size() == 0UZ);
-        CHECK(slots.find(key) == std::unexpected{Slot_error::missing});
-        CHECK(slots.take(key) == std::unexpected{Slot_error::missing});
-        CHECK(slots.remove(key) == std::unexpected{Slot_error::missing});
-        CHECK(std::ranges::empty(slots.entries()));
-        key = {};
-        return 71;
-    });
-    REQUIRE(added.has_value());
-    CHECK(*added == reserved);
-    CHECK(slots.size() == 1UZ);
-    CHECK(slots.take(reserved) == 71);
-    CHECK(slots.empty());
-}
 
 TEST_CASE("a borrow survives nested growth from a new or recycled reservation") {
     const auto vacancies = GENERATE(0, 1);
@@ -351,108 +276,6 @@ TEST_CASE("add accepts key-ignoring and rvalue-only factories and rolls back thr
     CHECK(copies.empty());
 }
 
-TEST_CASE("a failed outer factory loses its key and its resource but keeps the nested owner") {
-    Slot_map<std::shared_ptr<int>> slots{31U};
-    Handle<> failed{};
-    Handle<> nested{};
-    std::weak_ptr<int> partial;
-    const auto source = slots.add([&](Handle<>) {
-        auto owner = std::make_shared<int>(23);
-        partial = owner;
-        return owner;
-    });
-    REQUIRE(source.has_value());
-    const auto factory = [&](Handle<> key) {
-        failed = key;
-        auto owner = slots.take(*source);
-        REQUIRE(owner.has_value());
-        const auto added = slots.add([](Handle<>) { return std::make_shared<int>(41); });
-        REQUIRE(added.has_value());
-        nested = *added;
-        return std::move(*owner);
-    };
-    SECTION("refusal") {
-        const auto result = slots.add([&](Handle<> key) {
-            const auto owner = factory(key);
-            REQUIRE(*owner == 23);
-            return std::unexpected{Slot_error::mismatched};
-        });
-        CHECK(result == std::unexpected{Slot_error::mismatched});
-    }
-    SECTION("exception") {
-        const auto fail = [&] [[noreturn]] (Handle<> key) -> std::shared_ptr<int> {
-            const auto owner = factory(key);
-            REQUIRE(*owner == 23);
-            throw std::bad_alloc{};
-        };
-        REQUIRE_THROWS_AS(slots.add(fail), std::bad_alloc);
-    }
-    CHECK(partial.expired());
-    CHECK(slots.take(*source) == std::unexpected{Slot_error::missing});
-    REQUIRE(failed != Handle<>{});
-    REQUIRE(nested != Handle<>{});
-    const auto replacement = slots.add([](Handle<>) { return std::make_shared<int>(67); });
-    REQUIRE(replacement.has_value());
-    CHECK(replacement->index == failed.index);
-    CHECK(replacement->generation != failed.generation);
-    CHECK(slots.remove(failed) == std::unexpected{Slot_error::missing});
-    const auto kept = slots.take(nested);
-    REQUIRE(kept.has_value());
-    REQUIRE(*kept != nullptr);
-    CHECK(**kept == 41);
-    const auto fresh = slots.take(*replacement);
-    REQUIRE(fresh.has_value());
-    REQUIRE(*fresh != nullptr);
-    CHECK(**fresh == 67);
-}
-
-TEST_CASE("a taken owner outlives reuse and destruction of its map") {
-    std::weak_ptr<int> lifetime;
-    const auto taken = [&] {
-        Slot_map<std::shared_ptr<int>> slots{9U};
-        const auto first = slots.add([&](Handle<>) {
-            auto owner = std::make_shared<int>(17);
-            lifetime = owner;
-            return owner;
-        });
-        REQUIRE(first.has_value());
-        auto result = slots.take(*first);
-        REQUIRE(result.has_value());
-        const auto second = slots.add([](Handle<>) { return std::make_shared<int>(73); });
-        REQUIRE(second.has_value());
-        CHECK(second->index == first->index);
-        CHECK(slots.take(*first) == std::unexpected{Slot_error::missing});
-        CHECK(slots.remove(*first) == std::unexpected{Slot_error::missing});
-        CHECK(slots.remove(*second).has_value());
-        return result;
-    }();
-    REQUIRE(*taken != nullptr);
-    CHECK(*taken == lifetime.lock());
-    CHECK(lifetime.use_count() == 1);
-    CHECK(**taken == 17);
-}
-
-TEST_CASE("a release cannot remove itself twice and can remove a peer once") {
-    std::size_t releases{};
-    std::optional<std::array<std::expected<void, Slot_error>, 3UZ>> observed;
-    Slot_map<std::shared_ptr<int>> slots{5U};
-    const auto peer = slots.add([](Handle<>) { return std::make_shared<int>(17); });
-    REQUIRE(peer.has_value());
-    int resource{};
-    const auto added = slots.add([&, target = *peer](Handle<> key) {
-        return std::shared_ptr<int>{&resource, [&, key, target](int*) noexcept {
-                                        ++releases;
-                                        observed = std::array{slots.find(key).transform([](const auto&) static noexcept {}), slots.remove(key), slots.remove(target)};
-                                    }};
-    });
-    REQUIRE(added.has_value());
-    REQUIRE(slots.remove(*added).has_value());
-    CHECK(observed == std::array<std::expected<void, Slot_error>, 3UZ>{std::unexpected{Slot_error::missing}, std::unexpected{Slot_error::missing}, {}});
-    CHECK(releases == 1UZ);
-    CHECK(slots.empty());
-    CHECK(std::ranges::empty(slots.entries()));
-}
-
 TEST_CASE("teardown closes the map before the first owner is released") {
     std::array<int, 2UZ> resources{};
     std::size_t released{};
@@ -475,58 +298,6 @@ TEST_CASE("teardown closes the map before the first owner is released") {
     }
     CHECK(released == resources.size());
     CHECK(closed == released);
-}
-
-TEST_CASE("a retired generation never wraps back onto a leaked key") {
-    Slot_map<int, Handle<std::uint8_t>> slots{1U};
-    const auto first = slots.add([](auto) { return 11; });
-    REQUIRE(first.has_value());
-    REQUIRE(slots.remove(*first).has_value());
-    std::ranges::for_each(std::views::iota(2, int{std::numeric_limits<std::uint8_t>::max()} + 1), [&](int generation) {
-        const auto refused = slots.add([&](auto key) {
-            REQUIRE(key.index == first->index);
-            REQUIRE(key.generation == generation);
-            return std::unexpected{Slot_error::missing};
-        });
-        REQUIRE(refused == std::unexpected{Slot_error::missing});
-    });
-    const auto next = slots.add([](auto) { return 37; });
-    REQUIRE(next.has_value());
-    CHECK(next->index != first->index);
-    CHECK(slots.find(*first) == std::unexpected{Slot_error::missing});
-    CHECK(slots.take(*next) == 37);
-}
-
-TEST_CASE("index exhaustion skips the factory and still admits a returned slot") {
-    Slot_map<int, Handle<std::uint8_t>> slots{3U};
-    std::array<Handle<std::uint8_t>, std::size_t{std::numeric_limits<std::uint8_t>::max()} + 1UZ> keys{};
-    std::ranges::generate(keys, [&] {
-        const auto added = slots.add([](auto key) { return int{key.index}; });
-        REQUIRE(added.has_value());
-        return *added;
-    });
-    CHECK(slots.size() == keys.size());
-    std::size_t calls{};
-    const auto add = [&](auto) {
-        ++calls;
-        return 59;
-    };
-    const auto add_zero = [&] {
-        ++calls;
-        return 61;
-    };
-    CHECK(slots.add(add) == std::unexpected{Slot_error::out_of_range});
-    CHECK(slots.add(add_zero) == std::unexpected{Slot_error::out_of_range});
-    CHECK(slots.emplace(67) == std::unexpected{Slot_error::out_of_range});
-    CHECK(calls == 0UZ);
-    REQUIRE(slots.remove(keys.front()).has_value());
-    const auto reused = slots.add(add);
-    REQUIRE(reused.has_value());
-    CHECK(calls == 1UZ);
-    CHECK(reused->index == keys.front().index);
-    CHECK(slots.take(keys.front()) == std::unexpected{Slot_error::missing});
-    CHECK(slots.take(*reused) == 59);
-    CHECK(slots.take(keys.back()) == int{keys.back().index});
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

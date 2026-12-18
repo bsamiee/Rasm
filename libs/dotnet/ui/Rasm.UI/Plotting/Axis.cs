@@ -6,6 +6,7 @@ using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using NodaTime;
 using NodaTime.Text;
+using NodaTime.TimeZones;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Mounting;
@@ -283,21 +284,11 @@ public closed record Axis : IInterpolated<Axis> {
             return majors.Length >= 3 ? toSeq(System.Array.ConvertAll(majors, static at => (Value: at, Major: true))) : new Linear(Domain).Ticks(least);
         }
 
-        private protected override void Transformed(Span<double> values, Span<double> room) {
-            Span<double> magnitudes = room[..values.Length];
-            TensorPrimitives.Divide(values, (float)Constant, values);
-            TensorPrimitives.Abs(values, magnitudes);
-            TensorPrimitives.LogP1(magnitudes, magnitudes);
-            TensorPrimitives.CopySign(magnitudes, values, values);
-        }
+        private protected override void Transformed(Span<double> values, Span<double> room)
+            => values.Projected((float)Constant, static (constant, value) => double.CopySign(SpecialFunctions.Log1p(double.Abs(value) / constant), value));
 
-        private protected override void Restored(Span<double> values, Span<double> room) {
-            Span<double> magnitudes = room[..values.Length];
-            TensorPrimitives.Abs(values, magnitudes);
-            TensorPrimitives.ExpM1(magnitudes, magnitudes);
-            TensorPrimitives.CopySign(magnitudes, values, values);
-            TensorPrimitives.Multiply(values, (float)Constant, values);
-        }
+        private protected override void Restored(Span<double> values, Span<double> room)
+            => values.Projected((float)Constant, static (constant, warped) => double.CopySign(constant * SpecialFunctions.Expm1(double.Abs(warped)), warped));
     }
 
     public sealed record Log : Axis {
@@ -362,6 +353,9 @@ public closed record Axis : IInterpolated<Axis> {
             from count in row.Counts
             select (row.Unit, count);
 
+        private static readonly Seq<ZoneLocalMappingResolver> s_occurrences =
+            [Resolvers.LenientResolver, Resolvers.CreateMappingResolver(Resolvers.ReturnLater, Resolvers.ReturnForwardShifted)];
+
         private Time(AxisRange domain, Instant origin, DateTimeZone zone) : base(domain) => (Origin, Zone) = (origin, zone);
 
         public Instant Origin { get; }
@@ -410,19 +404,24 @@ public closed record Axis : IInterpolated<Axis> {
 
         private Seq<float> Placed((PeriodUnits Unit, int Count) step) {
             LocalDateTime epoch = step.Unit is PeriodUnits.Weeks ? s_epoch.With(DateAdjusters.PreviousOrSame(WeekStart)) : s_epoch;
-            long Elapsed(float at) => Period.Between(epoch, Local(at), step.Unit).ToBuilder()[step.Unit];
-            (long low, long high) = (Elapsed(Domain.Low), Elapsed(Domain.High));
+            (Instant start, Instant end) = (Moment(Domain.Low), Moment(Domain.High));
+            Offset[] offsets = [.. Zone.GetZoneIntervals(start, end + NodaTime.Duration.Epsilon).Select(static interval => interval.WallOffset)];
+            long Elapsed(Instant at, Offset offset) => Period.Between(epoch, at.WithOffset(offset).LocalDateTime, step.Unit).ToBuilder()[step.Unit];
+            (long low, long high) = (Elapsed(start, offsets.Min()), Elapsed(end, offsets.Max()));
             long first = low + Euclid.Modulus(-low, step.Count);
             long last = (high - first) / step.Count;
             return toSeq(Enumerable.Range(0, high >= first && last < Densest ? (int)last + 1 : 0)
-                .Select(rank => (float)(Placing(epoch.Plus(Stride(step.Unit, first + (long)rank * step.Count))) - Origin).TotalSeconds)
+                .Select(rank => epoch.Plus(Stride(step.Unit, first + (long)rank * step.Count)))
+                .SelectMany(local => s_occurrences.Map(resolver => (float)(local.InZone(Zone, resolver).ToInstant() - Origin).TotalSeconds))
                 .Where(Domain.Contains)
                 .ToArray());
         }
 
         private Instant Placing(LocalDateTime local) => local.InZoneLeniently(Zone).ToInstant();
 
-        private LocalDateTime Local(float seconds) => (Origin + NodaTime.Duration.FromSeconds(seconds)).InZone(Zone).LocalDateTime;
+        private Instant Moment(float seconds) => Origin + NodaTime.Duration.FromSeconds(seconds);
+
+        private LocalDateTime Local(float seconds) => Moment(seconds).InZone(Zone).LocalDateTime;
 
         private static Period Stride(PeriodUnits units, long count) => new PeriodBuilder { [units] = count }.Build();
     }
@@ -536,7 +535,7 @@ public closed record Axis : IInterpolated<Axis> {
 
         public override Seq<(float Value, bool Major)> Ticks(float least) {
             int divisions = Enumerable.Range(0, int.Max(0, Grid)).Select(step => Grid - step).FirstOrDefault(divisor => Grid % divisor is 0 && 1f / divisor >= least, 1);
-            return toSeq(Range(0, divisions)).Map(index => (Value: Domain.From + index * Domain.Span / divisions, Major: true));
+            return toSeq(Range(0, divisions)).Map(index => (Value: float.Lerp(Domain.From, Domain.To, index / (float)divisions), Major: true));
         }
 
         internal override void Wrapped(Span<float> fractions) {

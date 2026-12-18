@@ -115,10 +115,10 @@ public sealed class Solving : IProgress<double> {
 
     // --- [READS]
 
-    public bool Changed<TOwner, TMember>(Expression<Func<TOwner, TMember>> member) {
+    public bool Changed(LambdaExpression member) {
         Seq<string> chain = PortSet.Chain(member.Body);
         return Ports.Inputs
-            .Filter(port => port.Reaches(typeof(TOwner), chain))
+            .Filter(port => port.Reaches(member.Parameters[0].Type, chain))
             .Exists(port => port.Placement is Placement.Repeated
                 ? Repeated(port.Key).Exists(Access.HasInputChanged)
                 : Located(port, Side.Input).Exists(Access.HasInputChanged));

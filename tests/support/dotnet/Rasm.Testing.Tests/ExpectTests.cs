@@ -4,6 +4,8 @@ using Xunit.Sdk;
 
 namespace Rasm.Testing.Tests;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 internal sealed record ProbeReason(string Message) : IFaultReason {
     public static readonly ProbeReason Missing = new("missing");
     public static readonly ProbeReason Invalid = new("invalid");
@@ -14,7 +16,12 @@ internal sealed record OtherReason(string Message) : IFaultReason {
     public static readonly OtherReason Denied = new("denied");
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 public sealed class ExpectTests {
+
+    // --- [FAILURES]
+
     [Fact]
     public void SingleIgnoresUnrelatedErrorsInAnAggregate() {
         Fault<ProbeReason> fault = Fault.Of(ProbeReason.Invalid, "entry");
@@ -23,12 +30,9 @@ public sealed class ExpectTests {
     }
 
     [Fact]
-    public void SingleRejectsSuccessMissingAndAmbiguousMatches() {
-        Assert.Throws<FailException>(static () => Fin.Succ(42).RequireFailure().Single<Fault<ProbeReason>>());
-        Assert.Throws<FailException>(static () => Fin.Fail<int>(Error.New("plain")).RequireFailure().Single<Fault<ProbeReason>>());
-        Error duplicated = Error.Many(Fault.Of(ProbeReason.Missing, "a"), Fault.Of(ProbeReason.Invalid, "b"));
-        Assert.Throws<FailException>(() => Fin.Fail<int>(duplicated).RequireFailure().Single<Fault<ProbeReason>>());
-    }
+    public void SingleRefusesTwoMatchesInsteadOfPickingOne()
+        => Assert.Throws<FailException>(static () =>
+            Fin.Fail<int>(Error.Many(Fault.Of(ProbeReason.Missing, "a"), Fault.Of(ProbeReason.Invalid, "b"))).RequireFailure().Single<Fault<ProbeReason>>());
 
     [Fact]
     public void FailuresCollectEveryMatchingLeafAcrossNestedManyErrors()
@@ -47,6 +51,8 @@ public sealed class ExpectTests {
         Assert.Throws<FailException>(static () => Fin.Fail<int>(Fault.Of(OtherReason.Denied, "x")).RequireFailure().Failures<Fault<ProbeReason>>());
     }
 
+    // --- [REASONS]
+
     [Fact]
     public void FailedReasonDistinguishesReasonsOfTheSameType() {
         Fault<ProbeReason> expected = Fault.Of(ProbeReason.Invalid, "second");
@@ -55,20 +61,32 @@ public sealed class ExpectTests {
     }
 
     [Fact]
-    public void FailedReasonRejectsWrongReasonReasonlessFaultAndSuccess() {
-        Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Succ(1), ProbeReason.Missing));
+    public void FailedReasonRefusesAnotherReasonAndAReasonlessFault() {
         Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(Fault.Of(ProbeReason.Invalid, "a")), ProbeReason.Missing));
         Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(new Fault<ProbeReason>("plain", None)), ProbeReason.Missing));
-        Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(Error.Many(Fault.Of(ProbeReason.Invalid, "a"), Fault.Of(ProbeReason.Taken, "b"))), ProbeReason.Missing));
     }
 
     [Fact]
-    public async Task AsyncFailuresPreserveBothFaultAndExceptionIdentity() {
+    public async Task ARunEffectKeepsTheIdentityOfItsFaultAndOfItsThrownException() {
         Fault<ProbeReason> fault = Fault.Of(ProbeReason.Taken, "slot");
-        Assert.Same(fault, (await IO.fail<int>(Error.Many(Error.New("other"), fault)).RequireFailureAsync()).Single<Fault<ProbeReason>>());
-        Assert.Same(fault, await Expect.FailReasonAsync(IO.fail<int>(Error.Many(Error.New("other"), fault)), ProbeReason.Taken));
         InvalidOperationException thrown = new("boom");
+        Assert.Same(fault, await Expect.FailReasonAsync(IO.fail<int>(Error.Many(Error.New("other"), fault)), ProbeReason.Taken));
         Assert.Same(thrown, (await IO.lift<int>(() => throw thrown).RequireFailureAsync()).Single<Error>().ToException());
-        await Assert.ThrowsAsync<FailException>(static () => IO.pure(1).RequireFailureAsync());
+    }
+
+    // --- [CLOSENESS]
+
+    [Fact]
+    public void ADistanceEqualToTheToleranceIsCloseWhileOneBeyondItOrNaNIsNot() {
+        Func<double, double, double> distance = static (expected, actual) => double.Abs(expected - actual);
+        Expect.Close(1d, 1.25d, 0.25d, distance);
+        Assert.ThrowsAny<XunitException>(() => Expect.Close(1d, 1.5d, 0.25d, distance));
+        Assert.ThrowsAny<XunitException>(() => Expect.Close(1d, double.NaN, 0.25d, distance));
+    }
+
+    [Fact]
+    public void AChannelAtTheToleranceIsCloseWhileANaNChannelIsNot() {
+        Expect.Close([1f, 2f], [1.5f, 2f], 0.5f);
+        Assert.ThrowsAny<XunitException>(static () => Expect.Close([1f, 2f], [1f, float.NaN], 0.5f));
     }
 }

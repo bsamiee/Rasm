@@ -15,7 +15,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -74,25 +73,15 @@ struct Edge_pair {
     Stroke_vertex right;
 };
 
-struct Segment_span {
-    simd_float4 start_clip;
-    simd_float4 finish_clip;
-    ON_Line line;
-    double from;
-    double to;
-    double world_from;
-    double world_to;
+struct Station {
+    simd_float4 clip;
+    ON_3dPoint point;
+    ON_2dPoint screen;
+    double distance;
+    double length;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto compiled_library(id<MTLDevice> device) -> id<MTLLibrary> {
-    static constexpr auto archive = std::to_array<std::uint8_t>({
-#embed EFFECTS_METALLIB
-    });
-    const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, nullptr);
-    return data != nil ? [device newLibraryWithData:data error:nullptr] : nil;
-}
 
 auto depth_state_of(id<MTLDevice> device, MTLCompareFunction comparison) -> id<MTLDepthStencilState> {
     MTLDepthStencilDescriptor* const description = [MTLDepthStencilDescriptor new];
@@ -107,10 +96,6 @@ auto packed_point(const ON_3dPoint& point) -> packed_float3 { return {.x = stati
 auto rgba(ON_Color color) -> simd_float4 {
     const auto alpha = static_cast<float>(1.0 - color.FractionAlpha());
     return simd_float4{static_cast<float>(color.FractionRed()), static_cast<float>(color.FractionGreen()), static_cast<float>(color.FractionBlue()), 1.0F} * alpha;
-}
-
-auto vector_of(const ON_3dPoint& point, double weight = 1.0) -> simd_float4 {
-    return {static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z), static_cast<float>(weight)};
 }
 
 auto projected(const ON_Xform& clip, const ON_3dPoint& point) -> simd_float4 {
@@ -244,15 +229,18 @@ struct Capture {
                 destination.CopyFrom(*source, false, true);
                 const auto sectioned = [&] {
                     const auto points = places_of(reader, inset.section);
-                    const ON_Plane plane{points.front(), ON_3dVector{points.back()}};
-                    ON_ClippingPlaneInfo clip;
-                    clip.m_plane_equation = plane.plane_equation;
-                    clip.m_plane_id = destination.ViewportId();
-                    clip.m_bEnabled = true;
-                    ON_3dmView section = destination.View();
-                    section.m_clipping_planes.Append(clip);
-                    destination.SetView(section);
-                    return plane.IsValid();
+                    ON_Plane plane{points.front(), ON_3dVector{points.back()}};
+                    const auto clipped = [&] {
+                        ON_ClippingPlaneInfo clip;
+                        clip.m_plane_equation = plane.plane_equation;
+                        clip.m_plane_id = destination.ViewportId();
+                        clip.m_bEnabled = true;
+                        ON_3dmView section = destination.View();
+                        section.m_clipping_planes.Append(clip);
+                        destination.SetView(section);
+                        return true;
+                    };
+                    return plane.Transform(parent.ModelTransform()) && plane.IsValid() && clipped();
                 };
                 const auto raster = [&] -> id<MTLTexture> {
                     auto* const copy = same ? pipeline.get() : (pipeline = std::unique_ptr<CRhinoDisplayPipeline>{parent.ClonePipeline(destination)}).get();
@@ -308,7 +296,13 @@ struct Shaders {
 
     explicit Shaders(id<MTLDevice> target)
         : device{target},
-          library{compiled_library(target)},
+          library{[target] -> id<MTLLibrary> {
+              static constexpr auto archive = std::to_array<std::uint8_t>({
+#embed EFFECTS_METALLIB
+              });
+              const dispatch_data_t data = dispatch_data_create(archive.data(), archive.size(), nullptr, nullptr);
+              return data != nil ? [target newLibraryWithData:data error:nullptr] : nil;
+          }()},
           project{[library newFunctionWithName:@"project"]},
           stroke{[library newFunctionWithName:@"stroke"]},
           ink{[library newFunctionWithName:@"ink"]},
@@ -317,7 +311,8 @@ struct Shaders {
           dust{[library newFunctionWithName:@"dust"]},
           magnified{[library newFunctionWithName:@"magnified"]},
           depth_always{depth_state_of(target, MTLCompareFunctionAlways)},
-          depth_less_equal{depth_state_of(target, MTLCompareFunctionLessEqual)} {}
+          depth_less_equal{depth_state_of(target, MTLCompareFunctionLessEqual)} {
+    }
 };
 
 namespace {
@@ -326,6 +321,7 @@ struct Render_pass {
     id<MTLDevice> device;
     id<MTLRenderCommandEncoder> encoder;
     std::reference_wrapper<Shaders> shaders;
+    id<MTLDepthStencilState> depth;
     rhino_frame frame;
 
     auto bound(id<MTLFunction> vertex, id<MTLFunction> fragment, MTLBlendFactor destination, id<MTLDepthStencilState> depth) const -> std::optional<id<MTLRenderCommandEncoder>> {
@@ -339,7 +335,6 @@ struct Render_pass {
                 .destination = destination
             };
             auto& entries = shaders.get().pipelines;
-            std::erase_if(entries, [](const Pipeline_entry& entry) { return entry.vertex == nil || entry.fragment == nil; });
             const auto found = std::ranges::find_if(entries, [&](const Pipeline_entry& entry) { return entry.vertex == vertex && entry.fragment == fragment && entry.format == format; });
             const auto build_state = [&] -> id<MTLRenderPipelineState> {
                 MTLRenderPipelineDescriptor* const description = [MTLRenderPipelineDescriptor new];
@@ -356,10 +351,9 @@ struct Render_pass {
                 color.blendingEnabled = YES;
                 color.destinationRGBBlendFactor = format.destination;
                 color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
-                const id<MTLRenderPipelineState> built = [device newRenderPipelineStateWithDescriptor:description error:nullptr];
-                const auto remember = [&] { entries.push_back(Pipeline_entry{.vertex = vertex, .fragment = fragment, .state = built, .format = format}); };
-                built != nil ? remember() : skip();
-                return built;
+                std::erase_if(entries, [](const Pipeline_entry& entry) { return entry.vertex == nil || entry.fragment == nil; });
+                return entries.emplace_back(Pipeline_entry{.vertex = vertex, .fragment = fragment, .state = [device newRenderPipelineStateWithDescriptor:description error:nullptr], .format = format})
+                    .state;
             };
             const id<MTLRenderPipelineState> program = found != entries.end() ? found->state : build_state();
             const auto activate = [&] -> std::optional<id<MTLRenderCommandEncoder>> {
@@ -381,7 +375,8 @@ auto render_pass_of(Scene& state, CRhinoDisplayPipeline& pipeline) -> std::optio
         const auto device = (__bridge id<MTLDevice>)frame.device;
         const auto encoder = (__bridge id<MTLRenderCommandEncoder>)frame.render_encoder;
         Shaders& shaders = state.shaders && state.shaders->device == device ? *state.shaders : *(state.shaders = std::make_shared<Shaders>(device));
-        return Render_pass{.device = device, .encoder = encoder, .shaders = shaders, .frame = frame};
+        const id<MTLDepthStencilState> depth = pipeline.DepthMode() == DM_ALWAYS_IN_FRONT ? shaders.depth_always : shaders.depth_less_equal;
+        return Render_pass{.device = device, .encoder = encoder, .shaders = shaders, .depth = depth, .frame = frame};
     };
     return ready ? make_pass() : std::nullopt;
 }
@@ -406,18 +401,18 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, c
                        ? std::optional{ray.PointAt(hit_parameter)}
                        : std::nullopt;
         });
-        const simd_float4 pointer = vector_of(hand.value_or(ON_3dPoint::Origin), hand ? 1.0 : 0.0);
+        const simd_float4 pointer =
+            hand.transform([](const ON_3dPoint& point) { return simd_float4{static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z), 1.0F}; }).value_or(simd_float4{});
         const simd_float4 tint = rgba(with_opacity(look.fill, look.opacity));
         const auto scalars = slice(reader.rows().scalars, field.scalars)
                              | std::views::transform([&](const rhino_scalar& scalar) { return static_cast<float>(evaluate(reader, scalar)); })
                              | std::ranges::to<std::vector>();
-        const auto ready = render_pass_of(state, pipeline)
-                               .and_then([&](const Render_pass& pass) {
-                                   return pass.bound(pass.shaders.get().project, (__bridge id<MTLFunction>)field.program, MTLBlendFactorOneMinusSourceAlpha, pass.shaders.get().depth_less_equal);
-                               })
-                               .and_then([&](id<MTLRenderCommandEncoder> encoder) -> std::optional<id<MTLRenderCommandEncoder>> {
-                                   return bind_bytes(encoder, Stage::fragment, std::as_bytes(std::span{scalars}), 1U) ? std::optional{encoder} : std::nullopt;
-                               });
+        const auto ready =
+            render_pass_of(state, pipeline)
+                .and_then([&](const Render_pass& pass) { return pass.bound(pass.shaders.get().project, (__bridge id<MTLFunction>)field.program, MTLBlendFactorOneMinusSourceAlpha, pass.depth); })
+                .and_then([&](id<MTLRenderCommandEncoder> encoder) -> std::optional<id<MTLRenderCommandEncoder>> {
+                    return bind_bytes(encoder, Stage::fragment, std::as_bytes(std::span{scalars}), 1U) ? std::optional{encoder} : std::nullopt;
+                });
         std::ranges::for_each(ready, [&](id<MTLRenderCommandEncoder> encoder) {
             [encoder setVertexBytes:corners.data() length:sizeof(corners) atIndex:0U];
             [encoder setFragmentBytes:&pointer length:sizeof(pointer) atIndex:0U];
@@ -439,7 +434,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, c
         const simd_float2 center = screen_of(view, origin);
         const double radius = std::max(look.extent, look.width) * look.dpi;
         const simd_float2 extent = screen_of(view, origin + ON_2dVector{radius, -radius}) - center;
-        const Burst_uniforms uniforms{.center = center, .extent = extent, .seed = burst.seed, .progress = elapsed};
+        const Burst_uniforms uniforms{.center = center, .extent = extent, .seed = burst.seed, .progress = elapsed, .weight = static_cast<float>(look.dpi)};
         const simd_float4 color = rgba(with_opacity(look.stroke, look.opacity * (1.0 - double{elapsed})));
         const auto ready = render_pass_of(state, pipeline).and_then([](const Render_pass& pass) {
             const Shaders& shaders = pass.shaders.get();
@@ -571,14 +566,23 @@ auto draw_stroke(Scene& state,
         const ON_Xform model = pipeline.ModelTransform();
         const ON_Xform screen = view.device * model;
         const ON_Xform projected_model = clip * model;
-        const auto screen_length = [&](const ON_Line& line) { return ON_2dPoint{screen * line.from}.DistanceTo(ON_2dPoint{screen * line.to}); };
-        const auto world_length = [](const ON_Line& line) { return line.Length(); };
-        std::vector<double> stations(lines.size() + 1U);
-        std::transform_inclusive_scan(lines.begin(), lines.end(), std::next(stations.begin()), std::plus{}, screen_length, 0.0);
-        std::vector<double> arc_lengths(lines.size() + 1U);
-        std::transform_inclusive_scan(lines.begin(), lines.end(), std::next(arc_lengths.begin()), std::plus{}, world_length, 0.0);
-        const double total_screen = stations.back();
-        const double total_world = arc_lengths.back();
+        const auto station_at = [&](const ON_3dPoint& point, double distance, double length) {
+            return Station{.clip = projected(projected_model, point), .point = point, .screen = ON_2dPoint{screen * point}, .distance = distance, .length = length};
+        };
+        auto stations = std::views::concat(std::views::single(lines.front().from), lines | std::views::transform([](const ON_Line& line) { return line.to; }))
+                        | std::views::transform([&](const ON_3dPoint& point) { return station_at(point, 0.0, 0.0); })
+                        | std::ranges::to<std::vector>();
+        std::partial_sum(stations.begin(), stations.end(), stations.begin(), [](const Station& held, const Station& next) {
+            return Station{
+                .clip = next.clip,
+                .point = next.point,
+                .screen = next.screen,
+                .distance = held.distance + held.screen.DistanceTo(next.screen),
+                .length = held.length + held.point.DistanceTo(next.point)
+            };
+        });
+        const double total_screen = stations.back().distance;
+        const double total_world = stations.back().length;
         const auto emit = [&] -> bool {
             const rhino_style& style = look.row;
             const bool additive = magic_enum::enum_flags_test(style.flags, rhino_style_flags_add);
@@ -590,75 +594,63 @@ auto draw_stroke(Scene& state,
                        : mid == 1.0 ? static_cast<double>(style.taper_thickness)
                                     : std::lerp(static_cast<double>(style.taper_thickness), static_cast<double>(style.end_thickness), (at - mid) / (1.0 - mid));
             };
-            const bool radial = gradient && gradient->type == ON_GradientType::Radial && gradient->from.IsValid() && gradient->to.IsValid() && gradient->from != gradient->to;
-            const bool linear = gradient && gradient->type == ON_GradientType::Linear;
-            const bool has_gradient = (linear || radial) && gradient->stops.Count() > 0;
-            const double radial_span = radial ? (gradient->to - gradient->from).Length() : 1.0;
+            const bool radial = gradient && gradient->type == ON_GradientType::Radial;
+            const double radial_span = radial ? gradient->from.DistanceTo(gradient->to) : 1.0;
             const auto dash = static_cast<float>(look.dash_on * look.dpi);
             const auto cycle = dash > 0.0F && look.dash_off > 0.0 ? dash + static_cast<float>(look.dash_off * look.dpi) : 0.0F;
-            const auto gradient_coord = [&](const ON_3dPoint& point, double world_at) -> packed_float3 {
-                const auto radial_offset = [&] { return packed_point(ON_3dPoint{(point - gradient->from) / radial_span}); };
+            const auto gradient_coord = [&](const Station& station) -> packed_float3 {
+                const auto radial_offset = [&] { return packed_point(ON_3dPoint{(station.point - gradient->from) / radial_span}); };
                 const auto linear_offset = [&] {
-                    const double along = total_world > 0.0 && std::isfinite(total_world) ? std::lerp(fraction.Min(), fraction.Max(), world_at / total_world) : fraction.Min();
+                    const double along = total_world > 0.0 && std::isfinite(total_world) ? std::lerp(fraction.Min(), fraction.Max(), station.length / total_world) : fraction.Min();
                     return packed_point(ON_3dPoint{along, 0.0, 0.0});
                 };
-                return !has_gradient ? packed_point(ON_3dPoint::Origin) : radial ? radial_offset() : linear_offset();
+                return !gradient ? packed_point(ON_3dPoint::Origin) : radial ? radial_offset() : linear_offset();
             };
             std::vector<Stroke_vertex> vertices;
             vertices.reserve(6U * lines.size());
             const double peak = double{style.taper_position} * total_screen;
-            std::ranges::for_each(
-                std::views::zip(lines, stations | std::views::pairwise, arc_lengths | std::views::pairwise) | std::views::transform([&](const auto& item) -> std::optional<Segment_span> {
-                    const auto& [line, screen_span, world_span] = item;
-                    const auto& [from, to] = screen_span;
-                    const auto& [world_from, world_to] = world_span;
-                    const simd_float4 start_clip = projected(projected_model, line.from);
-                    const simd_float4 finish_clip = projected(projected_model, line.to);
-                    return to > from && start_clip.w > 0.0F && finish_clip.w > 0.0F
-                               ? std::optional{Segment_span{.start_clip = start_clip, .finish_clip = finish_clip, .line = line, .from = from, .to = to, .world_from = world_from, .world_to = world_to}}
-                               : std::nullopt;
-                }) | std::views::join,
-                [&](const Segment_span& segment) {
-                    const ON_2dVector along = (ON_2dPoint{screen * segment.line.to} - ON_2dPoint{screen * segment.line.from}) / (segment.to - segment.from);
-                    const auto edge = [&](const ON_3dPoint& point, simd_float4 clip_point, double screen_at, double world_at) {
-                        const auto width = static_cast<float>(breadth(screen_at / total_screen) * look.dpi);
-                        const simd_float4 offset = width * clip_point.w * simd_float4{static_cast<float>(along.y / port_width), static_cast<float>(along.x / port_height), 0.0F, 0.0F};
-                        const packed_float3 coord = gradient_coord(point, world_at);
-                        const auto distance = static_cast<float>(screen_at);
+            std::ranges::for_each(stations | std::views::pairwise | std::views::filter([](const auto& pair) {
+                const auto& [start, finish] = pair;
+                return finish.distance > start.distance && start.clip.w > 0.0F && finish.clip.w > 0.0F;
+            }),
+                [&](const auto& pair) {
+                    const auto& [start, finish] = pair;
+                    const ON_2dVector along = (finish.screen - start.screen) / (finish.distance - start.distance);
+                    const auto edge = [&](const Station& station) {
+                        const auto width = static_cast<float>(breadth(station.distance / total_screen) * look.dpi);
+                        const simd_float4 offset = width * station.clip.w * simd_float4{static_cast<float>(along.y / port_width), static_cast<float>(along.x / port_height), 0.0F, 0.0F};
+                        const packed_float3 coord = gradient_coord(station);
+                        const auto distance = static_cast<float>(station.distance);
                         return Edge_pair{
-                            .left = Stroke_vertex{.clip = clip_point - offset, .coord = coord, .distance = distance},
-                            .right = Stroke_vertex{.clip = clip_point + offset, .coord = coord, .distance = distance}
+                            .left = Stroke_vertex{.clip = station.clip - offset, .coord = coord, .distance = distance},
+                            .right = Stroke_vertex{.clip = station.clip + offset, .coord = coord, .distance = distance}
                         };
                     };
-                    const Edge_pair start = edge(segment.line.from, segment.start_clip, segment.from, segment.world_from);
-                    const Edge_pair finish = edge(segment.line.to, segment.finish_clip, segment.to, segment.world_to);
+                    const Edge_pair first = edge(start);
+                    const Edge_pair last = edge(finish);
                     const auto split = [&] {
-                        const double blend = (peak - segment.from) / (segment.to - segment.from);
-                        const double weight = blend * double{segment.start_clip.w};
-                        const double denom = weight + ((1.0 - blend) * double{segment.finish_clip.w});
+                        const double blend = (peak - start.distance) / (finish.distance - start.distance);
+                        const double weight = blend * double{start.clip.w};
+                        const double denom = weight + ((1.0 - blend) * double{finish.clip.w});
                         const double line_at = denom == 0.0 ? blend : weight / denom;
-                        const ON_3dPoint mid_point = segment.line.PointAt(line_at);
-                        const Edge_pair middle = edge(mid_point, projected(projected_model, mid_point), peak, std::lerp(segment.world_from, segment.world_to, line_at));
-                        return std::array{
-                            start.left, start.right, middle.left, start.right, middle.right, middle.left, middle.left, middle.right, finish.left, middle.right, finish.right, finish.left
-                        };
+                        const Edge_pair middle = edge(station_at(ON_Line{start.point, finish.point}.PointAt(line_at), peak, std::lerp(start.length, finish.length, line_at)));
+                        return std::array{first.left, first.right, middle.left, first.right, middle.right, middle.left, middle.left, middle.right, last.left, middle.right, last.right, last.left};
                     };
-                    const auto whole = [&] { return std::array{start.left, start.right, finish.left, start.right, finish.right, finish.left}; };
-                    taper&& segment.from < peak&& peak < segment.to ? vertices.append_range(split()) : vertices.append_range(whole());
+                    const auto whole = [&] { return std::array{first.left, first.right, last.left, first.right, last.right, last.left}; };
+                    taper&& start.distance < peak&& peak < finish.distance ? vertices.append_range(split()) : vertices.append_range(whole());
                 });
             const Stroke_uniforms uniforms{
                 .color = packed(rgba(color)),
                 .dash_on = dash,
                 .dash_cycle = cycle,
-                .repeat = has_gradient ? static_cast<float>(gradient->repeat) : 1.0F,
-                .stop_count = has_gradient ? gradient->stops.UnsignedCount() : 0U,
+                .repeat = gradient ? static_cast<float>(gradient->repeat) : 1.0F,
+                .stop_count = gradient ? gradient->stops.UnsignedCount() : 0U,
                 .mode = radial ? gradient_mode_radial : gradient_mode_linear
             };
             const auto encode_stroke = [&](const Render_pass& pass) -> bool {
                 const Shaders& shaders = pass.shaders.get();
                 const MTLBlendFactor destination = additive ? MTLBlendFactorOne : MTLBlendFactorOneMinusSourceAlpha;
-                const id<MTLDepthStencilState> depth = pipeline.DepthMode() == DM_ALWAYS_IN_FRONT ? shaders.depth_always : shaders.depth_less_equal;
-                const id<MTLFunction> fragment = has_gradient ? shaders.gradient : shaders.ink;
+                const id<MTLFunction> fragment = gradient ? shaders.gradient : shaders.ink;
                 const auto attach_fragment = [&](id<MTLRenderCommandEncoder> encoder) -> bool {
                     const auto attach_gradient = [&] {
                         const auto stops = std::span{gradient->stops} | std::views::transform([&look](const ON_ColorStop& stop) {
@@ -674,9 +666,9 @@ auto draw_stroke(Scene& state,
                         [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
                         return true;
                     };
-                    return has_gradient ? attach_gradient() : attach_solid();
+                    return gradient ? attach_gradient() : attach_solid();
                 };
-                return pass.bound(shaders.stroke, fragment, destination, depth)
+                return pass.bound(shaders.stroke, fragment, destination, pass.depth)
                     .and_then([&](id<MTLRenderCommandEncoder> encoder) -> std::optional<id<MTLRenderCommandEncoder>> {
                         return bind_bytes(encoder, Stage::vertex, std::as_bytes(std::span{vertices}), 0U) && attach_fragment(encoder) ? std::optional{encoder} : std::nullopt;
                     })

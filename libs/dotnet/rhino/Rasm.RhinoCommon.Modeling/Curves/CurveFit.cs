@@ -111,24 +111,35 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
                 ? parabola.Middle.Through(start, middle, end)
                 : new ArcCurve(new Arc(start, middle, end))),
             (Catenary catenary, [var start, var end]) =>
+                from chord in IO.lift(() => start.DistanceTo(end) switch {
+                    > 0d and < double.PositiveInfinity and var span => Fin.Succ(span),
+                    var span => Fault.Of(RhinoReason.OutOfRange, span),
+                })
+                let normalized = Transform.Scale(start, 1d / chord)
+                let restored = Transform.Scale(start, chord)
                 from made in Calls.Of(() => {
                     Point3d apex;
                     double parameter;
                     double length;
                     double deviation;
+                    Point3d near = normalized * end;
                     Curve curve = catenary.Shape switch {
-                        CatenaryShape.Through through => Curve.CreateCatenaryCurveThroughPoint(start, end, catenary.Axis, through.Point, catenary.Smooth, catenary.Points,
-                            out apex, out parameter, out length, out deviation),
-                        CatenaryShape.Length arc => Curve.CreateCatenaryCurveFromLength(start, end, catenary.Axis, arc.Value, catenary.Smooth, catenary.Points,
-                            out apex, out parameter, out length, out deviation),
-                        CatenaryShape.Parameter shape => Curve.CreateCatenaryCurveFromParameter(start, end, catenary.Axis, shape.Value, catenary.Smooth, catenary.Points,
-                            out apex, out parameter, out length, out deviation),
-                        CatenaryShape.Apex top => Curve.CreateCatenaryCurveFromApex(start, end, catenary.Axis, top.Point, catenary.Smooth, catenary.Points,
-                            out apex, out parameter, out length, out deviation),
+                        CatenaryShape.Through through => Curve.CreateCatenaryCurveThroughPoint(start, near, catenary.Axis, normalized * through.Point,
+                            catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
+                        CatenaryShape.Length arc => Curve.CreateCatenaryCurveFromLength(start, near, catenary.Axis, arc.Value / chord,
+                            catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
+                        CatenaryShape.Parameter shape => Curve.CreateCatenaryCurveFromParameter(start, near, catenary.Axis, shape.Value / chord,
+                            catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
+                        CatenaryShape.Apex top => Curve.CreateCatenaryCurveFromApex(start, near, catenary.Axis, normalized * top.Point,
+                            catenary.Smooth, catenary.Points, out apex, out parameter, out length, out deviation),
                     };
-                    return (curve, Seq<Finding>(new Finding.Catenary(apex, parameter, length), new Finding.Deviation(deviation)));
+                    return (curve, (Apex: apex, Parameter: parameter, Length: length, Deviation: deviation));
                 })
-                select new Shapes<Curve>(made.Value) { Findings = made.Out },
+                from curve in Scopes.Transfer(IO.pure(made.Value), curve => Calls.Accepted(() => curve.Transform(restored)).Map(_ => curve))
+                select new Shapes<Curve>(curve) {
+                    Findings = [new Finding.Catenary(restored * made.Out.Apex, chord * made.Out.Parameter, chord * made.Out.Length),
+                        new Finding.Deviation(chord * made.Out.Deviation)],
+                },
             (Arcuate or Parabola or Catenary, _) => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
             (Polygonal or Controlled or Interpolated or Approximated or Hermite or SubDFriendly or Linear or Circular or Elliptic, [] or [_]) =>
                 IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
@@ -146,7 +157,8 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
             (SubDFriendly fit, _) => Made(() => NurbsCurve.CreateSubDFriendly(points, fit.Interpolate, fit.Periodic)),
             (Linear, _) => Calls.Accepted(() => (Line.TryFitLineToPoints(points, out Line fitted), fitted)).Bind(fitted => Made(() => new LineCurve(fitted))),
             (Circular, _) => Calls.Accepted(() => (Circle.TryFitCircleToPoints(points, out Circle fitted), fitted)).Bind(fitted => Made(() => new ArcCurve(fitted))),
-            (Elliptic, _) => Calls.Accepted(() => (Ellipse.TryFitEllipseToPoints(points, out Ellipse fitted), fitted)).Bind(fitted => Made(() => NurbsCurve.CreateFromEllipse(fitted))),
+            (Elliptic, _) => Calls.Accepted(() => (Ellipse.TryFitEllipseToPoints(points, out Ellipse fitted), fitted))
+                .Bind(fitted => Made(() => NurbsCurve.CreateFromEllipse(fitted))),
         };
 
     private static IO<Shapes<Curve>> Made(Func<Curve?> make) => Calls.Of(make).Map(static curve => new Shapes<Curve>(curve));

@@ -259,7 +259,8 @@ public:
         const CRhinoGumballFrame& frame = Gumball().m_frame;
         const double value = mode > gb_mode_extrudez ? base.Center().DistanceTo(frame.Center()) : CRhinoGumballFrame::StatusValue(base, frame, m_drag_settings.m_scale_mode, mode);
         const bool turned = within(mode, gb_mode_rotatex, gb_mode_rotatez);
-        return ON_IsValid(value) ? std::optional{gestures::Pane{.value = turned ? ON_DegreesFromRadians(value) : value, .distance = !turned, .drawn = false}} : std::nullopt;
+        const bool scaled = within(mode, gb_mode_scalex, gb_mode_scalezx);
+        return ON_IsValid(value) ? std::optional{gestures::Pane{.value = turned ? ON_DegreesFromRadians(value) : value, .distance = !turned && !scaled, .drawn = false}} : std::nullopt;
     }
 
     // --- [DRAGGING]

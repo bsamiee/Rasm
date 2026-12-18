@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <flat_set>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -135,31 +136,54 @@ auto rows_of(const ON_DepthImage& image, const ON_3dPoint& point) -> rhino_depth
     return bounded ? rhino_depth_scene::Rows{.low = static_cast<float>(placed.y), .high = static_cast<float>(placed.y)} : rhino_depth_scene::Rows{.low = -unbounded, .high = unbounded};
 }
 
-auto triangles_of(const ON_DepthImage& image, std::optional<const ON_Mesh&> source) -> std::expected<std::unique_ptr<const rhino_depth_scene::Triangles>, values::Rhino_error> {
-    auto held = std::make_unique<rhino_depth_scene::Triangles>();
-    auto& mesh = held->mesh;
-    const auto located = [&](unsigned int vertex) {
-        return values::filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& location) {
-            return mesh.GetVertexLocation(vertex, &location);
-        }).transform([&image](const ON_3dPoint& location) { return rows_of(image, location); });
+auto triangles_of(const ON_DepthImage& image, std::optional<const ON_Mesh&> source) -> std::expected<std::vector<std::unique_ptr<const rhino_depth_scene::Triangles>>, values::Rhino_error> {
+    const auto projected = [&image](const ON_Mesh& part) -> std::expected<std::unique_ptr<const rhino_depth_scene::Triangles>, values::Rhino_error> {
+        auto held = std::make_unique<rhino_depth_scene::Triangles>();
+        auto& mesh = held->mesh;
+        const auto located = [&](unsigned int vertex) {
+            return values::filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& location) {
+                return mesh.GetVertexLocation(vertex, &location);
+            }).transform([&image](const ON_3dPoint& location) { return rows_of(image, location); });
+        };
+        return values::require(mesh.Set(&part, false) && mesh.ProjectMesh(image) != ON_DepthImage::VISIBILITY::unset, values::Rhino_error::declined)
+            .and_then([&] { return values::traverse(std::views::indices(static_cast<unsigned int>(mesh.m_V_count)), located); })
+            .transform([&](const std::vector<rhino_depth_scene::Rows>& vertices) {
+                const auto corners = std::views::counted(mesh.m_T, static_cast<std::ptrdiff_t>(mesh.m_T_count * mesh.m_T_stride));
+                held->rows = std::views::indices(mesh.m_T_count) | std::views::transform([&](std::size_t triangle) {
+                    return std::ranges::fold_left(corners.subspan(triangle * mesh.m_T_stride, 3U), rhino_depth_scene::Rows{}, [&](auto rows, unsigned int vertex) { return rows | vertices[vertex]; });
+                }) | std::ranges::to<std::vector>();
+                held->covered = std::ranges::fold_left(held->rows, rhino_depth_scene::Rows{}, std::bit_or{});
+                return std::unique_ptr<const rhino_depth_scene::Triangles>{std::move(held)};
+            });
     };
     return values::present(source, values::Rhino_error::declined)
+        .and_then([](const ON_Mesh& input) static { return values::require(!input.IsEmpty(), values::Rhino_error::declined).transform([&input] { return std::cref(input); }); })
         .and_then([&](const ON_Mesh& input) {
-            return values::require(!input.IsEmpty() && mesh.Set(&input, false) && mesh.ProjectMesh(image) != ON_DepthImage::VISIBILITY::unset, values::Rhino_error::declined);
-        })
-        .and_then([&] { return values::traverse(std::views::indices(static_cast<unsigned int>(mesh.m_V_count)), located); })
-        .transform([&](const std::vector<rhino_depth_scene::Rows>& vertices) {
-            const auto corners = std::views::counted(mesh.m_T, static_cast<std::ptrdiff_t>(mesh.m_T_count * mesh.m_T_stride));
-            held->rows = std::views::indices(mesh.m_T_count) | std::views::transform([&](std::size_t triangle) {
-                return std::ranges::fold_left(corners.subspan(triangle * mesh.m_T_stride, 3U), rhino_depth_scene::Rows{}, [&](auto rows, unsigned int vertex) { return rows | vertices[vertex]; });
+            const int count = input.VertexCount();
+            const auto vertices = std::views::indices(count) | std::views::transform([&](int vertex) { return rows_of(image, input.Vertex(vertex)); }) | std::ranges::to<std::vector>();
+            auto faces = std::views::indices(input.FaceCount()) | std::views::filter([&](int face) { return input.m_F[face].IsValid(count); }) | std::views::transform([&](int face) {
+                const auto rows = std::ranges::fold_left(input.m_F[face].vi, rhino_depth_scene::Rows{}, [&](auto spanned, int vertex) { return spanned | vertices[static_cast<std::size_t>(vertex)]; });
+                return std::pair{rows.low, face};
             }) | std::ranges::to<std::vector>();
-            held->covered = std::ranges::fold_left(held->rows, rhino_depth_scene::Rows{}, std::bit_or{});
-            return std::unique_ptr<const rhino_depth_scene::Triangles>{std::move(held)};
+            std::ranges::sort(faces);
+            const auto run = std::max(1UZ, static_cast<std::size_t>(std::ceil(std::sqrt(static_cast<double>(faces.size())))));
+            return values::traverse(faces | std::views::chunk(run), [&](const auto& chunk) {
+                const auto used = chunk | std::views::transform([&](const auto& entry) { return std::span{input.m_F[entry.second].vi}; }) | std::views::join | std::ranges::to<std::flat_set<int>>();
+                ON_Mesh part{static_cast<int>(std::ranges::size(chunk)), static_cast<int>(used.size()), false, false};
+                std::ranges::for_each(used, [&](int vertex) { part.m_dV.Append(input.Vertex(vertex)); });
+                part.UpdateSinglePrecisionVertices();
+                std::ranges::for_each(chunk, [&](const auto& entry) {
+                    std::ranges::transform(input.m_F[entry.second].vi, part.m_F.AppendNew().vi, [&used](int vertex) { return static_cast<int>(used.find(vertex) - used.begin()); });
+                });
+                return projected(part);
+            });
         });
 }
 
 auto capture_meshes(const ON_DepthImage& image, const std::ranges::sized_range auto& meshes) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
-    return values::traverse(meshes, std::bind_front(triangles_of, std::cref(image))).transform([](auto triangles) static -> rhino_depth_scene::Geometry { return std::move(triangles); });
+    return values::traverse(meshes, std::bind_front(triangles_of, std::cref(image))).transform([](auto parts) static -> rhino_depth_scene::Geometry {
+        return parts | std::views::join | std::views::as_rvalue | std::ranges::to<std::vector>();
+    });
 }
 
 auto capture_mesh(const ON_DepthImage& image, const std::unique_ptr<ON_Mesh>& mesh) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {

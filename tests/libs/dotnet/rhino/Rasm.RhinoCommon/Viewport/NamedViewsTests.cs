@@ -15,9 +15,12 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
     public async Task RestoringWithTheSavedAspectSizesTheViewToTheSavedFrustumAspect() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         StateName name = StateName.Validated(nameof(RestoringWithTheSavedAspectSizesTheViewToTheSavedFrustumAspect)).ThrowIfFail();
+        Size wideSize = new(480, 240);
+        Size tallSize = new(320, 480);
         (double saved, double initial, double shown, int height) = await RhinoHost.RunAsync((
-            from wide in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, new Size(480, 240))
-            from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, new Size(320, 480))
+            from wide in RhinoHost.View(doc, "Wide", DefinedViewportProjection.Perspective, wideSize)
+            from tall in RhinoHost.View(doc, "Tall", DefinedViewportProjection.Perspective, tallSize)
+            from sized in IO.lift(() => Viewports.Resize(wide, wideSize).Bind(_ => Viewports.Resize(tall, tallSize)))
             let savedAspect = wide.ActiveViewport.FrustumAspect
             let initialAspect = tall.ActiveViewport.FrustumAspect
             from stored in NamedStates.Apply(doc, [new NamedViewState(name, new ViewportTarget.Serial(wide.RuntimeSerialNumber))])

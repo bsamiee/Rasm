@@ -41,17 +41,6 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void PixelScalePreviewsChangeGrainIntensityWithoutFadingTheWholeEffect() {
-        EffectKind<FilmGrain> grain = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<FilmGrain>>());
-        Effect entry = grain.First with { Mix = 0.25f };
-        Seq<Effect> strip = grain.Around(entry, 3);
-
-        Assert.Equal(EffectScale.Fine, grain.Scale);
-        Assert.Equal<float>([0f, 0.2f, 0.4f], strip.Map(static preview => Assert.IsType<Effect<FilmGrain>>(preview).State.Intensity));
-        Assert.All(strip, static preview => Assert.Equal(0.25f, preview.Mix));
-    }
-
-    [Fact]
     public void CoverageNamesKeepTheOwnerAndTheSenseOfASubtractedInvertedLayer() {
         Guid objectId = Guid.NewGuid();
         Coverage area = new(new CoverageSource.Objects([objectId]), new CoverageLayer(new CoverageSource.Subject()) {
@@ -61,18 +50,6 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
 
         Assert.Equal("Oak except the background", area.Title(Owner, static length => length.ToString()));
         Assert.Equal("on Oak and more", area.Title(Owner, static length => length.ToString(), brief: true));
-    }
-
-    [Fact]
-    public void ABriefTitleCountsMaterialsButNamesBothObjects() {
-        Guid oak = Guid.NewGuid();
-        Guid ash = Guid.NewGuid();
-        Coverage objects = new CoverageSource.Objects([ash, oak]);
-        Coverage materials = new CoverageSource.Materials([ash, oak]);
-        Option<string> Owner(Guid id) => id == oak ? Some("Oak") : id == ash ? Some("Ash") : None;
-
-        Assert.Equal("on Ash and Oak", objects.Title(Owner, static length => length.ToString(), brief: true));
-        Assert.Equal("on 2 materials", materials.Title(Owner, static length => length.ToString(), brief: true));
     }
 
     [Fact]

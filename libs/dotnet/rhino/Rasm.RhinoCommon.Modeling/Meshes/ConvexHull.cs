@@ -53,11 +53,13 @@ public sealed record ConvexHull : IOperation<Seq<Point3d>, HullMesh> {
     public IO<HullMesh> Run(Conditions conditions, Seq<Point3d> points)
         => (Quick
                 ? Calls.Of<Mesh, IEnumerable<int[]>>(() => (Mesh.CreateQuickHull3D(points, out List<int[]> facets), facets))
-                : Calls.Of<Mesh, IEnumerable<int[]>>(() => (Mesh.CreateConvexHull3D(points, out int[][] facets, conditions.Tolerances.Absolute, conditions.Tolerances.Angle), facets)))
+                : Calls.Of<Mesh, IEnumerable<int[]>>(() => (
+                    Mesh.CreateConvexHull3D(points, out int[][] facets, conditions.Tolerances.Absolute, conditions.Tolerances.Angle), facets)))
             .Map(made => new HullMesh(made.Value, points, Conversions.Rows(made.Out).Map(static facet => toSeq(facet)).Strict()));
 }
 
-public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Facets) : Shapes<Mesh>(Mesh) {
+public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Facets) : Shapes {
+    public override Seq<GeometryBase> Geometry => [Mesh];
 
     // --- [DUALS]
 

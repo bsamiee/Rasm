@@ -37,6 +37,20 @@ public sealed class DiagnosisTests {
             Assert.Equal(2d * (width + depth), closed.GetLength(), 2d * ModelGrid.Model.Absolute);
         }, iter: 16);
 
+    // --- [VALIDITY]
+
+    [Fact]
+    public async Task AnInvalidBrepReportsItsValidityLogAloneAndNoEdgeOrOrientationDefect() {
+        using NurbsSurface unset = NurbsSurface.Create(3, false, 2, 2, 2, 2);
+        using Brep broken = new();
+        _ = broken.Faces.Add(broken.AddSurface(unset));
+        Assert.False(broken.IsValidTopology(out _));
+        Assert.False(broken.IsValidWithLog(out string log));
+        Diagnosis<Brep> diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, broken));
+        Assert.Equal(Some(log), diagnosis.Log);
+        Assert.Equal(DefectKind.Invalid, Assert.Single(diagnosis.Defects).Kind);
+    }
+
     // --- [SHEET_BOUNDARY]
 
     [Fact]

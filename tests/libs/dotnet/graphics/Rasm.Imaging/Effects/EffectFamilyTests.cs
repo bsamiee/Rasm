@@ -1,12 +1,15 @@
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
+using Rasm.UI;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Xunit;
 
@@ -181,10 +184,33 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
 
     [Fact]
     public void HeatingABlackbodyIncreasesBlueRelativeToRed() {
-        RampTable glow = new Blackbody(UnitsNet.Temperature.FromKelvins(1800d), UnitsNet.Temperature.FromKelvins(6200d)).Glow(Gamut.StandardRgb);
+        RampTable glow = new Blackbody(UnitsNet.Temperature.FromKelvins(1800d), UnitsNet.Temperature.FromKelvins(6200d)).Glow(Gamut.StandardRgb).ThrowIfFail();
         Assert.All(glow.Samples.Zip(glow.Samples.Skip(1)), static pair =>
             Assert.True(pair.First.Z * pair.Second.X <= pair.Second.Z * pair.First.X + 1e-5f));
         Assert.True(glow.Samples[0].X > 2f * glow.Samples[0].Y);
         Assert.True(glow.Samples[^1].Z / glow.Samples[^1].X > glow.Samples[0].Z / glow.Samples[0].X);
     }
+
+    [Fact]
+    public void LightningAcceptsEveryBranchCountItsEditorOffers() {
+        Property<Lightning, int> branches = Property.Of(static (Lightning state) => state.Branches);
+        int most = (1 << ProceduralField.Bolt.Levels) - 1;
+
+        Assert.True(branches.Written(Lightning.Default, most).ThrowIfFail().Pass(new PixelPass.Frame(), EffectChainTests.Context()).IsSucc);
+        _ = Expect.FailedReason(branches.Written(Lightning.Default, most + 1), UIReason.Range);
+    }
+
+    [Fact]
+    public void CurvatureShapesItsSharpAreaWiderThanTallByItsAspect() {
+        EffectResult.Picture picture = Assert.IsType<EffectResult.Picture>(Assert.Single(new Defocus.Curvature(Aspect: 2f).Pass(new PixelPass.Frame(), EffectChainTests.Context()).ThrowIfFail().ToSeq()));
+        ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<PixelPass.Filtered>(picture.Pass).Filter);
+        DistanceField.Ellipse sharp = Assert.IsType<DistanceField.Ellipse>(Assert.IsType<ProceduralField.Focus>(Assert.IsType<PixelPass.Generated>(gather.Radius).Field).Region);
+
+        Assert.Equal(2f, sharp.Half.X / sharp.Half.Y, 1e-6f);
+    }
+
+    [Fact]
+    public void AnUnphysicalStarSpectrumIsRefusedRatherThanThrown()
+        => _ = Expect.FailedReason((Starfield.Default with { Spectrum = new Blackbody(UnitsNet.Temperature.FromKelvins(0d), UnitsNet.Temperature.FromKelvins(0d)) })
+            .Pass(new PixelPass.Frame(), EffectChainTests.Context()), ImagingReason.Range);
 }

@@ -208,7 +208,9 @@ internal static class OpenExr {
             .. (colored ? canvas.Encoding.Bind(static encoding => encoding.Gamut.InteropId) : InteropData).Map(static id => (InteropId, id)).ToSeq(),
             .. metadata.Fields.ToSeq().Map(static field => (field.Key, field.Value)),
         ];
-        return Fault.Unless(!colored || layers.ForAll(static layer => !layer.Channels.Primary || Colored(layer)), ImagingReason.Mismatch, layers.Map(static layer => (layer.Name, layer.Pixels.Content)))
+        return (Fault.Unless(!colored || layers.ForAll(static layer => !layer.Channels.Primary || Colored(layer)), ImagingReason.Mismatch, layers.Map(static layer => (layer.Name, layer.Pixels.Content))),
+                Fault.Unless(metadata.Fields.ToSeq().ForAll(static field => field.Key is not (CapDate or Software or InteropId or UtcOffset or XDensity)), ImagingReason.Refused, metadata.Fields))
+            .Apply(static (_, _) => unit).As()
             .Map(_ => new Header(
                 PartType.Scanline,
                 new Box2i(window.Left, window.Top, window.Right - 1, window.Bottom - 1),

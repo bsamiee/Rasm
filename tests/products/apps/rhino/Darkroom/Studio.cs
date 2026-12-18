@@ -39,7 +39,7 @@ public sealed class Studio(Fixtures fixtures) : IAsyncLifetime {
         => _ = await when(_autoSave, IO.lift(static () => SupportOptions.SetAutoSaveRenderings(b: true))).As().OnMainThread.RunAsync(CancellationToken.None);
 
     internal static DarkroomState Room(RhinoDoc doc)
-        => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, RenderQueue.Empty, new RunReading(None, false, None, new RenderFindings([]), []),
+        => new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, RenderQueue.Empty, new RunReading(None, Alive: false, None, new RenderFindings([]), []),
             DeliveryReading.Idle, new PictureReading(None), new DarkroomView());
 
     internal static WorkItem<QueueJob, QueueProgress> Work(WorkStatus status, Seq<QueuedRender> shots, Option<QueueProgress> checkpoint = default) {

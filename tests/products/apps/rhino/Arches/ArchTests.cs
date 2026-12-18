@@ -6,16 +6,14 @@ using CsCheck;
 using Rhino.Geometry.Morphs;
 using Xunit;
 
-[assembly: AssemblyFixture(typeof(Arches.Tests.Springings))]
-
 namespace Arches.Tests;
 
-public sealed class Springings {
-    internal ArchSpan Span { get; } = ArchSpan.Create(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis);
-    internal Arch Semicircle => new(ArchShape.First(ArchType.Semicircular), Span);
+internal static class Springings {
+    internal static ArchSpan Span { get; } = ArchSpan.Create(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis);
+    internal static Arch Semicircle => new(ArchShape.First(ArchType.Semicircular), Span);
 }
 
-public sealed class ArchTests(Springings feet) {
+public sealed class ArchTests {
     [Fact]
     public void ASpanNeedsDistinctFeetAndANormalAcrossTheBaseline()
         => ModelGrid.Point.Select(Gen.Int[1, 30]).Sample(static (start, size) => {
@@ -31,14 +29,14 @@ public sealed class ArchTests(Springings feet) {
         Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(10d, 0d, 0d), new(1d, 0d, 1e-13)), ArchReason.Degenerate);
         Expect.FailedReason(ArchSpan.Validated(Point3d.Unset, new(10d, 0d, 0d), Vector3d.ZAxis), ArchReason.Degenerate);
         Expect.FailedReason(ArchSpan.Validated(Point3d.Origin, new(10d, 0d, 0d), Vector3d.Unset), ArchReason.Degenerate);
-        Expect.FailedReason(feet.Span.Reaching(0d), ArchReason.Degenerate);
-        Expect.FailedReason(feet.Span.Reaching(-5d), ArchReason.Degenerate);
-        Expect.FailedReason(feet.Semicircle.Deepened(0d), ArchReason.DepthClosed);
+        Expect.FailedReason(Springings.Span.Reaching(0d), ArchReason.Degenerate);
+        Expect.FailedReason(Springings.Span.Reaching(-5d), ArchReason.Degenerate);
+        Expect.FailedReason(Springings.Semicircle.Deepened(0d), ArchReason.DepthClosed);
     }
 
     [Fact]
     public void ReflectingAnArchWhoseInwardJambsCrossAtTheBackIsRefused() {
-        Arch arch = feet.Semicircle with {
+        Arch arch = Springings.Semicircle with {
             Ring = new ArchRing(1d, 6d) { LeftJamb = -double.Pi / 4d, RightJamb = -double.Pi / 4d },
         };
         Expect.FailedReason(Arch.Definition.Transformed(arch, Transform.Scale(Plane.WorldXY, 1d, 1d, -1d)), ArchReason.JambsCross);
@@ -46,7 +44,7 @@ public sealed class ArchTests(Springings feet) {
 
     [Fact]
     public void ChangingDepthOrJambsReusesTheCachedRingSection() {
-        Arch initial = feet.Semicircle with { Ring = new ArchRing(1d, 2d) };
+        Arch initial = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) };
         Arch deeper = initial.Deepened(4d).ThrowIfFail();
         Arch splayed = initial with { Ring = initial.Ring.Map(static ring => ring with { LeftJamb = 0.2, RightJamb = -0.1 }) };
         Assert.Same(initial.Section.ToFin().ThrowIfFail(), deeper.Section.ToFin().ThrowIfFail());
@@ -58,7 +56,7 @@ public sealed class ArchTests(Springings feet) {
     [InlineData(1d, 0d, 1d)]
     [InlineData(1d, 1d, 0d)]
     public void ATransformThatFlattensAStoneInAnyDirectionIsRefused(double along, double up, double through) {
-        Arch arch = new(ArchShape.First(ArchType.Segmental), feet.Span) {
+        Arch arch = new(ArchShape.First(ArchType.Segmental), Springings.Span) {
             Ring = new ArchRing(1d, 2d),
         };
         Expect.FailedReason(Arch.Definition.Transformed(arch, Transform.Scale(Plane.WorldXY, along, up, through)), ArchReason.Degenerate);
@@ -120,7 +118,7 @@ public sealed class ArchTests(Springings feet) {
 
     [Fact]
     public void AStretchAlongTheOpeningMovesTheFeetButLeavesTheMasonryAndCrownHeightAlone() {
-        Arch arch = new(ArchShape.First(ArchType.Parabolic), feet.Span) { Stilt = 1d, Ring = new ArchRing(0.5, 2d) };
+        Arch arch = new(ArchShape.First(ArchType.Parabolic), Springings.Span) { Stilt = 1d, Ring = new ArchRing(0.5, 2d) };
         using StretchSpaceMorph stretch = new(new Point3d(-5d, 0d, 0d), new Point3d(5d, 0d, 0d), 16d) { Tolerance = ModelGrid.Model.Absolute };
         Arch moved = Arch.Definition.Morphed.ToFin().ThrowIfFail()(arch, stretch).ThrowIfFail();
         RhinoHost.PointsClose(new(-5d, 0d, 0d), moved.Span.Start, ModelGrid.Model.Absolute);
@@ -184,11 +182,12 @@ public sealed class ArchTests(Springings feet) {
     public void ARowRefusesARailConsumedEntirelyByItsPiersAndFitsStraightRailsExactly() {
         using LineCurve shortRail = new(Point3d.Origin, new Point3d(6d, 0d, 0d));
         ArchRow overflow = new(4) { Pier = Some(2d), Rail = ArchRail.Of(shortRail).ThrowIfFail() };
-        Expect.FailedReason(feet.Semicircle.Rowed(overflow), ArchReason.CurveShort);
+        Expect.FailedReason(Springings.Semicircle.Rowed(overflow), ArchReason.CurveShort);
 
         ArchRail rail = ArchRail.Of(shortRail).ThrowIfFail();
         Assert.Equal(6d, rail.Span(0d, 1).ThrowIfFail(), 1e-12);
         Assert.Equal(2.5, rail.Span(1d, 2).ThrowIfFail(), 1e-12);
         Expect.FailedReason(rail.Span(1d, 0), ArchReason.NoArch);
+        Expect.FailedReason(rail.Bays(1d, 1d, int.MaxValue), ArchReason.CurveShort);
     }
 }

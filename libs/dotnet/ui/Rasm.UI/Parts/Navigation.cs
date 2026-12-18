@@ -48,7 +48,7 @@ public closed partial record Part {
                 None: static () => new View.Layers());
 
         public Part Stepped(int notches)
-            => new Press(_ => Plane.Value.Bind(view => Zoomed(view, view.Center, MathF.Pow((float)Notch, notches)))
+            => new Press(_ => Plane.Value.Bind(view => Zoomed(view, view.Center, MathF.Pow((float)Notch, notches))).Bind(Contained)
                 .Map(plane => Plane.Write(EditPhase.Commit, plane)).IfNone(unitIO));
 
         // --- [GESTURES]
@@ -142,16 +142,16 @@ public closed partial record Part {
         private Option<PlotPlane> Notched(PlotFrame frame, PlotPlane start, SKPoint about, float notches)
             => frame.At(about).Bind(at => Zoomed(start, at, MathF.Pow((float)Notch, notches)));
 
-        private Option<PlotPlane> Fitted(PlotFrame frame, PlotPlane start, Figure.Region box) {
-            Seq<((PhysicalAxis Along, Axis Axis) Free, AxisRange Target)> targets = start.Dimensions.Map(free =>
-                (Free: free, Target: free.Along.Map(horizontal: box.First, vertical: box.Second).IfNone(free.Axis.Domain))).Strict();
-            return from centered in start.Shifted(targets.Fold(Vector2.Zero, static (held, target) =>
-                target.Free.Along.With(held, target.Target.Mid - target.Free.Axis.Domain.Mid)))
-                   from zoomed in Zoomed(centered, targets.Fold(Vector2.Zero, static (held, target) => target.Free.Along.With(held, target.Target.Mid)),
-                       targets.Map(static target => MathF.Abs(target.Target.Span / target.Free.Axis.Domain.Span)).Max(0f))
-                   from plane in Bounded(frame, zoomed)
-                   select plane;
-        }
+        private Option<PlotPlane> Fitted(PlotFrame frame, PlotPlane start, Figure.Region box)
+            => start.Dimensions.Choose(free => free.Along.Map(horizontal: box.First, vertical: box.Second).Map(target => (Free: free, Target: target))).Strict() switch {
+                { IsEmpty: true } => None,
+                var targets => from centered in start.Shifted(targets.Fold(Vector2.Zero, static (held, target) =>
+                                   target.Free.Along.With(held, target.Target.Mid - target.Free.Axis.Domain.Mid)))
+                               from zoomed in Zoomed(centered, targets.Fold(Vector2.Zero, static (held, target) => target.Free.Along.With(held, target.Target.Mid)),
+                                   targets.Map(static target => MathF.Abs(target.Target.Span / target.Free.Axis.Domain.Span)).Max(0f))
+                               from plane in Bounded(frame, zoomed)
+                               select plane,
+            };
 
         private Option<PlotPlane> Cycled(PlotFrame frame, PlotPlane start) {
             PlotPlane rest = Rest(start);
@@ -165,12 +165,13 @@ public closed partial record Part {
                   select plane;
         }
 
-        private Option<PlotPlane> Bounded(PlotFrame frame, PlotPlane plane)
+        private Option<PlotPlane> Bounded(PlotFrame frame, PlotPlane plane) => Contained(plane).Filter(held => (frame with { Plane = held }).Resolves);
+
+        private Option<PlotPlane> Contained(PlotPlane plane)
             => Bounds.Map(bounds => plane.Dimensions.Fold(Vector2.Zero, (delta, held) => bounds.Dimension(held.Along).Map(bound =>
                 held.Along.With(delta, float.Max(bound.Domain.Low - held.Axis.Domain.Low, 0f) + float.Min(bound.Domain.High - held.Axis.Domain.High, 0f))).IfNone(delta)))
                 .Filter(static excess => excess != Vector2.Zero)
-                .Match(Some: plane.Shifted, None: () => Some(plane))
-                .Filter(held => (frame with { Plane = held }).Resolves);
+                .Match(Some: plane.Shifted, None: () => Some(plane));
 
         // --- [READS]
 

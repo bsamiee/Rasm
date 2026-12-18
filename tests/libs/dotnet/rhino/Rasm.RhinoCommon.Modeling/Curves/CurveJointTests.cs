@@ -17,6 +17,18 @@ public sealed class CurveJointTests {
     }
 
     [Fact]
+    public async Task ABulgedBlendLeavesFromThePickedStationRatherThanTheCurveEnd() {
+        using LineCurve first = new(Point3d.Origin, new Point3d(10, 0, 0));
+        using LineCurve second = new(new Point3d(12, 2, 0), new Point3d(12, 8, 0));
+        CurveJoint.Blend blend = new(BlendContinuity.Position, BlendContinuity.Position) { Bulges = Some((1d, 1d)) };
+        using Shapes<Curve> made = await RhinoHost.RunAsync(blend.Run(ModelGrid.Model,
+            (new CurvePick(first, first.Domain.ParameterAt(0.7d)), new CurvePick(second, second.Domain.T0))));
+        Curve bridge = Assert.Single(made.Values);
+        RhinoHost.PointsClose(new Point3d(7, 0, 0), bridge.PointAtStart, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(12, 2, 0), bridge.PointAtEnd, ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
     public async Task ThreeTangenciesLocateTheIncenterOfAThreeFourFiveTriangle() {
         using LineCurve a = new(Point3d.Origin, new Point3d(4d, 0d, 0d));
         using LineCurve b = new(new Point3d(4d, 0d, 0d), new Point3d(0d, 3d, 0d));

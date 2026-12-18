@@ -170,7 +170,12 @@ template <typename Motion, typename Sources, typename Path>
         const float4 uv = path((float(index) + phase) / float(taps) - 0.5F);
         return pair_mix(sources, uv.xy, uv.zw, progress);
     };
-    const auto gather = [&](const auto& self, const uint index, const float4 sum) __attribute__((always_inline)) -> float4 { return index < taps ? self(self, index + 1U, sum + sample(index)) : sum; };
+    const auto gather = [&](const auto& self, const uint index, const float4 sum) -> float4 {
+        if (index >= taps) {
+            return sum;
+        }
+        [[clang::musttail]] return self(self, index + 1U, sum + sample(index));
+    };
     return gather(gather, 0U, float4(0.0F)) / float(taps);
 }
 

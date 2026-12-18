@@ -49,12 +49,6 @@ public enum ConflictAction {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly union PostgresSource(string, NpgsqlDataSource) {
-    internal string ConnectionString
-        => this switch {
-            NpgsqlDataSource held => held.ConnectionString,
-            string connection => connection,
-        };
-
     internal IO<(NpgsqlDataSource Source, Seq<IAsyncDisposable> Owned)> Open(PostgresAddress address, SqlAccess access)
         => this switch {
             NpgsqlDataSource held => IO.pure((Source: held, Owned: Seq<IAsyncDisposable>())),
@@ -78,13 +72,13 @@ public readonly union DecisionTarget(StreamKey, EventTagQuery);
 public sealed record PostgresConnections(PostgresSource Direct, Option<PostgresSource> Pooled = default, Option<PostgresSource> Read = default) {
     public Option<string> Replication { get; init; }
 
-    internal string Subscriber(string application) {
-        NpgsqlConnectionStringBuilder settings = new(Replication.IfNone(() => Direct.ConnectionString)) { ApplicationName = application };
-        if (settings.Host?.Contains(',', StringComparison.Ordinal) is true)
-            settings.TargetSessionAttributes = "primary";
-
-        return settings.ConnectionString;
-    }
+    internal Fin<string> Subscriber(string application)
+        => (Replication || Direct switch { string connection => Some(connection), NpgsqlDataSource => Option<string>.None })
+            .ToFin(Fault.Of(DataReason.Invalid, (Member: nameof(Replication), Direct: typeof(NpgsqlDataSource))))
+            .Map(connection => new NpgsqlConnectionStringBuilder(connection) { ApplicationName = application })
+            .Map(static settings => settings.Host?.Contains(',', StringComparison.Ordinal) is true
+                ? new NpgsqlConnectionStringBuilder(settings.ConnectionString) { TargetSessionAttributes = "primary" }.ConnectionString
+                : settings.ConnectionString);
 }
 
 public sealed record PostgresLimits {
@@ -400,14 +394,14 @@ internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Sche
 
     internal static string Channel(PostgresAddress address) => Bounded($"{address.DatabaseSchema}.notices");
 
+    internal static string Owner(PostgresAddress address)
+        => $"left(encode(sha256(convert_to(json_build_array(current_database(), {SqlCheck.Literal(address.DatabaseSchema)})::text, 'UTF8')), 'hex'), {sizeof(ulong) * 2}) || '_'";
+
     internal static string Slot(PostgresAddress address, string subscriber) {
-        string schema = address.DatabaseSchema;
-        string prefix = schema.Length + sizeof(ulong) * 2 < MaxIdentifierBytes && !schema.AsSpan().ContainsAnyExcept(s_slot) ? schema : Fingerprint(schema);
-        int available = MaxIdentifierBytes - prefix.Length - 1;
-        string suffix = subscriber.Length <= available && !subscriber.AsSpan().ContainsAnyExcept(s_slot)
+        string suffix = subscriber is [not '_', ..] && subscriber.Length <= MaxIdentifierBytes - sizeof(ulong) * 2 - 1 && !subscriber.AsSpan().ContainsAnyExcept(s_slot)
             ? subscriber
-            : Fingerprint(subscriber)[..Math.Min(available, MD5.HashSizeInBytes * 2)];
-        return $"{prefix}_{suffix}";
+            : $"_{Fingerprint(subscriber)}";
+        return $"{Owner(address)} || {SqlCheck.Literal(suffix)}";
     }
 
     internal static string Bounded(string name) => Encoding.UTF8.GetByteCount(name) <= MaxIdentifierBytes ? name : Fingerprint(name);

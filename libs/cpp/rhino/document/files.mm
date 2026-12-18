@@ -80,11 +80,8 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
 auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target, rhino_write_flags stated, rhino_write_flags chosen, CRhinoDoc& found, values::Text_rows& texts)
     -> std::expected<rhino_file_write, values::Rhino_error> {
     CRhinoFileWriteOptions staged{options};
-    return values::require(!std::ranges::contains(values::view_of(target), L'\0'), values::Rhino_error::invalid)
-        .and_then([&] {
-            return values::each(write_setters | std::views::filter([stated](const auto& setter) { return magic_enum::enum_flags_test(stated, setter.encoded); }),
-                [&](const auto& setter) { return values::require(std::invoke(setter.decoded, staged, magic_enum::enum_flags_test(chosen, setter.encoded)), values::Rhino_error::invalid); });
-        })
+    return values::each(write_setters | std::views::filter([stated](const auto& setter) { return magic_enum::enum_flags_test(stated, setter.encoded); }),
+        [&](const auto& setter) { return values::require(std::invoke(setter.decoded, staged, magic_enum::enum_flags_test(chosen, setter.encoded)), values::Rhino_error::invalid); })
         .and_then([&] {
             ON_UUID format = ON_nil_uuid;
             unsigned int index = 0U;
@@ -152,7 +149,7 @@ extern "C" rhino_status rhino_document_write_read(uint32_t document, rhino_rows 
     return values::boundary(
         [document](const rhino_rows& receiver) {
             values::Text_rows texts;
-            return values::document_of(document)
+            return document_at(document)
                 .and_then([](const CRhinoDoc& found) static { return values::present(found.WriteFileInProgress(), values::Rhino_error::missing); })
                 .and_then([&texts](const CRhinoFileWriteOptions& options) { return write_facts(options, texts); })
                 .transform([&receiver](const rhino_document_write& facts) { values::deliver(receiver, std::views::single(facts)); });

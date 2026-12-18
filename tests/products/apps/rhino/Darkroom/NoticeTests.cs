@@ -32,17 +32,17 @@ public sealed class NoticeTests {
                 new HeaderDictionary(context.Request.Headers.ToDictionary(StringComparer.OrdinalIgnoreCase)), body.ToArray()));
         });
         await server.StartAsync(TestContext.Current.CancellationToken);
-        const string topic = "Courtyard/A #2";
-        NoticeSettings settings = new(new Uri(Assert.Single(server.Urls)), Some(topic)) { Here = false };
+        const string Topic = "Courtyard/A #2";
+        NoticeSettings settings = new(new Uri(Assert.Single(server.Urls)), Some(Topic)) { Here = false };
         using SKBitmap swatch = new(3, 2);
         swatch.Erase(SKColors.OrangeRed);
         using SKData encoded = swatch.Encode(SKEncodedImageFormat.Jpeg, 87);
         ReadOnlyMemory<byte> bytes = encoded.ToArray();
-        const string file = "Courtyard.jpg";
+        const string Filename = "Courtyard.jpg";
         QueueNotice.Complete finished = new(3, 3, 92, NodaTime.Duration.FromMinutes(8), [], None, None);
 
         _ = await RhinoHost.RunAsync(NoticeSender.Notify(settings, finished));
-        _ = await RhinoHost.RunAsync(NoticeSender.Notify(settings, finished with { FirstPrint = Some((file, bytes)) }));
+        _ = await RhinoHost.RunAsync(NoticeSender.Notify(settings, finished with { FirstPrint = Some((Filename, bytes)) }));
 
         Assert.Collection(requests,
             sent => {
@@ -53,7 +53,7 @@ public sealed class NoticeTests {
             sent => {
                 Assert.Equal(HttpMethods.Put, sent.Method);
                 Assert.Equal(MediaTypeNames.Image.Jpeg, sent.Headers.ContentType.ToString());
-                Assert.Equal(file, sent.Headers["Filename"].ToString());
+                Assert.Equal(Filename, sent.Headers["Filename"].ToString());
                 Assert.Equal(Encoding.UTF8.GetString(requests.First().Body), sent.Headers["Message"].ToString());
                 Assert.Equal(bytes.ToArray(), sent.Body);
             });
@@ -93,13 +93,13 @@ public sealed class NoticeTests {
     [Fact]
     public void AStopIdentifiesTheFirstUnsavedViewAndTheSizeOfTheUnfinishedRun() {
         CultureInfo culture = CultureInfo.GetCultureInfo("en-US");
-        const string next = "North & West";
-        QueueNotice.Stopped stop = new(17, 43, Some(next));
+        const string NextView = "North & West";
+        QueueNotice.Stopped stop = new(17, 43, Some(NextView));
         string summary = stop.Description(DateTimeZone.Utc, culture);
 
         Assert.Contains(stop.Done.ToString(culture), summary, StringComparison.Ordinal);
         Assert.Contains(stop.Total.ToString(culture), summary, StringComparison.Ordinal);
-        Assert.Contains(next, summary, StringComparison.Ordinal);
-        Assert.DoesNotContain(next, (stop with { NextView = None }).Description(DateTimeZone.Utc, culture), StringComparison.Ordinal);
+        Assert.Contains(NextView, summary, StringComparison.Ordinal);
+        Assert.DoesNotContain(NextView, (stop with { NextView = None }).Description(DateTimeZone.Utc, culture), StringComparison.Ordinal);
     }
 }

@@ -183,7 +183,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private BoundingBox Bounds
         => Shown.Parts.Fold(BoundingBox.Empty, (box, part) => BoundingBox.Union(box, part.Placed(Scope)
-            .Map(moved => new BoundingBox(part.Primitives.Bind(primitive => primitive.Positions).Map(place => moved * place.Value(Scope)))).IfFail(BoundingBox.Empty)));
+            .Map(moved => new BoundingBox(part.Primitives.Bind(primitive => primitive.Positions(Scope)).Map(place => moved * place))).IfFail(BoundingBox.Empty)));
 
     private bool Shows(RhinoViewport viewport)
         => Optional(viewport.ParentView).Exists(view => _source.Host is WidgetHost.Overlay overlay
@@ -273,8 +273,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             Primitive.Grip grip => Pinned(pipeline, moved * grip.At.Value(scope), grip, style, stroke, scope),
             Primitive.Path { Through: [var at] } => Dotted(pipeline, moved * at.Value(scope), style, stroke, scope),
             Primitive.Path path => Pushed(pipeline, moved, () => Pathed(pipeline, path, path.Through.Map(place => place.Value(scope)).Strict(), stroke, width)),
-            Primitive.Sector sector => Pushed(pipeline, moved, () => pipeline.DrawArc(new Arc(new Circle(sector.Plane,
-                sector.Outer.Value(scope)), new Interval(sector.From.Value(scope), sector.To.Value(scope))), stroke, width)),
+            Primitive.Sector sector => Pushed(pipeline, moved, () => pipeline.DrawArc(sector.Swept(scope), stroke, width)),
             Primitive.Samples { Values: var values, Across: var across, Along: var along } =>
                 Pushed(pipeline, moved, () => pipeline.DrawPolyline(values.Map((value, index) => new Point3d(
                 across.From.Value(scope) + (across.To.Value(scope) - across.From.Value(scope)) * index / double.Max(1d, values.Count - 1d),

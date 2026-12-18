@@ -3,6 +3,7 @@ using Microsoft.Extensions.Time.Testing;
 using Rasm.Testing;
 using Rasm.Traversals;
 using Rasm.UI.Accessibility;
+using Rasm.UI.Controls;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -124,6 +125,25 @@ public sealed class MountTests(RasterFixture raster) {
 
         Assert.Equal(Some(torn), placed.Region);
         Assert.Equal(SKRect.Create(760f, 180f, 80f, 40f), placed.Frame);
+    }
+
+    // --- [RESIZING]
+
+    [Fact]
+    public void AWidenedPaneRedrawsItsComponentAsIfOpenedAtTheNewWidth() {
+        Key pane = new Key.Named("shelf");
+        Seq<Key> cards = toSeq(Range(0, 4)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
+        PaneContent shelf = Floating(pane, new Board<Key>(cards, static key => new Item<Key>(key.Identifier), identity, new Metric.Points(100f))) with { Width = Sizing.Fill };
+        int Rows(Mount mount)
+            => cards.Map(key => Assert.Single(mount.Spoken[pane].Flattened,
+                node => node.Key is Key.Path { Segments: var path } && path.Last == Some(key) && !path.Init.Exists(segment => segment == key)).Frame.Top).Distinct().Count;
+        Mount narrow = Over(150f, 900f).Show([shelf], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        Mount fresh = Over(900f, 900f).Show([shelf], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        Assert.True(Rows(fresh) < Rows(narrow));
+
+        Mount widened = narrow.Measured(new Stage(SKRect.Create(900f, 900f), 1f), raster.Solved, NodaTime.Duration.FromSeconds(1)).Next;
+
+        Assert.Equal(Rows(fresh), Rows(widened));
     }
 
     // --- [DEADLINES]

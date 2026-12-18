@@ -81,14 +81,15 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
         int left, Seq<(Traced Path, Ray3d Ray)> live, Seq<(int Index, Mesh Mesh, double[] Values)> parameters)
         => Calls.Each(live, (row, at) => {
             (Traced path, Ray3d ray) = row;
-            (int Index, Mesh Mesh, double[] Values) nearest = parameters.Filter(mesh => mesh.Values[at] >= 0d).MinBy(mesh => mesh.Values[at]);
-            return Shot(ray, shootable, 1) switch {
-                [var hit, ..] when nearest.Mesh is null || ray.Position.DistanceTo(hit.Point) < nearest.Values[at] * ray.Direction.Length =>
-                    SurfaceHit(hit, surfaces, path.Hits, ray.Position).Map(found => path.Advanced(ray, found, tolerance, left)),
-                _ when nearest.Mesh is not null => MeshHit(nearest.Index, nearest.Mesh, ray.PointAt(nearest.Values[at]), path.Hits, ray.Position)
-                    .Map(found => path.Advanced(ray, found, tolerance, left)),
-                _ => path with { Ray = None },
-            };
+            Option<(int Index, Mesh Mesh, double Parameter)> nearest = toSeq(parameters
+                .Filter(mesh => mesh.Values[at] >= 0d)
+                .Map(mesh => (mesh.Index, mesh.Mesh, Parameter: mesh.Values[at]))
+                .OrderBy(static mesh => mesh.Parameter)).Head;
+            Option<Fin<RayHit>> hit = Shot(ray, shootable, 1).Head
+                .Filter(shot => nearest.ForAll(mesh => ray.Position.DistanceTo(shot.Point) < mesh.Parameter * ray.Direction.Length))
+                .Map(shot => SurfaceHit(shot, surfaces, path.Hits, ray.Position))
+                | nearest.Map(mesh => MeshHit(mesh.Index, mesh.Mesh, ray.PointAt(mesh.Parameter), path.Hits, ray.Position));
+            return hit.Map(found => found.Map(held => path.Advanced(ray, held, tolerance, left))).IfNone(() => path with { Ray = None });
         });
 
     private static Fin<RayHit> MeshHit(int target, Mesh mesh, Point3d point, Seq<RayHit> hits, Point3d origin)
@@ -134,8 +135,8 @@ public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
 
         internal Fin<Transform> Xform
             => Along.Map(along => Transform.ProjectAlong(Plane, along)).IfNone(() => Transform.PlanarProjection(Plane)) switch {
-                { IsIdentity: true } or { IsValid: false } => Fault.Of(RhinoReason.Invalid, (Plane, Along)),
-                var xform => xform,
+                var xform when xform.IsValid && !xform.IsIdentity => xform,
+                _ => Fault.Of(RhinoReason.Invalid, (Plane, Along)),
             };
     }
     public sealed record PulledToFace(BrepFace Face) : Projection {
@@ -165,7 +166,8 @@ public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
 
     public IO<ProjectedCurves> Run(Conditions conditions, Seq<Curve> curves)
         => Calls.OnGeometry(Guides + curves.Map(static GeometryBase (curve) => curve), IO.lift(() => Directed).Bind(_ => this switch {
-            OnMeshes held => Each(curves, curve => Calls.Many(() => Curve.ProjectToMesh([curve], held.Meshes, held.Direction, conditions.Tolerances.Absolute, held.Loose), minimum: 0)),
+            OnMeshes held => Each(curves, curve => Calls.Many(
+                () => Curve.ProjectToMesh([curve], held.Meshes, held.Direction, conditions.Tolerances.Absolute, held.Loose), minimum: 0)),
             OnBreps held => (from answer in IO.lift(() => (
                                  Values: Curve.ProjectToBrep(curves, held.Breps, held.Direction, conditions.Tolerances.Absolute, held.Loose, out int[] sources, out int[] targets),
                                  Sources: Conversions.Rows(sources), Targets: Conversions.Rows(targets)))
@@ -205,7 +207,7 @@ public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
 
     private static Fin<(Point3d Point, int Source)> Placed(Transform xform, Point3d point, int source)
         => (point, xform * point) switch {
-            ({ IsValid: true }, { IsValid: true } projected) => (Point: projected, Source: source),
+            ( { IsValid: true }, { IsValid: true } projected) => (Point: projected, Source: source),
             _ => Fault.Of(RhinoReason.Invalid, point, source),
         };
 

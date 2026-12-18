@@ -202,7 +202,7 @@ auto edge_chain_of(const rhino_subd_edge_chain& row) -> std::expected<ON_SubDEdg
                 });
             });
         },
-        values::object_of(row.subd).and_then([](const CRhinoObject& object) static { return values::as<CRhinoSubDObject>(object); }),
+        object_at(row.subd).and_then([](const CRhinoObject& object) static { return values::as<CRhinoSubDObject>(object); }),
         values::elements_of(row.edges, row.count));
 }
 
@@ -220,7 +220,7 @@ auto write_poly_edges(CRhinoHistory& history, int slot, std::span<const rhino_po
             return segment.m_curve_ref.m_rhino_doc_sn;
         });
         return values::require(!std::ranges::empty(documents) && std::ranges::adjacent_find(documents, std::ranges::not_equal_to{}) == std::ranges::end(documents), values::Rhino_error::invalid)
-            .and_then([&] { return values::document_of(*std::ranges::begin(documents)); })
+            .and_then([&] { return document_at(*std::ranges::begin(documents)); })
             .and_then([&](CRhinoDoc& doc) {
                 return values::traverse(stated, [&doc](const ON_PolyEdgeHistory& edge) {
                     return values::filled(std::make_unique<CRhinoPolyEdge>(), values::Rhino_error::invalid, [&](const std::unique_ptr<CRhinoPolyEdge>& created) { return created->Create(doc, edge); });
@@ -395,9 +395,7 @@ extern "C" rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, siz
     return values::boundary(values::borrowed(result), [document, minimum, budget] {
         return values::require(std::in_range<int>(minimum), values::Rhino_error::out_of_range).and_then([=] {
             return document_at(document).transform([=](CRhinoDoc& found) {
-                const int before = found.UndoRecordCount();
-                found.CullUndoRecords(static_cast<int>(minimum), budget);
-                const int removed = before - found.UndoRecordCount();
+                const int removed = found.CullUndoRecords(static_cast<int>(minimum), budget);
                 return rhino_undo_result{.remaining_bytes = found.UndoRecordMemorySize(), .records_removed = removed, .reserved = 0U};
             });
         });

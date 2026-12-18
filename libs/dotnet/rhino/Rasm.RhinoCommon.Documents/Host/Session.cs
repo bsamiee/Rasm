@@ -161,7 +161,9 @@ public static class Session {
         public IO<T> Scoped(Option<EnvIO> scope = default) => IO.liftVAsync(environment => work.RunAsync((scope || Active.Map(static bound => bound.Scope)).IfNone(environment)));
 
         internal IO<T> Blocking
-            => IO.lift(environment => s_threading.IsValueCreated ? s_threading.Value.Factory.Run(() => work.RunAsync(environment).AsTask()) : work.Run(environment));
+            => IO.lift(environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
+                ? s_threading.Value.Factory.Run(() => work.RunAsync(environment).AsTask())
+                : work.Run(environment));
 
         public IO<T> Scoped(Resources resources)
             => IO.env.Bind(environment => use(() => EnvIO.New(resources, environment.Token, environment.Source, environment.SyncContext))

@@ -164,7 +164,9 @@ public closed record CoordinateMap {
         public float Dispersion { get; init; }
     }
 
-    public sealed record Composed(CoordinateMap First, CoordinateMap Second) : CoordinateMap(First.Sampling, First.Wrap);
+    public sealed record Composed(CoordinateMap First, CoordinateMap Second) : CoordinateMap(First.Sampling, First.Wrap) {
+        public CoordinateMap First { get; } = First;
+    }
 
     public sealed record Planar(Matrix4x4 Homography, Sampling Sampling, (WrapMode Across, WrapMode Down) Wrap)
         : CoordinateMap(Sampling, Wrap) {

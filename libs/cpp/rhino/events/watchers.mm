@@ -214,9 +214,9 @@ constinit Watcher::Queue Watcher::Queue::queue{};
 
 auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhino_event_kind kind, Event event) -> void {
     const auto origin = origin_of(event.document);
-    const auto enqueue = [&](Event payload, Delivery delivery) {
+    const auto enqueue = [&](Delivery delivery, std::invocable auto payload) {
         const auto post_notice = [&] {
-            const auto notice = values::contain(std::shared_ptr<const Notice>{}, [&] { return std::make_shared<const Notice>(listeners, std::move(payload), kind, origin, delivery); });
+            const auto notice = values::contain(std::shared_ptr<const Notice>{}, [&] { return std::make_shared<const Notice>(listeners, payload(), kind, origin, delivery); });
             constexpr auto skip = [](const std::shared_ptr<const Notice>&) static noexcept {};
             (notice != nullptr ? Queue::post : skip)(notice);
         };
@@ -224,12 +224,10 @@ auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhin
         recipients(*listeners, kind, origin, delivery).empty() ? quiet() : post_notice();
     };
     const auto deliver_inline = [&] {
-        const auto copy_and_post = [&] { enqueue(event, Delivery::posted_only); };
-        constexpr auto quiet = [] static noexcept {};
-        recipients(*listeners, kind, origin, Delivery::posted_only).empty() ? quiet() : copy_and_post();
+        enqueue(Delivery::posted_only, [&event] { return event; });
         Queue::synchronous([&] { Notice::send(*listeners, event.encode(kind), origin, Delivery::inline_only); });
     };
-    const auto deliver_posted = [&] { enqueue(std::move(event), Delivery::all); };
+    const auto deliver_posted = [&] { enqueue(Delivery::all, [&event] { return std::move(event); }); };
     (callback_kinds & bit_for(kind)) != 0U && values::on_main_thread() ? deliver_inline() : deliver_posted();
 }
 

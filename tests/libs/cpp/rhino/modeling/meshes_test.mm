@@ -23,7 +23,6 @@ TEST_CASE("A mesh boolean accounts for the overlap volume exactly once unless ca
     const auto meshes = std::array{left, right} | std::views::transform([](const ON_BoundingBox& box) static {
         std::array<ON_3dPoint, 8> corners{};
         REQUIRE(box.GetCorners(corners.data()));
-        // RhinoMeshBox winds each XY face counterclockwise, starting at the minimum.
         std::ranges::sort(corners, {}, [&box](const ON_3dPoint& point) { return std::tuple{point.z, point.y, point.y > box.m_min.y ? -point.x : point.x}; });
         return std::unique_ptr<ON_Mesh>{RhinoMeshBox(corners.data(), 1, 1, 1)};
     }) | std::ranges::to<std::vector>();

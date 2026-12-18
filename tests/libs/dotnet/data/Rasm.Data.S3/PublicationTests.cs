@@ -153,6 +153,30 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task AContentAddressedWriteLeavesAnotherWritersUploadThatHasNoPartsYetInPlace() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        const int Part = 5 << 20;
+        S3Address address = (await server.BucketAsync(token)) with { PartSizeBytes = Part };
+        using AmazonS3Client raw = server.CreateClient();
+        string file = await fixtures.PathAsync("frame.bin");
+        byte[] input = new byte[Part + 1];
+        input[0] = 3;
+        input[^1] = 4;
+        await File.WriteAllBytesAsync(file, input, token);
+        string key = $"frames/{Convert.ToHexStringLower(SHA256.HashData(input))}";
+        InitiateMultipartUploadResponse other = await raw.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest {
+            BucketName = address.Bucket, Key = key,
+        }, token);
+
+        await using Store store = await address.Open(RustFs.Now).RunAsync(token);
+        WriteOutcome<FileReceipt> outcome = await store.Run(Blob.Write(new BlobTarget.ContentAddressed("frames", DigestKind.Sha256),
+            new BlobSource.File(FilePath.From(file).ThrowIfFail()))).RunAsync(token);
+        _ = Assert.IsType<WriteOutcome<FileReceipt>.Created>(outcome);
+        ListMultipartUploadsResponse pending = await raw.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = address.Bucket, Prefix = key }, token);
+        Assert.Equal(other.UploadId, Assert.Single(pending.MultipartUploads).UploadId);
+    }
+
+    [Fact]
     public async Task DeduplicationCannotBlessUnlabelledBytesOfTheRightLengthAtTheWrongDigest() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);

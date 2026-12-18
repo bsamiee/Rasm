@@ -1,3 +1,4 @@
+using UnitsNet;
 using Xunit;
 
 namespace Rasm.Drafting.Tests;
@@ -5,13 +6,14 @@ namespace Rasm.Drafting.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class LetteringTests {
-    [Theory]
-    [InlineData(594, 25)]
-    [InlineData(595, 35)]
-    public void TheModelStrokePrintsAtOneTenthOfTheIsoCapitalHeightOnEitherSideOfA2(int width, int hundredths) {
-        SheetSize sheet = SheetSize.Custom.Validated("Foldout", UnitsNet.Length.FromMillimeters(width), UnitsNet.Length.FromMillimeters(210), DraftingConvention.Iso).ThrowIfFail();
-        StyleMetrics style = new(sheet, sheet.Convention, DrawingScale.Parse("1:50").ThrowIfFail());
+    [Fact]
+    public void EachLetteringFormSpacesItsStrokesAndLinesInTheIso3098ProportionsOfItsCapitalHeight()
+        => Assert.All(Seq<(LetteringForm Form, int Parts, int Lowercase, int Baseline)>((LetteringForm.TypeA, 14, 10, 21), (LetteringForm.TypeB, 10, 7, 15)), static row => {
+            StyleMetrics style = new(SheetSize.Standard.A3, DraftingConvention.Iso, DrawingScale.Validated(1).ThrowIfFail(), row.Form);
 
-        Assert.Equal(UnitsNet.Length.FromMillimeters(hundredths * 0.5m), style.Resolution);
-    }
+            Assert.Equal(style.Height * QuantityValue.FromTerms(1, row.Parts), style.LineThickness);
+            Assert.Equal(style.Height * QuantityValue.FromTerms(row.Lowercase, row.Parts), style.LowercaseHeight);
+            Assert.Equal(style.Height * QuantityValue.FromTerms(2, row.Parts), style.CharacterSpacing);
+            Assert.Equal(style.Height * QuantityValue.FromTerms(row.Baseline, row.Parts), style.BaselineSpacing);
+        });
 }

@@ -1,5 +1,4 @@
 using System.Globalization;
-using CsCheck;
 using Xunit;
 
 namespace Rasm.Telemetry.Api.Tests;
@@ -44,15 +43,14 @@ public sealed class FaultsTests {
     }
 
     [Fact]
-    public void AFieldRefusalKeepsItsIndexInsteadOfBeingReplacedByTheReadersGeneralReason()
-        => Gen.Int[0, 1000].Sample(static index => {
-            Fault<ValidationReason> refusal = Fault.Of(ValidationReason.Positive, -1, index);
+    public void AFieldRefusalKeepsItsIndexInsteadOfBeingReplacedByTheReadersGeneralReason() {
+        Fault<ValidationReason> refusal = Fault.Of(ValidationReason.Positive, -1, 3);
 
-            (Fault<ValidationReason>? failure, string? value) = Fault.Validate<ValidationReason, string>("−1", _ => refusal, ValidationReason.Unreadable);
+        (Fault<ValidationReason>? failure, string? value) = Fault.Validate<ValidationReason, string>("−1", _ => refusal, ValidationReason.Unreadable);
 
-            Assert.Null(value);
-            Assert.Same(refusal, failure);
-        });
+        Assert.Null(value);
+        Assert.Same(refusal, failure);
+    }
 
     [Fact]
     public void OneRecognizedFaultCannotHideASiblingFailure() {

@@ -84,8 +84,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
                     : [])
                 + (Folds.IsEmpty
                     ? []
-                    : Seq(Disclosure.Drawn(
-                        row.Line.Filter(starts.Contains).Map(_ => !Shut.Contains(row.Key)),
+                    : Seq(row.Line.Filter(starts.Contains).Map(_ => Disclosure.Of(!Shut.Contains(row.Key))).IfNone(Disclosure.Leaf).Drawn(
                         row.Line.Filter(starts.Contains).Bind(_ => Closed.Filter(static closed => closed.Settable))
                             .Map(closed => closed.Write(EditPhase.Commit, Shut.SymmetricExcept([row.Key]))))))) {
                 Style = new(StyleRole.Gutter) { States = Selection.Of(Chosen).Holds(row.Key) ? [StyleState.Chosen] : [] },
@@ -261,6 +260,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
             EmphasisInline { DelimiterChar: '*' or '_', DelimiterCount: > 1 } emphasis => Inlined(emphasis, text => styled(text) with { Role = StyleRole.Strong }, culture),
             EmphasisInline emphasis => Inlined(emphasis, text => styled(text) with { Role = StyleRole.Emphasis }, culture),
             LinkInline link => Inlined(link, text => Linked(styled(text), link.Url), culture),
+            AutolinkInline { IsEmail: true } email => Seq(Linked(styled(email.Url), $"{Uri.UriSchemeMailto}:{email.Url}")),
             AutolinkInline automatic => Seq(Linked(styled(automatic.Url), automatic.Url)),
             LineBreakInline line => Seq(styled(line.IsHard ? "\n" : " ")),
             HtmlEntityInline entity => Seq(styled(entity.Transcoded.ToString())),

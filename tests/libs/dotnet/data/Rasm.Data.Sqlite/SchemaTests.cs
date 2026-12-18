@@ -16,6 +16,7 @@ public sealed class SchemaTests(Fixtures fixtures) {
     private sealed record Legacy(int Id, long Amount);
     private sealed record Balance(int Id, Option<decimal> Price, ulong? Serial);
     private sealed record Payment(int Id, string Memo, decimal Amount);
+    private sealed record Due(int Id, LocalDate Day);
 
     private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(1));
     private static readonly StoreSchema s_invoices = StoreSchema.Empty.Entity<Invoice>(static map => map
@@ -47,6 +48,45 @@ public sealed class SchemaTests(Fixtures fixtures) {
         Assert.False(await reader.ReadAsync(token));
         await using Store reopened = await database.Open(s_now).RunAsync(token);
         Assert.Equal(2, Assert.Single(await reopened.Run(Tables.Query(static db => db.GetTable<Invoice>().Select(static row => row.Id))).RunAsync(token)));
+    }
+
+    [Fact]
+    public async Task BackupRefusesTheLiveDatabaseReachedThroughALinkedFolderAndKeepsItsRows() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FilePath path = FilePath.From(await fixtures.PathAsync("live.db")).ThrowIfFail();
+        FileSystemInfo linked = Directory.CreateSymbolicLink(await fixtures.PathAsync("linked"), path.Folder.To());
+        FilePath alias = FilePath.From(Path.Join(linked.FullName, Path.GetFileName(path.To()))).ThrowIfFail();
+        SqliteAddress database = new(path, s_invoices);
+        await using (Store store = await database.Open(s_now).RunAsync(token)) {
+            _ = await store.Run(Tables.Write<Invoice>(WriteMode.Insert, [new(1, "first", 5m)])).RunAsync(token);
+            _ = await Expect.FailReasonAsync(store.Run(SqliteAddress.Backup(alias)), DataReason.Invalid);
+            _ = await store.Run(Tables.Write<Invoice>(WriteMode.Insert, [new(2, "second", 7m)])).RunAsync(token);
+        }
+
+        await using Store reopened = await database.Open(s_now).RunAsync(token);
+        Seq<Invoice> rows = await reopened.Run(Tables.Select<Invoice>(order: [(ColumnRef.Of(static (Invoice row) => row.Id), SortOrder.Ascending)])).RunAsync(token);
+        Assert.Equal(Seq(new Invoice(1, "first", 5m), new Invoice(2, "second", 7m)), rows);
+    }
+
+    [Fact]
+    public async Task RebuildingAnAutoincrementTableNeverReissuesTheIdentifierOfADeletedRow() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FilePath path = FilePath.From(await fixtures.PathAsync("ledger.db")).ThrowIfFail();
+        StoreSchema original = StoreSchema.Empty.Entity<Legacy>(static map => map
+            .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id).HasIdentity(static row => row.Id));
+        await using (Store seed = await new SqliteAddress(path, original).Open(s_now).RunAsync(token)) {
+            _ = await seed.Run(Tables.Write<Legacy>(WriteMode.Insert, [new(0, 5), new(0, 7)])).RunAsync(token);
+            _ = await seed.Run(Tables.Delete(Filter.Compare(static (Legacy row) => row.Id, 2))).RunAsync(token);
+        }
+
+        StoreSchema revised = StoreSchema.Empty.Entity<Summary>(static map => map
+            .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id).HasIdentity(static row => row.Id),
+            retirements: [new Retirement<Summary>.RetypedColumn(ColumnRef.Of(static (Summary row) => row.Amount))]);
+        await using Store changed = await new SqliteAddress(path, revised).Open(s_now).RunAsync(token);
+        Assert.Contains(await changed.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token), static step => step is SchemaStep.Rebuild);
+        _ = await changed.Run(Tables.Write<Summary>(WriteMode.Insert, [new(0, 9m)])).RunAsync(token);
+        Seq<Summary> rows = await changed.Run(Tables.Select<Summary>(order: [(ColumnRef.Of(static (Summary row) => row.Id), SortOrder.Ascending)])).RunAsync(token);
+        Assert.Equal(Seq(new Summary(1, 5m), new Summary(3, 9m)), rows);
     }
 
     [Fact]
@@ -173,6 +213,18 @@ public sealed class SchemaTests(Fixtures fixtures) {
         Filter<Balance> serial = new Filter<Balance>.Compare(ColumnRef.Of(static (Balance row) => row.Serial), relation, new FilterValue.Exact(ulong.MaxValue));
         _ = Expect.FailedReason(store.Check(Tables.Select<Balance>(price)), DataReason.Unsupported);
         _ = Expect.FailedReason(store.Check(Tables.Delete(serial)), DataReason.Unsupported);
+    }
+
+    [Fact]
+    public async Task ADateInAnotherCalendarIsStoredAndFoundAsTheSamePhysicalDay() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        LocalDate julian = new(1969, 12, 19, CalendarSystem.Julian);
+        StoreSchema schema = StoreSchema.Empty.Entity<Due>(static map => map
+            .HasAttribute(new TableAttribute("dues") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
+        await using Store store = await new SqliteAddress(Schema: schema).Open(s_now).RunAsync(token);
+        _ = await store.Run(Tables.Write<Due>(WriteMode.Insert, [new(1, julian)])).RunAsync(token);
+        Due found = Assert.Single(await store.Run(Tables.Select<Due>(Filter.Compare(static (Due row) => row.Day, julian))).RunAsync(token));
+        Assert.Equal(new LocalDate(1970, 1, 1), found.Day);
     }
 
     [Fact]

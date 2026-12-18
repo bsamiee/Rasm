@@ -10,6 +10,7 @@ namespace Rasm.Grasshopper.Types;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public abstract record Conversion(Merit Merit) {
+    internal abstract (Type Source, Type Target) Route { get; }
     internal abstract IO<Unit> Registered { get; }
 }
 
@@ -17,6 +18,8 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin
     where TSource : notnull where TTarget : notnull {
     private static readonly Lock s_gate = new();
     private static readonly Atom<Option<Func<TSource, Fin<TTarget>>>> s_converter = Atom(Option<Func<TSource, Fin<TTarget>>>.None);
+
+    internal override (Type Source, Type Target) Route => (typeof(TSource), typeof(TTarget));
 
     internal override IO<Unit> Registered
         => IO.lift(() => {
@@ -67,48 +70,45 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin
 internal static class DerivedConversions {
     internal static Seq<Conversion> Of<T>() where T : notnull {
         Option<Data.KeyForm> keyed = DerivedDefaults<T>.Keyed.Filter(static held => held.KeyType != typeof(string));
-        return keyed.Map(static held => StateShape.Of(held.KeyType).Read(new Keys<T>())).IfNone([])
+        return toSeq((keyed.Map(static held => StateShape.Of(held.KeyType).Read(new Keys<T>())).IfNone([])
             + StateShape.Of<T>() switch {
-                StateShape.Choice { Items: var items } => Chosen<T>(items, keyed.Map(static held => held.KeyType)),
+                StateShape.Choice { Items: var items } => Chosen<T>(items),
                 StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
-            };
+            }).DistinctBy(static conversion => conversion.Route)).Strict();
     }
 
-    private static Seq<Conversion> Chosen<T>(Seq<(string Name, string Identifier, object Item)> items, Option<Type> key) where T : notnull {
+    private static Seq<Conversion> Chosen<T>(Seq<(string Name, string Identifier, object Item)> items) where T : notnull {
         Seq<(object Item, int Index)> values = items.Map(static (item, index) => (item.Item, index)).Strict();
-        return Pair<T, string>(key,
+        return Pair<T, string>(
                 static name => DerivedDefaults<T>.Choice(name).ToFin(Fault.Of(RhinoReason.Missing, name)),
                 static value => StateShape.Of<T>().Named(value).ToFin(Fault.Of(RhinoReason.Missing, value)))
-            + Pair<T, int>(key,
+            + Pair<T, int>(
                 index => values.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, index)).Bind(row => Conversions.Cast<T>(row.Item, index)),
                 value => values.Find(row => Equals(row.Item, value))
                     .Map(static row => row.Index).ToFin(Fault.Of(RhinoReason.Missing, value)));
     }
 
-    private static Seq<Conversion> Pair<T, TCarrier>(Option<Type> key, Func<TCarrier, Fin<T>> read, Func<T, Fin<TCarrier>> write)
+    private static Seq<Conversion> Pair<T, TCarrier>(Func<TCarrier, Fin<T>> read, Func<T, Fin<TCarrier>> write)
         where T : notnull where TCarrier : notnull
-        => key.Exists(static type => type == typeof(TCarrier))
-            ? []
-            : [new Conversion<TCarrier, T>(Merit.Direct, read), new Conversion<T, TCarrier>(Merit.Direct, write)];
+        => [new Conversion<TCarrier, T>(Merit.Direct, read), new Conversion<T, TCarrier>(Merit.Direct, write)];
 
     private sealed record Keys<T> : IShapeReader<Seq<Conversion>> where T : notnull {
         public Seq<Conversion> Read<TKey>() where TKey : notnull
-            => StateShape.Keys<T, TKey>().Map(static form => Pair<T, TKey>(None, form.FromKey, value => form.ToKey(value))
+            => StateShape.Keys<T, TKey>().Map(static form => Pair<T, TKey>(form.FromKey, value => form.ToKey(value))
                 + (Domain.Numbered<TKey>(None, 0d).IsSome ? Numeric(form) : [])).IfNone([]);
 
         private static Seq<Conversion> Numeric<TKey>((Func<T, TKey> ToKey, Func<TKey, Fin<T>> FromKey) form) where TKey : notnull {
-            Option<Type> key = Some(typeof(TKey));
             bool integral = Type.GetTypeCode(typeof(TKey)) is >= TypeCode.SByte and <= TypeCode.UInt64;
             Fin<T> Read(double number)
                 => Domain.Numbered<TKey>(None, number).ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TKey)))
                     .Bind(static made => made).Bind(form.FromKey);
             Fin<double> Number(T value) => Domain.Number(form.ToKey(value)).ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TKey)));
-            return Pair<T, double>(key, number => Read(integral ? double.Round(number, MidpointRounding.AwayFromZero) : number), Number)
-                + Pair<T, int>(key, number => Read(number), value => Number(value).Bind(static number => Try.lift(() => {
+            return Pair<T, double>(number => Read(integral ? double.Round(number, MidpointRounding.AwayFromZero) : number), Number)
+                + Pair<T, int>(number => Read(number), value => Number(value).Bind(static number => Try.lift(() => {
                     IntegerConversions.Convert(number, out int whole);
                     return whole;
                 }).Run()))
-                + Pair<T, BigInteger>(key, number => Read((double)number), value => Number(value).Bind(static number => Try.lift(() => new BigInteger(number)).Run()));
+                + Pair<T, BigInteger>(number => Read((double)number), value => Number(value).Bind(static number => Try.lift(() => new BigInteger(number)).Run()));
         }
     }
 }

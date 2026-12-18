@@ -86,10 +86,11 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
             select made with { Findings = made.Unused(Operation == SetOperation.Union ? operands.All.Count : operands.First.Count) }).Bracket());
 
     private static Fin<Shapes<Brep>> Covered(double tolerance, Seq<Brep> inputs, Seq<Brep> regions) {
-        Seq<(int Index, Brep Brep, BoundingBox Bounds)> candidates = regions.Map(static (region, index) => (Index: index, Brep: region, Bounds: region.GetBoundingBox(accurate: true))).Strict();
+        Seq<(int Index, Brep Brep, BoundingBox Bounds)> candidates = regions
+            .Map(static (region, index) => (Index: index, Brep: region, Bounds: region.GetBoundingBox(accurate: true))).Strict();
         return from owners in Calls.Each(inputs, (operand, input) => Calls.Each(toSeq(operand.Faces), (face, _) =>
                    face.InteriorPoint().Bind(point => candidates.Find(row =>
-                           row.Bounds.ClosestPoint(point).DistanceTo(point) <= tolerance && row.Brep.ClosestPoint(point).DistanceTo(point) <= tolerance)
+                           row.Bounds.ClosestPoint(point).DistanceTo(point) <= tolerance && row.Brep.ClosestPoint(point, out _, out _, out _, out _, tolerance, out _))
                        .Map(row => (Region: row.Index, Input: input))
                        .ToFin(Fault.Of(RhinoReason.Missing, point, input)))))
                let byRegion = owners.Flatten().Distinct().ToLookup(static entry => entry.Region, static entry => entry.Input)

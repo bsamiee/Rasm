@@ -33,6 +33,16 @@ public sealed class CurvePointTests {
             });
 
     [Fact]
+    public void EachSideOfAKinkReportsTheTangentOfItsOwnSegment() {
+        using PolylineCurve corner = new([Point3d.Origin, new Point3d(1d, 0d, 0d), new Point3d(1d, 1d, 0d)]);
+        CurveAddress.Along kink = new(CurveMeasure.Parameter, 1d);
+        CurvePoint below = corner.At(kink, side: CurveEvaluationSide.Below).ThrowIfFail();
+        CurvePoint above = corner.At(kink, side: CurveEvaluationSide.Above).ThrowIfFail();
+        Assert.True(below.Tangent.EpsilonEquals(Vector3d.XAxis, RhinoMath.SqrtEpsilon), $"{below.Tangent}");
+        Assert.True(above.Tangent.EpsilonEquals(Vector3d.YAxis, RhinoMath.SqrtEpsilon), $"{above.Tangent}");
+    }
+
+    [Fact]
     public void CubicMomentCurveJetReportsItsNonzeroCurvatureAndTorsion() {
         using NurbsCurve cubic = NurbsCurve.Create(
             periodic: false, 3, [Point3d.Origin, new Point3d(1d / 3d, 0d, 0d), new Point3d(2d / 3d, 1d / 3d, 0d), new Point3d(1d, 1d, 1d)]);

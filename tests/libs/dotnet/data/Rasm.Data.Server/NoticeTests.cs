@@ -42,6 +42,20 @@ public sealed class NoticeTests(PostgresCluster cluster) {
         Assert.Equal(Some(Message), notices.Last.Bind(static notice => notice.Data));
     }
 
+    [Fact]
+    public async Task AFollowOverABorrowedDataSourceIsRefusedUntilItsReplicationSettingsAreStated() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        await using NpgsqlDataSource borrowed = NpgsqlDataSource.Create(direct);
+        Assert.Null(new NpgsqlConnectionStringBuilder(borrowed.ConnectionString).Password);
+        PostgresConnections connections = new(borrowed);
+        Operation<Source<ChangeNotice>> follow = ChangeNotice.Follow("audit", ["edits"]);
+        await using Store store = await (address with { Connections = connections }).Open(PostgresCluster.Now).RunAsync(token);
+        _ = Expect.FailedReason(store.Check(follow), DataReason.Invalid);
+        await using Store stated = await (address with { Connections = connections with { Replication = direct } }).Open(PostgresCluster.Now).RunAsync(token);
+        Assert.True(stated.Check(follow).IsSucc);
+    }
+
     [Fact(Timeout = 60_000)]
     public async Task AReconnectedListenerInvalidatesItsOldViewBeforeForwardingNewChanges() {
         CancellationToken token = TestContext.Current.CancellationToken;

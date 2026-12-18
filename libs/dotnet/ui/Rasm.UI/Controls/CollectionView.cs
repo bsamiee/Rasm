@@ -125,7 +125,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Seq<View>(new Flex(PhysicalAxis.Horizontal,
                 (Children.IsSome, row.Item.Face.Body.IsEmpty) switch {
                     (true, _) => row.Indented(Toggling),
-                    (false, false) => [Disclosure.Drawn(Opened(row.Key), Toggling(row.Key))],
+                    (false, false) => [Disclosure.Of(Opened(row.Key)).Drawn(Toggling(row.Key))],
                     (false, true) => [],
                 }
                 + Faced(context, row.Key, row.Item.Face, held, list.Thumbnail.Filter(_ => row.Item.Face.Picture.IsSome)).Cons(
@@ -138,22 +138,22 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             })
             + (Opened(row.Key) ? Bodied(row.Item.Face, held, row.Key, Layout, Relaid, Pictures) : [])) {
-            BoxSizing = new BoxSizing(Sizing.Fill, list.RowHeight) { Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) },
+            BoxSizing = new BoxSizing(Sizing.Fill, list.RowHeight) { Sticks = row.Disclosure.Expanded.Map(static _ => PhysicalAxis.Vertical) },
             Style = Look.None with { States = Marks(row.Item.Face) },
             Behavior = Behavior.None with { Menu = Acting(row.Item.Face.Actions, row.Item.Item) },
-            Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.ListItem, Label = row.Item.Face.Name, Expanded = row.Open },
+            Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.ListItem, Label = row.Item.Face.Name, Expanded = row.Disclosure.Expanded },
         };
 
     private Seq<View> Trailing(Key key, Item<T> face, Snapshot<T> held)
         => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq()
-            + face.Value.Map(value => Form.Control(value, held).LabelledBy(key.Caption)).ToSeq()
+            + face.Value.Map(value => Form.Control(value, held).LabelledBy(key.Caption())).ToSeq()
             + (Arrangement is Arrangement.List { ExpandSelection: true } ? [] : Actioned(face.Actions, held));
 
     private View Faced(Context context, Key key, Item<T> face, Snapshot<T> held, Option<BoxSizing> thumbnail) {
-        View caption = Captioned(held, face, new Text(Find.Marked(face.Name, context.Format.Culture)) { Key = key.Caption, Role = TypeRole.Label, MaxLines = 1 });
+        View caption = Captioned(held, face, new Text(Find.Marked(face.Name, context.Format.Culture)) { Key = key.Caption(), Role = TypeRole.Label, MaxLines = 1 });
         Option<View> picture = face.Picture.Map(picture => LivePicture.Pictured(picture, Pictures));
-        Option<View> toggle = face.On.Map(on => Form.Control(on, held).LabelledBy(key.Caption));
-        Option<View> value = face.Value.Map(field => Form.Control(field, held).LabelledBy(key.Caption));
+        Option<View> toggle = face.On.Map(on => Form.Control(on, held).LabelledBy(key.Caption()));
+        Option<View> value = face.Value.Map(field => Form.Control(field, held).LabelledBy(key.Caption()));
         return face.Presentation.Map(draw => draw((caption, picture, toggle, value)))
             .IfNone(() => (from size in thumbnail
                            from shown in picture
@@ -483,6 +483,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             }).IfNone(() => new Item<Key>(key.Identifier)), chosen.Focused(held => held.Lead || keys.Head,
                 static (_, key) => new Selection.One(Some(key)))) {
                 Order = Ordering,
+                Ordered = Ordered,
+                Removable = Removable,
                 Hovered = Hovering(key => keyed.Find(key).Map(static row => row.Item)),
                 Activated = Activating(key => keyed.Find(key).Map(static row => row.Item)),
                 Content = Some<Func<Key, View>>(key => keyed.Find(key).Bind(row => Bodied(row.Face, Held([row.Item]), key, Layout, Relaid, Pictures).Head)

@@ -38,7 +38,8 @@ public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Fram
     public Point3d At => Frame.Origin;
 
     internal Option<FaceHit> Landed(Point3d point, double tolerance)
-        => Conversions.Present(At.DistanceTo(point) <= tolerance, this with { Frame = Frame with { Origin = point }, Plane = Plane.Map(held => held with { Origin = point }) });
+        => Conversions.Present(point).Filter(held => At.DistanceTo(held) <= tolerance)
+            .Map(held => this with { Frame = Frame with { Origin = held }, Plane = Plane.Map(plane => plane with { Origin = held }) });
 
     internal static Option<FaceHit> Of(ObjRef reference, Point3d near, double tolerance)
         => from found in Optional(reference.Object())
@@ -131,7 +132,7 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
            let point = getter.Point()
            let tolerance = doc.ModelAbsoluteTolerance
            let view = viewport.Map(ViewFrame.Of)
-           let landed = last.Filter(move => move.Pointer.DistanceTo(point) <= tolerance && view.Exists(frame => frame.Viewport == move.View.Viewport))
+           let landed = last.Filter(move => Conversions.Present(point).Exists(held => move.Pointer.DistanceTo(held) <= tolerance) && view.Exists(frame => frame.Viewport == move.View.Viewport))
            from touched in Scopes.Acquired(Calls.Maybe(() => getter.PointOnObject())).Scoped(Some(scope))
            from snap in PointSnap.Read(getter, point, touched)
            let face = landed.Bind(static move => move.Face) || touched.Bind(reference => FaceHit.Of(reference, point, tolerance))

@@ -38,6 +38,9 @@ public sealed record SolutionReport(SolutionId Id, SolutionPhase Phase, NodaTime
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Solutions {
+    private static readonly Lock s_gate = new();
+    private static readonly Atom<(int Depth, bool Prior, Seq<SolutionServer> Servers)> s_pause = Atom((Depth: 0, Prior: false, Servers: Seq<SolutionServer>()));
+
     public static IO<SolutionReport> Solve(Document document, SolutionMode mode = SolutionMode.Regular)
         => (from caller in cancelToken
             from source in use(() => CancellationTokenSource.CreateLinkedTokenSource(caller))
@@ -94,10 +97,22 @@ public static class Solutions {
 
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
         => (from servers in IO.lift(() => documents.Map(static document => document.Solution).Distinct().Strict())
-            from prior in IO.lift(static () => SolutionServer.EnableSolutions)
-            from resume in Scopes.Released(IO.lift(() => { SolutionServer.EnableSolutions = prior; })
-                >> when(prior, Calls.Each(servers.Map(static server => IO.lift(() => ignore(server.Start())))).Map(unit)).As())
-            from pause in IO.lift(() => { SolutionServer.EnableSolutions = false; })
+            from pause in IO.lift(() => {
+                lock (s_gate) {
+                    _ = s_pause.Swap(held => held.Depth is 0
+                        ? (1, SolutionServer.EnableSolutions, servers)
+                        : (held.Depth + 1, held.Prior, (held.Servers + servers).Distinct().Strict()));
+                    SolutionServer.EnableSolutions = false;
+                }
+            })
+            from resume in Scopes.Released(IO.lift(static () => {
+                lock (s_gate) {
+                    (int Depth, bool Prior, Seq<SolutionServer> Servers) released = s_pause.Swap(static held => held with { Depth = held.Depth - 1 });
+                    bool resumed = released is (0, true, _);
+                    SolutionServer.EnableSolutions = resumed;
+                    return resumed ? released.Servers : [];
+                }
+            }).Bind(static stopped => Calls.Each(stopped.Map(static server => IO.lift(() => ignore(server.Start())))).Map(unit)))
             from stopped in IO.lift(() => servers.Iter(static server => server.Stop()))
             from value in body
             select value).Bracket();

@@ -7,7 +7,6 @@ using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Quantization;
-using Rasm.Data.Records;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -49,7 +48,7 @@ public sealed class NightTests(Fixtures fixtures) {
         (FolderPath _, long free, long needed) = Assert.IsType<(FolderPath, long, long)>(
             Expect.FailedReason(checkedSpace.Accepted, RhinoReason.Unwritable).Subject);
         Assert.Equal(settings.DiskReserve + 4096, needed);
-        RunReading reading = new(None, false, None, checkedSpace, [view.Id]);
+        RunReading reading = new(None, Alive: false, None, checkedSpace, [view.Id]);
         Assert.Equal((1L, needed - free), Assert.Single(reading.SpaceShortage.ToSeq()));
     }
 
@@ -96,7 +95,7 @@ public sealed class NightTests(Fixtures fixtures) {
         QueuedRender front = QueuedRender.Of(seen);
         QueuedRender back = QueuedRender.Of(new RenderView.Active());
 
-        Seq<Guid> affected = await RhinoHost.RunAsync((IO.lift(() => {
+        Seq<Guid> affected = await RhinoHost.RunAsync(IO.lift(() => {
             RhinoViewport viewport = doc.Views.ActiveView.ActiveViewport;
             _ = viewport.ChangeToPerspectiveProjection(symmetricFrustum: true, lensLength: 50d);
             Point3d eye = new(0, -20, 5);
@@ -104,7 +103,7 @@ public sealed class NightTests(Fixtures fixtures) {
             _ = doc.NamedViews.Add(seen.View, viewport.Id);
             viewport.SetCameraLocations(new Point3d(0, -40, 10), eye);
             return doc.Objects.AddSphere(new Sphere(Point3d.Origin, 2));
-        }).Bind(id => QueueChecks.AffectedViews(doc, [back, front], [id]))).OnMainThread);
+        }).Bind(id => QueueChecks.AffectedViews(doc, [back, front], [id])).OnMainThread);
 
         Assert.Equal(Seq(front.Id), affected);
     }
@@ -242,7 +241,7 @@ public sealed class NightTests(Fixtures fixtures) {
             }, Some(saved.Batch))
             select finished).OnMainThread);
 
-        Assert.Equal([1, 2], rendered.ToArray());
+        Assert.Equal([1, 2], rendered);
         Assert.Equal(3L, completed.Completed);
         Assert.True(await RhinoHost.RunAsync((
             from previous in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Print, KeptSlot.Previous)

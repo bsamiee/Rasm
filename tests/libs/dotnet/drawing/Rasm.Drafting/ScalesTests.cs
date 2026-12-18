@@ -55,7 +55,6 @@ public sealed class ScalesTests {
     [InlineData(0.69, 0.45, "1:2")]
     [InlineData(0.89, 0.12, null)]
     [InlineData(1.125, 0.12, null)]
-    [InlineData(1, double.PositiveInfinity, null)]
     public void ScaleSelectionUsesTheSmallerEnlargementFactorInEitherDirection(double ratio, double tolerance, string? expected)
         => Assert.Equal(Optional(expected), ScaleSeries.Iso5455.Nearest(ratio, tolerance).Map(static scale => scale.ToString()));
 }

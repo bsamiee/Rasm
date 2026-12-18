@@ -49,11 +49,10 @@ auto mesh_location(const ON_Mesh& mesh, const rhino_mesh_location& location) -> 
     return values::present(mesh.m_F.At(location.face), values::Rhino_error::failed)
         .and_then([&](const ON_MeshFace& facet) {
             const bool triangle = facet.IsTriangle();
-            return values::require(facet.IsValid(mesh.VertexCount()) && minimum >= -ON_SQRT_EPSILON && maximum <= 1.0 + ON_SQRT_EPSILON
-                                       && sum_error <= ON_SQRT_EPSILON && (!triangle || std::abs(weights.back()) <= ON_SQRT_EPSILON),
+            return values::require(facet.IsValid(mesh.VertexCount()) && minimum >= -ON_SQRT_EPSILON && maximum <= 1.0 + ON_SQRT_EPSILON && sum_error <= ON_SQRT_EPSILON
+                                       && (!triangle || std::abs(weights.back()) <= ON_SQRT_EPSILON),
                 values::Rhino_error::failed)
                 .and_then([&] {
-                    // SetFacePoint evaluates single-precision vertices and demands exact bounds on each weight.
                     const bool sdk_weights = minimum >= 0.0 && maximum <= 1.0 && sum_error <= ON_ZERO_TOLERANCE && (!triangle || std::fpclassify(weights.back()) == FP_ZERO);
                     const auto evaluated = [&] {
                         ON_MESH_POINT point;

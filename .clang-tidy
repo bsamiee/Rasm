@@ -207,7 +207,7 @@ CustomChecks:
       Diagnostic:
           - BindName: access
             Message: 'Alternative read through `std::get` or `std::get_if`, fold the variant through its `visit` member'
-    # A variant's `index` read as data, a digest or a key, tests no alternative, and a comparison, branch, or subscript over it does
+    # A variant's `index` read as data, a digest or a key, tests no alternative, and a comparison, branch, or subscript over it does, as does a return handing the tag to a caller that tests it
     - Name: type-test
       Query: |-
           let indexed ignoringParenImpCasts(cxxMemberCallExpr(callee(cxxMethodDecl(hasName("index"), ofClass(hasName("::std::variant"))))).bind("test"))
@@ -220,6 +220,7 @@ CustomChecks:
           match conditionalOperator(hasCondition(indexed))
           match arraySubscriptExpr(hasIndex(indexed))
           match cxxOperatorCallExpr(hasOverloadedOperatorName("[]"), hasArgument(1, indexed))
+          match returnStmt(hasReturnValue(indexed))
       Diagnostic:
           - BindName: test
             Message: 'Type test on a variant, fold the variant through its `visit` member'
@@ -671,7 +672,7 @@ CustomChecks:
           let predicated expr(anyOf(callExpr(callee(functionDecl(hasName("::std::erase_if")))), cxxOperatorCallExpr(hasOverloadedOperatorName("()"), hasArgument(0, ignoringImplicit(declRefExpr(to(varDecl(hasAnyName("::std::ranges::views::filter", "::std::ranges::any_of", "::std::ranges::all_of", "::std::ranges::none_of", "::std::ranges::find_if", "::std::ranges::find_if_not", "::std::ranges::count_if", "::std::ranges::copy_if", "::std::ranges::remove_if", "::std::ranges::replace_if", "::std::ranges::partition", "::std::ranges::stable_partition")))))))))
           let own declRefExpr(to(parmVarDecl(hasAncestor(lambdaExpr(equalsBoundNode("predicate"))))))
           let constant expr(unless(callExpr()), unless(hasDescendant(callExpr())), unless(own), unless(hasDescendant(own)))
-          match callExpr(predicated, user, hasAnyArgument(ignoringImplicit(lambdaExpr(lambdaExpr().bind("predicate"), has(compoundStmt(statementCountIs(1), has(returnStmt(hasReturnValue(constant)))))))))
+          match callExpr(predicated, user, hasAnyArgument(ignoringImplicit(lambdaExpr(lambdaExpr().bind("predicate"), has(cxxRecordDecl(has(cxxMethodDecl(hasOverloadedOperatorName("()"), hasBody(compoundStmt(statementCountIs(1), has(returnStmt(hasReturnValue(constant)))))))))))))
           let unread lambdaExpr(lambdaExpr().bind("presence"), unless(hasDescendant(declRefExpr(to(parmVarDecl(hasAncestor(lambdaExpr(equalsBoundNode("presence")))))))))
           match cxxMemberCallExpr(callee(cxxMethodDecl(hasAnyName("transform", "and_then"))), on(expr(hasType(held))), user, hasArgument(0, ignoringImplicit(expr(unread))))
       Diagnostic:

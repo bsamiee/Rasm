@@ -297,7 +297,7 @@ extern "C" rhino_status rhino_getter_guide_set(void* getter, const rhino_getter_
                     return fits<Getter>(stated).and_then([&] { return set(held, stated); });
                 });
             };
-            return values::flag_set_of(stated.flags).and_then([&](rhino_guide_flags) {
+            return values::require_main_thread().and_then([&] { return values::flag_set_of(stated.flags); }).and_then([&](rhino_guide_flags) {
                 return values::visit_enumerator(stated.kind,
                     values::Overloaded{
                         [&](magic_enum::enum_constant<rhino_getter_kind_point>) { return guided(guide_point); },
@@ -312,16 +312,18 @@ extern "C" rhino_status rhino_number_option_add(void* getter, const rhino_number
     return values::boundary(
         values::borrowed(index),
         [](CRhinoGet& held, const rhino_number_option& stated) {
-            return values::build_from(
-                [&](const ON_wString& english, const ON_wString& localized, double& value, rhino_number_format format) {
-                    const int added =
-                        held.AddCommandOptionNumber(CRhinoCommandOptionName{english.Array(), localized.Array()}, &value, nullptr, false, stated.range.t0, stated.range.t1, static_cast<int>(format));
-                    return values::require(added > 0, values::Rhino_error::declined).transform([added] { return added; });
-                },
-                values::wide_text(stated.english),
-                values::wide_text(stated.localized),
-                values::present(stated.value, values::Rhino_error::invalid),
-                values::enumerator_of(stated.format));
+            return values::require_main_thread().and_then([&] {
+                return values::build_from(
+                    [&](const ON_wString& english, const ON_wString& localized, double& value, rhino_number_format format) {
+                        const int added = held.AddCommandOptionNumber(
+                            CRhinoCommandOptionName{english.Array(), localized.Array()}, &value, nullptr, false, stated.range.t0, stated.range.t1, static_cast<int>(format));
+                        return values::require(added > 0, values::Rhino_error::declined).transform([added] { return added; });
+                    },
+                    values::wide_text(stated.english),
+                    values::wide_text(stated.localized),
+                    values::present(stated.value, values::Rhino_error::invalid),
+                    values::enumerator_of(stated.format));
+            });
         },
         values::borrowed(static_cast<CRhinoGet*>(getter)),
         values::borrowed(option));

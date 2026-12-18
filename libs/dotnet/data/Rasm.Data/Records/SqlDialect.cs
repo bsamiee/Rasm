@@ -5,6 +5,7 @@ using LinqToDB.DataProvider.PostgreSQL;
 using LinqToDB.Internal.DataProvider.PostgreSQL;
 using LinqToDB.Internal.DataProvider.SQLite;
 using LinqToDB.Mapping;
+using NodaTime;
 using NodaTime.Text;
 
 namespace Rasm.Data.Records;
@@ -32,16 +33,13 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
             : Fault.Of(DataReason.Unsupported, (Provider: Provider.GetType(), Row: typeof(T)));
 
     private Fin<string> Predicate<T>(EntityDescriptor entity, Filter<T> filter) where T : class
-        => filter switch {
-            Filter<T>.All { Terms.IsEmpty: true } => Boolean(value: true),
-            Filter<T>.All { Terms: var terms } => terms.Traverse(term => Predicate(entity, term)).As().Map(static parts => $"({string.Join(" AND ", parts)})"),
-            Filter<T>.Any { Terms.IsEmpty: true } => Boolean(value: false),
-            Filter<T>.Any { Terms: var terms } => terms.Traverse(term => Predicate(entity, term)).As().Map(static parts => $"({string.Join(" OR ", parts)})"),
-            Filter<T>.Not { Term: var term } => Predicate(entity, term).Map(static inner => $"NOT ({inner})"),
-            Filter<T>.IsNull { Column: var column } => entity.Described(column.MemberName).Map(static held => $"{Quoted(held.ColumnName)} IS NULL"),
-            Filter<T>.In { Column: var column, Values: var values } => entity.Described(column.MemberName).Bind(held => Membership(held, values)),
-            Filter<T>.Compare comparison => entity.Described(comparison.Column.MemberName).Bind(held => Compared(held, comparison)),
-        };
+        => filter.Fold<Fin<string>>(
+            parts => parts.IsEmpty ? Boolean(value: true) : parts.Traverse(identity).As().Map(static held => $"({string.Join(" AND ", held)})"),
+            parts => parts.IsEmpty ? Boolean(value: false) : parts.Traverse(identity).As().Map(static held => $"({string.Join(" OR ", held)})"),
+            static inner => inner.Map(static held => $"NOT ({held})"),
+            comparison => entity.Described(comparison.Column.MemberName).Bind(held => Compared(held, comparison)),
+            members => entity.Described(members.Column.MemberName).Bind(held => Membership(held, members.Values)),
+            absent => entity.Described(absent.Column.MemberName).Map(static held => $"{Quoted(held.ColumnName)} IS NULL"));
 
     private Fin<string> Membership(ColumnDescriptor column, Seq<FilterValue> values)
         => values.IsEmpty
@@ -84,7 +82,7 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
             FilterValue.Timestamp { Value: var instant } => IsPostgres
                 ? $"timestamptz '{InstantPattern.ExtendedIso.Format(instant)}'"
                 : instant.ToUnixTimeTicks().ToString(CultureInfo.InvariantCulture),
-            FilterValue.CalendarDate { Value: var date } => $"{(IsPostgres ? "date " : "")}'{LocalDatePattern.Iso.Format(date)}'",
+            FilterValue.CalendarDate { Value: var date } => $"{(IsPostgres ? "date " : "")}'{LocalDatePattern.Iso.Format(date.WithCalendar(CalendarSystem.Iso))}'",
             FilterValue.Binary { Value: var bytes } => IsPostgres
                 ? $"E'\\\\x{Convert.ToHexString(bytes.AsSpan())}'::bytea"
                 : $"X'{Convert.ToHexString(bytes.AsSpan())}'",

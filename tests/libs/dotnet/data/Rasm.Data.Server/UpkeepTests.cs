@@ -132,17 +132,18 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         CancellationToken token = TestContext.Current.CancellationToken;
         (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         (string other, PostgresAddress _) = await cluster.DatabaseAsync(token);
-        string schema = $"subscriptions_{Guid.NewGuid():N}";
-        string local = $"{schema}_expired";
-        string remote = $"{schema}_live";
+        PostgresAddress owned = address with { DatabaseSchema = $"subscriptions_{Guid.NewGuid():N}" };
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlDataSource neighbor = NpgsqlDataSource.Create(other);
+        await using NpgsqlCommand ownName = db.CreateCommand($"SELECT {PostgresSources.Slot(owned, "expired")}");
+        await using NpgsqlCommand foreignName = neighbor.CreateCommand($"SELECT {PostgresSources.Slot(owned, "live")}");
+        string local = Assert.IsType<string>(await ownName.ExecuteScalarAsync(token));
+        string remote = Assert.IsType<string>(await foreignName.ExecuteScalarAsync(token));
         await using NpgsqlCommand own = db.CreateCommand($"SELECT pg_create_logical_replication_slot('{local}', 'pgoutput')");
         await using NpgsqlCommand foreign = neighbor.CreateCommand($"SELECT pg_create_logical_replication_slot('{remote}', 'pgoutput')");
         _ = await own.ExecuteNonQueryAsync(token);
         _ = await foreign.ExecuteNonQueryAsync(token);
-        await using Store store = await (address with { DatabaseSchema = schema }).Open(
-            PostgresCluster.Now.Map(static at => at + NodaTime.Duration.FromDays(2))).RunAsync(token);
+        await using Store store = await owned.Open(PostgresCluster.Now.Map(static at => at + NodaTime.Duration.FromDays(2))).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Retention retention = new(SilentSubscribers: NodaTime.Duration.FromDays(1));
         _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, retention)).RunAsync(token);
@@ -150,6 +151,29 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
             SELECT array_agg(slot_name::text) FROM pg_replication_slots WHERE slot_name IN ('{local}', '{remote}')
             """);
         Assert.Equal([remote], Assert.IsType<string[]>(await remaining.ExecuteScalarAsync(token)));
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task SubscriberRetentionKeepsTheSlotOfASchemaWhoseNameExtendsItsOwn() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
+        PostgresAddress owner = address with { DatabaseSchema = $"sales_{Guid.NewGuid():N}" };
+        PostgresAddress extended = owner with {
+            DatabaseSchema = $"{owner.DatabaseSchema}_east",
+            Connections = owner.Connections with { Replication = new NpgsqlConnectionStringBuilder(direct) { Password = "refused" }.ConnectionString },
+        };
+        await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
+        await using NpgsqlCommand slots = db.CreateCommand("SELECT count(*) FROM pg_replication_slots WHERE database = current_database()");
+        await using (Store neighbor = await extended.Open(PostgresCluster.Now).RunAsync(token)) {
+            Source<ChangeNotice> feed = await neighbor.Run(ChangeNotice.Follow("sync", ["edits"])).RunAsync(token);
+            _ = await feed.ReduceIO(unit, static (held, _) => Reduced.DoneIO(held)).RequireFailureAsync();
+        }
+
+        Assert.Equal(1L, await slots.ExecuteScalarAsync(token));
+        await using Store store = await owner.Open(PostgresCluster.Now.Map(static at => at + NodaTime.Duration.FromDays(2))).RunAsync(token);
+        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention(SilentSubscribers: NodaTime.Duration.FromDays(1)))).RunAsync(token);
+        Assert.Equal(1L, await slots.ExecuteScalarAsync(token));
     }
 
     [Fact]

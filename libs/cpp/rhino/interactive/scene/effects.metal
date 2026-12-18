@@ -46,16 +46,11 @@ static inline auto repeated_position(const float along, const float repeat) -> f
 }
 
 static inline auto sample_stops(const device Gradient_stop* const stops, const uint count, const float at) -> float4 {
-    const auto resolved = [&] {
-        const uint index = partition_point(0U, count, [&](const uint middle) { return stops[middle].position < at; });
-        const uint upper_index = metal::min(index, count - 1U);
-        const uint lower_index = upper_index > 0U ? upper_index - 1U : 0U;
-        const Gradient_stop lower = stops[lower_index];
-        const Gradient_stop upper = stops[upper_index];
-        const float blend = safe_div(at - lower.position, upper.position - lower.position, 0.0F);
-        return index == 0U || index == count ? float4(stops[upper_index].color) : metal::mix(float4(lower.color), float4(upper.color), blend);
-    };
-    return count > 0U ? resolved() : float4(0.0F);
+    const uint index = partition_point(0U, count, [&](const uint middle) { return stops[middle].position < at; });
+    const uint upper_index = metal::min(index, count - 1U);
+    const Gradient_stop lower = stops[metal::max(upper_index, 1U) - 1U];
+    const Gradient_stop upper = stops[upper_index];
+    return index == 0U || index == count ? float4(upper.color) : metal::mix(float4(lower.color), float4(upper.color), safe_div(at - lower.position, upper.position - lower.position, 0.0F));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -84,7 +79,7 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     const float speed = metal::sqrt(draw.y);
     const float elapsed = uniforms.progress;
     const float2 offset = bearing(draw.x * math_tau) * speed * elapsed * (2.0F - elapsed) - float2(0.0F, elapsed * elapsed);
-    return Dust{float4(uniforms.center + uniforms.extent * offset, 0.0F, 1.0F), 1.0F + (1.0F - elapsed) * 3.0F * speed};
+    return Dust{float4(uniforms.center + uniforms.extent * offset, 0.0F, 1.0F), (1.0F + (1.0F - elapsed) * 3.0F * speed) * uniforms.weight};
 }
 
 [[fragment]] auto dust(const float2 point [[point_coord]], constant float4& color [[buffer(0)]]) -> float4 {

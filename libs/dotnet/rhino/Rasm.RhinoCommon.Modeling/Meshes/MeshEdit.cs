@@ -191,9 +191,11 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                 IO<Mesh> next = Scopes.Transfer(Calls.Of(() => Mesh.CreateRefinedLoopMesh(prior, formula, pass)), made => IO.lift(() => {
                     bool[] naked = prior.GetNakedEdgePointStatus();
                     bool textured = made.TextureCoordinates.Count > 0;
+                    Point3d[] exact = prior.Vertices.ToPoint3dArray();
+                    made.Vertices.UseDoublePrecisionVertices |= prior.Vertices.UseDoublePrecisionVertices;
                     bool restored = prior.Vertices.ToPoint3fArray().Index().DistinctBy(static point => point.Item).Index()
                         .Where(pair => naked[pair.Item.Index])
-                        .All(pair => made.Vertices.SetVertex(pair.Index, pair.Item.Item)
+                        .All(pair => made.Vertices.SetVertex(pair.Index, exact[pair.Item.Index])
                             && (!textured || made.TextureCoordinates.SetTextureCoordinate(pair.Index, prior.TextureCoordinates[pair.Item.Index])));
                     return Fault.Unless(restored, RhinoReason.Declined, level).Map(_ => fun(made.RebuildNormals)().Return(made));
                 }));

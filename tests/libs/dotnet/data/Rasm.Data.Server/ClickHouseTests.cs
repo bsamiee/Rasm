@@ -63,6 +63,25 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         Assert.Empty(await store.Run(StoreSchema.Reconcile(SchemaMode.PlanOnly)).RunAsync(token));
     }
 
+    [Fact]
+    public async Task ARebuildThatCarriesNoColumnIsBlockedEvenWithConsentAndKeepsTheRows() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        string connection = await server.DatabaseAsync(token);
+        await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
+        await using DbCommand create = raw.CreateCommand("CREATE TABLE samples (Legacy Int64) ENGINE = MergeTree ORDER BY tuple()");
+        _ = await create.ExecuteNonQueryAsync(token);
+        await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (5), (8)");
+        _ = await seed.ExecuteNonQueryAsync(token);
+        StoreSchema retiring = StoreSchema.Empty.Entity<Sample>(
+            static map => map.HasAttribute(new TableAttribute("samples") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
+            retirements: [new Retirement<Sample>.DroppedColumn("Legacy")]);
+        ClickHouseAddress address = new ClickHouseAddress(connection, retiring).WithTable(new TableStorage<Sample>(s_replacing, [s_id]));
+        await using Store store = await address.Open(s_now).RunAsync(token);
+        _ = await Expect.FailReasonAsync(store.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)), DataReason.SchemaBlocked);
+        await using DbCommand total = raw.CreateCommand("SELECT sum(Legacy) FROM samples");
+        Assert.Equal(13L, await total.ExecuteScalarAsync(token));
+    }
+
     public static TheoryData<WriteMode> Replacements => [WriteMode.Update, WriteMode.Upsert, WriteMode.Merge];
 
     [Theory]

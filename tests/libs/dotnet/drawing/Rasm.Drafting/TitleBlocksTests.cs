@@ -26,7 +26,7 @@ public sealed class TitleBlocksTests {
 
     [Fact]
     public void AFullThreeLetterRevisionCannotWrapBackToTheFirstIssue()
-        => Assert.Equal(RevisionAlphabet.Asme.Count + 1, RevisionIndex.FromLetters(RevisionAlphabet.Asme, "YYY").ThrowIfFail().Next()
+        => Assert.Equal(20 + 20 * 20 + 20 * 20 * 20 + 1, RevisionIndex.FromLetters(RevisionAlphabet.Asme, "YYY").ThrowIfFail().Next()
             .RequireFailure().Single<DraftingReason.RevisionOrdinal>().Ordinal);
 
     // --- [ISSUE]

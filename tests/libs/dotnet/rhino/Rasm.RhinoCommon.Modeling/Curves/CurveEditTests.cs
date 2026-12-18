@@ -42,7 +42,9 @@ public sealed class CurveEditTests {
     public async Task AdjacentChamfersTouchingOrOverlappingFailAsOutOfRange(double before) {
         using Curve path = new PolylineCurve([Point3d.Origin, new Point3d(4d, 0d, 0d), new Point3d(4d, 2d, 0d), new Point3d(8d, 2d, 0d)]);
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(new CurveEdit.ChamferCorners(before, 1d).Run(ModelGrid.Model, path), RhinoReason.OutOfRange);
-        Assert.Equal(Some(1), fault.Index);
+        (double firstEnd, double secondStart) = Assert.IsType<(double, double)>(fault.Subject);
+        Assert.Equal(5d, firstEnd, ModelGrid.Model.Absolute);
+        Assert.Equal(6d - before, secondStart, ModelGrid.Model.Absolute);
     }
 
     [Fact]

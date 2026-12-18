@@ -20,6 +20,11 @@ public sealed class FractionTests {
     public void ACheckedFractionRejectsEverySideOfItsClosedInterval(float value) => Expect.FailedReason(Fraction.Validated(value), UIReason.Range);
 
     [Theory]
+    [InlineData(0f)]
+    [InlineData(1f)]
+    public void ACheckedFractionKeepsBothEndpointsOfItsClosedInterval(float value) => Assert.Equal(value, (float)Fraction.Validated(value).ThrowIfFail());
+
+    [Theory]
     [InlineData(-5f, 0f)]
     [InlineData(5f, 1f)]
     public void ExtrapolatedFractionsStopAtTheReachedEndpoint(float progress, float endpoint) {

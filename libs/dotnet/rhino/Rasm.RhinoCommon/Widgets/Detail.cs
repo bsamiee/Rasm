@@ -76,20 +76,18 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
 
     // --- [DRAWING]
 
-    public Fin<Widget> In(RhinoViewport viewport, SolvedTheme theme) {
-        double dpi = viewport.ParentView.DisplayPipeline.DpiScale;
-        RhinoDoc document = viewport.ParentView.Document;
-        QuantityFormat format = RhinoQuantities.Of(document).Rescaled(LengthUnit.Scale(in LengthUnit.Meters, document.ModelUnits));
-        SKSize side = new((float)(2d * Radius), (float)(2d * Radius));
-        return from valid in Fault.Unless(Radius is > 0d and < double.PositiveInfinity && !Sites.IsEmpty, RhinoReason.OutOfRange, (Radius, Sites.Count))
-               from palette in RhinoTheme.HostPalette.RunSafe()
-               let read = (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)))
-               from ground in read(RhinoTheme.ViewportBackground)
-               let sheet = new Sheet(Radius, theme, binding => RhinoTheme.Resolved(binding, read, ground, 0d), readout => readout.Written(format, ScalarScope.Still))
-               from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius)))
-               from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, side, Some((float)dpi)).RunSafe()
-               select Framed(pixels, Sited(viewport, dpi));
-    }
+    public Fin<Widget> In(RhinoViewport viewport, SolvedTheme theme)
+        => from view in Optional(viewport.ParentView).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
+           let dpi = view.DisplayPipeline.DpiScale
+           let format = RhinoQuantities.Of(view.Document).Rescaled(LengthUnit.Scale(in LengthUnit.Meters, view.Document.ModelUnits))
+           from valid in Fault.Unless(Radius is > 0d and < double.PositiveInfinity && !Sites.IsEmpty, RhinoReason.OutOfRange, (Radius, Sites.Count))
+           from palette in RhinoTheme.HostPalette.RunSafe()
+           let read = (Func<ThemeKey, Fin<Unicolour>>)(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)))
+           from ground in read(RhinoTheme.ViewportBackground)
+           let sheet = new Sheet(Radius, theme, binding => RhinoTheme.Resolved(binding, read, ground, 0d), readout => readout.Written(format, ScalarScope.Still))
+           from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius)))
+           from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, new SKSize((float)(2d * Radius), (float)(2d * Radius)), Some((float)dpi)).RunSafe()
+           select Framed(pixels, Sited(viewport, dpi));
 
     private Widget Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift) {
         PartFrame facing = new PartFrame.Facing(Source);

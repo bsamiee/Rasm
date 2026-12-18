@@ -105,6 +105,13 @@ TEST_CASE("A malformed code point loses only itself while earlier UTF-16 rows re
     CHECK(std::wstring_view{decoded->Array(), static_cast<std::size_t>(decoded->Length())} == L"水�🦏");
 }
 
+TEST_CASE("A text whose units hold a NUL is refused before a terminated Rhino string can truncate it", "[rhino][values]") {
+    constexpr std::array<std::uint16_t, 3> units{u'a', u'\0', u'b'};
+    const auto split = GENERATE(1UZ, 2UZ, 3UZ);
+    const rhino_text text{.units = units.data(), .count = split};
+    CHECK(rhino::values::wide_text(text) == (split == 1UZ ? std::expected<ON_wString, rhino::values::Rhino_error>{L"a"} : std::unexpected{rhino::values::Rhino_error::invalid}));
+}
+
 TEST_CASE("Invalid radii and finite nonpositive lengths report different reasons", "[rhino][values]") {
     const auto [value, reason] = GENERATE(table<double, rhino::values::Rhino_error>(
         {{ON_UNSET_VALUE, rhino::values::Rhino_error::invalid},

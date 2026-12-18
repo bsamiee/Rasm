@@ -67,11 +67,13 @@ public closed record BrepEdit : GeometryEdit<Brep> {
 
         internal IO<(Brep Piece, Option<Line> Deviation)> Fit(Conditions conditions, Brep brep)
             => Calls.OnGeometry([brep],
-                from bounded in IO.lift(() => (brep.Within(ComponentIndexType.BrepFace, [Face]), brep.Within(ComponentIndexType.BrepEdge, [Edge])).Apply(static (_, _) => unit).As())
+                from bounded in IO.lift(() => (brep.Within(ComponentIndexType.BrepFace, [Face]), brep.Within(ComponentIndexType.BrepEdge, [Edge]))
+                    .Apply(static (_, _) => unit).As())
                 from degree in IO.lift(Fault.Unless(Degree >= 0, RhinoReason.OutOfRange, Degree))
                 from knots in IO.lift(Calls.Each(Knots, static (knot, index) => Fault.Unless(knot is >= 0d and <= 1d, RhinoReason.OutOfRange, knot, index)))
                 from answer in IO.lift(() => (
-                    Refit: brep.Faces[Face].RefitTrim(brep.Edges[Edge], Knots, Degree, BezierSections, conditions.Tolerances.Absolute, out Line deviation, out RefitTrimFailure failure),
+                    Refit: brep.Faces[Face].RefitTrim(brep.Edges[Edge], Knots, Degree, BezierSections,
+                        conditions.Tolerances.Absolute, out Line deviation, out RefitTrimFailure failure),
                     Deviation: Conversions.Present(deviation),
                     Failure: failure))
                 from fitted in Calls.Maybe(() => answer.Refit)
@@ -197,12 +199,14 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             RebuildEdges rebuild => Step.At<Brep>(ComponentIndexType.BrepFace, rebuild.Faces, (brep, held) =>
                 held.ForAll(face => rebuild.Rebuilt(brep.Faces[face], conditions.Tolerances.Absolute))),
             SplitFace split => Step.Then<Brep>(brep => Calls.OnGeometry([.. split.Cutters],
-                IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [split.Face])).Bind(_ => Calls.Of(() => brep.Faces[split.Face].Split(split.Cutters, conditions.Tolerances.Absolute))))),
+                IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [split.Face]))
+                    .Bind(_ => Calls.Of(() => brep.Faces[split.Face].Split(split.Cutters, conditions.Tolerances.Absolute))))),
             DeleteFaces { Faces: var faces } => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))
                 .Bind(held => Calls.Of(() => brep.DuplicateSubBrep(Enumerable.Range(0, brep.Faces.Count).Except(held))))),
             FlipFaces { Faces: var faces } => Step.Write<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces)
                 .Map(held => held.Iter(face => brep.Faces[face].OrientationIsReversed ^= true)))),
-            Shrink { Faces: var faces, Keep: var keep } => Step.At<Brep>(ComponentIndexType.BrepFace, faces, (brep, held) => held.ForAll(face => brep.Faces[face].ShrinkFace(keep))),
+            Shrink { Faces: var faces, Keep: var keep } => Step.At<Brep>(ComponentIndexType.BrepFace, faces,
+                (brep, held) => held.ForAll(face => brep.Faces[face].ShrinkFace(keep))),
             ShrinkToEdge { Face: var face } => Step.At<Brep>(ComponentIndexType.BrepFace, [face], (brep, _) => brep.Faces[face].ShrinkSurfaceToEdge()),
             Untrim trim => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, trim.Faces))
                 .Bind(faces => EditStage.InPlace<Brep>().Apply(brep, faces.Map(face => Step.Then<Brep>(current => Calls.Of(() => trim.KeepHoles
@@ -234,7 +238,8 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             PushPull { Face: var face, By: var by } => Faced(face, (brep, _) => brep.PushPullExtend(face, by, conditions.Tolerances.Absolute)),
             Straighten => Step.Then<Brep>(brep => IO.lift(() => Native.Geometry<Brep>(
                     this,
-                    made => ModelingNative.rhino_fit_create((void*)Interop.NativeGeometryConstPointer(brep), rhino_fit_kind.straighten, conditions.Tolerances.Absolute, (void**)made),
+                    made => ModelingNative.rhino_fit_create((void*)Interop.NativeGeometryConstPointer(brep), rhino_fit_kind.straighten,
+                        conditions.Tolerances.Absolute, (void**)made),
                     brep)
                 .Found
                 .Map(straightened => straightened.IfNone(brep)))),
@@ -281,7 +286,8 @@ public closed record BrepEdit : GeometryEdit<Brep> {
                     piece => IO.lift(Conversions.Cast<Brep>(piece, combine)
                         .Bind(solid => Fault.Unless(made.Item2 || !combine.Complete, RhinoReason.Declined, (combine.Vertices, combine.Edges)).Map(_ => solid))))
                 select accepted),
-            CollapseEdge collapse => Step.Then<Brep>(brep => IO.lift(() => (brep.Within(ComponentIndexType.BrepEdge, [collapse.Edge]), brep.Within(ComponentIndexType.BrepVertex, collapse.Vertex.ToSeq()))
+            CollapseEdge collapse => Step.Then<Brep>(brep => IO.lift(() => (brep.Within(ComponentIndexType.BrepEdge, [collapse.Edge]),
+                brep.Within(ComponentIndexType.BrepVertex, collapse.Vertex.ToSeq()))
                     .Apply(static (_, _) => unit).As())
                 .Bind(_ => Applied(brep, new() {
                     kind = rhino_brep_edit_kind.collapse_edge,
@@ -302,8 +308,8 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             Move move => Step.Write<Brep>(brep => IO.lift(() => brep.Within(move.Components))
                 .Bind(held => Calls.Accepted(() => brep.TransformComponent(
                     held, move.By, conditions.Tolerances.Absolute, move.TimeLimit.Map(static span => span.TotalSeconds).IfNone(0d), move.MultipleThreads)))),
-            Extrude extrusion => Step.Then<Brep>(brep => Calls.OnGeometry([extrusion.Path], Calls.Of(() => brep.CreateExtrusion(extrusion.Path, extrusion.Capped)))),
-            Cap => Step.Then<Brep>(brep => Calls.Of(() => brep.CapPlanarHoles(conditions.Tolerances.Absolute))),
+            Extrude extrusion => Step.Then<Brep>(brep => Calls.OnGeometry([extrusion.Path], Calls.Of(() => brep.CreateExtrusion(extrusion.Path, extrusion.Capped)).Bind(Outward))),
+            Cap => Step.Then<Brep>(brep => Calls.Of(() => brep.CapPlanarHoles(conditions.Tolerances.Absolute)).Bind(Outward)),
             Flip => Step.Write<Brep>(static brep => IO.lift(brep.Flip)),
             Repair => Step.Of<Brep>(brep => brep.Repair(conditions.Tolerances.Absolute)),
             Standardize => Step.Write<Brep>(static brep => IO.lift(brep.Standardize).Bind(_ => IO.lift(brep.Compact))),
@@ -314,6 +320,8 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             ChangeSeam { Face: var face, Direction.Index: var direction, At: var at } =>
                 Faced(face, (_, held) => Brep.ChangeSeam(held, direction, at, conditions.Tolerances.Absolute)),
         };
+
+    internal static IO<Brep> Outward(Brep made) => when(made.SolidOrientation is BrepSolidOrientation.Inward, IO.lift(made.Flip)).As().Map(_ => made);
 
     private static Step<Brep> Faced(int face, Func<Brep, BrepFace, Brep?> made)
         => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face])).Bind(_ => Calls.Of(() => made(brep, brep.Faces[face]))));

@@ -149,7 +149,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
     }
 
     private View Dragged(HashMap<Key, Vector2> positions, HashMap<Key, View> faces, HashMap<Key, SKRect> boxes, HashMap<Socket, Slot> slots, Seq<(NodeFrame Frame, SKRect Box)> frames)
-        => new Part.Drag<HashMap<Key, Vector2>>(Positions.IfNone(() => new Bound<HashMap<Key, Vector2>>(s_positions, nameof(Positions), Some(positions), static _ => unitIO)), Gripped) {
+        => new Part.Drag<HashMap<Key, Vector2>>(Positions.IfNone(() => new Bound<HashMap<Key, Vector2>>(s_positions, nameof(Positions), None, static _ => unitIO)) with { Value = Some(positions) }, Gripped) {
             Chosen = Chosen,
             Marquee = Marquee,
             Snaps = Snaps,

@@ -181,11 +181,11 @@ auto check(const Rows& rows, const rhino_motion& motion) -> std::expected<void, 
     return values::all(within(rows.scalars.size(), motion.spans, pair),
         within(rows.components.size(), motion.components),
         values::require(motion.spans.count == 0U || motion.spans.count == pair * motion.components.count, values::Rhino_error::invalid),
-        values::require(motion.axes < (1U << coordinates), values::Rhino_error::invalid),
+        values::require(motion.components.count != 0U && motion.axes < (1U << coordinates), values::Rhino_error::invalid),
         values::plane_of(motion.plane),
         values::flag_set_of(motion.flags),
         values::enumerator_of(motion.kind).and_then([&rows, &motion](rhino_motion_kind kind) {
-            return rides(motion) ? values::require(motion.components.count >= 1U, values::Rhino_error::invalid).and_then([&rows, &motion] { return within(rows.rails.size(), motion.rail); })
+            return rides(motion) ? within(rows.rails.size(), motion.rail)
                                  : values::require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count) || (kind == rhino_motion_kind_scale && motion.components.count == 1U),
                                        values::Rhino_error::invalid);
         }));

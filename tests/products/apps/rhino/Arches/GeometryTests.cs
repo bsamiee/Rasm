@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Arches.Tests;
 
-public sealed class GeometryTests(Springings feet) {
+public sealed class GeometryTests {
     [Fact]
     public Task TheStonesFillTheHalfAnnulusExceptForOneMortarBedPerInternalJoint()
         => Gen.Int[3, 15].Select(Gen.Int[1, 17], Gen.Int[2, 10], Gen.Int[2, 12], Gen.OneOf(0d, 0.025, 0.05)).SampleAsync(
@@ -42,7 +42,7 @@ public sealed class GeometryTests(Springings feet) {
     [InlineData(0d)]
     [InlineData(1d)]
     public async Task ADoubleKeystoneOccupiesTheMiddleSixtyDegreesAndOnlyItProjects(double projection) {
-        Arch arch = feet.Semicircle with {
+        Arch arch = Springings.Semicircle with {
             Ring = new ArchRing(1d, 2d) { Count = 4, KeyWidth = 2d, KeyProjection = projection },
         };
         using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, arch));
@@ -65,7 +65,7 @@ public sealed class GeometryTests(Springings feet) {
     [Fact]
     public Task AWallCutIncludesBothStiltsAndTheFullRingButLeavesThePiersBetweenBays()
         => Gen.Int[2, 5].Select(Gen.Int[1, 4], Gen.Int[1, 6]).SampleAsync(async (bays, stilt, depth) => {
-            Arch arch = feet.Semicircle with {
+            Arch arch = Springings.Semicircle with {
                 Stilt = stilt,
                 Ring = new ArchRing(1d, 0.5),
                 Row = new ArchRow(bays) { Pier = Some(3d) },
@@ -84,7 +84,7 @@ public sealed class GeometryTests(Springings feet) {
 
     [Fact]
     public async Task TheWallClearsTheProjectingKeyWithoutRemovingMasonryAboveItsNeighbors() {
-        Arch arch = feet.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 5, KeyWidth = 2d, KeyProjection = 1d } };
+        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 5, KeyWidth = 2d, KeyProjection = 1d } };
         using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, new Interval(0d, 2d)));
         Brep cut = Assert.Single(openings.Values);
         Assert.True(cut.IsPointInside(new(0d, 6.5, -1d), ModelGrid.Model.Absolute, strictlyIn: true));
@@ -95,7 +95,7 @@ public sealed class GeometryTests(Springings feet) {
     [Fact]
     public Task SplayingOneJambKeepsTheOtherPlumbAndCutsAHalfConicalFrustum()
         => Gen.Int[1, 4].Select(Gen.Int[1, 5]).SampleAsync(async (through, widening) => {
-            Arch arch = feet.Semicircle with {
+            Arch arch = Springings.Semicircle with {
                 Ring = new ArchRing(1d, through) { RightJamb = double.Atan2(widening, through) },
             };
             using Shapes<Brep> stones = await RhinoHost.RunAsync(ArchGeometry.Stones(ModelGrid.Model, arch));
@@ -148,7 +148,7 @@ public sealed class GeometryTests(Springings feet) {
 
     [Fact]
     public async Task AKeelWithARaisedKeystonePastItsHollowHaunchBuildsExactSolids() {
-        Arch arch = new(ArchShape.First(ArchType.Keel), feet.Span) {
+        Arch arch = new(ArchShape.First(ArchType.Keel), Springings.Span) {
             Ring = new ArchRing(2d, 1d) { Count = 13, Keystone = true, KeyProjection = 1.5 },
         };
         RingSection section = arch.Section.ToFin().ThrowIfFail();
@@ -164,7 +164,7 @@ public sealed class GeometryTests(Springings feet) {
 
     [Fact]
     public async Task AnEvenPointedArchWithMortarCutsAUniformVerticalCrownJoint() {
-        Arch arch = new(ArchShape.First(ArchType.Equilateral), feet.Span) {
+        Arch arch = new(ArchShape.First(ArchType.Equilateral), Springings.Span) {
             Ring = new ArchRing(1d, 2d) { Count = 6, Joint = 0.02 },
         };
         RingSection section = arch.Section.ToFin().ThrowIfFail();
@@ -184,7 +184,7 @@ public sealed class GeometryTests(Springings feet) {
 
     [Fact]
     public void SwitchingAKeystonedLancetIntoAnOgeeClampsItsProjectionInsideTheHollowCenter() {
-        Arch lancet = new(ArchShape.First(ArchType.Lancet), feet.Span) {
+        Arch lancet = new(ArchShape.First(ArchType.Lancet), Springings.Span) {
             Ring = new ArchRing(4d, 1d) { Count = 13, Keystone = true, KeyProjection = 2d },
         };
         Arch ogee = lancet with { Shape = ArchShape.First(ArchType.ThreeCenteredOgee) };
@@ -212,7 +212,7 @@ public sealed class GeometryTests(Springings feet) {
     [Fact]
     public Task TaperedVoussoirsHaveTheVolumeSweptBetweenTheirTwoRadialBeds()
         => Gen.Int[2, 8].Select(Gen.Int[12, 20]).SampleAsync(async (half, tenths) => {
-            Arch arch = feet.Semicircle with { Ring = new ArchRing(1d, 2d) { Foot = tenths / 10d, Count = 2 * half } };
+            Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Foot = tenths / 10d, Count = 2 * half } };
             using Shapes<Brep> blocks = await RhinoHost.RunAsync(ArchGeometry.Stones(ModelGrid.Model, arch));
             Assert.Equal(2 * half, blocks.Values.Count);
             Assert.All(blocks.Values, (block, index) => {
@@ -228,7 +228,7 @@ public sealed class GeometryTests(Springings feet) {
 
     [Fact]
     public async Task PullingDepthThroughTheFaceMovesTheWholeRingToTheOtherSide() {
-        ArchState state = new(feet.Semicircle with { Ring = new ArchRing(1d, 2d) }, [], 0.1);
+        ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d) }, [], 0.1);
         Arch moved = ArchGuides.Depth.Written(state, -0.35).ThrowIfFail().Arch;
         using GeometryBase solid = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, moved));
         BoundingBox box = solid.GetBoundingBox(accurate: true);
@@ -238,7 +238,7 @@ public sealed class GeometryTests(Springings feet) {
 
     [Fact]
     public async Task RemovingAndRedrawingTheRingChangesTheObjectKindWithoutMovingTheStiltedSoffit() {
-        ArchState state = new(feet.Semicircle with { Ring = new ArchRing(1d, 2d), Stilt = 2d }, [], 1d);
+        ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d), Stilt = 2d }, [], 1d);
         ArchState bare = ArchGuides.Ring.Written(state, 0d).ThrowIfFail();
         using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, bare.Arch));
         Curve outline = Assert.IsType<Curve>(geometry, exactMatch: false);

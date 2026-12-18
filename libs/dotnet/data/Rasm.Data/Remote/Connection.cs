@@ -55,7 +55,7 @@ internal sealed class Connection(RemoteAddress address, HttpClient client) {
     internal IO<(T Reply, PipeReader Body)> Opened<T>(HttpResponseMessage response, Func<Frame, Fin<T>> decode)
         => (from body in use(
                 IO.liftAsync(env => response.Content.ReadAsStreamAsync(env.Token)).Map(static stream => PipeReader.Create(stream, s_reader)),
-                static reader => IO.liftVAsync(() => reader.CompleteAsync().ToUnit()))
+                static reader => IO.lift(() => reader.Complete()))
             from first in Frame.Read(body)
             from reply in IO.lift(decode(first))
             select (Reply: reply, Body: body))
@@ -64,7 +64,7 @@ internal sealed class Connection(RemoteAddress address, HttpClient client) {
 
     internal IO<T> Posted<T>(IO<HttpResponseMessage> sent, Func<Frame, Fin<T>> decode)
         => (from response in use(sent)
-            from opened in use(Opened(response, decode), static held => IO.liftVAsync(() => held.Body.CompleteAsync().ToUnit()))
+            from opened in use(Opened(response, decode), static held => IO.lift(() => held.Body.Complete()))
             select opened.Reply).Bracket();
 
     internal Error Refused(Error error)

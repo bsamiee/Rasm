@@ -47,7 +47,6 @@ extern "C" auto quadratic_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dP
 
 extern "C" auto cubic_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint control1, ON_2dPoint control2, ON_2dPoint end) noexcept -> void asm("_CRhino2dDisplayPath_CubicBezierTo");
 
-// The public SDK forward-declares CRhinoDisplayBrush. These SDK entry points construct the solid and gradient brushes.
 extern "C" auto fill_native_path(CRhinoDisplayPipeline* _Nonnull pipeline,
     const CRhino2dDisplayPath* _Nonnull path,
     std::int32_t argb,

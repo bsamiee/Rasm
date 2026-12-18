@@ -1,7 +1,7 @@
+using System.Collections.Concurrent;
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Intersections;
-using Rasm.Telemetry;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
@@ -87,12 +87,13 @@ public sealed class SearchTests {
     [Fact]
     public async Task CancellationBetweenQueriesCannotReturnAPartialNeighborTable() {
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        using EnvIO environment = EnvIO.New(token: stop.Token);
+        ConcurrentQueue<int> read = new();
         Seq<Point3d> queries = toSeq(Enumerable.Range(0, 3).Select(index => {
+            read.Enqueue(index);
             Optional(index is 1 ? stop : null).Iter(static source => source.Cancel());
             return new Point3d(index, 0, 0);
         }));
-        Fin<Seq<Seq<int>>> result = await Search.Neighbors(Seq(Point3d.Origin), queries, new Proximity.Nearest(1)).RunSafeAsync(environment);
-        Assert.True(result.RequireFailure().IsCancellation);
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Search.Neighbors(Seq(Point3d.Origin), queries, new Proximity.Nearest(1)).RunAsync(stop.Token).AsTask());
+        Assert.Equal([0, 1], read);
     }
 }

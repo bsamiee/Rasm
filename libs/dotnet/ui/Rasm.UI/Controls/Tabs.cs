@@ -22,6 +22,8 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
     public Option<Func<Key, IO<Unit>>> Activated { get; init; }
     public Option<Func<Key, View>> Content { get; init; }
     public Option<Bound<Seq<Key>>> Order { get; init; }
+    public bool Ordered { get; init; } = true;
+    public bool Removable { get; init; } = true;
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Horizontal;
 
     // --- [DRAWING]
@@ -55,7 +57,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         };
 
     private Flex Tab(Key key, View face)
-        => new(PhysicalAxis.Horizontal, face.Cons(Order.Filter(order => order.Settable && !Face(key).Pinned).Map(order => (View)new Layers {
+        => new(PhysicalAxis.Horizontal, face.Cons(Order.Filter(order => Removable && order.Settable && !Face(key).Pinned).Map(order => (View)new Layers {
             Style = new(StyleRole.Dismiss),
             Behavior = Behavior.None with { Part = new Part.Press(_ => order.Write(EditPhase.Commit, order.Value.IfNone(Keys).Filter(held => held != key))) },
         }).ToSeq())) {
@@ -70,7 +72,8 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             Hovered = Hovered,
             Activated = Activated,
             Order = Order.Filter(_ => Keys.ForAll(Enabled)),
-            Removable = Order.Exists(static order => order.Settable),
+            Ordered = Ordered,
+            Removable = Removable,
         };
 
     // --- [FACES]

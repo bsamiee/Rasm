@@ -47,19 +47,21 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
     internal string Written(QuantityFormat format, ScalarScope scope)
         => string.Concat(Runs.Filter(run => run.When.Value(scope) > 0d).Choose(run => run switch {
             ReadoutRun.Text { Content: var content } => Some(content),
-            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Measured { Notation: var notation } } => Some(format.Write(notation, value.Value(scope))),
-            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Named { Labels: var labels } } => labels.At((int)double.Round(value.Value(scope), MidpointRounding.ToEven)),
-            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Split { Pieces: var pieces } } => Some(Pieced(format, value.Value(scope), pieces)),
+            ReadoutRun.Value { Of: var value, Format: var shown } => Some(value.Value(scope)).Filter(Rhino.RhinoMath.IsValidDouble).Bind(at => shown switch {
+                ReadoutFormat.Measured { Notation: var notation } => Some(format.Write(notation, at)),
+                ReadoutFormat.Named { Labels: var labels } => labels.Nearest(at),
+                ReadoutFormat.Split { Pieces: var pieces } => Some(Pieced(format, at, pieces)),
+            }),
             ReadoutRun.Field field => Some(new Readout(new ReadoutRun.Value(field.Of.Number(), field.Format)).Written(format, scope)),
             ReadoutRun.Displacement => None,
         }));
 
-    private static string Pieced(QuantityFormat format, double value, Seq<SplitPiece> pieces) {
-        (string text, double remainder) = pieces.Fold((Text: "", Remainder: double.Floor(value)), (held, piece) => (
-            Text: string.Concat(piece.Separator, ((long)(held.Remainder % piece.Radix)).ToString(format.Culture).PadLeft(piece.Padding, '0'), held.Text),
-            Remainder: double.Floor(held.Remainder / piece.Radix)));
-        return string.Concat(((long)remainder).ToString(format.Culture), text);
-    }
+    private static string Pieced(QuantityFormat format, double value, Seq<SplitPiece> pieces)
+        => pieces.Fold((Text: "", Rest: double.Round(double.Abs(value), MidpointRounding.AwayFromZero)), (held, piece) => (
+                Text: string.Concat(piece.Separator, double.Floor(held.Rest % piece.Radix).ToString("F0", format.Culture).PadLeft(piece.Padding, '0'), held.Text),
+                Rest: double.Floor(held.Rest / piece.Radix))) switch {
+            var (text, rest) => string.Concat(double.Round(value, MidpointRounding.AwayFromZero) < 0d ? format.Culture.NumberFormat.NegativeSign : "", rest.ToString("F0", format.Culture), text),
+        };
 }
 
 [InterpolatedStringHandler]

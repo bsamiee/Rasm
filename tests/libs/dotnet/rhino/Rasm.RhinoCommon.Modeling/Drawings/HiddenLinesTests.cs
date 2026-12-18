@@ -1,7 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Drawings;
-using Rasm.Telemetry;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -65,14 +64,12 @@ public sealed class HiddenLinesTests {
         using ViewportInfo top = new();
         using Brep box = new Box(new BoundingBox(0d, 0d, 1d, 6d, 4d, 3d)).ToBrep();
         using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        using EnvIO environment = EnvIO.New(token: cancellation.Token);
         Conditions conditions = new(ModelGrid.Model) { Progress = Some<IProgress<double>>(new DrawingCancellation(cancellation)) };
         Seq<DrawingSubject> subjects = toSeq(Enumerable.Range(0, 32).Select(index => new DrawingSubject(box) {
             Xform = Transform.Translation(index * 3d, index % 4, 0d),
         })).Strict();
 
-        Fin<HiddenLineShapes> finished = await new HiddenLines(top).Run(conditions, subjects).RunSafeAsync(environment);
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new HiddenLines(top).Run(conditions, subjects).RunAsync(cancellation.Token).AsTask());
         Assert.True(cancellation.IsCancellationRequested);
-        Assert.True(finished.RequireFailure().IsCancellation);
     }
 }

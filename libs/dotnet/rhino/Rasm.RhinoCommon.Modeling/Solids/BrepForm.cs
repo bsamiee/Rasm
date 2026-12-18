@@ -120,7 +120,6 @@ public closed record FaceExtrusion : IOperation<BrepFace, Shapes<Brep>> {
                     from made in Calls.Of(() => boundary.CreateExtrusion(path, cap))
                     select made,
                 None: () => Calls.Of(() => face.CreateExtrusion(path, cap))),
-            ToPoint { Apex: var apex } => Calls.Of(() => face.CreateExtrusionToPoint(apex))
-                .Bind(static made => when(made.SolidOrientation is BrepSolidOrientation.Inward, IO.lift(made.Flip)).As().Map(_ => made)),
-        }).Map(static made => new Shapes<Brep>(made));
+            ToPoint { Apex: var apex } => Calls.Of(() => face.CreateExtrusionToPoint(apex)),
+        }).Bind(BrepEdit.Outward).Map(static made => new Shapes<Brep>(made));
 }

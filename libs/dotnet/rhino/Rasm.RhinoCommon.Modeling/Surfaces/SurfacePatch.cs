@@ -64,7 +64,7 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
 
     public sealed record Variational : SurfacePatch {
         public Map<int, Continuity> EdgeContinuity { get; init; }
-        public Seq<(Curve Curve, Continuity Continuity)> Inner { get; init; }
+        public Seq<Curve> Inner { get; init; }
         public Seq<Point3d> Points { get; init; }
         public bool Threaded { get; init; } = true;
         public Option<RhinoVariationalDomain> Domain { get; init; }
@@ -91,7 +91,7 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
         => Calls.OnGeometry([.. boundary.Filter(static item => item is not null), .. this switch {
             Network network => network.Crossing.ToSeq().Bind(static cross => cross.V.Map(static GeometryBase (curve) => curve)),
             Fitted fitted => fitted.Start.ToSeq().Map(static GeometryBase (start) => start.Surface),
-            Variational patch => patch.Inner.Map(static GeometryBase (inner) => inner.Curve) + patch.Initial.ToSeq().Map(static GeometryBase (surface) => surface),
+            Variational patch => patch.Inner.Map(static GeometryBase (inner) => inner) + patch.Initial.ToSeq().Map(static GeometryBase (surface) => surface),
             Planar or Edges or Blend => Seq<GeometryBase>(),
         }], this switch {
             Planar => IO.lift(() => Curves(boundary))
@@ -152,7 +152,7 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
                  from patched in IO.lift(() => (Patch: Brep.CreateVariationalPatch(
                      curves.Map((curve, index) => variational.EdgeContinuity.Find(index)
                          .Map(kind => new Brep.CurveConstraint(curve, kind)).IfNone(() => new Brep.CurveConstraint(curve))),
-                     variational.Inner.Map(static inner => new Brep.CurveConstraint(inner.Curve, inner.Continuity)),
+                     variational.Inner.Map(static inner => new Brep.CurveConstraint(inner)),
                      variational.Points.Map(static point => new Brep.PointConstraint(point)),
                      settings, variational.Threaded, environment.Token, conditions.Progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result))
                  from held in Scopes.Acquired(Calls.Maybe(() => patched.Patch))

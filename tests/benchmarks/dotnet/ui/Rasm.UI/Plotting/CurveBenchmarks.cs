@@ -65,7 +65,8 @@ public class CurveBenchmarks {
         bool framed = !bounds.IsEmpty && bounds.Left >= -2f && bounds.Right <= FrameWidth + 2f && bounds.Top >= -0.5f && bounds.Bottom <= FrameHeight + 0.5f;
         bool spanned = Window switch {
             PlotWindow.Overview => bounds.Left <= 1f && bounds.Right >= FrameWidth - 4f && bounds.Top <= 1f && bounds.Bottom >= FrameHeight - 1f,
-            PlotWindow.Detail => traced.Path.PointCount >= 1_000 && bounds.Left <= 1f && bounds.Right >= FrameWidth - 1f,
+            PlotWindow.Detail => traced.Path.PointCount >= FrameWidth * values.Skip(Values / 2).Take(DetailSamples).Count(float.IsFinite) / DetailSamples
+                && bounds.Left <= 1f && bounds.Right >= FrameWidth - 1f,
         };
         bool split = Continuity switch {
             SampleContinuity.Continuous => contours is 1,

@@ -236,18 +236,18 @@ auto edit_topology(ON_SubD& subd, const rhino_subd_edit& request, std::span<cons
         ankerl::unordered_dense::map<std::uint64_t, bool> before;
         const auto key = [](ON_SubDComponentPtr component) static { return std::bit_cast<std::uint64_t>(component.ComponentIndex()); };
         visit([&](ON_SubDComponentPtr component) { before.emplace(key(component), component.Mark()); });
-        const auto restore = boost::scope::scope_exit{[&] {
-            visit([&](ON_SubDComponentPtr component) {
-                const auto existing = before.find(key(component));
-                component.SetMark(existing != before.end() && existing->second);
-            });
-        }};
+        std::vector<rhino_component_index> added;
+        const auto settle = [&](ON_SubDComponentPtr component) {
+            const auto existing = before.find(key(component));
+            const bool known = existing != before.end();
+            component.SetMark(known && existing->second);
+            added.append_range(known ? std::optional<rhino_component_index>{} : std::optional{std::bit_cast<rhino_component_index>(component.ComponentIndex())});
+        };
+        auto restore = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { visit(settle); }); });
         return perform_edit(subd, request, selected).transform([&] {
-            std::vector<rhino_component_index> added;
-            const auto record = [&](ON_SubDComponentPtr component) { added.push_back(std::bit_cast<rhino_component_index>(component.ComponentIndex())); };
-            constexpr auto skip = [](ON_SubDComponentPtr) static noexcept {};
-            visit([&](ON_SubDComponentPtr component) { before.contains(key(component)) ? skip(component) : record(component); });
-            return added;
+            visit(settle);
+            restore.set_active(false);
+            return std::move(added);
         });
     });
 }
@@ -302,14 +302,15 @@ auto show_subd(const CRhinoSubDObject& target, CRhinoDoc& doc, std::optional<std
 auto patches_of(const ON_SubD& subd, ON_SubD::NurbsSurfaceType kind, ON_SimpleArray<int>& regions, ON_SimpleArray<ON_Geometry*>& surfaces) -> std::expected<void, values::Rhino_error> {
     ON_SimpleArray<ON_SubDFaceRegionAndNurbs> patches;
     const auto discard = boost::scope::scope_exit{[&patches] { std::ranges::for_each(patches, std::default_delete<ON_NurbsSurface>{}, &ON_SubDFaceRegionAndNurbs::m_nurbs_surface); }};
-    const auto count = subd.GetSurfaceNurbs(kind, patches);
+    subd.GetSurfaceNurbs(kind, patches);
+    const auto count = patches.UnsignedCount();
     constexpr auto stride = 2U + ON_SubDComponentRegionIndex::IndexCapacity;
     const auto valid_patch = [](const ON_SubDFaceRegionAndNurbs& patch) {
         return patch.m_nurbs_surface != nullptr && patch.m_face_region.m_face_region.m_region_index.m_subdivision_count <= ON_SubDComponentRegionIndex::IndexCapacity;
     };
     ON_SimpleArray<int> addresses;
     ON_SimpleArray<ON_Geometry*> geometry;
-    return values::require(count == patches.UnsignedCount() && std::ranges::all_of(patches, valid_patch), values::Rhino_error::failed)
+    return values::require(std::ranges::all_of(patches, valid_patch), values::Rhino_error::failed)
         .and_then([&] { return values::require(count <= std::numeric_limits<int>::max() / stride, values::Rhino_error::out_of_range); })
         .and_then([&] { return values::require(count == 0 || (addresses.Reserve(std::size_t{count} * stride) && geometry.Reserve(count)), values::Rhino_error::out_of_memory); })
         .transform([&] {

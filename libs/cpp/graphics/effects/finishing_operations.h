@@ -106,11 +106,14 @@ static inline auto edge_antialias(const Tap tap, const Protection protection, co
         const float other = level(neighbor);
         const float midpoint = 0.5F * (mid + other);
         const float polarity = metal::sign(mid - other);
-        const auto trace = [&](const auto& self, const float2 direction, const uint step) -> float2 {
+        const auto trace = [&](const auto& self, const float2 direction, const uint step) __attribute__((always_inline)) -> float2 {
             const float2 sample = point + float(step) * direction;
             const float2 border(level(tap(sample)), level(tap(sample + across)));
             const bool end = (border.x - border.y) * polarity < 0.5F * normal_contrast;
-            return end ? float2(float(step), float((border.x + border.y) * 0.5F - midpoint > 0.0F)) : step < record.search ? self(self, direction, step + 1U) : float2(float(step), -1.0F);
+            if (end || step >= record.search) {
+                return float2(float(step), end ? float((border.x + border.y) * 0.5F - midpoint > 0.0F) : -1.0F);
+            }
+            [[clang::musttail]] return self(self, direction, step + 1U);
         };
         const float2 left = trace(trace, -along, 1U);
         const float2 right = trace(trace, along, 1U);

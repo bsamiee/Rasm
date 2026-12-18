@@ -41,7 +41,8 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
     public IO<FlatShapes> Run(Conditions conditions, FlatteningSubject subject)
         => Calls.OnGeometry([subject.Source, .. subject.Marks], this switch {
             Unrolled { Explode: var explode } => explode.Match(
-                Some: gap => IO.lift(Fault.Unless(gap is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, gap)).Bind(_ => Unrolls(conditions.Tolerances, subject, explode)),
+                Some: gap => IO.lift(Fault.Unless(gap is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, gap))
+                    .Bind(_ => Unrolls(conditions.Tolerances, subject, explode)),
                 None: () => IO.lift(static () => Fault.Unless(RhinoDoc.ActiveDoc is not null, RhinoReason.Missing, nameof(RhinoDoc.ActiveDoc)))
                     .Bind(_ => Unrolls(conditions.Tolerances, subject, explode)).OnMainThread),
             Squished { Settings: var settings } => Squishes(settings, subject),
@@ -64,14 +65,16 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
                 unroller.AddFollowingGeometry(subject.Marks.OfType<Point>().Select(static point => point.Location));
                 unroller.AddFollowingGeometry(dotsAt.Map(static row => row.Mark));
             })
-            from unrolled in IO.lift(() => (Flat: unroller.PerformUnroll(out Curve[] laidCurves, out Point3d[] laidPoints, out TextDot[] laidDots), Curves: laidCurves, Points: laidPoints, Dots: laidDots))
+            from unrolled in IO.lift(() => (Flat: unroller.PerformUnroll(out Curve[] laidCurves, out Point3d[] laidPoints, out TextDot[] laidDots),
+                Curves: laidCurves, Points: laidPoints, Dots: laidDots))
             from curves in Scopes.Acquired(Calls.Many(() => Conversions.Rows(unrolled.Curves), minimum: 0))
             from dots in Scopes.Acquired(Calls.Many(() => Conversions.Rows(unrolled.Dots), minimum: 0))
             from points in Scopes.Acquired(IO.lift(() => Conversions.Rows(unrolled.Points).Map(static point => new Point(point)).Strict()))
             from flat in Scopes.Acquired(explode.IsSome ? Calls.Many(() => unrolled.Flat) : Rejoined(tolerances, unrolled.Flat))
             select new FlatShapes([.. flat]) {
                 Marks = [
-                    .. curves.Map(curve => ((GeometryBase)curve, Conversions.Present(unroller.FollowingGeometryIndex(curve)).Bind(index => curvesAt.At(index).Map(static row => row.Index)))),
+                    .. curves.Map(curve => ((GeometryBase)curve,
+                        Conversions.Present(unroller.FollowingGeometryIndex(curve)).Bind(index => curvesAt.At(index).Map(static row => row.Index)))),
                     .. dots.Map(dot => ((GeometryBase)dot, Conversions.Present(unroller.FollowingGeometryIndex(dot)).Bind(index => dotsAt.At(index).Map(static row => row.Index)))),
                     .. points.Map(static point => ((GeometryBase)point, Option<int>.None)),
                 ],
@@ -99,7 +102,8 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
                                 Surface surface => squisher.SquishSurface(parameters, surface, subject.Marks, marked),
                                 _ => null,
                             }))
-                            from flatMesh in Scopes.Acquired(Calls.Of(squisher.Get2dMesh))
+                            from flatMesh in Scopes.Acquired(Scopes.Transfer(squisher.Get2dMesh, static mesh =>
+                                IO.lift(() => mesh.Vertices.UseDoublePrecisionVertices = false).Map(_ => mesh)))
                             from sourceMesh in Scopes.Acquired(Calls.Of(squisher.Get3dMesh))
                             let flatLines = Conversions.Rows(squisher.GetLengthConstrained2dLines())
                             let sourceLines = Conversions.Rows(squisher.GetLengthConstrained3dLines())
@@ -116,7 +120,8 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
             select shapes).Bracket();
 
     private static IO<FlatShapes> Restores(FlatteningSubject subject)
-        => from source in IO.lift(() => Fault.Unless(subject.Source is Brep or Mesh && Squisher.Is2dPatternSquished(subject.Source), RhinoReason.Mismatched, subject.Source.ObjectType))
+        => from source in IO.lift(() => Fault.Unless(subject.Source is Brep or Mesh && Squisher.Is2dPatternSquished(subject.Source),
+               RhinoReason.Mismatched, subject.Source.ObjectType))
            from accepted in IO.lift(() => Marked(subject.Marks, static mark => mark is Curve or Point or TextDot))
            from restored in Calls.Many<GeometryBase>(() => Squisher.SquishBack2dMarks(subject.Source, subject.Marks), minimum: 0)
            select new FlatShapes { Marks = Kept(restored) };

@@ -9,8 +9,8 @@ namespace Rasm.UI.Controls;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record OutlineRow<T>(T Item, Key Key, int Depth, Option<bool> Open) where T : notnull {
-    internal Seq<View> Indented(Func<Key, Option<IO<Unit>>> toggle) => toSeq(Enumerable.Repeat(Disclosure.Spacer, Depth)).Add(Disclosure.Drawn(Open, Open.Bind(_ => toggle(Key))));
+internal sealed record OutlineRow<T>(T Item, Key Key, int Depth, Disclosure Disclosure) where T : notnull {
+    internal Seq<View> Indented(Func<Key, Option<IO<Unit>>> toggle) => toSeq(Enumerable.Repeat(Disclosure.Spacer, Depth)).Add(Disclosure.Drawn(toggle(Key)));
 
     internal static Seq<OutlineRow<T>> Flatten(Seq<T> roots, Func<T, Seq<T>> children, Func<T, Key> key,
         Func<T, Key, bool> open, Option<Func<T, bool>> kept = default)
@@ -34,20 +34,27 @@ internal sealed record OutlineRow<T>(T Item, Key Key, int Depth, Option<bool> Op
                 Some: matches => SuperEnumerable.TraverseDepthFirst(node.Item, item => children(item)).Skip(1).Any(matches),
                 None: () => !children(node.Item).IsEmpty);
         return (branches, kept.ForAll(matches => matches(node.Item))) switch {
-            (true, _) => new OutlineRow<T>(node.Item, node.Key, node.Depth, Some(node.Opened)).Cons(below),
-            (false, true) => new OutlineRow<T>(node.Item, node.Key, node.Depth, None).Cons(below),
+            (true, _) => new OutlineRow<T>(node.Item, node.Key, node.Depth, Disclosure.Of(node.Opened)).Cons(below),
+            (false, true) => new OutlineRow<T>(node.Item, node.Key, node.Depth, Disclosure.Leaf).Cons(below),
             (false, false) => below,
         };
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+[SmartEnum]
+internal sealed partial class Disclosure {
+    public static readonly Disclosure Leaf = new(None);
+    public static readonly Disclosure Closed = new(Some(false));
+    public static readonly Disclosure Open = new(Some(true));
 
-internal static class Disclosure {
+    internal Option<bool> Expanded { get; }
+
     internal static View Spacer { get; } = new View.Layers { Style = new(StyleRole.Chevron) { Opacity = Fraction.MinValue } };
 
-    internal static View Drawn(Option<bool> open, Option<IO<Unit>> toggle)
-        => open.Map(shown => (View)new View.Layers {
+    internal static Disclosure Of(bool open) => open ? Open : Closed;
+
+    internal View Drawn(Option<IO<Unit>> toggle)
+        => Expanded.Map(shown => (View)new View.Layers {
             Style = new(StyleRole.Chevron) { States = shown ? [StyleState.Chosen] : [] },
             Spoken = Accessible.Derived with { Role = AccessRole.Disclosure, Expanded = shown },
             Behavior = Behavior.None with { Part = toggle.Map(static run => (Part)new Part.Press(_ => run)) },

@@ -289,13 +289,12 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
         const float4 next = float4(metal::fma(heading, float2(reach), walker.xy), heading);
         return step < 8U ? self(self, next, sum + grain(next.xy), step + 1U) : sum;
     };
-    const auto traced = [&](const float side) __attribute__((always_inline)) {
-        const float2 tangent = structure_frame(structure.sample(flow_sampler, (float2(position) + 0.5F) / extent), 1.0F, 0.0F).xy;
-        return streamline(streamline, float4(float2(position) + 0.5F, side * tangent), 0.0F, 0U);
-    };
+    const float4 frame = structure_frame(structure.sample(flow_sampler, (float2(position) + 0.5F) / extent), 1.0F, 1.0F);
+    const auto traced = [&](const float side) __attribute__((always_inline)) { return streamline(streamline, float4(float2(position) + 0.5F, side * frame.xy), 0.0F, 0U); };
     const auto relief = [&] {
         const float mean = (traced(1.0F) + traced(-1.0F) + grain(float2(position) + 0.5F)) / 17.0F;
-        return float3(stroke * metal::fast::exp2(0.5F * brush.impasto * metal::clamp(2.5F * (mean - 0.5F), -1.0F, 1.0F)));
+        const float coherence = metal::smoothstep(0.15F, 0.6F, frame.z - 1.0F);
+        return float3(stroke * metal::fast::exp2(0.5F * brush.impasto * coherence * metal::clamp(2.5F * (mean - 0.5F), -1.0F, 1.0F)));
     };
     const float4 painted = float4(brush.impasto > 0.0F && brush.length > 0.0F ? relief() : stroke, pixel.a);
     output.write(brush_finish(painted, position, brush.finish, [&](const int2 tap) { return clamped(source, tap); }), position);

@@ -418,7 +418,7 @@ internal static class ViewRows {
         ]) { Align = UnitPoint.Leading };
 
     internal static View Line(string caption, View value, TypeRole? role = null, float height = 25f) {
-        Key label = new Key.Named(caption).Caption;
+        Key label = new Key.Named(caption).Caption();
         return new View.Flex(PhysicalAxis.Horizontal,
             new View.Text(caption) { Key = label, Role = role ?? TypeRole.Label, MaxLines = 1 }.Stretched(PhysicalAxis.Horizontal),
             value.LabelledBy(label)) {

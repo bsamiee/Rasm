@@ -79,6 +79,7 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
             (from evaluated in Scopes.Acquired(Calls.Copied(subd, static copy => copy.UpdateSurfaceMeshCache(lazyUpdate: false)))
              from links in IO.lift(() => On(evaluated))
              from chain in use(() => new SubDEdgeChain(evaluated, links[0]))
+             from oriented in when(links[0].ComponentDirection, IO.lift(chain.Reverse)).As()
              from connected in IO.lift(() => links.Tail.FoldM(unit, (_, link) => Fault.Unless(chain.AddEdge(link) is 1, RhinoReason.Declined, link.Id)).As())
              from curves in Scopes.Transfer(Seq(Calls.Maybe(chain.ToNurbsCurve), Calls.Maybe(chain.ToLoftCurve)))
              select (curves[0], curves[1])).Bracket());

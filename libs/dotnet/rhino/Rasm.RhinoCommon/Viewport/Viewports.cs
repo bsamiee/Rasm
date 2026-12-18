@@ -1,4 +1,8 @@
 using System.Collections.Generic;
+using System.Runtime.Versioning;
+using AppKit;
+using CoreGraphics;
+using ObjCRuntime;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -281,6 +285,32 @@ public static class Viewports {
         => from window in IO.lift(() => Conversions.Required(RhinoEtoApp.MainWindowForDocument(view.Document)))
            let frame = view.ScreenRectangle
            select new Eto.Drawing.RectangleF(frame.X, frame.Y, frame.Width, frame.Height) / window.LogicalPixelSize;
+
+    public static Fin<Unit> Resize(RhinoView view, System.Drawing.Size port)
+        => from current in Fin.Succ(view.MainViewport.Size)
+           from measured in Fault.Unless(current is { Width: > 0, Height: > 0 } && port is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, (current, port))
+           from framed in OperatingSystem.IsMacOS()
+               ? Framed(view, current, port)
+               : Try.lift(fun(() => { view.Size += port - current; })).Run()
+           from sized in Fault.Unless(view.MainViewport.Size == port, RhinoReason.Declined, (view.RuntimeSerialNumber, port))
+           select sized;
+
+    [SupportedOSPlatform("macos")]
+    private static Fin<Unit> Framed(RhinoView view, System.Drawing.Size current, System.Drawing.Size port)
+        => from shown in Content(view).Bind(Viewed).Filter(_ => view.Floating).ToFin(Fault.Of(RhinoReason.Unsupported, view.RuntimeSerialNumber))
+           from window in Optional(shown.Window).ToFin(Fault.Of(RhinoReason.Unsupported, view.RuntimeSerialNumber))
+           let scale = shown.Bounds.Width / current.Width
+           let grown = new CGSize((port.Width - current.Width) * scale, (port.Height - current.Height) * scale)
+           let frame = window.Frame
+           let target = new CGRect(frame.X, frame.Y - grown.Height, frame.Width + grown.Width, frame.Height + grown.Height)
+           from framed in Try.lift(fun(() => window.SetFrame(target, display: true))).Run()
+           select framed;
+
+    internal static unsafe Option<nint> Content(RhinoView view)
+        => Native.Value<nint>(view, content => HostNative.rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();
+
+    [SupportedOSPlatform("macos")]
+    internal static Option<NSView> Viewed(nint content) => Optional(Runtime.GetNSObject<NSView>(content, owns: false));
 
     public static unsafe IO<uint> FrameRate(RhinoDoc doc, ViewportTarget target)
         => With(doc, target, row => IO.lift(() => Native.Value<uint>(target, rate => HostNative.rhino_viewport_frame_rate_read(row.Viewport.Id, rate)))).OnMainThread;

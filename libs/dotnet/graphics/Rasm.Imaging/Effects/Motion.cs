@@ -74,7 +74,9 @@ public sealed record Motion(Key Setting, MotionCurve Curve) {
 
     public static Seq<(Key Setting, string Name)> Settings<T>(T state) where T : notnull => StateShape.Of(state.GetType()).Read(new Offered<T>(state));
 
-    internal Fin<T> Moved<T>(T state, EffectContext context) where T : notnull => StateShape.Of(state.GetType()).Read(new Mover<T>(state, this, Clock.At(context).Held));
+    internal Fin<T> Moved<T>(T state, EffectContext context) where T : notnull => Moved(state, Clock.At(context).Held);
+
+    internal Fin<T> Moved<T>(T state, NodaTime.Duration time) where T : notnull => StateShape.Of(state.GetType()).Read(new Mover<T>(state, this, time));
 
     private sealed record Offered<T>(T State) : IShapeReader<Seq<(Key Setting, string Name)>> where T : notnull {
         public Seq<(Key Setting, string Name)> Read<TCase>() where TCase : notnull

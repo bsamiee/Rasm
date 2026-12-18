@@ -210,7 +210,6 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         double height = (tip.Imaginary - State.Arch.Shape.Profile.Rise) * State.Span;
         Seq<Point2d> flush = section.Extrados(from, to).Map(face);
         Vector2d delta = b - a;
-        double step = Step(9d, delta.Length / double.Max(added, double.Epsilon));
         Vector2d normal = delta.IsTiny() ? Vector2d.Zero : new Vector2d(delta.Y, -delta.X) / delta.Length;
         double projection = State.Stone.KeyProjection;
         bool pointed = double.Abs(projection - added) * State.Metres >= 0.0005d;
@@ -220,7 +219,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             new DetailMark.Path(flush, s_ink, 1.15d) { Dash = (5d, 3d) },
             new DetailMark.Path(top, s_accent, 1.75d),
         ];
-        return drawn + (delta.Length > 2d && added > 0d
+        return drawn + (delta.Length > 2d && added > 0d && Step(9d, delta.Length / added) is var step
             ? Seq<DetailMark>(new DetailMark.Dimension(a, b, 0d, s_ink, s_accent))
                 + toSeq(Range(1, (int)double.Floor(added / step))).Map(index => a + delta * (index * step / added))
                     .Map((at, index) => (DetailMark)new DetailMark.Path([at, at + normal * ((index + 1) % 5 is 0 ? 6d : 3d)], s_ink, 0.95d))
@@ -336,17 +335,15 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         Seq<Point2d> points = previous + live;
         Point2d center = new((points.Min(static p => p.X) + points.Max(static p => p.X)) / 2d, (points.Min(static p => p.Y) + points.Max(static p => p.Y)) / 2d);
         double extent = points.Max(point => point.DistanceTo(center));
-        double scale = 2d * Radius / (2.85d * double.Max(extent, double.Epsilon));
-        Point2d Place(Point2d point) => Point2d.Origin + (point - center) * scale;
+        Seq<Point2d> Placed(Seq<Point2d> outline, double scale) => outline.Map(point => Point2d.Origin + (point - center) * scale).Strict();
         int index = upright ? 1 : 0;
         Vector2d delta = live[index] - previous[index];
-        (Seq<Point2d> from, Seq<Point2d> to) = (previous.Map(Place).Strict(), live.Map(Place).Strict());
         (Readout shift, Readout basis) = (turn, upright) switch {
             (true, _) => (Readout.Of($"Chord  {Readout.Length(delta.Length)}"), Readout.Of($"From X  {Angle(Euclid.Modulus(State.Heading, double.Tau))}")),
             (_, true) => (Readout.Of($"Crown  {Readout.Length(live[1].Y)}"), Readout.Of($"Reach  {Readout.Length(double.Abs(live[1].X - live[0].X))}")),
             _ => (Readout.Of($"X  {Readout.Length(delta.X)}"), Readout.Of($"Y  {Readout.Length(delta.Y)}")),
         };
-        return extent > Rhino.RhinoMath.ZeroTolerance
+        return extent > Rhino.RhinoMath.ZeroTolerance && 2d * Radius / (2.85d * extent) is var scale && (Placed(previous, scale), Placed(live, scale)) is var (from, to)
             ? Drawn(widget, upright ? State.Arch.Top : State.Arch.Span.Start, Radius, upright ? "Section" : "Plan", scale, [
                 Grid(scale),
                 new DetailMark.Path(from.Add(from[0]), Faded(s_ink, 0.7d), 1d) { Dash = (4d, 3d) },

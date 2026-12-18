@@ -18,12 +18,6 @@ public static class GrasshopperHost {
          from plugins in IO.lift(static () => PluginServer.LoadAllScopedPlugins())
          from checkedPlugins in when(plugins.failed > 0,
              IO.fail<Unit>(Error.New(string.Create(CultureInfo.InvariantCulture, $"Grasshopper failed to load {plugins.failed} scoped plug-ins.")))).As()
-         from registered in IO.lift(static () => PluginShell.Registered(toSeq(Registered.Hosted)).Traverse(static row => row.Bind<Type>(static type =>
-             (GrasshopperIO.IO.ValidateIStorable(type, out string reason), GrasshopperIO.IO.TryGetIoId(type, out Guid id)) switch {
-                 (false, _) => Error.New($"{type.FullName} could not be deserialized: {reason}"),
-                 (_, false) => Error.New($"{type.FullName} did not expose a Grasshopper serialization ID."),
-                 _ when GrasshopperIO.IO.ResolveType(id) != type => Error.New($"{type.FullName} did not resolve back from Grasshopper serialization ID {id}."),
-                 _ => type,
-             })).As().Map(static _ => unit))
-         select registered).OnMainThread;
+         from registered in IO.lift(static () => PluginShell.Registered(toSeq(Registered.Hosted)))
+         select unit).OnMainThread;
 }

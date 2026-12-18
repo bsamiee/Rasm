@@ -186,7 +186,7 @@ public sealed record SceneLights(Option<Vector4> Sun, HashMap<Guid, Vector4> Lig
 public sealed record EffectClock(NodaTime.Duration Clock, float Pace) {
     public static EffectClock Default { get; } = new(NodaTime.Duration.Zero, Pace: 1f);
 
-    public NodaTime.Duration Wrap { get; init; } = NodaTime.Duration.FromSeconds(1 << 14);
+    private static readonly Int128 s_wrap = NodaTime.Duration.FromSeconds(1 << 14).ToInt128Nanoseconds();
 
     [Description("Time held at each sample. Omit to run continuously with one seed")]
     public Option<Hold> Hold { get; init; }
@@ -196,8 +196,7 @@ public sealed record EffectClock(NodaTime.Duration Clock, float Pace) {
     internal EffectNeeds Reseeding => Hold.IsSome ? Needs : EffectNeeds.None;
 
     public (NodaTime.Duration Time, NodaTime.Duration Held, uint Period) At(EffectContext context) {
-        NodaTime.Duration time = NodaTime.Duration.FromNanoseconds(
-            (Clock + context.Time.Map(time => time * Pace).IfNone(NodaTime.Duration.Zero)).ToInt128Nanoseconds() % Wrap.ToInt128Nanoseconds());
+        NodaTime.Duration time = NodaTime.Duration.FromNanoseconds((Clock + context.Time.Map(time => time * Pace).IfNone(NodaTime.Duration.Zero)).ToInt128Nanoseconds() % s_wrap);
         (NodaTime.Duration held, uint period) = Hold.Map(hold => hold.At(time)).IfNone((time, 0u));
         return (time, held, period);
     }

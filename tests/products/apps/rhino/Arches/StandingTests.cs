@@ -10,10 +10,10 @@ using Xunit;
 
 namespace Arches.Tests;
 
-public sealed class StandingTests(Springings feet) {
+public sealed class StandingTests {
     [Fact]
     public void NinetyNineDryVoussoirsLoseEquilibriumAtThePublishedLeastThickness() {
-        Arch arch = feet.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 99 } };
+        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 99 } };
         ArchState state = new(arch, [], 1d);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchGuides.Ring.Domain(state)).Scale;
         Landmark least = Assert.Single(scale.Landmarks, static mark => mark.Name is "Thinnest that stands");
@@ -34,7 +34,7 @@ public sealed class StandingTests(Springings feet) {
 
     [Fact]
     public void TheMiddleThirdMarkCarriesTheActualKeyAndTaperInsideEveryBedsCentralThird() {
-        ArchState state = new(feet.Semicircle with {
+        ArchState state = new(Springings.Semicircle with {
             Ring = new ArchRing(1d, 2d) { Count = 13, Taper = 1.4, KeyWidth = 1.75, KeyProjection = 0.5 },
         }, [], 1d);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchGuides.Ring.Domain(state)).Scale;
@@ -57,7 +57,7 @@ public sealed class StandingTests(Springings feet) {
     public Task SimultaneousRingEditsBalanceTheWeightAndMomentOfEachSeparateArch()
         => Gen.Int[7, 24].Select(Gen.Int[7, 11]).SampleAsync(async (pairs, percent) => {
             int count = 2 * pairs;
-            Arch first = feet.Semicircle with { Ring = new ArchRing(percent / 10d, 1d) { Count = count } };
+            Arch first = Springings.Semicircle with { Ring = new ArchRing(percent / 10d, 1d) { Count = count } };
             Arch second = first with { Ring = new ArchRing(1.5, 3d) { Count = 2 * count } };
             Standing[] results = await Fixtures.TogetherAsync(
                 () => Task.FromResult(Standing.Of(first).ToFin().ThrowIfFail()),
@@ -87,7 +87,7 @@ public sealed class StandingTests(Springings feet) {
 
     [Fact]
     public void TheLeastThicknessUnderAWallIsTheBoundaryForThatLoadAlone() {
-        Arch arch = feet.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 31 }, Wall = Some(new ArchWall(9d, 2d)) };
+        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 31 }, Wall = Some(new ArchWall(9d, 2d)) };
         ArchState loaded = new(arch, [], 1d);
         ArchState bare = new(arch with { Wall = None }, [], 1d);
         Landmark dry = Assert.Single(Standing.Places(bare), static mark => mark.Name is "Thinnest that stands");
@@ -102,7 +102,7 @@ public sealed class StandingTests(Springings feet) {
 
     [Fact]
     public void GrowingTheWallAddsOnlyTheStripAboveTheSameLoadedRing() {
-        Arch arch = feet.Semicircle with { Ring = new ArchRing(2d, 2d) { Count = 40 }, Stilt = 1.5 };
+        Arch arch = Springings.Semicircle with { Ring = new ArchRing(2d, 2d) { Count = 40 }, Stilt = 1.5 };
         using Brep wall = Brep.CreateFromBox(new BoundingBox(-10d, 0d, -2d, 10d, 10d, 0d));
         Arch loaded = arch with { Wall = Some(WallOpening.Around(wall, arch)) };
         Arch taller = arch with { Wall = Some(new ArchWall(13d, 2d)) };
@@ -115,19 +115,19 @@ public sealed class StandingTests(Springings feet) {
 
     [Fact]
     public void AThinHorseshoeCannotAdvertiseSupportInTheMiddleThird() {
-        Arch arch = new(ArchShape.First(ArchType.Horseshoe), feet.Span) { Ring = new ArchRing(10d / 12d, 1d) };
+        Arch arch = new(ArchShape.First(ArchType.Horseshoe), Springings.Span) { Ring = new ArchRing(10d / 12d, 1d) };
         Assert.False(Standing.Of(arch).Exists(static solution => solution.Stands));
         Assert.DoesNotContain(Standing.Places(new ArchState(arch, [], 1d)), static mark => mark.Name is "Middle third");
     }
 
     [Fact]
     public void ATurnedOverArchCannotStandUnderDownwardGravity() {
-        Arch hanging = feet.Semicircle with { Shape = ArchShape.First(ArchType.Semicircular).Risen(-0.5), Ring = new ArchRing(1.5, 2d) };
+        Arch hanging = Springings.Semicircle with { Shape = ArchShape.First(ArchType.Semicircular).Risen(-0.5), Ring = new ArchRing(1.5, 2d) };
         Assert.True(Standing.Of(hanging).IsNone);
         Assert.Equal("Cannot stand alone", Standing.Sentence(hanging, Standing.Of(hanging)));
         Assert.Empty(Standing.Places(new ArchState(hanging, [], 1d)));
 
-        Arch shallow = new(ArchShape.First(ArchType.Segmental).Risen(-0.3), feet.Span) { Ring = new ArchRing(0.8, 2d) };
+        Arch shallow = new(ArchShape.First(ArchType.Segmental).Risen(-0.3), Springings.Span) { Ring = new ArchRing(0.8, 2d) };
         Standing wedged = Standing.Of(shallow).ToFin().ThrowIfFail();
         Assert.False(wedged.Stands);
         Assert.True(wedged.Weight > 0d);
@@ -137,7 +137,7 @@ public sealed class StandingTests(Springings feet) {
 
     [Fact]
     public void AWalledHorseshoeCountsOnlyUpwardSpandrelLoadWithoutFailingOverhangingFeet() {
-        Arch walled = new(ArchShape.First(ArchType.Horseshoe), feet.Span) {
+        Arch walled = new(ArchShape.First(ArchType.Horseshoe), Springings.Span) {
             Ring = new ArchRing(1.5, 2d) { Count = 15 },
             Wall = Some(new ArchWall(12d, 2d)),
         };

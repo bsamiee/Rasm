@@ -246,8 +246,6 @@ internal sealed record ComponentRow(Scale Scale, ReadoutFormat Format, Option<do
 }
 
 public abstract record BoundComponents {
-    private static readonly Opened s_opened = new();
-
     internal abstract int Count { get; }
 
     internal abstract Fin<Seq<ComponentRow>> Rows(Bound bound);
@@ -264,10 +262,11 @@ public abstract record BoundComponents {
     public static Fin<T> With<T>(T value, Seq<double> components) where T : notnull
         => BoundComponents<T>.Typed.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(T))).Bind(codec => codec.Joined(new Domain<T>.Any(), Some(value), components));
 
-    internal static Fin<BoundComponents> For(Bound bound) => bound.Read(s_opened).ToFin(Fault.Of(RhinoReason.Unsupported, bound.GetType()));
+    internal static Fin<BoundComponents> For(Bound bound) => bound.Read(new Opened(bound)).ToFin(Fault.Of(RhinoReason.Unsupported, bound.GetType()));
 
-    private sealed record Opened : IShapeReader<Option<BoundComponents>> {
-        public Option<BoundComponents> Read<T>() where T : notnull => BoundComponents<T>.Typed.Map(static codec => (BoundComponents)codec);
+    private sealed record Opened(Bound Bound) : IShapeReader<Option<BoundComponents>> {
+        public Option<BoundComponents> Read<T>() where T : notnull
+            => BoundComponents<T>.Typed.Filter(codec => Bound is Bound<T> typed && codec.Represents(typed.Domain)).Map(static codec => (BoundComponents)codec);
     }
 }
 
@@ -276,6 +275,7 @@ internal sealed record BoundComponents<T>(
     Func<Domain<T>, T, Seq<double>> Split,
     Func<Domain<T>, Option<T>, Seq<double>, Fin<T>> Join,
     Func<Bound<T>, Seq<(Scale Scale, ReadoutFormat Format)>> Shapes) : BoundComponents where T : notnull {
+    internal Func<Domain<T>, bool> Represents { get; init; } = static _ => true;
 
     // --- [TABLE]
 
@@ -338,7 +338,7 @@ internal sealed record BoundComponents<T>(
         => Some(new BoundComponents<T>(1,
             static (domain, value) => Index(Offered(domain), value),
             static (domain, _, values) => Picked(Offered(domain), values),
-            static bound => [Counted(bound, Offered(bound.Domain))]));
+            static bound => [Counted(bound, Offered(bound.Domain))]) { Represents = static domain => !Offered(domain).IsEmpty });
 
     private static Seq<T> Offered(Domain<T> domain)
         => (domain, typeof(T)) switch {
@@ -353,7 +353,7 @@ internal sealed record BoundComponents<T>(
             .Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => row.Index).ToSeq();
 
     private static Fin<T> Picked(Seq<T> items, Seq<double> values)
-        => items.At((int)double.Round(values[0], MidpointRounding.ToEven)).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
+        => items.Nearest(values[0]).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
 
     private static (Scale Scale, ReadoutFormat Format) Counted(Bound<T> bound, Seq<T> items)
         => (Scale.Count.Within(0d, double.Max(0d, items.Count - 1d)), new ReadoutFormat.Named(items.Map(item => (bound with { Value = Some(item), Mixed = false }).Text).Somes()));
@@ -410,11 +410,17 @@ public static class Scalars {
         internal Fin<Seq<ComponentRow>> Rows => BoundComponents.For(value).Bind(codec => codec.Rows(value));
     }
 
+    extension<T>(Seq<T> items) {
+        internal Option<T> Nearest(double at) => double.Round(at, MidpointRounding.ToEven) is >= 0d and var index && index < items.Count ? items[(int)index] : None;
+    }
+
     extension<T>(Bound<T> value) where T : notnull {
         public Scalar Is(T item)
-            => BoundComponents.Of(item)
-                .Map(components => components.Map((component, index) => value.Number(index).Is(component)).Fold((Scalar)1d, static (all, next) => all * next))
-                .IfFail(0d);
+            => BoundComponents<T>.Typed
+                .Map(codec => (codec.Width, Components: codec.Split(value.Domain, item)))
+                .Filter(static split => split.Components.Count == split.Width)
+                .Map(split => split.Components.Map((component, index) => value.Number(index).Is(component)).Fold((Scalar)1d, static (all, next) => all * next))
+                .IfNone(0d);
 
         internal Bound<TPart> Part<TPart>(Key key, Func<T, TPart> read, Func<T, TPart, Fin<T>> write) where TPart : notnull
             => new(key.Under(value.Key), value.Name, value.Value.Map(read), edit => value.Edited(edit.In(held => Some(read(held)), write))) {

@@ -60,11 +60,17 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
 
     internal double[] Ordered => _ordered.Value;
 
-    internal Option<float> At(int index) => (uint)index < (uint)Values.Length ? Some(Values.Span[index]) : None;
+    internal Option<float> At(int index) => index switch { >= 0 when index < Values.Length => Some(Values.Span[index]), _ => None };
 
     internal double Slot(AxisRange domain) => ((double)domain.To - domain.From) / int.Max(1, Values.Length - 1);
 
     internal float Across(AxisRange domain, int index) => (float)(domain.From + index * Slot(domain));
+
+    internal Reach Spanned(AxisRange domain, double slots)
+        => Values.Length switch {
+            0 => Reach.Empty,
+            var count => Reach.Of((float)(domain.From - slots * Slot(domain)), (float)(domain.From + (count - 1 + slots) * Slot(domain))),
+        };
 
     private double Position(AxisRange domain, float across) => ((double)across - domain.From) / Slot(domain);
 

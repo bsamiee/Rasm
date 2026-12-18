@@ -318,7 +318,7 @@ internal static class EffectRows {
         })).IfNone(label);
         return new Bar<T>(bound) {
             Key = bound.Key,
-            Spoken = Accessible.Derived with { LabelledBy = bound.Key.Caption },
+            Spoken = Accessible.Derived with { LabelledBy = bound.Key.Caption() },
             Neutral = neutral,
             Band = band,
             Thumb = new BoxSizing(DarkroomInterface.Fixed(2f), DarkroomInterface.Fixed(kind.Thumb)),
@@ -328,7 +328,7 @@ internal static class EffectRows {
                     ? [parts.Track with { BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(TrackHeight)) }, parts.Entry]
                     : [
                         new View.Flex(PhysicalAxis.Horizontal, [
-                            new View.Flex(PhysicalAxis.Horizontal, caption) { Key = bound.Key.Caption, Align = UnitPoint.Leading, Gap = Gap.Inner },
+                            new View.Flex(PhysicalAxis.Horizontal, caption) { Key = bound.Key.Caption(), Align = UnitPoint.Leading, Gap = Gap.Inner },
                             new View.Layers().Stretched(PhysicalAxis.Horizontal), .. actions, parts.Entry]) {
                             Align = UnitPoint.Leading, Gap = Gap.Inner,
                         }.Stretched(PhysicalAxis.Horizontal),

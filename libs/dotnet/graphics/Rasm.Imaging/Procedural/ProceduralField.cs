@@ -139,7 +139,7 @@ public closed record ProceduralField {
         public static Fin<PixelPass.Generated> Fit(PixelPass input, PixelExtent extent, double width, double height) {
             return PixelExtent.Validated(Count(extent.Width, width), Count(extent.Height, height)).Map(size => new PixelPass.Generated(size, new CellMeans(input)));
 
-            static int Count(int pixels, double pitch) => (int)double.Clamp(double.Round(pixels / pitch, MidpointRounding.ToEven), 1d, pixels);
+            static int Count(int pixels, double pitch) => int.Clamp(int.CreateSaturating(double.Round(pixels / pitch, MidpointRounding.ToEven)), 1, pixels);
         }
     }
 

@@ -48,7 +48,7 @@ public closed record FilterValue {
 
     public sealed record Binary(ImmutableArray<byte> Value) : FilterValue;
 
-    public sealed record Choice(string Name, long Ordinal) : FilterValue;
+    public sealed record Choice(string Name, decimal Ordinal) : FilterValue;
 
     public sealed record Span(NodaTime.Duration Value) : FilterValue;
 
@@ -91,7 +91,7 @@ public closed record FilterValue {
             ImmutableArray<byte> bytes => new Binary(bytes),
             ReadOnlyMemory<byte> bytes => new Binary([.. bytes.Span]),
             byte[] bytes => new Binary([.. bytes]),
-            Enum choice => new Choice(choice.ToString(), Convert.ToInt64(choice, CultureInfo.InvariantCulture)),
+            Enum choice => new Choice(choice.ToString(), Convert.ToDecimal(choice, CultureInfo.InvariantCulture)),
             NodaTime.Duration span => new Span(span),
             _ => s_keys.GetValue(value.GetType(), static type => StoreCodec.KeyedBy(type)
                     .Map(static arguments => StoreCodec.Closed<Func<object, FilterValue>>(s_key, [arguments[1]]))
@@ -239,28 +239,39 @@ public closed record Filter<T> where T : class {
 
     public static Filter<T> operator !(Filter<T> term) => new Not(term);
 
-    public Fin<Expression<Func<T, bool>>> Predicate(MappingSchema mapping) {
-        ParameterExpression row = Expression.Parameter(typeof(T), "row");
-        return Lowered(mapping, row).Map(body => Expression.Lambda<Func<T, bool>>(body, row));
+    public TResult Fold<TResult>(Func<Seq<TResult>, TResult> all, Func<Seq<TResult>, TResult> any, Func<TResult, TResult> not, Func<Compare, TResult> compare,
+        Func<In, TResult> membership, Func<IsNull, TResult> isNull) {
+        return Folded(this).Run();
+
+        Trampoline<TResult> Folded(Filter<T> filter)
+            => filter switch {
+                All { Terms: var terms } => Folds(terms, []).Bind(results => Trampoline.More(() => Trampoline.Pure(all(results)))),
+                Any { Terms: var terms } => Folds(terms, []).Bind(results => Trampoline.More(() => Trampoline.Pure(any(results)))),
+                Not { Term: var term } => Trampoline.More(() => Folded(term)).Bind(result => Trampoline.More(() => Trampoline.Pure(not(result)))),
+                Compare comparison => Trampoline.Pure(compare(comparison)),
+                In members => Trampoline.Pure(membership(members)),
+                IsNull absent => Trampoline.Pure(isNull(absent)),
+            };
+
+        Trampoline<Seq<TResult>> Folds(Seq<Filter<T>> terms, Seq<TResult> done)
+            => terms.Head
+                .Map(head => Trampoline.More(() => Folded(head)).Bind(result => Trampoline.More(() => Folds(terms.Tail, done.Add(result)))))
+                .IfNone(() => Trampoline.Pure(done));
     }
 
-    private Fin<Expression> Lowered(MappingSchema mapping, ParameterExpression row)
-        => this switch {
-            All { Terms: var terms } => terms
-                .Traverse(term => term.Lowered(mapping, row))
-                .As()
-                .Map(static bodies => bodies.Head.Map(first => bodies.Tail.Fold(first, Expression.AndAlso)).IfNone(static () => Expression.Constant(true))),
-            Any { Terms: var terms } => terms
-                .Traverse(term => term.Lowered(mapping, row))
-                .As()
-                .Map(static bodies => bodies.Head.Map(first => bodies.Tail.Fold(first, Expression.OrElse)).IfNone(static () => Expression.Constant(false))),
-            Not { Term: var term } => term.Lowered(mapping, row).Map<Expression>(Expression.Not),
-            Compare { Column: var column, Op: var op, Value: var value } => column.Compared(row, op, value, mapping),
-            In { Values.IsEmpty: true } => Expression.Constant(false),
-            In { Column: var column, Values: var values } => column.Membership(row, values, mapping),
-            IsNull { Column: var column } => mapping.GetEntityDescriptor(typeof(T)).Described(column.MemberName)
-                .Map(_ => StoreMapping.IsNull(column.Access(row))),
-        };
+    public Fin<Expression<Func<T, bool>>> Predicate(MappingSchema mapping) {
+        ParameterExpression row = Expression.Parameter(typeof(T), "row");
+        return Fold<Fin<Expression>>(
+                static bodies => bodies.Traverse(identity).As()
+                    .Map(static held => held.Head.Map(first => held.Tail.Fold(first, Expression.AndAlso)).IfNone(static () => Expression.Constant(true))),
+                static bodies => bodies.Traverse(identity).As()
+                    .Map(static held => held.Head.Map(first => held.Tail.Fold(first, Expression.OrElse)).IfNone(static () => Expression.Constant(false))),
+                static body => body.Map<Expression>(Expression.Not),
+                comparison => comparison.Column.Compared(row, comparison.Op, comparison.Value, mapping),
+                members => members.Values.IsEmpty ? Expression.Constant(false) : members.Column.Membership(row, members.Values, mapping),
+                absent => mapping.GetEntityDescriptor(typeof(T)).Described(absent.Column.MemberName).Map(_ => StoreMapping.IsNull(absent.Column.Access(row))))
+            .Map(body => Expression.Lambda<Func<T, bool>>(body, row));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

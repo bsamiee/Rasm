@@ -68,9 +68,15 @@ auto local(const std::array<int, 2>& value) { return get_if(&value); }
     {
         rule: 'type-test',
         unit: 'variant-test.cpp',
-        source: `#include <variant>
+        source: `#include <cstddef>
+#include <variant>
 auto active(std::variant<int, double> value) { return value.index(); } // diagnostic
 auto holds(std::variant<int, double> value) { return std::holds_alternative<double>(value); } // diagnostic
+auto compared(std::variant<int, double> value) { return value.index() == 1U; } // diagnostic
+auto chosen(std::variant<int, double> value, const int (&rows)[2]) { return rows[value.index()]; } // diagnostic
+auto routed(std::variant<int, double> value) -> int { switch (value.index()) { case 0U: return 1; default: return 2; } } // diagnostic
+auto mixed(std::size_t seed, std::size_t tag) -> std::size_t;
+auto digest(std::size_t seed, std::variant<int, double> value) { return mixed(seed, value.index()); }
 struct Cursor { auto index() const -> int; };
 auto position(Cursor cursor) { return cursor.index(); }
 `,
@@ -219,6 +225,7 @@ auto update() -> void;
 auto writable() -> int&;
 auto find() -> std::optional<int>;
 constexpr auto key() -> int { return 9; }
+#define INTERNAL_CATCH_THROWS(expression) static_cast<void>(expression)
 auto consumed(bool ready, int selected, const std::array<int, 3>& values) -> int {
     sample(); // diagnostic
     static_cast<void>(sample()); // diagnostic
@@ -244,6 +251,8 @@ auto consumed(bool ready, int selected, const std::array<int, 3>& values) -> int
     update();
     writable() = 8;
     find();
+    static_cast<void>(find()); // diagnostic
+    INTERNAL_CATCH_THROWS(find());
     return sample();
 }
 `,
@@ -251,11 +260,38 @@ auto consumed(bool ready, int selected, const std::array<int, 3>& values) -> int
     {
         rule: 'throw-expression',
         unit: 'throw.cpp',
-        source: `#include <expected>
+        source: `#include <exception>
+#include <expected>
 enum class Failure { invalid };
 auto exception() -> int { throw Failure::invalid; } // diagnostic
 auto rethrow() -> void { throw; } // diagnostic
+auto fresh() -> void { std::rethrow_exception(std::make_exception_ptr(Failure::invalid)); } // diagnostic
+auto carried(std::exception_ptr held) -> void { std::rethrow_exception(held); }
 auto refused() -> std::expected<int, Failure> { return std::unexpected(Failure::invalid); }
+`,
+    },
+    {
+        rule: 'throw-expression',
+        unit: 'throw-program.cpp',
+        source: `enum class Failure { invalid };
+auto raised() -> int { throw Failure::invalid; }
+int main() { return raised(); }
+`,
+    },
+    {
+        rule: 'throw-expression',
+        unit: 'throw-fuzzer.cpp',
+        source: `enum class Failure { invalid };
+extern "C" int LLVMFuzzerTestOneInput(const unsigned char* bytes, unsigned long length) { return length == 0U ? 0 : throw Failure::invalid; }
+`,
+    },
+    {
+        rule: 'throw-expression',
+        unit: 'throw-test.cpp',
+        source: `namespace Catch { struct AssertionHandler { AssertionHandler(); }; }
+enum class Failure { invalid };
+auto raised() -> int { throw Failure::invalid; }
+auto asserted() -> void { const Catch::AssertionHandler handler; }
 `,
     },
     {
@@ -329,7 +365,9 @@ void fill(std::vector<int>& output, const std::array<int, 3>& values) {
         rule: 'ambient-input',
         unit: 'clock.cpp',
         source: `#include <chrono>
+namespace Catch { struct AssertionHandler { AssertionHandler(); }; }
 auto library_now() { return std::chrono::steady_clock::now(); } // diagnostic
+auto asserted() { const Catch::AssertionHandler handler; return std::chrono::steady_clock::now(); }
 auto elapsed(std::chrono::steady_clock::time_point start, std::chrono::steady_clock::time_point finish) { return finish - start; }
 extern "C" auto host_now() { return std::chrono::steady_clock::now(); }
 int main() { return std::chrono::steady_clock::now().time_since_epoch().count() == 0; }
@@ -601,6 +639,21 @@ auto either(const Panel& first, const Panel& second, bool due) -> void { std::ra
 auto filtered(const Panel& panel) -> void { std::ranges::for_each(panel.rows | std::views::filter([](int row) { return row > 0; }), show); }
 auto chosen(bool due) -> std::optional<int> { return due ? std::optional{1} : std::nullopt; }
 auto read(Panel& panel) -> std::optional<int> { return find(&panel).transform([](int row) { return row + 1; }); }
+`,
+    },
+    {
+        rule: 'special-members',
+        unit: 'special.cpp',
+        source: `struct Owner { int* held; ~Owner(); }; // diagnostic
+struct Copied { int value; Copied(const Copied& source); }; // diagnostic
+struct Pinned { ~Pinned(); Pinned(Pinned&&) = delete; };
+struct Released { ~Released(); Released(const Released&) = delete; auto operator=(const Released&) -> Released& = delete; };
+struct Paired { ~Paired(); Paired(const Paired& source); auto operator=(const Paired& source) -> Paired&; };
+struct Plain { int value; };
+auto copied(const Owner& owner) -> Owner { return owner; }
+auto assigned(Copied& target, const Copied& source) -> void { target = source; }
+auto paired(Paired& target, const Paired& source) -> void { target = source; }
+auto plain(Plain& target, const Plain& source) -> void { target = source; }
 `,
     },
     {

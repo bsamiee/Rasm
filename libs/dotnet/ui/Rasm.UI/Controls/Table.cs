@@ -182,7 +182,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                     Nests = Children.IsSome,
                 }),
             },
-            Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.Row, Expanded = row.Open },
+            Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.Row, Expanded = row.Disclosure.Expanded },
         }).IfNone(static () => new Layers());
 
     private Seq<View> Lead(OutlineRow<Either<(Key Key, Seq<T> Rows), T>> row)

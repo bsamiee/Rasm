@@ -5,6 +5,7 @@ namespace Rasm.Data;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum Replay {
+    Pure,
     Once,
     Atomic,
     Idempotent,
@@ -26,7 +27,7 @@ public closed record Scope {
 public sealed record Operation<T> : K<Operation, T> {
     internal Operation(Replay replay, Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> plan) => (Replay, Plan) = (replay, plan);
 
-    internal Replay Replay { get; init; }
+    internal Replay Replay { get; }
 
     internal Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> Plan { get; }
 
@@ -39,6 +40,7 @@ public sealed record Operation<T> : K<Operation, T> {
                 (Replay.Once, Scope.Batch) => Replay.Once,
                 (Replay.Atomic, Scope.ReadTransaction or Scope.WriteTransaction or Scope.Batch) => Replay.Atomic,
                 (Replay.Idempotent, Scope.ReadTransaction or Scope.WriteTransaction or Scope.Batch) => Replay.Idempotent,
+                (Replay.Pure, Scope.ReadTransaction or Scope.WriteTransaction or Scope.Batch) => Replay.Pure,
             },
             (target, outer, policy) => (
                     Fault.Unless(outer.IsNone, DataReason.Invalid, (Outer: outer, Inner: scope)),
@@ -51,7 +53,7 @@ public sealed record Operation<T> : K<Operation, T> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class Operation : Applicative<Operation> {
-    public static K<Operation, TValue> Pure<TValue>(TValue value) => new Operation<TValue>(Replay.Idempotent, (_, _, _) => IO.pure(IO.pure(value)));
+    public static K<Operation, TValue> Pure<TValue>(TValue value) => new Operation<TValue>(Replay.Pure, (_, _, _) => IO.pure(IO.pure(value)));
 
     public static K<Operation, TResult> Map<TSource, TResult>(Func<TSource, TResult> f, K<Operation, TSource> ma) {
         Operation<TSource> source = ma.As();
@@ -63,11 +65,10 @@ public sealed class Operation : Applicative<Operation> {
         Operation<TSource> right = ma.As();
         return new Operation<TResult>(
             (left.Replay, right.Replay) switch {
+                (Replay.Pure, _) => right.Replay,
+                (_, Replay.Pure) => left.Replay,
                 (Replay.Idempotent, Replay.Idempotent) => Replay.Idempotent,
-                (Replay.Idempotent, Replay.Atomic) or (Replay.Atomic, Replay.Idempotent) => Replay.Atomic,
-                (Replay.Atomic, Replay.Atomic)
-                    or (Replay.Once, Replay.Once or Replay.Atomic or Replay.Idempotent)
-                    or (Replay.Atomic or Replay.Idempotent, Replay.Once) => Replay.Once,
+                (Replay.Once or Replay.Atomic or Replay.Idempotent, Replay.Once or Replay.Atomic or Replay.Idempotent) => Replay.Once,
             },
             (target, scope, policy) => (left.Plan(target, scope, policy), right.Plan(target, scope, policy))
                 .Apply(static (function, argument) =>

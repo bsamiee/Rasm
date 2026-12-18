@@ -221,7 +221,9 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
     private IO<Revision> Resumed(Seq<(int Number, long Offset, long Length)> parts)
         => Body is UploadBody.Local local
             ? (from token in IO.token
-               from upload in use(Candidate(local, parts), held => when(token.IsCancellationRequested, Store.Abort(Key, held.UploadId).IfFail(unit)).As().Uninterrupted)
+               from upload in use(
+                   Candidate(local, parts),
+                   held => when(token.IsCancellationRequested && held.Held.IsEmpty, Store.Abort(Key, held.UploadId).IfFail(unit)).As().Uninterrupted)
                from revision in Parted(parts, upload) | @catch(DataReason.Taken.IsCauseOf, error => Lost(upload.UploadId, error))
                select revision).BracketFail()
             : Initiated(parts);
@@ -229,46 +231,41 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
     private IO<Revision> Lost(string uploadId, Error error) => Store.Abort(Key, uploadId).Uninterrupted.MapFail(refused => error + refused).Bind(_ => IO.fail<Revision>(error));
 
     private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Candidate(
-        UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts) {
-        bool Compatible(MultipartUpload upload)
-            => upload.ChecksumAlgorithm == Store.Algorithm
-            && (Store.Algorithm is null || upload.ChecksumType is null || upload.ChecksumType == ChecksumType.FULL_OBJECT);
-        return from pending in Store.Uploads(Key)
-               let latest = Optional(pending.Filter(upload => string.Equals(upload.Key, Key, StringComparison.Ordinal))
-                   .MaxBy(upload => (Compatible: Compatible(upload), upload.Initiated)))
-               from selected in latest.Match(
-                   Some: upload => Compatible(upload)
-                       ? Resume(local, parts, upload.UploadId, upload.ChecksumType)
-                       : Restart(upload.UploadId),
-                   None: Started)
-               select selected;
-    }
-
-    private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Restart(string uploadId) => Store.Abort(Key, uploadId).Bind(_ => Started());
+        UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts)
+        => from pending in Store.Uploads(Key)
+           let latest = Optional(pending
+               .Filter(upload => string.Equals(upload.Key, Key, StringComparison.Ordinal) && upload.ChecksumAlgorithm == Store.Algorithm
+                   && (Store.Algorithm is null || upload.ChecksumType is null || upload.ChecksumType == ChecksumType.FULL_OBJECT))
+               .MaxBy(static upload => upload.Initiated))
+           from selected in latest.Match(Some: upload => Resume(local, parts, upload.UploadId, upload.ChecksumType), None: Started)
+           select selected;
 
     private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Resume(
         UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts, string uploadId, ChecksumType? checksumType) {
         return from listed in Bucket.Found(Store.Pages(
                    uploadId,
                    pages => pages.ListParts(new ListPartsRequest { BucketName = Store.Name, Key = Key, UploadId = uploadId }).Parts))
-               from verified in Store.Bounded(listed.IfNone(Seq<PartDetail>()), Verify)
+               let held = listed.IfNone(Seq<PartDetail>())
+               let fitting = held.Choose(part => part is { PartNumber: int number, Size: { } size, ETag: { } etag }
+                       && number > 0 && number <= parts.Count && parts[number - 1] is var spec && spec.Length == size
+                   ? Some((Number: number, Detail: part, spec.Offset, Size: size, ETag: etag))
+                   : None).Strict()
+               let layout = fitting.Count == held.Count
+               from verified in Store.Bounded(layout ? fitting : [], Verify)
                let valid = verified.Somes().Strict()
-               from selected in (listed.IsSome, valid.Count, verified.Count) switch {
-                   (false, _, _) => Started(),
-                   (true, > 0, var count) when count == valid.Count => IO.pure((UploadId: uploadId, ChecksumType: Optional(checksumType), Held: toHashMap(valid))),
-                   (true, _, _) => Restart(uploadId),
+               from selected in (layout, held.Count, valid.Count) switch {
+                   (true, > 0, var same) when same == held.Count => IO.pure((UploadId: uploadId, ChecksumType: Optional(checksumType), Held: toHashMap(valid))),
+                   (true, > 0, _) => Store.Abort(Key, uploadId).Bind(_ => Started()),
+                   _ => Started(),
                }
                select selected;
 
-        IO<Option<(int Number, PartDetail Detail)>> Verify(PartDetail part)
-            => part is { PartNumber: int number, Size: { } size, ETag: { } etag }
-                && number > 0 && number <= parts.Count && parts[number - 1] is var spec && spec.Length == size
-                ? (from content in local.Open(spec.Offset)
-                   from slice in use(() => new PartialWrapperStream(content, size))
-                   from md5 in IO.liftVAsync(env => MD5.HashDataAsync(slice, env.Token))
-                   select Some((Number: number, Detail: part))
-                       .Filter(_ => string.Equals(Convert.ToHexStringLower(md5), etag.Trim('"'), StringComparison.OrdinalIgnoreCase))).Bracket()
-                : IO.pure(Option<(int Number, PartDetail Detail)>.None);
+        IO<Option<(int Number, PartDetail Detail)>> Verify((int Number, PartDetail Detail, long Offset, long Size, string ETag) part)
+            => (from content in local.Open(part.Offset)
+                from slice in use(() => new PartialWrapperStream(content, part.Size))
+                from md5 in IO.liftVAsync(env => MD5.HashDataAsync(slice, env.Token))
+                select Some((part.Number, part.Detail))
+                    .Filter(_ => string.Equals(Convert.ToHexStringLower(md5), part.ETag.Trim('"'), StringComparison.OrdinalIgnoreCase))).Bracket();
     }
 
     // --- [WRITES]

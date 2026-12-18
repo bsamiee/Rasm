@@ -406,12 +406,17 @@ internal sealed unsafe class DisplayList {
                 },
             },
             ReadoutFormat.Measured { Notation: Notation.Time } => Split(ReadoutFormat.Clock),
-            ReadoutFormat.Measured { Notation: Notation.Physical { Unit: var unit, Places: var places } } => new rhino_format {
-                kind = rhino_format_kind.number,
-                factor = UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit).ConversionFromBase.Evaluate(1d).ToDouble(),
-                dimension = 1,
-                digits = places.IfNone(-1),
-                suffix = Lowered(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit), _culture)),
+            ReadoutFormat.Measured { Notation: Notation.Physical { Unit: var unit, Places: var places } } => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit) switch {
+                var info => new rhino_format {
+                    kind = rhino_format_kind.number,
+                    factor = info.ConversionFromBase switch {
+                        { NestedFunction: null, Exponent: 1 } conversion when conversion.ConstantTerm.ToDouble() is 0d => conversion.Coefficient.ToDouble(),
+                        var conversion => Failing(Fault.Of(RhinoReason.Unsupported, (unit, conversion)), 1d),
+                    },
+                    dimension = 1,
+                    digits = places.IfNone(-1),
+                    suffix = Lowered(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(info, _culture)),
+                },
             },
             ReadoutFormat.Split { Pieces: var pieces } => Split(pieces),
             ReadoutFormat.Named { Labels: var labels } => new rhino_format {
@@ -972,7 +977,7 @@ internal sealed unsafe class DisplayList {
     private Option<string> Owner(rhino_refused_row refused)
         => refused.pool switch {
             rhino_display_pool.components or rhino_display_pool.values => toSeq(_bounds.Values)
-                .Find(held => refused.row - held.First < held.Codec.Count).Map(static held => held.Bound.Name),
+                .Find(held => refused.row >= held.First && refused.row - held.First < held.Codec.Count).Map(static held => held.Bound.Name),
             rhino_display_pool.parts => Titled((int)refused.row),
             rhino_display_pool.primitives => Holding(refused.row, static part => part.primitives),
             rhino_display_pool.readout_runs => Holding(refused.row, static part => part.readout),
@@ -990,7 +995,7 @@ internal sealed unsafe class DisplayList {
     private static rhino_range Dragged(rhino_part part) => new() { first = part.input.drag, count = part.input.kind is rhino_input_kind.hold ? 1u : 0u };
 
     private Option<string> Holding(uint row, Func<rhino_part, rhino_range> range)
-        => toSeq(_parts.Rows.ToArray()).Map((part, at) => (Range: range(part), At: at)).Find(held => row - held.Range.first < held.Range.count).Bind(held => Titled(held.At));
+        => toSeq(_parts.Rows.ToArray()).Map((part, at) => (Range: range(part), At: at)).Find(held => row >= held.Range.first && row - held.Range.first < held.Range.count).Bind(held => Titled(held.At));
 
     private Option<string> Titled(int part)
         => toSeq(_laid).At(part)

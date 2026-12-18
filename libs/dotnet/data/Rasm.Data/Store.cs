@@ -7,6 +7,7 @@ using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
 using Rasm.Telemetry;
+using Rasm.Traversals;
 
 namespace Rasm.Data;
 
@@ -66,7 +67,7 @@ public sealed record ExecutionPolicy(Option<Schedule> Retry = default, Option<Fu
         => operation.Replay switch {
             Replay.Once => false,
             Replay.Atomic => DataReason.Contended.IsCauseOf(error),
-            Replay.Idempotent => RetryWhen.Match(
+            Replay.Pure or Replay.Idempotent => RetryWhen.Match(
                 Some: retry => DataReason.Contended.IsCauseOf(error) || retry(error),
                 None: () => DataReason.Any(error, static reason => reason.IsTransient)),
         };
@@ -75,7 +76,7 @@ public sealed record ExecutionPolicy(Option<Schedule> Retry = default, Option<Fu
 public abstract record StoreAddress {
     public IO<Store> Open(IO<Instant> now, Option<ExecutionPolicy> policy = default) => Connect(now).Map(interpreter => new Store(interpreter, policy, None));
 
-    public IO<T> Use<T>(IO<Instant> now, Func<Store, IO<T>> body, Option<ExecutionPolicy> policy = default) => useAsync(Open(now, policy)).Bind(body).Bracket();
+    public IO<T> Use<T>(IO<Instant> now, Func<Store, IO<T>> body, Option<ExecutionPolicy> policy = default) => Open(now, policy).Using(body);
 
     protected internal abstract IO<StoreInterpreter> Connect(IO<Instant> now);
 }

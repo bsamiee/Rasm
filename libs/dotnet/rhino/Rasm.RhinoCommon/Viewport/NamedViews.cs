@@ -53,7 +53,7 @@ public closed record RestorePacing {
                : new Size(port.Width, int.CreateChecked(double.Round(port.Width / aspect, MidpointRounding.ToEven)))
            from usable in Fault.Unless(fitted is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, fitted)
            from restored in Fault.Unless(table.Restore(index, viewport), RhinoReason.Declined, index)
-           from sized in Try.lift(fun(() => { view.Size -= port - fitted; })).Run()
+           from sized in Viewports.Resize(view, fitted)
            select sized;
 }
 

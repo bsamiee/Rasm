@@ -29,11 +29,12 @@ internal sealed record SqliteDatabase(SqliteAddress Address, SqlDialect Dialect,
     public ValueTask DisposeAsync()
         => new((
                 from entered in use(IO.liftAsync(env => Gate.EnterAsync(env.Token)))
-                from db in useAsync(IO.lift(() => new DataConnection(Options.UseConnection(Dialect.Provider, Writer, disposeConnection: true))))
-                from readers in use(() => new SqliteConnection(Reader))
-                from cleared in IO.lift(() => SqliteConnection.ClearPool(readers))
-                from optimized in db.Executed("PRAGMA optimize;")
-                select optimized)
+                from closed in IO.lift(() => new DataConnection(Options.UseConnection(Dialect.Provider, Writer, disposeConnection: true))).Using(db =>
+                    from readers in use(() => new SqliteConnection(Reader))
+                    from cleared in IO.lift(() => SqliteConnection.ClearPool(readers))
+                    from optimized in db.Executed("PRAGMA optimize;")
+                    select optimized)
+                select closed)
             .Bracket()
             .Ensuring(IO.lift(Gate.Dispose))
             .RunSafeAsync()
@@ -84,12 +85,13 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
            let json = address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()))
            from opened in (
                from writer in Connected(writerSource, schema.Vec0, busyMs).MapFail(s_dialect.MapFault)
-               from interpreter in useAsync(IO.lift(() => new SqliteInterpreter(
+               from interpreter in IO.lift(() => new SqliteInterpreter(
                    now,
                    new SqliteDatabase(address, s_dialect, schema, json, writer, reader, busyMs),
-                   None)))
+                   None))
                from prepared in interpreter.Opened(SqlAccess.Direct, None, interpreter.Prepared).MapFail(interpreter.Faulted)
-               select interpreter).BracketFail()
+                   | @catch(error => IO.liftVAsync(() => interpreter.DisposeAsync().ToUnit()).Uninterrupted >> IO.fail<Unit>(error))
+               select interpreter)
            select (StoreInterpreter)opened;
 
     private IO<Unit> Prepared(DataConnection db)
@@ -157,19 +159,20 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     // --- [SNAPSHOTS]
 
     internal Fin<IO<IO<Unit>>> Backup(FilePath destination, Option<Scope> scope) {
-        StringComparison comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        return Fault.Unless(scope.IsNone, DataReason.Unsupported, (Operation: nameof(Backup), Scope: scope))
-            .Bind(_ => Fault.Unless(
-                !Database.Address.Path.Exists(live => string.Equals(live.To(), destination.To(), comparison)),
-                DataReason.Invalid,
-                (Operation: nameof(Backup), Destination: destination)))
-            .Bind(_ => Session(SqlAccess.Read, Snapshot));
+        return Fault.Unless(scope.IsNone, DataReason.Unsupported, (Operation: nameof(Backup), Scope: scope)).Bind(_ => Session(SqlAccess.Read, Snapshot));
 
         IO<Unit> Snapshot(DataConnection db, Instant at)
-            => IO.lift(FilePath.From($"{destination.To()}.{Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()):N}.tmp"))
-                .Bind(staged => IO.liftAsync(env => db.ExecuteAsync("VACUUM INTO @path", env.Token, new DataParameter("path", staged.To())))
-                    .Bind(_ => FilePublication.Publish(staged, destination))
-                    .Ensuring(IO.lift(() => File.Exists(staged)).Bind(exists => when(exists, IO.lift(() => File.Delete(staged))))));
+            => from live in Database.Address.Path.Traverse(FilePublication.Identity).As()
+               from target in FilePublication.Identity(destination)
+               from distinct in IO.lift(Fault.Unless(
+                   target.IsNone || target != live.Bind(static held => held),
+                   DataReason.Invalid,
+                   (Operation: nameof(Backup), Destination: destination)))
+               from staged in IO.lift(FilePath.From($"{destination.To()}.{Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()):N}.tmp"))
+               from published in IO.liftAsync(env => db.ExecuteAsync("VACUUM INTO @path", env.Token, new DataParameter("path", staged.To())))
+                   .Bind(_ => FilePublication.Publish(staged, destination))
+                   .Ensuring(IO.lift(() => File.Exists(staged)).Bind(exists => when(exists, IO.lift(() => File.Delete(staged)))))
+               select published;
     }
 
     internal Fin<IO<IO<(int LogPages, int CheckpointedPages)>>> Checkpoint(SqliteCheckpoint mode, Option<Scope> scope) {

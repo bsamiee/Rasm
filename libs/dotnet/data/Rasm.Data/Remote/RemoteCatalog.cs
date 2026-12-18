@@ -32,10 +32,10 @@ public sealed class RemoteCatalog {
             Frame.Hello { Version: Frame.Protocol } => new Frame.Welcome(target.Interpreter.Capabilities & Forwarded, toSeq(_entries.Keys)).Written(output),
             Frame.Run run => target.Run(run.Scope.Fold(run.Commands.Traverse(Planned).As(), static (commands, scope) => commands.In(scope)))
                 .Bind(values => new Frame.Ran(values).Written(output)),
-            Frame.Open { Stream: StreamRequest.ReadBlob read } => Streamed(target, Blob.Read(
+            Frame.Open { Stream: StreamRequest.ReadBlob read } => target.Run(Blob.Read(
                     read.Key, (meta, content) => Ack(new Reply.Blobs([meta])).Streamed(output, writer => Frame.Pump(content, writer)), read.Read))
                 .Bind(found => Acknowledged(found, output)),
-            Frame.Open { Stream: StreamRequest.WriteBlob write } => Streamed(target, Blob.Write(
+            Frame.Open { Stream: StreamRequest.WriteBlob write } => target.Run(Blob.Write(
                     write.Target, new BlobSource.Writer(destination => Frame.Received<Frame.Chunk>(input, identity)
                         .ReduceIO(unit, (_, chunk) => IO.liftVAsync(env => destination.WriteAsync(chunk.Bytes, env.Token).ToUnit()).Map(static _ => Reduced.Unit))),
                     Some(write.Headers), write.When))
@@ -49,8 +49,6 @@ public sealed class RemoteCatalog {
 
     private static IO<bool> Acknowledged(Option<bool> found, PipeWriter output)
         => found.Match(Some: static sent => IO.pure(sent), None: () => Ack(new Reply.Blobs([])).Written(output));
-
-    private static IO<T> Streamed<T>(Store target, Operation<T> operation) => target.Run(operation with { Replay = Replay.Once });
 
     private static IO<bool> Notices(IO<Source<ChangeNotice>> notices, PipeWriter output) {
         return notices.Bind(Send);

@@ -15,6 +15,7 @@ using Rhino;
 using Rhino.Collections;
 using Rhino.Commands;
 using Rhino.DocObjects;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Commands;
 
@@ -30,6 +31,8 @@ public sealed record CommandDefinition(string EnglishName, CommandInput Input) {
     public Option<HelpTopic> Help { get; init; }
     public Option<Func<Command>> Shell { get; init; }
     public CommandItem<Macro>.Run Item => new(Presentation, Macro.Of(this));
+
+    public IO<Unit> Dynamic => IO.lift(Session.PlugIn).Bind(owner => Registered(command => HostUtils.RegisterDynamicCommand(owner, command), None));
 
     public Fin<Unit> Accepts(MacroStep.Assign step) => Input.Properties.ToFin(Fault.Of(RhinoReason.Missing, step.Option)).Bind(properties => properties.Accepts(step));
 
@@ -47,6 +50,12 @@ public sealed record CommandDefinition(string EnglishName, CommandInput Input) {
                (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => Mismatch(command),
            }
            select command;
+
+    internal IO<Unit> Registered(Func<Command, bool> register, Option<int> index)
+        => from command in IO.lift(Realized)
+           from registered in IO.lift(() => Fault.Unless(register(command), RhinoReason.Declined, EnglishName, index))
+           from configured in IO.lift(() => Configured(command))
+           select unit;
 
     internal Fault<RhinoReason> Mismatch(Command command) => Fault.Of(RhinoReason.Mismatched, (EnglishName, command.GetType()));
 

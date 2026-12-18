@@ -33,4 +33,13 @@ public sealed class SurfacePatchTests {
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(patch.Run(ModelGrid.Model, [boundary]), RhinoReason.Unsupported);
         Assert.Equal(Unknown, Assert.IsType<RhinoVariationalDomain>(fault.Subject));
     }
+
+    [Fact]
+    public async Task AVariationalPatchPassesThroughItsInteriorCurve() {
+        using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, 6, 4).ToPolyline());
+        using ArcCurve ridge = new(new Arc(new Point3d(1, 2, 0), new Point3d(3, 2, 1), new Point3d(5, 2, 0)));
+        using Shapes<Brep> made = await RhinoHost.RunAsync(new SurfacePatch.Variational { Inner = [ridge] }.Run(ModelGrid.Model, [boundary]));
+        Finding.Smoothness smoothness = Assert.Single(made.Findings.OfType<Finding.Smoothness>());
+        Assert.True(smoothness.Result.G0Int);
+    }
 }

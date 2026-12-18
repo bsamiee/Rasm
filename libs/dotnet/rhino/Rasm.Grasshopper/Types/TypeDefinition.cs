@@ -93,7 +93,7 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
            from assisted in IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredAssistant<T>(this)), RhinoReason.Declined, typeof(TMarker)))
            from curved in Curve.Traverse(curve => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredCurveAssistant<T>(curve)), RhinoReason.Declined, typeof(TMarker)))).As()
            from surfaced in Surface.Traverse(surface => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredSurfaceAssistant<T>(surface)), RhinoReason.Declined, typeof(TMarker)))).As()
-           from converted in (DerivedConversions.Of<T>() + Conversions).MapM(static conversion => conversion.Registered)
+           from converted in (DerivedConversions.Of<T>().Filter(derived => !Conversions.Exists(declared => declared.Route == derived.Route)) + Conversions).MapM(static conversion => conversion.Registered)
                .MapFail(inner => Fault.Of(RhinoReason.Declined, typeof(TMarker), inner: inner))
            from arithmetic in Algebra.Traverse(repository => IO.lift(() => Fault.Unless(Arithmetic.AddRepository(repository) > 0, RhinoReason.Declined, repository))).As()
            from entered in IO.lift(() => s_entries.AddOrUpdate(typeof(T), (this, static (nomen, access) => new ParameterHost<TypeParameter<TMarker, T>, T>(nomen, access))))

@@ -34,12 +34,17 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
 
     public Option<string> Stamp => Created.Map(static created => created.ToString(StampForm, CultureInfo.InvariantCulture));
     public Option<string> Zone => Created.Map(static created => created.ToString(ZoneForm, CultureInfo.InvariantCulture));
-    public Option<string> Description => Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0);
+    public Fin<Option<string>> Description
+        => Fields.ToSeq().Find(static row => row.Key.Length is 0 || row.Key.Contains(FieldBreak, StringComparison.Ordinal)
+                || !string.Equals(row.Key + row.Value, (row.Key + row.Value).ReplaceLineEndings(string.Empty), StringComparison.Ordinal))
+            .Match(
+                Some: static row => Fin.Fail<Option<string>>(Fault.Of(ImagingReason.Malformed, row.Key)),
+                None: () => Fin.Succ(Some(string.Join('\n', Fields.ToSeq().Map(static row => row.Key + FieldBreak + row.Value))).Filter(static text => text.Length > 0)));
 
     public static Option<DateTimeOffset> Stamped(string stamp, TimeSpan offset)
         => DateTime.TryParseExact(stamp, StampForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime local)
             && offset.Ticks % TimeSpan.TicksPerMinute is 0 && offset.TotalHours is >= -14d and <= 14d
-            && (ulong)(local.Ticks - offset.Ticks) <= (ulong)DateTime.MaxValue.Ticks
+            && local.Ticks - offset.Ticks >= DateTime.MinValue.Ticks && local.Ticks - offset.Ticks <= DateTime.MaxValue.Ticks
                 ? Some(new DateTimeOffset(local, offset))
                 : None;
 
@@ -151,11 +156,12 @@ public closed record ImageFile {
 
         private IO<Unit> Packed<TPixel>(Func<ColorEncoding, Option<DateTimeOffset>, Fin<Option<IccProfile>>> tag, IImageEncoder encoder, FileMetadata metadata, Stream stream)
             where TPixel : unmanaged, IPixel<TPixel>
-            => (from profile in IO.lift(Frame.Content.Encoding.Traverse(encoding => tag(encoding, metadata.Created)).As())
+            => (from description in IO.lift(metadata.Description)
+                from profile in IO.lift(Frame.Content.Encoding.Traverse(encoding => tag(encoding, metadata.Created)).As())
                 from image in use(() => new SixLabors.ImageSharp.Image<TPixel>(Frame.Extent.Width, Frame.Extent.Height))
                 from described in IO.lift(environment => {
                     Described(image.Metadata, metadata, profile.Flatten());
-                    metadata.Description.Iter(text => image.Metadata.ExifProfile?.SetValue(ExifTag.ImageDescription, text));
+                    description.Iter(text => image.Metadata.ExifProfile?.SetValue(ExifTag.ImageDescription, text));
                     _ = Parallel.For(0, image.Height, new ParallelOptions { CancellationToken = environment.Token }, y => {
                         using SpanOwner<float> samples = SpanOwner<float>.Allocate(Unsafe.SizeOf<TPixel>() / OutputDepth.UInt8.SampleBytes * image.Width);
                         Frame.Samples(y, samples.Span);
@@ -302,7 +308,7 @@ public closed record ImageFile {
            from frame in PixelFrame.Filled(size, content, canvas => IO.lift(environment => ignore(Parallel.For(0, canvas.Height, new ParallelOptions { CancellationToken = environment.Token }, y => {
                Span<Vector4> line = canvas.Span.GetRowSpan(y);
                PixelOperations<TPixel>.Instance.ToVector4(image.Configuration, image.DangerousGetPixelRowMemory(y).Span, line);
-               if (expansion is { Case: Expanding kernel }) line.Into(line, kernel);
+               expansion.Iter(kernel => canvas.Span.GetRowSpan(y).Into(canvas.Span.GetRowSpan(y), kernel));
            }))))
            select frame;
 

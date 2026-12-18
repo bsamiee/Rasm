@@ -13,7 +13,6 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
-[Collection<ImageProbeGroup>]
 public sealed class DocumentPsdTests(Fixtures fixtures) {
     private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72d, Empty);
 

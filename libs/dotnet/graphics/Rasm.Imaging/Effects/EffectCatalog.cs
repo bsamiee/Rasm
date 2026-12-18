@@ -17,15 +17,14 @@ namespace Rasm.Imaging.Effects;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record EffectCatalog {
-    private EffectCatalog(params Seq<EffectKind> kinds)
-        => (Kinds, Initial) = (kinds, new EffectChain(kinds.Filter(static kind => kind.Initial).Map(static kind => kind.First), []));
+    private EffectCatalog(Seq<EffectKind> kinds, EffectChain initial) => (Kinds, Initial) = (kinds, initial);
 
     public Seq<EffectKind> Kinds { get; }
     public EffectChain Initial { get; }
 
     // --- [KINDS]
 
-    public static EffectCatalog Standard { get; } = new(
+    public static EffectCatalog Standard { get; } = Validated(
         EffectKind.Of<Denoise>(new Guid(0x7465f313, 0x020e, 0x49ce, 0xac, 0xd3, 0x58, 0xad, 0xe3, 0x4c, 0x75, 0x0a), EffectStage.SceneLight, EffectFamily.Detail) with {
             Mixes = false,
             Synonyms = ["clean", "smooth", "fireflies", "oidn"],
@@ -399,14 +398,14 @@ public sealed record EffectCatalog {
             Initial = true,
             Scale = EffectScale.Fine,
             Synonyms = ["dither", "banding", "blue noise", "8-bit"],
-        });
+        }).ThrowIfFail();
 
     [MethodShape]
     public static Fin<EffectCatalog> Validated(params Seq<EffectKind> kinds)
-        => toSeq(kinds.CountBy(static kind => kind.Id).Where(static held => held.Value > 1)) switch {
-            [] => new EffectCatalog(kinds),
-            [var repeated, ..] => Fault.Of(ImagingReason.Repeated, repeated.Key),
-        };
+        => from unique in toSeq(kinds.CountBy(static kind => kind.Id)).Find(static held => held.Value > 1)
+               .Traverse(static repeated => Fin.Fail<Unit>(Fault.Of(ImagingReason.Repeated, repeated.Key))).As()
+           from initial in EffectChain.Validated(kinds.Filter(static kind => kind.Initial).Map(static kind => kind.First))
+           select new EffectCatalog(kinds, initial);
 
     public Option<EffectKind> Find(Guid id) => Kinds.Find(kind => kind.Id == id);
 
@@ -502,14 +501,14 @@ file sealed class ChainConverter(EffectCatalog catalog) : JsonConverter<EffectCh
         bool repeated = id.Exists(stack.Seen.Contains);
         Guid identity = id.Filter(_ => !repeated).IfNone(Guid.CreateVersion7);
         ImmutableHashSet<Guid> seen = stack.Seen.Add(identity);
-        Fin<Effect> read = id.Case switch {
-            Guid known when repeated => Fault.Of(ImagingReason.Repeated, known),
-            Guid => Try.lift(() => Optional(row.Deserialize<EffectEntry>(options))).Run()
-                .Bind(static found => found.ToFin(Errors.ParseError(nameof(EffectEntry))))
-                .MapFail(error => Fault.Of(ImagingReason.Malformed, at, inner: error))
-                .Bind(entry => entry is { State: not null } ? entry.Read(catalog, options) : Fault.Of(ImagingReason.Malformed, at)),
-            _ => Fault.Of(ImagingReason.Malformed, at),
-        };
+        Fin<Effect> read = id.Match<Fin<Effect>>(
+            Some: known => repeated
+                ? Fault.Of(ImagingReason.Repeated, known)
+                : Try.lift(() => Optional(row.Deserialize<EffectEntry>(options))).Run()
+                    .Bind(static found => found.ToFin(Errors.ParseError(nameof(EffectEntry))))
+                    .MapFail(error => Fault.Of(ImagingReason.Malformed, at, inner: error))
+                    .Bind(entry => entry is { State: not null } ? entry.Read(catalog, options) : Fault.Of(ImagingReason.Malformed, at)),
+            None: () => Fault.Of(ImagingReason.Malformed, at));
         return read.Match(
             Succ: effect => (seen, stack.Effects.Add(effect), stack.Unread),
             Fail: error => (seen, stack.Effects, stack.Unread.Add(Unread(row, identity, at, error))));
@@ -583,5 +582,5 @@ file sealed class UnicolourConverter : JsonConverter<Unicolour> {
             : throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
 
     public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, new[] { value.RgbLinear.R, value.RgbLinear.G, value.RgbLinear.B, value.Alpha.A }, options);
+        => JsonSerializer.Serialize<double[]>(writer, [.. value.ConvertToConfiguration(Configuration.Default).RgbLinear.Triplet.ToArray(), value.Alpha.A], options);
 }

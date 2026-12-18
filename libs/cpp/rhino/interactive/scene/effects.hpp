@@ -49,6 +49,7 @@ struct Burst_uniforms {
     simd_float2 extent;
     uint32_t seed;
     float progress;
+    float weight;
 };
 
 struct Inset_uniforms {
@@ -87,11 +88,12 @@ static_assert(__builtin_offsetof(Stroke_uniforms, dash_cycle) == 20U);
 static_assert(__builtin_offsetof(Stroke_uniforms, repeat) == 24U);
 static_assert(__builtin_offsetof(Stroke_uniforms, stop_count) == 28U);
 static_assert(__builtin_offsetof(Stroke_uniforms, mode) == 32U);
-static_assert(sizeof(Burst_uniforms) == 24U && alignof(Burst_uniforms) == 8U);
+static_assert(sizeof(Burst_uniforms) == 32U && alignof(Burst_uniforms) == 8U);
 static_assert(__builtin_offsetof(Burst_uniforms, center) == 0U);
 static_assert(__builtin_offsetof(Burst_uniforms, extent) == 8U);
 static_assert(__builtin_offsetof(Burst_uniforms, seed) == 16U);
 static_assert(__builtin_offsetof(Burst_uniforms, progress) == 20U);
+static_assert(__builtin_offsetof(Burst_uniforms, weight) == 24U);
 static_assert(sizeof(Inset_uniforms) == 112U && alignof(Inset_uniforms) == 16U);
 static_assert(__builtin_offsetof(Inset_uniforms, ink) == 0U);
 static_assert(__builtin_offsetof(Inset_uniforms, rim) == 16U);

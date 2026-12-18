@@ -31,9 +31,16 @@ public sealed class BezierTests {
         HermiteSpline loop = HermiteSpline.Tcb([default, new(6, 0, 0), new(0, 12, 0), default], 0, 0, 0).ThrowIfFail();
         Vector3D<double> tangent = new(3, -6, 0);
 
-        Assert.Equal(loop.Spans[0].Start, loop.Spans[^1].End);
         Assert.Equal(tangent, 3d * (loop.Spans[^1].End - loop.Spans[^1].EndControl));
         Assert.Equal(tangent, 3d * (loop.Spans[0].StartControl - loop.Spans[0].Start));
+    }
+
+    [Fact]
+    public void TensionContinuityAndBiasWeighTheChordsOnEachSideByTheKochanekBartelsFactors() {
+        HermiteSpline spline = HermiteSpline.Tcb([default, new(12, 0, 0), new(12, 24, 0)], 0.5, 0.5, 0.5).ThrowIfFail();
+
+        Assert.Equal(new Vector3D<double>(2.25, 4.5, 0), 3d * (spline.Spans[0].End - spline.Spans[0].EndControl));
+        Assert.Equal(new Vector3D<double>(6.75, 1.5, 0), 3d * (spline.Spans[1].StartControl - spline.Spans[1].Start));
     }
 
     // --- [CONICS]

@@ -79,7 +79,6 @@ typedef struct rhino_frame_fill {
 
 typedef struct rhino_frame_start {
     rhino_uuid viewport;
-    // The callback may set the fill while this frame is borrowed.
     rhino_frame_fill* fill;
     uint32_t document;
     bool page_space;
@@ -87,7 +86,6 @@ typedef struct rhino_frame_start {
 } rhino_frame_start;
 
 typedef struct rhino_frame_start_callbacks {
-    // The SDK calls on during framebuffer initialization and released once ownership ends.
     rhino_status (*on)(void* context, const rhino_frame_start* frame);
     void (*released)(void* context);
     void* context;

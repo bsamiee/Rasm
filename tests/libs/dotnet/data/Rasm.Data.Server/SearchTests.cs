@@ -113,7 +113,7 @@ public sealed class SearchTests(PostgresCluster cluster) {
             """);
         _ = await load.ExecuteNonQueryAsync(token);
         Seq<MaintenanceStep> findings = await store.Run(Maintenance.Run(MaintenanceMode.Inspect, new Retention())).RunAsync(token);
-        Assert.Contains(findings.OfType<MaintenanceStep.Finding>(), static finding => finding.Subject is "points" or "public.points" && finding.Remedy.IsSome);
+        Assert.Contains(findings.OfType<MaintenanceStep.Finding>(), static finding => finding.Subject is "points" && finding.Remedy.IsSome);
         _ = await store.Run(SearchIndex.Rebuild<Point>()).RunAsync(token);
         await using NpgsqlCommand lists = db.CreateCommand("""
             SELECT option_value::int FROM pg_class, LATERAL pg_options_to_table(reloptions)

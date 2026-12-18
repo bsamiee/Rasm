@@ -26,7 +26,10 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
 
     public IO<MeshBooleanShapes> Run(Conditions conditions, Operands<Mesh> meshes)
         => Calls.OnGeometry(meshes.Held,
-            IO.lift(() => (Options: Cutting.SplitAtCoplanar.IsSome || Cutting.CreateNgons.IsSome, Cutting.CompleteOpenCuts, Split: Operation == SetOperation.Split))
+            IO.lift(() => (
+                    Options: Cutting.SplitAtCoplanar is not HostSetting.Kept || Cutting.CreateNgons is not HostSetting.Kept,
+                    Cutting.CompleteOpenCuts,
+                    Split: Operation == SetOperation.Split))
                 .Bind(state => state switch {
                     (true, _, true) when !ResolveSelfIntersections => Split(conditions, meshes),
                     (true, _, _) => IO.fail<MeshBooleanShapes>(Fault.Of(RhinoReason.Unsupported, (Operation, Cutting, ResolveSelfIntersections))),
@@ -40,8 +43,10 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
         => (from options in Cutting.Options(conditions, () => new MeshBooleanOptions { RequestReport = true, ResolveSelfIntersections = ResolveSelfIntersections })
             from answered in Operation.Map(
                 union: IO.lift(() => (Meshes: Mesh.CreateBooleanUnion(meshes.All, options, out Result result, out int[][] map), Result: result, Map: map)),
-                intersection: IO.lift(() => (Meshes: Mesh.CreateBooleanIntersection(meshes.First, meshes.Second, options, out Result result, out int[][] map), Result: result, Map: map)),
-                difference: IO.lift(() => (Meshes: Mesh.CreateBooleanDifference(meshes.First, meshes.Second, options, out Result result, out int[][] map), Result: result, Map: map)),
+                intersection: IO.lift(() => (
+                    Meshes: Mesh.CreateBooleanIntersection(meshes.First, meshes.Second, options, out Result result, out int[][] map), Result: result, Map: map)),
+                difference: IO.lift(() => (
+                    Meshes: Mesh.CreateBooleanDifference(meshes.First, meshes.Second, options, out Result result, out int[][] map), Result: result, Map: map)),
                 split: IO.lift(() => (Meshes: Mesh.CreateBooleanSplit(meshes.First, meshes.Second, options, out Result result, out int[][] map), Result: result, Map: map)))
             from ended in IO.lift(answered.Result.ToFin(Operation)
                 .MapFail(error => Conversions.Rows(answered.Meshes).Iter(static mesh => mesh.Dispose()).Return(error)))

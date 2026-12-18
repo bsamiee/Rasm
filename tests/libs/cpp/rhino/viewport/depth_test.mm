@@ -93,3 +93,61 @@ TEST_CASE("Concurrent top-origin bands keep the nearest captured object at each 
         CHECK(std::ranges::equal(depths, std::views::repeat(-1.0, depths.size())));
     }
 }
+
+TEST_CASE("A frame-covering mesh fills every row of every band split beneath a nearer mesh", "[rhino][viewport]") {
+    ON::Begin();
+    constexpr unsigned width = 12U;
+    constexpr unsigned height = 9U;
+    constexpr double eye = 20.0;
+    constexpr std::array elevations{-2.0, 3.0};
+    constexpr std::array<std::uint32_t, 2> labels{29U, 31U};
+    ON_Viewport camera;
+    REQUIRE(camera.SetProjection(ON::parallel_view));
+    REQUIRE(camera.SetCameraLocation(ON_3dPoint{0.0, 0.0, eye}));
+    REQUIRE(camera.SetCameraDirection(-ON_3dVector::ZAxis));
+    REQUIRE(camera.SetCameraUp(ON_3dVector::YAxis));
+    REQUIRE(camera.SetFrustum(width / -2.0, width / 2.0, height / -2.0, height / 2.0, 1.0, 40.0));
+    REQUIRE(camera.SetScreenPort(0, width, height, 0, 0, 1));
+    const auto grid = [](double left, double bottom, int columns, int rows, double elevation) static {
+        ON_Mesh mesh{columns * rows, (columns + 1) * (rows + 1), false, false};
+        std::ranges::for_each(std::views::cartesian_product(std::views::indices(rows + 1), std::views::indices(columns + 1)), [&](const auto& corner) {
+            const auto [row, column] = corner;
+            mesh.m_dV.Append(ON_3dPoint{left + column, bottom + row, elevation});
+        });
+        mesh.UpdateSinglePrecisionVertices();
+        std::ranges::for_each(std::views::cartesian_product(std::views::indices(rows), std::views::indices(columns)), [&](const auto& cell) {
+            const auto [row, column] = cell;
+            const int corner = (row * (columns + 1)) + column;
+            std::ranges::copy(std::array{corner, corner + 1, corner + columns + 2, corner + columns + 1}, mesh.m_F.AppendNew().vi);
+        });
+        return mesh;
+    };
+    const ON_Mesh ground = grid(-7.0, -5.5, 14, 11, elevations.front());
+    const ON_Mesh raised = grid(-4.0, -1.5, 5, 5, elevations.back());
+    std::array objects{
+        rhino_depth_object{.geometry = &raised, .mesh_parameters = nullptr, .id = labels.back(), .reserved = 0U},
+        rhino_depth_object{.geometry = &ground, .mesh_parameters = nullptr, .id = labels.front(), .reserved = 0U}
+    };
+    std::ranges::rotate(objects, std::ranges::next(objects.begin(), GENERATE(0, 1), objects.end()));
+    std::unique_ptr<rhino_depth_scene, decltype(&rhino_depth_scene_destroy)> scene{nullptr, rhino_depth_scene_destroy};
+    REQUIRE(rhino_depth_scene_create(&camera, width, height, objects.data(), objects.size(), nullptr, 0U, std::out_ptr(scene)) == rhino_status_done);
+    constexpr std::size_t pixels = std::size_t{width} * height;
+    std::array<double, pixels> depths{};
+    std::array<std::uint32_t, pixels> ids{};
+    const auto band = GENERATE(1U, 2U, 4U, height);
+    std::ranges::for_each(std::views::indices(height) | std::views::stride(band), [&](unsigned top) {
+        const auto rows = std::min(band, height - top);
+        const auto first = std::size_t{top} * width;
+        REQUIRE(rhino_depth_scene_render(scene.get(), top, rows, std::span{depths}.subspan(first).data(), std::span{ids}.subspan(first).data(), std::size_t{rows} * width) == rhino_status_done);
+    });
+    std::ranges::for_each(std::views::cartesian_product(std::views::indices(height), std::views::indices(width)), [&](const auto& pixel) {
+        const auto [row, column] = pixel;
+        const auto index = (std::size_t{row} * width) + column;
+        const auto layer = std::ranges::find(labels, ids[index]);
+        CAPTURE(band, row, column, ids[index]);
+        REQUIRE(layer != labels.end());
+        CHECK_THAT(depths[index], Catch::Matchers::WithinAbs(eye - elevations[static_cast<std::size_t>(layer - labels.begin())], ON_ZERO_TOLERANCE));
+        CHECK_FALSE((column >= 2U && column <= 6U && row >= 1U && row <= 5U && ids[index] != labels.back()));
+        CHECK_FALSE((column == 0U || column >= 8U || row >= 7U) && ids[index] != labels.front());
+    });
+}

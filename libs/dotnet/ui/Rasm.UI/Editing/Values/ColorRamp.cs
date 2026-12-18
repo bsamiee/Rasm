@@ -27,7 +27,7 @@ public closed record ColorRamp {
         => this switch {
             Smooth smooth => new Smooth(stops) { Space = smooth.Space, Turn = smooth.Turn, Easing = smooth.Easing },
             Stepped => new Stepped(stops),
-            Mapped => new Smooth(stops),
+            Mapped => new Smooth(stops) { Space = Mapped.Space },
         };
 
     public ColorRamp Banded(uint count)
@@ -94,8 +94,10 @@ public closed record ColorRamp {
     }
 
     public sealed record Mapped(Colourmap Map) : ColorRamp(s_sampled(Map)) {
+        public static ColourSpace Space => ColourSpace.Rgb;
+
         private static readonly Func<Colourmap, Seq<Stop>> s_sampled = memoUnsafe<Colourmap, Seq<Stop>>(static map =>
-            Subdivided([Fraction.MinValue, Fraction.MaxValue], at => Some(map.Map((float)at)), identity, ColourSpace.Rgb)
+            Subdivided([Fraction.MinValue, Fraction.MaxValue], at => Some(map.Map((float)at)), identity, Space)
                 .ToSeq().Flatten()
                 .Map(static stop => new Stop(new ColorValue.Fixed(stop.Color), stop.At)).Strict());
 

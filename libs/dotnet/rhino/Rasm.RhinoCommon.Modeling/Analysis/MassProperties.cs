@@ -23,7 +23,8 @@ public sealed record MassReport<T>(Seq<Seq<T>> Parts, Option<T> Total) : IDispos
 }
 
 public sealed record MassProperties<T> where T : class, IDisposable {
-    internal MassProperties(Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> compute, Func<IEnumerable<T>, IEnumerable<double>, T> weighted, Option<Func<T, Transform, bool>> moved)
+    internal MassProperties(Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> compute, Func<IEnumerable<T>, IEnumerable<double>, T> weighted,
+        Option<Func<T, Transform, bool>> moved)
         => (_compute, _weighted, _moved) = (compute, weighted, moved);
 
     private readonly Func<MassProperties<T>, Tolerances, GeometryBase, int, IO<T>> _compute;
@@ -58,12 +59,13 @@ public sealed record MassProperties<T> where T : class, IDisposable {
             SubD subd => subject.Limit.Match(Some: options => Scopes.Acquired(Calls.Of<GeometryBase>(() => subd.ToBrep(options))), None: () => IO.pure<GeometryBase>(subd)),
             var geometry => IO.pure(geometry),
         };
-        Seq<(Transform Placement, bool Affine)> instances = subject.Placements.Map(xform => (xform, _moved.IsSome && xform.IsAffine && xform.Determinant is not 0d)).Strict();
+        Seq<(Transform Placement, bool Similar)> instances = subject.Placements
+            .Map(xform => (xform, _moved.IsSome && xform.SimilarityType is not TransformSimilarityType.NotSimilarity)).Strict();
         return sourced.Bind(source => instances switch {
             [] => _compute(this, tolerances, source, index).Map(static part => Seq(part)),
-            _ => _moved.Filter(_ => instances.Exists(static row => row.Affine))
+            _ => _moved.Filter(_ => instances.Exists(static row => row.Similar))
                 .Traverse(move => Scopes.Acquired(_compute(this, tolerances, source, index)).Map(part => (Part: part, Move: move))).As()
-                .Bind(original => Scopes.Transfer(instances.Map(row => original.Filter(_ => row.Affine).Match(
+                .Bind(original => Scopes.Transfer(instances.Map(row => original.Filter(_ => row.Similar).Match(
                     Some: value => Moved(value.Part, value.Move, row.Placement),
                     None: () => Recomputed(tolerances, source, row.Placement, index))))),
         }).Bracket();
@@ -93,7 +95,8 @@ public static class MassProperties {
 
     public static MassProperties<AreaMassProperties> Area { get; } = new(
         static (mass, tolerances, geometry, index) => geometry switch {
-            Brep brep => Calls.Of(() => AreaMassProperties.Compute(brep, area: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments, tolerances.Relative, tolerances.Absolute)),
+            Brep brep => Calls.Of(() => AreaMassProperties.Compute(brep, area: true,
+                mass.FirstMoments, mass.SecondMoments, mass.ProductMoments, tolerances.Relative, tolerances.Absolute)),
             Mesh mesh => Calls.Of(() => AreaMassProperties.Compute(mesh, area: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
             SubD subd => Calls.Of(() => AreaMassProperties.Compute([subd], area: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
             Hatch hatch => Calls.Of(() => AreaMassProperties.Compute(hatch)),
@@ -105,7 +108,8 @@ public static class MassProperties {
 
     public static MassProperties<VolumeMassProperties> Volume { get; } = new(
         static (mass, tolerances, geometry, index) => geometry switch {
-            Brep brep => Calls.Of(() => VolumeMassProperties.Compute(brep, volume: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments, tolerances.Relative, tolerances.Absolute)),
+            Brep brep => Calls.Of(() => VolumeMassProperties.Compute(brep, volume: true,
+                mass.FirstMoments, mass.SecondMoments, mass.ProductMoments, tolerances.Relative, tolerances.Absolute)),
             Mesh mesh => Calls.Of(() => VolumeMassProperties.Compute(mesh, volume: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
             SubD subd => Calls.Of(() => VolumeMassProperties.Compute([subd], volume: true, mass.FirstMoments, mass.SecondMoments, mass.ProductMoments)),
             _ => IO.fail<VolumeMassProperties>(Fault.Of(RhinoReason.Mismatched, geometry.ObjectType, index)),

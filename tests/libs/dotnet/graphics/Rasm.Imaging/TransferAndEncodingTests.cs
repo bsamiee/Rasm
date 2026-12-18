@@ -11,14 +11,14 @@ namespace Rasm.Imaging.Tests;
 [Collection<ImageProbeGroup>]
 public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
     [Fact]
-    public void StoredHdrTransferKeepsReferenceWhiteAndPeakDistinct() {
-        Transfer.Pq pq = Assert.IsType<Transfer.Pq>(JsonSerializer.Deserialize<Transfer>(""" "pq:203.5:4000" """));
-        Transfer.Hlg hlg = Assert.IsType<Transfer.Hlg>(JsonSerializer.Deserialize<Transfer>(""" "hlg:100:1200.5" """));
+    public void StoredHdrTransfersKeepEveryLevelOfTheirDisplay() {
+        DynamicRange display = new(203.5d, 4000d, 0.005d, 0.5d);
+        Transfer.Pq pq = Assert.IsType<Transfer.Pq>(JsonSerializer.Deserialize<Transfer>(JsonSerializer.Serialize<Transfer>(Transfer.Pq.Of(display).ThrowIfFail())));
+        Transfer.Hlg hlg = Assert.IsType<Transfer.Hlg>(JsonSerializer.Deserialize<Transfer>(JsonSerializer.Serialize<Transfer>(Transfer.Hlg.Of(display).ThrowIfFail())));
 
-        Assert.Equal(203.5d, pq.Range.WhiteLuminance);
-        Assert.Equal(4000d, pq.Range.MaxLuminance);
-        Assert.Equal(100d, hlg.Range.WhiteLuminance);
-        Assert.Equal(1200.5d, hlg.Range.MaxLuminance);
+        Assert.All([pq.Range, hlg.Range], range => Assert.Equal(
+            (display.WhiteLuminance, display.MaxLuminance, display.MinLuminance, display.HlgWhiteLevel),
+            (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel)));
     }
 
     public static TheoryData<string, ImagingReason> InvalidTransferTokens { get; } = new() {

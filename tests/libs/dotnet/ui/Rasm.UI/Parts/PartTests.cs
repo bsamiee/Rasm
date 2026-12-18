@@ -130,6 +130,33 @@ public sealed class PartTests(RasterFixture ui) {
         Expect.Close([50f, 75f, Original], edits.Value.Map(static edit => edit.Change(Original).ThrowIfFail()).ToArray(), 1e-3f);
     }
 
+    public static TheoryData<Act, float> Ends
+        => new() {
+            { Act.Top, 100f },
+            { Act.Bottom, 0f },
+        };
+
+    [Theory]
+    [MemberData(nameof(Ends), DisableDiscoveryEnumeration = true)]
+    public void TopAndBottomMoveAnUprightSliderToTheEndDrawnOnThatSide(Act act, float expected) {
+        const float Initial = 30f;
+        Key slider = new Key.Named(nameof(slider));
+        Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
+        PlotPlane.Track track = new(PhysicalAxis.Vertical, new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()));
+        Bound<float> value = new(slider, nameof(value), Some(Initial), Observe(edits)) { Settable = true };
+        View face = new Part.Drag<float>(value, Grips.Along(track, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
+            Key = slider,
+            BoxSizing = new(Fixed(36f), Fixed(200f)),
+            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+        };
+        Mount start = ui.Open(new View.Flex(PhysicalAxis.Horizontal, face), new SKSize(400f, 300f));
+        AccessibilityNode grip = Assert.Single(start.Spoken[Pane].Flattened, static node => node.Role == AccessRole.Slider);
+
+        _ = Dispatch(start, (new InputEvent.Perform(act, new Target.Element(grip.Key)), 1, None));
+
+        Assert.Equal(expected, Latest(edits, Initial), 1e-3f);
+    }
+
     // --- [PRESSES]
 
     public static TheoryData<EditPhase, bool> Interruptions
@@ -261,6 +288,52 @@ public sealed class PartTests(RasterFixture ui) {
         Assert.Equal(0.75f, changed.X.Domain.To);
         Assert.Equal(brush.Y, changed.Y);
         Assert.Empty(viewEdits.Value);
+    }
+
+    // --- [NAVIGATION]
+
+    [Fact]
+    public void ZoomingOutFromTheButtonKeepsTheViewInsideItsBounds() {
+        Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
+        PlotPlane.Track view = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 5f).ThrowIfFail()));
+        PlotPlane.Track bounds = new(PhysicalAxis.Horizontal, new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail()));
+        Part.Navigate navigate = new(new Bound<PlotPlane>(new Key.Named(nameof(view)), nameof(view), Some<PlotPlane>(view), Observe(edits)) { Settable = true }) {
+            Bounds = Some<PlotPlane>(bounds),
+        };
+
+        Assert.IsType<Part.Press>(navigate.Stepped(1)).Run(SKRect.Empty).Run();
+
+        PlotPlane.Track zoomed = Assert.IsType<PlotPlane.Track>(Assert.Single(edits.Value).Change(view).ThrowIfFail());
+        Assert.Equal(0f, zoomed.Axis.Domain.Low, 1e-4f);
+        Assert.Equal(6f, zoomed.Axis.Domain.High, 1e-4f);
+    }
+
+    [Fact]
+    public void ABoxDrawnWithOnlyTheHorizontalAxisFreeZoomsThatAxisToTheSelection() {
+        Key plot = new Key.Named(nameof(plot));
+        Atom<Seq<Edit<PlotPlane>>> edits = Atom(Seq<Edit<PlotPlane>>());
+        PlotPlane.Cartesian unit = PlotPlane.Cartesian.Unit;
+        Part.Navigate navigate = new(new Bound<PlotPlane>(plot, nameof(plot), Some<PlotPlane>(unit), Observe(edits)) { Settable = true }) {
+            Boxed = true,
+            Free = HashSet(PhysicalAxis.Horizontal),
+        };
+        View plotted = new View.Plotted(unit, new Pinned(Vector2.Zero, new View.Layers())) {
+            Key = plot,
+            BoxSizing = new(Fixed(200f), Fixed(200f)),
+            Behavior = Behavior.None with { Part = navigate },
+            Spoken = Accessible.Derived with { Role = AccessRole.Group },
+        };
+        Mount start = ui.Open(new View.Flex(PhysicalAxis.Vertical, plotted), new SKSize(400f, 300f));
+        SKRect frame = Framed(start, plot);
+        SKPoint corner = new(frame.Left + 0.25f * frame.Width, frame.Bottom - 0.3f * frame.Height);
+        SKPoint opposite = new(frame.Left + 0.75f * frame.Width, frame.Bottom - 0.7f * frame.Height);
+
+        _ = Dispatch(start, (Pointer(EditPhase.Begin, corner), 1, None), (Pointer(EditPhase.Preview, opposite), 10, None), (Pointer(EditPhase.Commit, opposite), 20, None));
+
+        PlotPlane.Cartesian zoomed = Assert.IsType<PlotPlane.Cartesian>(Assert.Single(edits.Value, static edit => edit.Phase == EditPhase.Commit).Change(unit).ThrowIfFail());
+        Assert.Equal(0.25f, zoomed.X.Domain.Low, 1e-4f);
+        Assert.Equal(0.75f, zoomed.X.Domain.High, 1e-4f);
+        Assert.Equal(unit.Y, zoomed.Y);
     }
 
     // --- [GRIPS]

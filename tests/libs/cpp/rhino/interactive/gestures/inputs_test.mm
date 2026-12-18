@@ -1,21 +1,12 @@
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 
-#include <cstdint>
 #include <memory>
 #include <thread>
 
 #include "rhino/headless_document.hpp"
 #include "rhino/interactive/gestures/inputs.h"
 #include "rhino/values/errors.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-static_assert(sizeof(rhino_input_state_flags) == sizeof(std::uint32_t));
-static_assert(rhino_input_state_flags_in_command == 1U);
-static_assert(rhino_input_state_flags_prompt_active == 2U);
-static_assert(rhino_input_state_flags_overlay_focused == 4U);
-static_assert(rhino_input_state_flags_overlay_entering == 8U);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

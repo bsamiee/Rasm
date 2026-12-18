@@ -35,4 +35,14 @@ public sealed class CurveCombinationTests {
         Assert.Equal(Seq(1), joined.Sources[1 - chain]);
         Assert.Equal(new Point3d(7, 0, 0), middle.PointAtStart);
     }
+
+    [Fact]
+    public async Task TweeningAntiparallelLinesMatchesTheirDirectionsFirst() {
+        using LineCurve lower = new(Point3d.Origin, new Point3d(10, 0, 0));
+        using LineCurve upper = new(new Point3d(10, 2, 0), new Point3d(0, 2, 0));
+        using Shapes<Curve> tweens = await RhinoHost.RunAsync(new CurveCombination.Tween(1).Run(ModelGrid.Model, [lower, upper]));
+        Curve middle = Assert.Single(tweens.Values);
+        Assert.Equal(10d, middle.GetLength(), ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(5, 1, 0), middle.PointAt(middle.Domain.Mid), ModelGrid.Model.Absolute);
+    }
 }

@@ -6,19 +6,13 @@ namespace Rasm.Geometry.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ErrorsTests {
-    [Theory]
-    [InlineData(-1.5d, null)]
-    [InlineData(-1.5d, 2.75d)]
-    public void RejectedMeasurementsKeepTheirDecimalPointsInACommaDecimalCulture(double first, double? second) {
+    [Fact]
+    public void ARefusedNestedMeasurementKeepsEveryDecimalPointInACommaDecimalCulture() {
         CultureInfo previous = CultureInfo.CurrentCulture;
         try {
             CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("de-DE");
-            (GeometryError Refusal, Seq<double> Measurements) diagnostic = second is double end
-                ? (new GeometryError.Range<(double, double)>((first, end)), [first, end])
-                : (new GeometryError.Range<double>(first), [first]);
 
-            Assert.All(diagnostic.Measurements, measurement =>
-                Assert.Contains(measurement.ToString(CultureInfo.InvariantCulture), diagnostic.Refusal.Message, StringComparison.Ordinal));
+            Assert.Contains("((-1.5, 2.75), 0.125)", new GeometryError.Range<((double, double), double)>(((-1.5d, 2.75d), 0.125d)).Message, StringComparison.Ordinal);
         } finally {
             CultureInfo.CurrentCulture = previous;
         }

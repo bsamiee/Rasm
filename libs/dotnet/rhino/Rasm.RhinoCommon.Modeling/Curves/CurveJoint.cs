@@ -97,8 +97,8 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
                 Blend { First: var first, Second: var second, Bulges.IsSome: true } when first != second => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, (first, second))),
                 Blend { First: var first, Second: var second, Bulges: var bulges } => bulges.Match(
                     Some: bulge =>
-                        (from ending in Scopes.Acquired(CurveCombination.Directed(subject.First.Curve, subject.First.End is CurveEnd.Start))
-                         from starting in Scopes.Acquired(CurveCombination.Directed(subject.Second.Curve, subject.Second.End is CurveEnd.End))
+                        (from ending in Scopes.Acquired(Picked(subject.First, subject.First.End is CurveEnd.Start))
+                         from starting in Scopes.Acquired(Picked(subject.Second, subject.Second.End is CurveEnd.End))
                          from blend in Calls.Of(() => Curve.CreateBlendCurve(ending, starting, first, bulge.First, bulge.Second))
                          select Seq(blend)).Bracket(),
                     None: () => Calls.Many<Curve>(() => [Curve.CreateBlendCurve(
@@ -143,4 +143,10 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
                     select arc,
             }).Map(static curves => new Shapes<Curve>(curves)));
     }
+
+    private static IO<Curve> Picked(CurvePick pick, bool reverse)
+        => Scopes.Transfer(Calls.Of(() => pick.Curve.Trim(pick.End is CurveEnd.Start
+                ? new Interval(pick.Parameter, pick.Curve.Domain.T1)
+                : new Interval(pick.Curve.Domain.T0, pick.Parameter))),
+            piece => when(reverse, Calls.Accepted(piece.Reverse)).As().Map(_ => piece));
 }

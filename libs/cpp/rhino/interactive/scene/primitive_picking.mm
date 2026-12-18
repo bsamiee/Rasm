@@ -282,7 +282,7 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
             [&](const rhino_label&) {
                 return pointer ? nearest_of(accepted(reader, primitive, Claim::label), [&](const Candidate& candidate) { return reached(candidate.anchor.box); }) : std::nullopt;
             },
-            [&](const rhino_burst& burst) { return point_hit(world, placed * place_of(reader, burst.at)); },
+            [&](const rhino_burst& burst) { return point_hit(world, place_of(reader, burst.at), placed); },
             [&](const rhino_field& field) -> std::optional<Pick_sample> {
                 return copy.local().and_then([&](const CRhinoPickContext& local) -> std::optional<Pick_sample> {
                     const ON_Plane plane = *values::plane_of(field.plane);
@@ -338,8 +338,8 @@ auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::ve
             })
             .value_or(std::vector<ON_COMPONENT_INDEX>{});
     };
-    const auto within = [&](const ON_Xform& placed) {
-        Copy_pick picking{.world = context, .placed = placed};
+    const auto within = [&](std::uint32_t copy) {
+        Copy_pick picking{.world = context, .placed = reader.placement().frame.sized * copy_of(reader.placement(), copy)};
         return picking.local()
             .transform([&](const CRhinoPickContext& local) {
                 return slice(rows.primitives, reader.row().primitives)
@@ -353,7 +353,7 @@ auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::ve
             })
             .value_or(std::vector<ON_COMPONENT_INDEX>{});
     };
-    return (placed_parts(reader) | std::views::transform(within) | std::views::join | std::ranges::to<std::flat_set<ON_COMPONENT_INDEX>>()).extract();
+    return (std::views::indices(reader.placement().copies) | std::views::transform(within) | std::views::join | std::ranges::to<std::flat_set<ON_COMPONENT_INDEX>>()).extract();
 }
 
 namespace {
@@ -383,7 +383,7 @@ auto pick_point(List& list, Evaluation& evaluation, const CRhinoViewport& viewpo
             const ON_Xform repeated = copy_of(placement, copy);
             Copy_pick picking{.world = context, .placed = placement.frame.sized * repeated};
             const auto sample = [&](std::uint32_t primitive) { return pick_sample(reader, primitive, picking, device, pointer, pixels); };
-            const auto nearest = nearest_of(indices_of(reader.row().primitives), sample);
+            const auto nearest = nearest_of(reader.rows().facts[reader.part()].primitives_on(copy), sample);
             return nearest.transform([&](const Pick_sample& picked) {
                 const ON_3dPoint origin = placement.frame.xform * repeated * ON_3dPoint::Origin;
                 return Hit{
@@ -450,7 +450,7 @@ auto pick_point(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, 
 
 auto part_bounds(const Reader& reader, std::optional<const CRhinoViewport&> viewport, Clock::time_point now) -> ON_BoundingBox {
     const Placement& placement = reader.placement();
-    const auto copies = placed_parts(reader);
+    const Part_facts& facts = reader.rows().facts[reader.part()];
     return std::ranges::fold_left(indices_of(reader.row().primitives), ON_BoundingBox::EmptyBoundingBox, [&](const ON_BoundingBox& joined, std::uint32_t primitive) {
         const ON_BoundingBox local = bounds_of(reader, primitive);
         const auto lettered = [&](const Look& look) { return std::optional{look.font_size * reader.evaluation().dpi}; };
@@ -464,7 +464,8 @@ auto part_bounds(const Reader& reader, std::optional<const CRhinoViewport&> view
                                 return std::optional<double>{};
                             }
                         });
-        return std::ranges::fold_left(copies, joined, [&](ON_BoundingBox box, const ON_Xform& transform) {
+        const auto drawn = std::views::indices(placement.copies) | std::views::filter([&](std::uint32_t copy) { return std::ranges::contains(facts.primitives_on(copy), primitive); });
+        return std::ranges::fold_left(drawn, joined, [&](ON_BoundingBox box, std::uint32_t copy) {
             ON_BoundingBox placed = local;
             double pixels = 0.0;
             const auto reached = [&] {
@@ -472,7 +473,7 @@ auto part_bounds(const Reader& reader, std::optional<const CRhinoViewport&> view
                 const ON_3dVector reach{across, across, across};
                 return united(box, ON_BoundingBox{placed.m_min - reach, placed.m_max + reach});
             };
-            return placed.IsValid() && placed.Transform(transform) ? reached() : box;
+            return placed.IsValid() && placed.Transform(placement.frame.sized * copy_of(placement, copy)) ? reached() : box;
         });
     });
 }
@@ -534,11 +535,16 @@ auto pick(const CRhinoObject& object, List& list, const CRhinoPickContext& conte
         const CRhinoPickContext clipped = clipped_context(context);
         auto parts = selected(list, evaluation, selection);
         const auto matches = [window](auto&& range, auto test) { return window ? !std::ranges::empty(range) && std::ranges::all_of(range, test) : std::ranges::any_of(range, test); };
-        const auto picked_copy = [&](const Reader& reader, const ON_Xform& placed) {
-            Copy_pick picking{.world = clipped, .placed = placed};
-            return matches(indices_of(reader.row().primitives), [&](std::uint32_t primitive) { return pick_sample(reader, primitive, picking, {}, {}, 1.0).has_value(); });
+        const auto part_matches = [&](const Reader& reader) {
+            const Placement& placement = reader.placement();
+            const Part_facts& facts = reader.rows().facts[reader.part()];
+            const auto copy_picked = [&](std::uint32_t copy) {
+                Copy_pick picking{.world = clipped, .placed = placement.frame.sized * copy_of(placement, copy)};
+                return matches(facts.primitives_on(copy), [&](std::uint32_t primitive) { return pick_sample(reader, primitive, picking, {}, {}, 1.0).has_value(); });
+            };
+            return matches(std::views::indices(placement.copies) | std::views::filter([&facts](std::uint32_t copy) { return !std::ranges::empty(facts.primitives_on(copy)); }), copy_picked);
         };
-        const bool found = matches(parts, [&](const Reader& reader) { return matches(placed_parts(reader), [&](const ON_Xform& xform) { return picked_copy(reader, xform); }); });
+        const bool found = matches(parts, part_matches);
         return found ? std::optional{CRhinoObjRef{&object, context}} : std::nullopt;
     };
     const ON_PickType type = context.PickType();

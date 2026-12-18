@@ -25,6 +25,18 @@
 
 namespace test::metal {
 
+namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+template <typename... Elements>
+concept Buffer_readable = (requires(const Compute_harness& gpu) { gpu.read<Elements>(nil); } || ...);
+
+template <typename... Elements>
+concept Texture_readable = (requires(const Compute_harness& gpu) { gpu.read_texture<Elements>(nil); } || ...);
+
+}
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 // --- [BINDINGS]
@@ -164,10 +176,8 @@ TEST_CASE("An array whose total byte count wraps cannot upload a single slice", 
 }
 
 TEST_CASE("GPU readback excludes bit proxies, immutable elements and owning strings at compile time", "[gpu]") {
-    [static]<typename... Elements> {
-        STATIC_REQUIRE_FALSE((requires(const Compute_harness& gpu) { gpu.read<Elements>(nil); } || ...));
-        STATIC_REQUIRE_FALSE((requires(const Compute_harness& gpu) { gpu.read_texture<Elements>(nil); } || ...));
-    }.operator()<bool, const float, std::string>();
+    STATIC_REQUIRE_FALSE((Buffer_readable<bool, const float, std::string>));
+    STATIC_REQUIRE_FALSE((Texture_readable<bool, const float, std::string>));
 }
 
 TEST_CASE("Float texels cannot be read as integers or with a different channel count", "[gpu]") {

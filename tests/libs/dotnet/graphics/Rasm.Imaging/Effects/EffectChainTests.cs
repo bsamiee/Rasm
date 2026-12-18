@@ -9,6 +9,7 @@ using Rasm.Testing;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Styling;
+using Wacton.Unicolour;
 using Xunit;
 
 [assembly: AssemblyFixture(typeof(Fixtures))]
@@ -449,6 +450,38 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     [Fact]
     public void MissingSceneTimeUsesOnlyTheClockOffset()
         => Assert.Equal(NodaTime.Duration.FromSeconds(7.5d), new EffectClock(NodaTime.Duration.FromSeconds(7.5d), 23f).At(Context()).Held);
+
+    [Fact]
+    public void ReplacingAnEffectsKindMovesItToThatKindsStage() {
+        Effect<SceneExposure> scene = EffectSamples.Entry(new SceneExposure(1f));
+        EffectKind<SceneExposure> display = EffectKind.Of<SceneExposure>(Guid.NewGuid(), EffectStage.Display, EffectFamily.Grading);
+
+        Assert.Equal(EffectStage.Display, (scene with { Of = display }).Kind.Stage);
+    }
+
+    [Fact]
+    public void AReferenceThatAMotionTurnsOnIsNeededBeforeTheFirstFrame() {
+        Effect match = EffectSamples.Entry(new ColorMatch(Some("reference.exr"), Strength: 0f)) with {
+            Motions = [new Motion(Property.Of(static (ColorMatch state) => state.Strength).Key, new MotionCurve.Keys([new MotionKey(NodaTime.Duration.Zero, 1d, Easing.Linear)]))],
+        };
+
+        Assert.Contains("reference.exr", EffectChain.Validated([match]).ThrowIfFail().Needs.Images);
+    }
+
+    [Fact]
+    public void ACatalogWhoseInitialStackCouldNotBeReopenedIsRefused()
+        => _ = Expect.FailedReason(EffectCatalog.Validated(EffectKind.Of<SceneExposure>(Guid.Empty, EffectStage.SceneLight, EffectFamily.Grading) with { Initial = true }),
+            ImagingReason.Missing);
+
+    [Fact]
+    public void AStoredColorReopensAsTheSameLightWhicheverSpaceItWasPickedIn() {
+        Unicolour picked = new(new Configuration(RgbConfiguration.DisplayP3), ColourSpace.Rgb, 1d, 0d, 0d);
+        string saved = JsonSerializer.Serialize(EffectChain.Validated([EffectSamples.Entry(LightLeak.Default with { Color = picked })]).ThrowIfFail(), EffectCatalog.Standard.Info);
+        EffectChain reopened = Assert.IsType<EffectChain>(JsonSerializer.Deserialize(saved, EffectCatalog.Standard.Info));
+
+        Assert.Equal(picked.Xyz.Triplet.ToArray(), Assert.IsType<Effect<LightLeak>>(Assert.Single(reopened.Effects)).State.Color.Xyz.Triplet.ToArray(),
+            static (expected, actual) => double.Abs(expected - actual) < 1e-9d);
+    }
 
     internal static EffectContext Context(Option<OutputDepth> depth = default)
         => new(PixelExtent.Validated(320, 180).ThrowIfFail(), Gamut.StandardRgb, DisplayDevice.Srgb) { Depth = depth };

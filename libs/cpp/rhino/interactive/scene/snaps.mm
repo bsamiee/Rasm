@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ranges>
@@ -51,7 +52,7 @@ auto snap_event_at(const CRhinoObject& object, const CRhinoSnapContext& context,
 
 auto add_intersections(const CRhinoObject& object, const ON_NurbsCurve& curve, const CRhinoSnapContext& local, const CRhinoSnapContext& world) -> void {
     const int maximum = RhMaxIntSnapCandidateCount();
-    const bool intersects = (local.m_snap_mode & CRhinoAppSettings::os_intersection) != 0U;
+    const bool intersects = world.m_bIntSnapCheck && (local.m_snap_mode & CRhinoAppSettings::os_intersection) != 0U;
     const auto candidate_of = [&](int span) -> std::optional<CRhinoIntSnapCandidate> {
         CRhinoIntSnapCandidate candidate;
         double parameter = 0.0;
@@ -105,11 +106,12 @@ auto snap_primitive(const Reader& reader, std::uint32_t primitive, const CRhinoO
     return placed() || strokes || edged;
 }
 
-auto snap_parts(const Reader& reader, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, const ON_Xform& placed) -> bool {
+auto snap_copy(const Reader& reader, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, std::uint32_t copy) -> bool {
+    const ON_Xform placed = reader.placement().frame.sized * copy_of(reader.placement(), copy);
     const auto checked = [&](const CRhinoSnapContext& local) {
         CRhinoSnapEvent candidate;
         const auto nearby = [&](std::uint32_t primitive) { return local.SnapToBBox(bounds_of(reader, primitive)) && snap_primitive(reader, primitive, object, local, context, candidate); };
-        const bool hit = std::ranges::count_if(indices_of(reader.row().primitives), nearby) != 0;
+        const bool hit = std::ranges::count_if(reader.rows().facts[reader.part()].primitives_on(copy), nearby) != 0;
         const auto updated = [&] {
             candidate.m_near_point = placed * candidate.m_near_point;
             candidate.m_snap___point = placed * candidate.m_snap___point;
@@ -196,10 +198,16 @@ auto snap_curve(const Reader& reader, const rhino_snap_curve& row, const CRhinoO
         };
         return magic_enum::enum_flags_test(row.flags, member.flag) && member.found(context, bezier, parameter, parameter) ? std::optional{hit()} : std::nullopt;
     };
-    const auto inferred = [&](const ON_BezierCurve& bezier) -> std::optional<CRhinoSnapEvent> {
+    const std::vector<ON_BezierCurve> beziers =
+        track_of(reader, row.rail).transform([&reader](const Track& track) { return beziers_of(*track.curve, reader.placement().frame.sized); }).value_or(std::vector<ON_BezierCurve>{});
+    const auto inferred = [&](const ON_BezierCurve& bezier, std::size_t span) -> std::optional<CRhinoSnapEvent> {
+        const CRhinoInferredCurve::eCurveStyle style = extents[std::to_underlying(row.extent)].style;
+        const bool joined = beziers.size() > 1U;
         CRhinoInferredCurve guide;
         guide.ON_BezierCurve::operator=(bezier);
-        guide.m_style = extents[std::to_underlying(row.extent)].style;
+        const bool backward = joined && span == 0U && style == CRhinoInferredCurve::csInfinite && guide.Reverse();
+        const bool forward = joined && span + 1U == beziers.size() && style != CRhinoInferredCurve::csSegment;
+        guide.m_style = !joined ? style : backward || forward ? CRhinoInferredCurve::csRay : CRhinoInferredCurve::csSegment;
         guide.m_type = inference;
         guide.m_bActive = magic_enum::enum_flags_test(row.flags, rhino_snap_curve_flags_drawn);
         CRhinoSnapEvent found;
@@ -207,15 +215,14 @@ auto snap_curve(const Reader& reader, const rhino_snap_curve& row, const CRhinoO
         found.m_objref = CRhinoObjRef{&object};
         return found.m_snap_mode == CRhinoAppSettings::os_none ? std::nullopt : std::optional{found};
     };
-    const auto snapped = [&](const ON_BezierCurve& bezier) {
+    const auto snapped = [&](const auto& entry) {
+        const auto& [span, bezier] = entry;
         auto members = curve_snaps | std::views::transform([&](const Curve_snap& member) { return located(bezier, member); }) | std::views::join;
         const bool direct = std::ranges::count_if(members, updates) != 0;
-        const bool indirect = std::ranges::count_if(inferring ? inferred(bezier) : std::nullopt, updates) != 0;
+        const bool indirect = std::ranges::count_if(inferring ? inferred(bezier, static_cast<std::size_t>(span)) : std::nullopt, updates) != 0;
         return direct || indirect;
     };
-    const std::vector<ON_BezierCurve> beziers =
-        track_of(reader, row.rail).transform([&reader](const Track& track) { return beziers_of(*track.curve, reader.placement().frame.sized); }).value_or(std::vector<ON_BezierCurve>{});
-    return std::ranges::count_if(beziers, snapped) != 0;
+    return std::ranges::count_if(std::views::enumerate(beziers), snapped) != 0;
 }
 
 }
@@ -230,7 +237,7 @@ auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& conte
         .transform([&](Evaluation& evaluation) {
             const Rows& rows = *list.rows;
             const bool parts = std::ranges::count_if(selected(list, evaluation, selection), [&](const Reader& reader) {
-                return std::ranges::count_if(placed_parts(reader), [&](const ON_Xform& transform) { return snap_parts(reader, object, context, event, transform); }) != 0;
+                return std::ranges::count_if(std::views::indices(reader.placement().copies), [&](std::uint32_t copy) { return snap_copy(reader, object, context, event, copy); }) != 0;
             }) != 0;
             const auto held = list.interaction.held();
             const bool curves = std::ranges::count_if(drag_slice(rows, held, rows.snap_curves, &rhino_drag::snap_curves), [&](const rhino_snap_curve& row) {

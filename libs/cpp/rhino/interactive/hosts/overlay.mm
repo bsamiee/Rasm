@@ -183,12 +183,8 @@ auto Canvas::Draw(CRhinoDisplayPipeline& pipeline) -> void {
 auto Canvas::hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse) -> std::optional<Part> {
     const auto pick = [&] {
         const Mouse_key key{
-            .revision = std::ranges::fold_left(owner.targets,
-                owner.layout_revision,
-                [&](std::uint64_t digest, const Target& target) {
-                    const std::shared_ptr<scene::List> list = owner.list_of(target.list);
-                    return scene::mixed(digest, list == nullptr ? 0U : list->revision);
-                }),
+            .revision =
+                std::ranges::fold_left(owner.lists | std::views::transform([](const std::shared_ptr<scene::List>& list) static { return list->revision; }), owner.layout_revision, scene::mixed),
             .viewport = values::borrowed(mouse.Viewport()).transform([](const CRhinoViewport& viewport) { return viewport.RuntimeSerialNumber(); }).value_or(0U),
             .frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber(),
             .at = mouse.MousePositionDP()

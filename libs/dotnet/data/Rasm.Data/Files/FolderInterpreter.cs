@@ -88,8 +88,10 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             .Map(IO.pure));
 
     private static IO<Stored<EncodedBytes>> ReadDocument(string key, (CodecKind Kind, FilePath Path) row, SidecarEntry entry)
-        => IO.liftAsync(env => File.ReadAllBytesAsync(row.Path, env.Token)).Map(bytes => new Stored<EncodedBytes>(
-            key, new EncodedBytes(row.Kind, bytes), entry.Revision, entry.UpdatedAt, entry.ByteCount, entry.SchemaVersion));
+        => Pinned(row.Path, entry, offset: 0).Using(content =>
+            from bytes in IO.lift(() => new byte[entry.ByteCount])
+            from filled in IO.liftVAsync(env => content.ReadExactlyAsync(bytes, env.Token).ToUnit())
+            select new Stored<EncodedBytes>(key, new EncodedBytes(row.Kind, bytes), entry.Revision, entry.UpdatedAt, entry.ByteCount, entry.SchemaVersion));
 
     protected internal override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => from rows in _address.Documents(collection, key)
@@ -128,14 +130,25 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             .Map(IO.pure));
 
     private static IO<(BlobMeta Meta, Stream Content)> Open(string key, FilePath path, BlobRead read, SidecarEntry held)
-        => IO.lift(Fin<Stream> () => read switch {
-            BlobRead.Full => path.OpenRead(),
-            BlobRead.Verified => new DigestStream(path.OpenRead(), held.Digest.Kind, expected: held.Digest),
-            BlobRead.Range { Offset: var offset } when offset >= held.ByteCount => Fault.Of(DataReason.RangeNotSatisfiable, (Key: key, Offset: offset, held.ByteCount)),
-            BlobRead.Range { Offset: var offset, Length: var length } => length.Fold<Stream>(
-                path.OpenRead(offset),
-                static (content, count) => new BlobStream(content, count)),
-        }).Map(content => (Meta: held.Describe(key), Content: content));
+        => from offset in IO.lift(Fin<long> () => read switch {
+               BlobRead.Range { Offset: var start } when start >= held.ByteCount => Fault.Of(DataReason.RangeNotSatisfiable, (Key: key, Offset: start, held.ByteCount)),
+               BlobRead.Range { Offset: var start } => start,
+               BlobRead.Full or BlobRead.Verified => 0L,
+           })
+           from content in Pinned(path, held, offset)
+           select (Meta: held.Describe(key), Content: read switch {
+               BlobRead.Verified => new DigestStream(content, held.Digest.Kind, expected: held.Digest),
+               BlobRead.Range { Length: var length } => length.Fold<Stream>(content, static (opened, count) => new BlobStream(opened, count)),
+               BlobRead.Full => content,
+           });
+
+    private static IO<FileStream> Pinned(FilePath path, SidecarEntry entry, long offset)
+        => (from content in use(() => path.OpenRead(offset))
+            from same in IO.lift(Fault.Unless(
+                RandomAccess.GetLength(content.SafeFileHandle) == entry.ByteCount && File.GetLastWriteTimeUtc(content.SafeFileHandle).Ticks == entry.Written,
+                DataReason.Contended,
+                (Path: path, entry.Revision)))
+            select content).BracketFail();
 
     protected internal override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => from destination in target switch {
@@ -374,14 +387,19 @@ file sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDispo
     }
 
     internal FileWatcher Started() {
-        _watcher.Created += (_, change) => Posted(Key(change.FullPath), Directory.Exists(change.FullPath) ? ChangeKind.Invalidated : ChangeKind.Upserted, None);
-        _watcher.Changed += (_, change) => Posted(Key(change.FullPath).Filter(_ => !Directory.Exists(change.FullPath)), ChangeKind.Upserted, None);
-        _watcher.Deleted += (_, change) => Posted(Key(change.FullPath), ChangeKind.Deleted, None);
-        _watcher.Renamed += (_, change) => ignore((Key(change.FullPath), Key(change.OldFullPath), Directory.Exists(change.FullPath)) switch {
-            ( { IsSome: true } key, var old, true) => Posted(key, ChangeKind.Invalidated, old),
-            ( { IsSome: true } key, { IsSome: true } old, false) => Posted(key, ChangeKind.Renamed, old),
-            ( { IsSome: true } key, _, false) => Posted(key, ChangeKind.Upserted, None),
-            (_, var old, _) => Posted(old, ChangeKind.Deleted, None),
+        _watcher.Created += (_, change) => ignore(Directory.Exists(change.FullPath)
+            ? Posted(Key(change.FullPath), ChangeKind.Invalidated, None)
+            : Posted(Scoped(change.FullPath), ChangeKind.Upserted, None));
+        _watcher.Changed += (_, change) => Posted(Scoped(change.FullPath).Filter(_ => !Directory.Exists(change.FullPath)), ChangeKind.Upserted, None);
+        _watcher.Deleted += (_, change) => Posted(Scoped(change.FullPath), ChangeKind.Deleted, None);
+        _watcher.Renamed += (_, change) => ignore((Directory.Exists(change.FullPath), Key(change.FullPath), Key(change.OldFullPath)) switch {
+            (true, { IsSome: true } key, var old) => Posted(key, ChangeKind.Invalidated, old),
+            (true, _, var old) => Posted(old, ChangeKind.Invalidated, None),
+            (false, _, _) => (Scoped(change.FullPath), Scoped(change.OldFullPath)) switch {
+                ( { IsSome: true } key, { IsSome: true } old) => Posted(key, ChangeKind.Renamed, old),
+                ( { IsSome: true } key, _) => Posted(key, ChangeKind.Upserted, None),
+                (_, var old) => Posted(old, ChangeKind.Deleted, None),
+            },
         });
         _watcher.Error += (_, failure) => ignore(failure.GetException() switch {
             InternalBufferOverflowException => Notices.Writer.TryWrite(("", ChangeKind.Invalidated, None)),
@@ -394,8 +412,9 @@ file sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDispo
     private Option<string> Key(string path)
         => Some(Path.GetRelativePath(folder, path).Replace(Path.DirectorySeparatorChar, '/'))
             .Filter(static relative => !FolderAddress.Concealed(relative))
-            .Map(static relative => FolderAddress.Unsuffixed(relative).IfNone(relative))
-            .Filter(key => prefix.ForAll(stated => key.StartsWith(stated, StringComparison.Ordinal)));
+            .Map(static relative => FolderAddress.Unsuffixed(relative).IfNone(relative));
+
+    private Option<string> Scoped(string path) => Key(path).Filter(key => prefix.ForAll(stated => key.StartsWith(stated, StringComparison.Ordinal)));
 
     private Unit Posted(Option<string> key, ChangeKind kind, Option<string> data) => key.Iter(held => ignore(Notices.Writer.TryWrite((held, kind, data))));
 }

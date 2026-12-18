@@ -89,6 +89,17 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
         Assert.Equal(expected, page.Select(static row => row.Key), StringComparer.Ordinal);
     }
 
+    [Fact]
+    public async Task AKeyAfterTheCursorInUtf8OrderIsListedEvenWhenItsUtf16FormSortsFirst() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await using Store store = await server.Durable.Open(s_now).RunAsync(token);
+        string space = $"runes:{{{Guid.NewGuid():N}}}";
+        _ = await store.Run(KeyValue.Set(space, "\uE000", 1, s_number)).RunAsync(token);
+        _ = await store.Run(KeyValue.Set(space, "\U00010000", 2, s_number)).RunAsync(token);
+        Seq<string> page = await store.Run(KeyValue.Scan(space, new Page(After: "\uE000", Limit: 1))).RunAsync(token);
+        Assert.Equal(["\U00010000"], page.AsEnumerable(), StringComparer.Ordinal);
+    }
+
     [Fact(Timeout = 30_000)]
     public async Task OnlySuccessfulBatchedWritesPublishAndNoOtherKeyPrefixLeaksThroughTheSubscription() {
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -142,6 +153,17 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
         await using Store reopened = await address.Open(s_now).RunAsync(token);
         Assert.Equal(2, await reopened.Run(read).RunAsync(token));
         Assert.Equal(2, calls.Value);
+    }
+
+    [Fact]
+    public async Task CachePrefixesThatDifferOnlyWhereARegionBeginsKeepSeparateValues() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        ValkeyAddress shorter = server.Evicting with { KeyPrefix = $"{server.Evicting.KeyPrefix}a" };
+        ValkeyAddress longer = shorter with { KeyPrefix = $"{shorter.KeyPrefix}b" };
+        await using Store first = await shorter.Open(s_now).RunAsync(token);
+        await using Store second = await longer.Open(s_now).RunAsync(token);
+        Assert.Equal(1, await first.Run(Cache.GetOrAdd("bc", "x", static () => IO.pure(1), s_number)).RunAsync(token));
+        Assert.Equal(2, await second.Run(Cache.GetOrAdd("c", "x", static () => IO.pure(2), s_number)).RunAsync(token));
     }
 
     [Fact]

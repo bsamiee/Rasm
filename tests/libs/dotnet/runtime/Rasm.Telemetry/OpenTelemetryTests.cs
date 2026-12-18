@@ -22,8 +22,13 @@ public sealed class OpenTelemetryTests {
     // --- [CHILD_PROCESSES]
 
     [Fact]
-    public void AnyProgramNameCanPrefixAPortableTraceParentVariable()
-        => Gen.String.Sample(static program => Assert.Matches("^(?:[A-Z_][A-Z0-9_]*)?_TRACEPARENT$", ProcessEnvironment.Key(Some(program), "traceparent")));
+    public void AnyProgramNameYieldsAPortableTraceParentVariableThatAnotherPassLeavesUnchanged()
+        => Gen.String.Sample(static program => {
+            string variable = ProcessEnvironment.Key(Some(program), "traceparent");
+
+            Assert.Matches("^(?:[A-Z_][A-Z0-9_]*)?_TRACEPARENT$", variable);
+            Assert.Equal(variable, ProcessEnvironment.Key(None, variable));
+        });
 
     [Fact]
     public void AChildReceivesTheCurrentSpanInW3CFormatWithoutAnInheritedTraceStateOrBaggage() {
@@ -56,7 +61,7 @@ public sealed class OpenTelemetryTests {
     }
 
     [Fact]
-    public void AWorkerReadsOnlyTheParentsPrefixedTraceAndReplacesItsAmbientBaggage() {
+    public void AWorkerReadsTheParentsPrefixedTraceAndReplacesItsAmbientBaggage() {
         TextMapPropagator original = Propagators.DefaultTextMapPropagator;
         Baggage previous = Baggage.Current;
         const string Parent = "PLOT_TRACEPARENT";

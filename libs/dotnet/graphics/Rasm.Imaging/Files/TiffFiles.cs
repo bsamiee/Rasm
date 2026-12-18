@@ -16,6 +16,7 @@ using SixLabors.ImageSharp.Formats.Tiff.Constants;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using SixLabors.ImageSharp.PixelFormats;
+using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Files;
 
@@ -60,6 +61,7 @@ internal static class TiffFiles {
     // --- [CASES]
 
     private const TiffTag OffsetTime = (TiffTag)36880;
+    private const short CalibrationD65 = 21;
     private static readonly float[] s_neutral = [1f, 1f, 1f];
     private static readonly TiffFieldInfo s_zone = new(OffsetTime, TiffFieldInfo.Variable, TiffFieldInfo.Variable, TiffType.ASCII, FieldBit.Custom, okToChange: true, passCount: false, nameof(OffsetTime));
     private static readonly Seq<TiffFieldInfo> s_optics = [
@@ -84,7 +86,7 @@ internal static class TiffFiles {
                 (TiffTag.UNIQUECAMERAMODEL, [file.CameraModel]),
                 .. Seq(TiffTag.DNGVERSION, TiffTag.DNGBACKWARDVERSION).Map(static tag => (tag, new object[] { new byte[] { 1, 4, 0, 0 } })),
                 (TiffTag.COLORMATRIX1, [9, Enumerable.Range(0, 9).Select(at => gamut.FromXyz[at % 3, at / 3]).ToArray()]),
-                (TiffTag.CALIBRATIONILLUMINANT1, [(short)21]),
+                (TiffTag.CALIBRATIONILLUMINANT1, [CalibrationD65]),
                 (TiffTag.ASSHOTNEUTRAL, [3, s_neutral]),
                 .. file.Exposure.Map(static stops => (TiffTag.BASELINEEXPOSURE, new object[] { stops })).ToSeq(),
                 .. file.FocalLength.Map(static focal => (TiffTag.EXIF_FOCALLENGTH, new object[] { (float)focal.Millimeters })).ToSeq(),
@@ -129,9 +131,20 @@ internal static class TiffFiles {
         => from layout in IO.lift(TiffLayout.Of(tiff, path))
            let format = (SampleFormat)tiff.GetFieldDefaulted(TiffTag.SAMPLEFORMAT)[0].ToInt()
            let bits = tiff.GetFieldDefaulted(TiffTag.BITSPERSAMPLE)[0].ToInt()
-           let encoding = tiff.GetField(TiffTag.ICCPROFILE) is [_, var bytes]
-               ? ColorEncoding.Of(new IccProfile(bytes.GetBytes()))
-               : Some(format is SampleFormat.IEEEFP ? new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()) : ColorEncoding.Srgb)
+           let encoding = (tiff.GetField(TiffTag.ICCPROFILE), (Photometric)tiff.GetFieldDefaulted(TiffTag.PHOTOMETRIC)[0].ToInt()) switch {
+               ([_, var bytes], _) => ColorEncoding.Of(new IccProfile(bytes.GetBytes())),
+               (_, (Photometric)TiffPhotometricInterpretation.LinearRaw) => (tiff.GetField(TiffTag.COLORMATRIX1), tiff.GetField(TiffTag.ASSHOTNEUTRAL), tiff.GetField(TiffTag.CALIBRATIONILLUMINANT1)) switch {
+                   ([_, var stated], [_, var neutral], [var illuminant]) when illuminant.ToShort() == CalibrationD65
+                       && stated.ToFloatArray() is [var a, var b, var c, var d, var e, var f, var g, var h, var i] && neutral.ToFloatArray() is [var red, var green, var blue]
+                       && Matrix4x4.Invert(new Matrix4x4(a, d, g, 0f, b, e, h, 0f, c, f, i, 0f, 0f, 0f, 0f, 1f), out Matrix4x4 camera)
+                       && Seq(new Vector3(camera.M11, camera.M12, camera.M13), new Vector3(camera.M21, camera.M22, camera.M23), new Vector3(camera.M31, camera.M32, camera.M33),
+                           Vector3.Transform(new Vector3(red, green, blue), camera)).Map(static xyz => new Unicolour(ColourSpace.Xyz, xyz.X, xyz.Y, xyz.Z).Chromaticity)
+                           is [var redAxis, var greenAxis, var blueAxis, var white]
+                       => Gamut.Of(redAxis, greenAxis, blueAxis, new WhitePoint(white.X, white.Y)).ToOption().Map(static gamut => new ColorEncoding(gamut, new Transfer.Linear())),
+                   _ => None,
+               },
+               _ => Some(format is SampleFormat.IEEEFP ? new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()) : ColorEncoding.Srgb),
+           }
            from frame in encoding.Traverse(held => PixelFrame.Filled(layout.Extent, new PixelContent.Colors(layout.Alpha, Some(held)), canvas =>
                (format, bits) switch {
                    (SampleFormat.UINT, 8) => Blocks<byte>(tiff, layout, canvas, byte.MaxValue),
@@ -209,7 +222,6 @@ internal static class TiffFiles {
             .. metadata.Software.Map(static software => (TiffTag.SOFTWARE, new object[] { software })).ToSeq(),
             .. metadata.Stamp.Map(static stamp => (TiffTag.DATETIME, new object[] { stamp })).ToSeq(),
             .. metadata.Zone.Map(static zone => (OffsetTime, new object[] { zone })).ToSeq(),
-            .. metadata.Description.Map(static text => (TiffTag.IMAGEDESCRIPTION, new object[] { Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text)) })).ToSeq(),
             .. metadata.Density.ToSeq().Bind(static density => Seq(
                 (TiffTag.XRESOLUTION, new object[] { (float)density }),
                 (TiffTag.YRESOLUTION, new object[] { (float)density }),
@@ -220,9 +232,10 @@ internal static class TiffFiles {
         ];
         long line = ((long)frame.Extent.Width * channels * depth.Bits + 7) / 8;
         long stored = line * frame.Extent.Height * 65 / 64 + fields.AsEnumerable().SelectMany(static field => field.Values).OfType<byte[]>().Sum(static long (byte[] bytes) => bytes.Length) + (1L << 20);
-        return (from tiff in Opened(stream, nameof(Tiff), stored > uint.MaxValue ? "w8" : "w")
+        return (from description in IO.lift(metadata.Description)
+                from tiff in Opened(stream, nameof(Tiff), stored > uint.MaxValue ? "w8" : "w")
                 from merged in IO.lift(() => tiff.MergeFieldInfo([.. custom, s_zone], custom.Count + 1))
-                from described in IO.lift(directory.TraverseM(field => Fault.Unless(tiff.SetField(field.Tag, field.Values), ImagingReason.Refused, field.Tag)).As())
+                from described in IO.lift((directory + description.Map(static text => (TiffTag.IMAGEDESCRIPTION, new object[] { Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(text)) })).ToSeq()).TraverseM(field => Fault.Unless(tiff.SetField(field.Tag, field.Values), ImagingReason.Refused, field.Tag)).As())
                 from sized in IO.lift(Fault.Unless(line == tiff.ScanlineSize(), ImagingReason.Oversize, (frame.Extent, depth, channels)))
                 let rows = (int)long.Clamp((1 << 18) / line, 1, frame.Extent.Height)
                 from stripped in IO.lift(Fault.Unless(tiff.SetField(TiffTag.ROWSPERSTRIP, rows), ImagingReason.Refused, TiffTag.ROWSPERSTRIP))

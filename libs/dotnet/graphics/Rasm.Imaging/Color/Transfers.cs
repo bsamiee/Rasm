@@ -20,12 +20,15 @@ public closed partial record Transfer : IConvertible<string> {
 
     // --- [SIGNAL]
 
-    private protected (double White, double Peak) Luminance { get; init; } = (DynamicRange.Standard.WhiteLuminance, DynamicRange.Standard.MaxLuminance);
+    private protected (double White, double Peak, double Black, double HlgWhite) Luminance { get; init; } = Levels(DynamicRange.Standard);
 
     public DynamicRange Range
-        => Luminance == (DynamicRange.Standard.WhiteLuminance, DynamicRange.Standard.MaxLuminance) ? DynamicRange.Standard
-            : Luminance == (DynamicRange.High.WhiteLuminance, DynamicRange.High.MaxLuminance) ? DynamicRange.High
-            : new(Luminance.White, Luminance.Peak, DynamicRange.High.MinLuminance);
+        => Luminance == Levels(DynamicRange.Standard) ? DynamicRange.Standard
+            : Luminance == Levels(DynamicRange.High) ? DynamicRange.High
+            : new(Luminance.White, Luminance.Peak, Luminance.Black, Luminance.HlgWhite);
+
+    private static (double White, double Peak, double Black, double HlgWhite) Levels(DynamicRange range)
+        => (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel);
 
     public ColorTransform Encode
         => this switch {
@@ -71,8 +74,8 @@ public closed partial record Transfer : IConvertible<string> {
             Gamma gamma => gamma.Key.IfNone(() => gamma.Offset is 0f
                 ? string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}")
                 : string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}:{gamma.Offset}")),
-            Pq => string.Create(CultureInfo.InvariantCulture, $"{PqForm}:{Luminance.White}:{Luminance.Peak}"),
-            Hlg => string.Create(CultureInfo.InvariantCulture, $"{HlgForm}:{Luminance.White}:{Luminance.Peak}"),
+            Pq => string.Create(CultureInfo.InvariantCulture, $"{PqForm}:{Luminance.White}:{Luminance.Peak}:{Luminance.Black}:{Luminance.HlgWhite}"),
+            Hlg => string.Create(CultureInfo.InvariantCulture, $"{HlgForm}:{Luminance.White}:{Luminance.Peak}:{Luminance.Black}:{Luminance.HlgWhite}"),
             AcesCc => "acescc",
             Log log => log.Key,
         };
@@ -81,8 +84,8 @@ public closed partial record Transfer : IConvertible<string> {
         => s_named.TryGetValue(value, out Transfer? named) ? named
             : value.Split(':') switch {
                 [GammaForm, .. { Length: 1 or 2 } levels] => toSeq(levels).Traverse(Number<float>).As().Bind(static read => Gamma.Of(read[0], read.Tail.Head.IfNone(0f))).Map(static Transfer (gamma) => gamma),
-                [PqForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from pq in Pq.Of(range) select (Transfer)pq,
-                [HlgForm, .. { Length: 1 or 2 } levels] => from range in Display(levels) from hlg in Hlg.Of(range) select (Transfer)hlg,
+                [PqForm, .. { Length: >= 1 and <= 4 } levels] => from range in Display(levels) from pq in Pq.Of(range) select (Transfer)pq,
+                [HlgForm, .. { Length: >= 1 and <= 4 } levels] => from range in Display(levels) from hlg in Hlg.Of(range) select (Transfer)hlg,
                 [GammaForm or PqForm or HlgForm, ..] => Fault.Of(ImagingReason.Malformed, value),
                 _ => Fault.Of(ImagingReason.Missing, value),
             };
@@ -95,12 +98,14 @@ public closed partial record Transfer : IConvertible<string> {
     protected virtual bool PrintMembers(StringBuilder builder) => builder.Append(ToValue()).Length > 0;
 
     private static Fin<DynamicRange> Display(string[] levels)
-        => toSeq(levels).Traverse(Number<double>).As().Map(static read => new DynamicRange(read[0], read.Tail.Head.IfNone(DynamicRange.High.MaxLuminance), DynamicRange.High.MinLuminance));
+        => toSeq(levels).Traverse(Number<double>).As().Map(static read => new DynamicRange(
+            read[0], read.At(1).IfNone(DynamicRange.High.MaxLuminance), read.At(2).IfNone(DynamicRange.High.MinLuminance), read.At(3).IfNone(DynamicRange.High.HlgWhiteLevel)));
 
     private static Fin<DynamicRange> Displayed(DynamicRange range)
         => Fault.Unless(
-                double.IsNormal(range.WhiteLuminance) && double.IsNormal(range.MaxLuminance) && range.WhiteLuminance > 0d && range.MaxLuminance > 0d,
-                ImagingReason.Range, (range.WhiteLuminance, range.MaxLuminance))
+                double.IsNormal(range.WhiteLuminance) && double.IsNormal(range.MaxLuminance) && range.WhiteLuminance > 0d && range.MaxLuminance > 0d
+                    && range.MinLuminance >= 0d && range.MinLuminance < range.MaxLuminance && range.HlgWhiteLevel is > 0d and <= 1d,
+                ImagingReason.Range, (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel))
             .Map(_ => range);
 
     private static Fin<T> Number<T>(string text) where T : INumberBase<T>
@@ -130,7 +135,7 @@ public closed partial record Transfer : IConvertible<string> {
     }
 
     public sealed record Pq : Transfer {
-        private Pq(DynamicRange range) => Luminance = (range.WhiteLuminance, range.MaxLuminance);
+        private Pq(DynamicRange range) => Luminance = Levels(range);
 
         public static Pq High { get; } = new(DynamicRange.High);
         internal static Pq Standard { get; } = new(DynamicRange.Standard);
@@ -139,7 +144,7 @@ public closed partial record Transfer : IConvertible<string> {
     }
 
     public sealed record Hlg : Transfer {
-        private Hlg(DynamicRange range) => Luminance = (range.WhiteLuminance, range.MaxLuminance);
+        private Hlg(DynamicRange range) => Luminance = Levels(range);
 
         public static Hlg High { get; } = new(DynamicRange.High);
         internal static Hlg Standard { get; } = new(DynamicRange.Standard);

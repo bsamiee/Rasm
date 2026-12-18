@@ -141,7 +141,6 @@ auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, val
                 arguments.SetRebuildPointCount(loft.rebuild_points);
                 return std::expected<void, values::Rhino_error>{};
             case CArgsRhinoLoftEx::LoftSimplify::Refit:
-                // The SDK clamps refit tolerance against the active document's absolute tolerance.
                 return values::require(RhinoApp().ActiveDoc() != nullptr, values::Rhino_error::missing).transform([&] { arguments.SetRefitTolerance(refit_tolerance); });
             }
             std::unreachable();

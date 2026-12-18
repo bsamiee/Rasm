@@ -46,8 +46,8 @@ public sealed partial class LutFormat {
         select table, RenderSpi3d);
     public static readonly LutFormat SpiMatrix = Text("spimtx", static text =>
         from scan in Scan.Of(text, [])
-        let values = scan.Rows.SelectMany((_, row) => scan.Row(row)).ToArray()
-        from _ in Fault.Unless(scan.Keywords.IsEmpty && values.Length is 12, ImagingReason.Malformed, values.Length)
+        from _ in Fault.Unless(scan.Keywords.IsEmpty, ImagingReason.Malformed, scan.Keywords.Count)
+        from values in scan.Table(0, 4, 3)
         let matrix = Homogeneous(values, 4)
         select (ColorTransform)new ColorTransform.Affine(matrix with { Translation = matrix.Translation / ushort.MaxValue }), RenderSpiMatrix);
     public static readonly LutFormat Autodesk = Text("3dl", Parse3dl, Render3dl);
@@ -518,7 +518,8 @@ public sealed partial class LutFormat {
 
         private static ReadOnlySpan<char> Word(ReadOnlySpan<char> line) => line[..(line.IndexOfAny(' ', '\t') is var end and >= 0 ? end : line.Length)];
 
-        private static int LineOf(ReadOnlyMemory<char> text, System.Range line) => 1 + System.MemoryExtensions.Count(text.Span[..line.Start], '\n');
+        private static int LineOf(ReadOnlyMemory<char> text, System.Range line)
+            => 1 + text.Span[..line.Start].CountAny(s_breaks) - System.MemoryExtensions.Count(text.Span[..line.Start], "\r\n");
     }
 
     internal sealed record Section(string Head, int Count, int Width, Func<int, float> Value) {

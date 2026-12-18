@@ -33,7 +33,7 @@ public sealed partial class HermiteGrid {
         };
 
     private static bool Rising(Seq<double> values)
-        => values.Count >= 2 && values.ForAll(double.IsFinite) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
+        => values.Count >= 2 && values.ForAll(RhinoMath.IsValidDouble) && values.Zip(values.Tail).ForAll(static pair => pair.First < pair.Second);
 }
 
 public readonly union Coverage(BoundingBox, Seq<Point3d>);
@@ -76,7 +76,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                 Some: held => IO.lift(SurfaceFit.Degrees(held.UDegree, held.VDegree, held.UPoints, held.VPoints))
                     .Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))),
                 None: () => Calls.Of<Surface>(() => new PlaneSurface(frame, u, v))),
-            Covering { Padding: not ( >= 0d and < double.PositiveInfinity) } covering => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, covering.Padding)),
+            Covering { Padding: not (>= 0d and < double.PositiveInfinity) } covering => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, covering.Padding)),
             Covering { Extent: var extent, Padding: var padding } => Calls.Of<Surface>(() => extent switch {
                 BoundingBox box => PlaneSurface.CreatePseudoInfinitePlane(frame, box, padding),
                 Seq<Point3d> points => PlaneSurface.CreatePseudoInfinitePlane(frame, points, padding),
@@ -86,7 +86,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                 NurbsSurface.CreateFromCylinder(new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 }))),
             Conical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromCone(new Cone(frame, height, radius)))),
             Toroidal { Major: var major, Minor: var minor } => Radii(major, minor).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Torus(frame, major, minor)))),
-            Hyperboloid { Waist: not ( > 0d and < double.PositiveInfinity) } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Waist)),
+            Hyperboloid { Waist: not (> 0d and < double.PositiveInfinity) } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Waist)),
             Hyperboloid { Axial: var axial } when axial is 0d || !RhinoMath.IsValidDouble(axial) => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, axial)),
             Hyperboloid { Span: { IsValid: false } or { IsSingleton: true } } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Span)),
             Hyperboloid { Waist: var waist, Axial: var axial, Span: var span } =>
@@ -123,7 +123,8 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                  from surface in Calls.Of(hermite.ToNurbsSurface)
                  select surface).Bracket()),
             Ruled { Directrix: var directrix, Ruling: var ruling, U: var u, V: var v } =>
-                Scopes.Acquired(Scopes.Transfer(Seq(v.T0, v.T1).Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Run(conditions, frame).Bind(static made => made.Only))))
+                Scopes.Acquired(Scopes.Transfer(Seq(v.T0, v.T1)
+                    .Map(at => new CurveForm.Function(t => directrix(t) + at * ruling(t), u).Run(conditions, frame).Bind(static made => made.Only))))
                     .Bind(static edges => Calls.Of<Surface>(() => NurbsSurface.CreateRuledSurface(edges[0], edges[1])))
                     .Bracket(),
             Function { Point: var point, U: var u, V: var v } =>
@@ -132,7 +133,8 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                  let placement = Transform.PlaneToPlane(Plane.WorldXY, frame)
                  from sheet in Scopes.Acquired(Calls.Of<Surface>(() => NurbsSurface.CreateFromCorners(
                      Point3d.Origin, new Point3d(reachU, 0d, 0d), new Point3d(reachU, reachV, 0d), new Point3d(0d, reachV, 0d), conditions.Tolerances.Absolute)))
-                 from morphed in Scopes.Acquired(new Deformed<Surface>(new Morph.Function(at => placement * point(new Point2d(u.ParameterAt(at.X / reachU), v.ParameterAt(at.Y / reachV)))))
+                 from morphed in Scopes.Acquired(new Deformed<Surface>
+                     (new Morph.Function(at => placement * point(new Point2d(u.ParameterAt(at.X / reachU), v.ParameterAt(at.Y / reachV)))))
                      .Run(conditions, sheet)
                      .Bind(static made => made.Only))
                  from surface in (

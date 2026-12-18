@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.RhinoCommon.Modeling.Solids;
 
 namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
@@ -58,11 +59,11 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
         public bool Cap { get; init; }
 
         internal IO<Seq<Brep>> Swept(Tolerances tolerances, Curve profile)
-            => Cap && this is not Revolved { Rail.IsNone: true }
+            => (Cap && this is not Revolved { Rail.IsNone: true }
                 ? Scopes.Acquired(Open(tolerances, profile)).Bind(pieces => Scopes.Transfer(pieces.Map(brep =>
                     Calls.Maybe(() => brep.CapPlanarHoles(tolerances.Absolute))
                         .Bind(static capped => IO.lift(capped.ToFin(Fault.Of(RhinoReason.Declined, nameof(Brep.CapPlanarHoles)))))))).Bracket()
-                : Open(tolerances, profile);
+                : Open(tolerances, profile)).Bind(static made => made.Traverse(BrepEdit.Outward).As());
 
         private IO<Seq<Brep>> Open(Tolerances tolerances, Curve profile)
             => this switch {
@@ -84,7 +85,8 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
                     None: () => Faced(() => Surface.CreateExtrusion(profile, direction))),
                 ToPoint point => Faced(() => Surface.CreateExtrusionToPoint(profile, point.Apex)),
                 AlongPath path => Faced(() => SumSurface.Create(profile, path.Path)),
-                Revolved { Rail.IsSome: true } revolution when revolution.Angles != new Interval(0d, double.Tau) => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, revolution.Angles)),
+                Revolved { Rail.IsSome: true } revolution when revolution.Angles != new Interval(0d, double.Tau)
+                    => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, revolution.Angles)),
                 Revolved { Rail.IsNone: true, ScaleHeight: true } revolution => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, revolution)),
                 Revolved revolution => revolution.Rail.Match(
                     Some: rail => Faced(() => NurbsSurface.CreateRailRevolvedSurface(profile, rail, revolution.Axis, revolution.ScaleHeight)),
@@ -149,7 +151,8 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
                         static (pair, index) => pair.Continuity switch {
                             BlendContinuity.Position => unit,
                             BlendContinuity.Tangency or BlendContinuity.Curvature => Fault.Unless(
-                                pair.Rail is BrepTrim { Brep: not null, Edge: not null } || (pair.Rail is BrepEdge { Brep: not null } edge && edge.TrimIndices() is { Length: > 0 }),
+                                pair.Rail is BrepTrim { Brep: not null, Edge: not null }
+                                    || (pair.Rail is BrepEdge { Brep: not null } edge && edge.TrimIndices() is { Length: > 0 }),
                                 RhinoReason.Mismatched, pair, index),
                             _ => Fault.Of(RhinoReason.Unsupported, pair.Continuity, index),
                         }))
@@ -282,7 +285,8 @@ public sealed record Pipe(Law Radius) : IOperation<Curve, Shapes<Brep>> {
             let parameters = samples.Map(static row => row.Parameter)
             let radii = samples.Map(static row => row.Outer)
             from piped in Calls.Many(() => Inner.IsSome
-                ? Brep.CreateThickPipe(rail, parameters, samples.Choose(static row => row.Inner), radii, LocalBlending, Cap, FitRail, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)
+                ? Brep.CreateThickPipe(rail, parameters, samples.Choose(static row => row.Inner), radii,
+                    LocalBlending, Cap, FitRail, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)
                 : Brep.CreatePipe(rail, parameters, radii, LocalBlending, Cap, FitRail, conditions.Tolerances.Absolute, conditions.Tolerances.Angle))
             select new Shapes<Brep>(piped));
 }

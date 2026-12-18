@@ -110,18 +110,23 @@ public static class Blob {
     public static Operation<Option<BlobMeta>> Head(string key) => new(Replay.Idempotent, (target, _, _) => target.HeadBlob(key));
 
     public static Operation<Option<T>> Read<T>(string key, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default)
-        => new(Replay.Idempotent, (target, scope, _) =>
+        => new(Replay.Once, (target, scope, _) =>
             from supported in Streaming(target, scope, None)
             from valid in Fault.Unless(
                 read.ForAll(static held => held is not BlobRead.Range range || (range.Offset >= 0 && range.Length.ForAll(static count => count > 0))),
                 DataReason.RangeNotSatisfiable,
                 (Key: key, Read: read))
-            from plan in target.ReadBlob(key, read.IfNone(static () => new BlobRead.Full())).Then(found => Consumed(found, consume))
-            select plan);
+            let chosen = read.IfNone(static () => new BlobRead.Full())
+            from plan in target.ReadBlob(key, chosen)
+            select IO.pure(plan.Flatten().Bind(found => Consumed(found, consume, chosen))));
 
     public static Operation<WriteOutcome<FileReceipt>> Write(BlobTarget target, BlobSource source, Option<BlobHeaders> headers = default, Option<Precondition> when = default)
         => new(
-            when.IsNone ? Replay.Idempotent : Replay.Atomic,
+            (source, when.IsNone) switch {
+                (BlobSource.Writer, _) => Replay.Once,
+                (_, true) => Replay.Idempotent,
+                (_, false) => Replay.Atomic,
+            },
             (store, scope, _) =>
                 from writable in Scope.Writable(scope)
                 from valid in Fault.Unless(target is not BlobTarget.ContentAddressed || when.IsNone, DataReason.Invalid, (Target: target, When: when))
@@ -145,6 +150,7 @@ public static class Blob {
             DataReason.Unsupported,
             (Engine: target.GetType(), Scope: scope));
 
-    private static IO<Option<T>> Consumed<T>(Option<(BlobMeta Meta, Stream Content)> found, Func<BlobMeta, Stream, IO<T>> consume)
-        => found.Traverse(held => useAsync(IO.pure(held.Content)).Bind(content => consume(held.Meta, content)).Bracket()).As();
+    private static IO<Option<T>> Consumed<T>(Option<(BlobMeta Meta, Stream Content)> found, Func<BlobMeta, Stream, IO<T>> consume, BlobRead read)
+        => found.Traverse(held => IO.pure(held.Content).Using(content => consume(held.Meta, content)
+            .Bind(value => when(read is BlobRead.Verified, IO.liftAsync(env => content.CopyToAsync(Stream.Null, env.Token).ToUnit())).As().Map(_ => value)))).As();
 }

@@ -100,7 +100,7 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     internal bool Observed => _seen.Value;
 
-    public bool Holds(Property<TState> property) => Observing(_scope.Held.Exists(held => held.Within(property.Key)));
+    public bool Holds(Property<TState> property) => Observing(_scope.Held.Exists(held => held.Within(_scope.Keyed(property.Key))));
 
     internal Readout Reached<T>(Property<TState, T> property) where T : notnull
         => _scope.Targets.Choose(property.Read).Strict() switch {
@@ -144,8 +144,9 @@ public sealed record WidgetState<TState> where TState : notnull {
     private IO<Unit> Worked(string name, Func<TState, IO<TState>> work)
         => from targets in IO.lift(() => _scope.Targets)
            from moved in targets.Traverse(work).As()
-           let changes = toHashMap(targets.Zip(moved, static (before, after) => (before, after)))
-           from committed in _scope.Commit(name, state => changes.Find(state).ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))))
+           let changes = targets.Zip(moved).ToLookup(static pair => pair.First, static pair => pair.Second)
+           from unique in IO.lift(Fault.Unless(changes.All(static results => !results.Distinct().Skip(1).Any()), RhinoReason.Repeated, name))
+           from committed in _scope.Commit(name, state => toSeq(changes[state]).Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))))
            select committed;
 
     // --- [COMPOSITION]
@@ -173,6 +174,8 @@ public sealed record WidgetState<TState> where TState : notnull {
 
         public abstract Bound<T> Of<T>(Property<TState, T> property) where T : notnull;
 
+        public abstract Key Keyed(Key key);
+
         public abstract IO<Unit> Commit(string name, Func<TState, Fin<TState>> change);
     }
 
@@ -185,6 +188,8 @@ public sealed record WidgetState<TState> where TState : notnull {
 
         public override Bound<T> Of<T>(Property<TState, T> property) => property.In(Snapshot) with { Value = Snapshot.Targets.Head.Bind(property.Read) };
 
+        public override Key Keyed(Key key) => key;
+
         public override IO<Unit> Commit(string name, Func<TState, Fin<TState>> change) => Write(new Commit<TState>(name, change));
     }
 
@@ -196,10 +201,9 @@ public sealed record WidgetState<TState> where TState : notnull {
 
         public override Option<Error> Refused => Outer.Refused;
 
-        public override Bound<T> Of<T>(Property<TState, T> property) => Outer.Of(Prefixed(property.Under(Read, Write)));
+        public override Bound<T> Of<T>(Property<TState, T> property) => Outer.Of(property.Under(Read, Write) with { Key = Prefix.Map(property.Key.Under).IfNone(property.Key) });
 
-        private Property<TOuter, T> Prefixed<T>(Property<TOuter, T> lifted) where T : notnull
-            => Prefix.Map(prefix => lifted with { Key = lifted.Key.Under(prefix) }).IfNone(lifted);
+        public override Key Keyed(Key key) => Outer.Keyed(Prefix.Map(key.Under).IfNone(key));
 
         public override IO<Unit> Commit(string name, Func<TState, Fin<TState>> change)
             => Outer.Commit(name, outer => Read(outer).ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))).Bind(change).Bind(next => Write(outer, next)));

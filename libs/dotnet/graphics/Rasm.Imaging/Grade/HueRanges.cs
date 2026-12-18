@@ -35,16 +35,16 @@ public sealed partial class HueRange {
     public ColorTransform Weight(GradingStyle style, Gamut working) => new ColorTransform.HueWeight(this, style, working);
 
     private static float HexconeHue(Vector3 rgb) {
-        float high = float.Max(rgb.X, float.Max(rgb.Y, rgb.Z));
-        float low = float.Min(rgb.X, float.Min(rgb.Y, rgb.Z));
-        float delta = high - low;
-        float sextant = rgb.X >= high
-            ? 1f + (rgb.Y - rgb.Z) / delta
-            : rgb.Y >= high
-                ? 3f + (rgb.Z - rgb.X) / delta
-                : 5f + (rgb.X - rgb.Y) / delta;
-        float turns = sextant / 6f;
-        return turns - float.Floor(turns);
+        (double red, double green, double blue) = (rgb.X, rgb.Y, rgb.Z);
+        double high = double.Max(red, double.Max(green, blue));
+        double delta = high - double.Min(red, double.Min(green, blue));
+        double sextant = red >= high
+            ? 1d + (green - blue) / delta
+            : green >= high
+                ? 3d + (blue - red) / delta
+                : 5d + (red - green) / delta;
+        double turns = sextant / 6d;
+        return (float)(turns - double.Floor(turns));
     }
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref Vector3 center, ref Vector3 width, ref Vector3 softness)

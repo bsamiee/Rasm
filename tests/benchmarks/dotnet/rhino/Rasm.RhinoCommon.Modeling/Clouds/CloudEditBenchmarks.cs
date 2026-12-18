@@ -22,12 +22,12 @@ public class CloudEditBenchmarks : IDisposable {
     [GlobalSetup]
     public void Prepare() {
         int columns = (int)double.Sqrt(Points);
-        PointCloud scan = [.. new DeterministicLcg(315u).Generate(Points, (rng, index) => {
+        PointCloud scan = new([.. new DeterministicLcg(315u).Generate(Points, (rng, index) => {
             (Vector3d noise, DeterministicLcg next) = rng.NextVector(0.05d);
             double x = index % columns;
             double y = index / columns;
             return (new Point3d(x, y, 2d * double.Sin(x * 0.1d) + double.Cos(y * 0.15d)) + noise, next);
-        }).Items];
+        }).Items]);
         _scan = scan;
         try {
             _estimate = new CloudEdit.Normals(Neighbors).Run(ModelingFixtures.Tolerances, scan);

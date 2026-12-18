@@ -33,7 +33,8 @@ public sealed record ChangeNotice(string Channel, string Key, ChangeKind Kind, O
 
     public static Operation<Option<long>> Publish(string channel, string message) => Operation.Write(Replay.Atomic, target => target.Publish(channel, message));
 
-    public static IO<LiveView<T>> Bind<T>(Store store, Operation<Seq<T>> read, string channel, Func<T, string> keyOf, Func<T, Operation<Unit>> write, Option<string> prefix = default)
+    public static IO<LiveView<T>> Bind<T>(Store store, Operation<Seq<T>> read, string channel, Func<T, string> keyOf, Func<T, Operation<Unit>> write,
+        Option<string> prefix = default)
         => from notices in store.Run(Watch(channel, prefix))
            from rows in store.Run(read)
            from view in new LiveView<T>(store, read, keyOf, write, rows).Watching(notices)
@@ -50,19 +51,20 @@ public sealed class LiveView<T> : IAsyncDisposable {
     private readonly Operation<Seq<T>> _read;
     private readonly Func<T, string> _keyOf;
     private readonly Func<T, Operation<Unit>> _write;
-    private readonly Atom<Seq<T>> _rows;
+    private readonly Atom<(long Ticket, Seq<T> Rows)> _rows;
+    private readonly Atom<long> _issued = Atom(0L);
     private readonly Atom<Option<ForkIO<Unit>>> _watch = Atom(Option<ForkIO<Unit>>.None);
     private readonly Action<Unit> _raise = static _ => { };
     private readonly Event<Unit> _ticks;
 
     internal LiveView(Store store, Operation<Seq<T>> read, Func<T, string> keyOf, Func<T, Operation<Unit>> write, Seq<T> rows) {
-        (_store, _read, _keyOf, _write, _rows) = (store, read, keyOf, write, Atom(rows));
+        (_store, _read, _keyOf, _write, _rows) = (store, read, keyOf, write, Atom((Ticket: 0L, Rows: rows)));
         _ticks = new Event<Unit>(ref _raise);
     }
 
     // --- [READS]
 
-    public IO<Seq<T>> Read => _rows.ValueIO;
+    public IO<Seq<T>> Read => _rows.ValueIO.Map(static held => held.Rows);
 
     public Source<Unit> Changed => new(_ticks.Subscribe<IO>());
 
@@ -72,7 +74,7 @@ public sealed class LiveView<T> : IAsyncDisposable {
         => from rows in Read
            from edits in IO.lift(rows.Traverse(row => Edit(row, change, key)).As())
            from written in _store.Run(edits.Somes().Traverse(_write).As())
-           from held in Held(rows.Zip(edits, static (row, edit) => edit.IfNone(row)))
+           from held in Refreshed
            select held;
 
     private Fin<Option<T>> Edit(T row, Func<T, Fin<T>> change, Option<string> key)
@@ -84,10 +86,15 @@ public sealed class LiveView<T> : IAsyncDisposable {
 
     internal IO<LiveView<T>> Watching(Source<ChangeNotice> notices)
         => notices
-            .ReduceIO(unit, (_, _) => _store.Run(_read).Bind(Held).Map(static held => Reduced.Continue(held)))
+            .ReduceIO(unit, (_, _) => Refreshed.Map(static held => Reduced.Continue(held)))
             .Fork()
             .Bind(watch => _watch.SwapIO(_ => Some(watch)))
             .Map(_ => this);
 
-    private IO<Unit> Held(Seq<T> rows) => _rows.SwapIO(_ => rows).Bind(_ => IO.lift(() => fun(_raise)(unit)));
+    private IO<Unit> Refreshed
+        => from ticket in _issued.SwapIO(static issued => issued + 1)
+           from rows in _store.Run(_read)
+           from held in _rows.SwapIO(current => current.Ticket > ticket ? current : (ticket, rows))
+           from raised in when(held.Ticket == ticket, IO.lift(() => fun(_raise)(unit))).As()
+           select raised;
 }

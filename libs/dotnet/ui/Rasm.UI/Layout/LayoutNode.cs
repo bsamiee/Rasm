@@ -28,6 +28,7 @@ internal sealed partial class NodeTrait {
     public static readonly NodeTrait Highlighted = new(static layout => layout.View.Style.States.Contains(StyleState.Highlighted));
     public static readonly NodeTrait Scrolling = new(static layout => layout.View.Case<View.Scroll>().IsSome);
     public static readonly NodeTrait Listing = new(static layout => layout.View is View.List);
+    public static readonly NodeTrait Drawing = new(static layout => layout.View is View.Component);
     public static readonly NodeTrait Hosting = new(static layout => layout.View is View.Native || (layout.View.Style.Role.IsSome && layout.Style.Backdrop.IsSome));
     public static readonly NodeTrait Transiting = new(static layout => layout.Style.Transition.Exists(static curve => curve.Animates));
     public static readonly NodeTrait Shortcut = new(static layout => layout.View.Spoken.Shortcut.IsSome);
@@ -49,6 +50,9 @@ internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
 }
 
 internal sealed record AvailableSpace(LayoutPass Pass, LayoutNode Layout, PhysicalAxis Along, float Start, float Space) {
+    internal AvailableSpace(LayoutPass pass, LayoutNode layout, PhysicalAxis along)
+        : this(pass, layout, along, along.Of(layout.ContentBox.Location), along.Of(layout.ContentBox.Size)) { }
+
     internal float Flowed(float start, float extent) => Along == PhysicalAxis.Horizontal && Pass.Mirrors ? 2f * Start + Space - start - extent : start;
 }
 
@@ -142,6 +146,11 @@ internal closed record LayoutNode {
     internal RoleStyle Within(StyleRole role) => Inner.Resolve(role, States);
 
     internal SKRect Pictured(View.Image image) => image.Rules.Fit.Fitted(ContentBox, Layouts.Points(image));
+
+    internal SKRect Reflected(SKRect rect) {
+        SKRect box = ContentBox;
+        return SKRect.Create(box.Left + box.Right - rect.Right, rect.Top, rect.Width, rect.Height);
+    }
 
     internal SKMatrix Turned(SKMatrix turn, SKPoint origin) {
         SKPoint pivot = new(origin.X + Frame.Width / 2f, origin.Y + Frame.Height / 2f);
@@ -474,8 +483,7 @@ internal static partial class Layouts {
     internal static LayoutNode Placed(LayoutPass pass, LayoutNode layout, PhysicalAxis along, float start, float extent)
         => Reused(layout, pass.Prior).Filter(held => along.Of(held.Frame.Size).CompareTo(extent) is 0).Map(held => Moved(held, along, start)).IfNone(() => {
             LayoutNode framed = layout with { Frame = along.Spanned(layout.Frame, start, extent) };
-            SKRect box = framed.ContentBox;
-            AvailableSpace available = new(pass, framed, along, along.Of(box.Location), along.Of(box.Size));
+            AvailableSpace available = new(pass, framed, along);
             LayoutNode arranged = framed.View switch {
                 View.Flex stack => Stacked(available, stack),
                 View.Grid grid => Shown(framed, Lattice.Of(framed, grid).Guttered(available)),

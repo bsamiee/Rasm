@@ -375,17 +375,16 @@ inline auto smooth_span(const float low, const float high, const float value) ->
         const uint index = reverse ? (length - 1U - step) : step;
         return across ? uint2(index, line) : uint2(line, index);
     };
-    const auto walked = [&](const auto& self, const uint step, const float2 carry) -> float2 {
+    const auto walked = [&](const auto& self, const uint step, const float carry) -> float {
         const uint2 cell = at(step);
         const float m = mask.read(cell).r;
-        const float2 prior = reached.read(cell).rg;
-        const float2 seeded = cell.y == 0U ? metal::max(prior, float2(m)) : prior;
-        const float link = metal::max(seeded.x, metal::min(carry.x * 0.9992F, m));
-        const float2 next = float2(link, metal::max(metal::max(seeded.y, link), carry.y * 0.93F));
-        output.write(float4(next, 0.0F, 1.0F), cell);
+        const float prior = reached.read(cell).r;
+        const float seeded = cell.y == 0U ? metal::max(prior, m) : prior;
+        const float next = metal::max(seeded, metal::min(carry * 0.9992F, m));
+        output.write(float4(float3(next), 1.0F), cell);
         return step + 1U < length ? self(self, step + 1U, next) : next;
     };
-    static_cast<void>(leader ? walked(walked, 0U, float2(0.0F)) : float2(0.0F));
+    static_cast<void>(leader ? walked(walked, 0U, 0.0F) : 0.0F);
 }
 
 [[kernel]] void sky_matte(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -407,8 +406,7 @@ inline auto smooth_span(const float low, const float high, const float value) ->
     const float luma_p = rec709_luma(color_p);
     const float4 key_val = key.read(position);
     const float like_p = key_val.r;
-    const float2 linked_here = reached.sample(linear, uv).rg;
-    const float connected_here = linked_here.x;
+    const float connected_here = reached.sample(linear, uv).r;
     const auto boundary = [&] {
         const auto differs = [&](const auto& self, const uint tap) -> bool {
             const int2 offset = int2(int(tap % 3U) - 1, int(tap / 3U) - 1);
@@ -427,10 +425,7 @@ inline auto smooth_span(const float low, const float high, const float value) ->
         each(0U, 8U, 1U, [&](const uint tap) { above_reach = metal::max(above_reach, reached.sample(linear, uv + pocket_offsets[tap] * texel_c).r); });
         const float canopy_gate = 1.0F - smootherstep(0.75F, 0.95F, uv.y);
         const float above_gate = smootherstep(0.45F, 0.80F, above_reach) * canopy_gate;
-        const auto enclosed = [&](const float like, const float blue, const float near) __attribute__((always_inline)) {
-            return metal::max(blue * smootherstep(0.72F, 0.90F, like) * above_gate, smootherstep(0.82F, 0.95F, like) * smootherstep(0.15F, 0.55F, near) * canopy_gate);
-        };
-        const float pocket = enclosed(like_p, deep_blue_p, linked_here.y);
+        const float pocket = deep_blue_p * smootherstep(0.72F, 0.90F, like_p) * above_gate;
         float local_reach = connected_here;
         const int2 coarse_steps[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
         each(0U, 4U, 1U, [&](const uint tap) {
@@ -460,8 +455,8 @@ inline auto smooth_span(const float low, const float high, const float value) ->
                 const bool visible = ray_clear(frame, center, q, luma_p, luma_q, r);
                 const float4 key_q = key.read(uint2(q));
                 const float k_q = key_q.r;
-                const float2 linked_q = reached.read(uint2(metal::clamp(q / 4, int2(0), coarse_limit))).rg;
-                const float reach_q = metal::max(linked_q.x, enclosed(k_q, key_q.b, linked_q.y));
+                const float pocket_q = key_q.b * smootherstep(0.72F, 0.90F, k_q) * above_gate;
+                const float reach_q = metal::max(reached.read(uint2(metal::clamp(q / 4, int2(0), coarse_limit))).r, pocket_q);
                 const float sw = visible ? rw * smootherstep(0.75F, 0.94F, k_q) * smootherstep(0.35F, 0.70F, reach_q) : 0.0F;
                 const float fg_sim = metal::exp(-metal::length_squared(color_p - color_q) * 5.0F);
                 const float fw = visible ? rw * (1.0F - smootherstep(0.02F, 0.18F, k_q)) * (0.20F + 0.80F * fg_sim) : 0.0F;

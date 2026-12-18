@@ -28,13 +28,6 @@ namespace {
 
 constexpr double ease_control = 0.42;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Motion_sample {
-    double remaining;
-    double moving;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto controls_of(const rhino_transition& transition) noexcept -> std::array<double, 4> {
@@ -65,7 +58,7 @@ auto rate_of(const rhino_transition& transition) noexcept -> double { return (tr
 
 auto root_of(double damping) noexcept -> double { return std::sqrt(std::fabs((1.0 - damping) * (1.0 + damping))); }
 
-auto sampled(const rhino_transition& transition, double elapsed) noexcept -> Motion_sample {
+auto remaining(const rhino_transition& transition, double elapsed) noexcept -> double {
     const double damping = damping_of(transition);
     const double rate = rate_of(transition);
     const double start = transition.velocity / rate;
@@ -77,7 +70,7 @@ auto sampled(const rhino_transition& transition, double elapsed) noexcept -> Mot
     const auto [even, odd] = damping < 1.0   ? std::array{decay * std::cos(angle), decay * std::sin(angle) / root}
                              : damping > 1.0 ? std::array{decay / (1.0 + ratio), decay / (1.0 + ratio) * ratio / root}
                                              : std::array{decay, phase * decay};
-    return {.remaining = even + ((damping - start) * odd), .moving = (start * even) + ((1.0 - (damping * start)) * odd)};
+    return even + ((damping - start) * odd);
 }
 
 auto settling_of(const rhino_transition& transition) -> double {
@@ -113,18 +106,16 @@ auto eased(const rhino_transition& transition, double time) -> double {
 // --- [EASINGS]
 
 auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error> {
-    const auto unit = [](double value) { return value >= 0.0 && value <= 1.0; };
-    const auto moving_valid = [&transition] {
-        return std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0 && std::isfinite(transition.bounce)
-               && transition.bounce > -1.0;
-    };
+    const auto unit = [](double value) static { return value >= 0.0 && value <= 1.0; };
     return values::require(std::isfinite(transition.seconds) && transition.seconds >= 0.0 && unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2),
         values::Rhino_error::invalid)
         .and_then([&transition] { return values::enumerator_of(transition.easing); })
-        .and_then([&](rhino_easing easing) {
-            const bool moving = easing == rhino_easing_spring || easing == rhino_easing_decay;
-            return values::require(!moving || moving_valid(), values::Rhino_error::invalid).transform([&transition] { return transition; });
-        });
+        .and_then([&transition](rhino_easing) {
+            return values::require(!physical(transition)
+                                       || (std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0 && ON_IsValidPositiveNumber(damping_of(transition))),
+                values::Rhino_error::invalid);
+        })
+        .transform([&transition] { return transition; });
 }
 
 auto span_of(const rhino_transition& transition) -> double { return transition.seconds <= 0.0 ? 0.0 : physical(transition) ? settling_of(transition) : transition.seconds; }
@@ -132,7 +123,7 @@ auto span_of(const rhino_transition& transition) -> double { return transition.s
 auto progress(const rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
     const double elapsed = Clock::elapsed(since, now);
     const double span = span_of(transition);
-    const auto moved = [&] { return physical(transition) ? 1.0 - sampled(transition, elapsed).remaining : eased(transition, elapsed / span); };
+    const auto moved = [&] { return physical(transition) ? 1.0 - remaining(transition, elapsed) : eased(transition, elapsed / span); };
     return elapsed < span ? std::optional{moved()} : std::nullopt;
 }
 
@@ -153,7 +144,7 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
             std::ranges::for_each(moved, [&](std::uint32_t component) {
                 Value& value = list.values[component];
                 const double target = values[component - first];
-                value = Value{.current = span_of(transition) > 0.0 ? value.current : target, .initial = target, .requested = target, .from = value.current, .changed = now, .transition = transition};
+                value = Value{.current = transition.seconds > 0.0 ? value.current : target, .initial = target, .requested = target, .from = value.current, .changed = now, .transition = transition};
             });
             const auto settled = moved.empty() ? std::nullopt : std::optional{Clock::after(now, std::max(list.rows->longest_transition, span_of(transition)))};
             std::ranges::for_each(settled, [&list](Clock::time_point at) {

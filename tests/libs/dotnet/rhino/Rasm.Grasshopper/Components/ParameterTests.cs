@@ -20,7 +20,7 @@ internal sealed class Doubled : IDefined<ObjectDefinition> {
 
     public static ObjectDefinition Definition { get; } = new ParameterDefinition<double>(
         new(0xb1ca3072, 0x516f, 0x4ae4, 0xa4, 0x34, 0xa1, 0x3a, 0xeb, 0x0e, 0x56, 0xf7)) {
-        Collected = static tree => IO.lift(environment => tree.ConvertItems(static value => value * 2, environment.Token)),
+        Collected = static tree => IO.lift(environment => tree.ConvertItems(static value => value * 2, token: environment.Token)),
         Grip = new Grip<double>(
             static value => new BoundingBox(new Point3d(value, 0, 0), new Point3d(value, 0, 0)),
             static (value, _) => Some(new Point3d(value, 0, 0)),

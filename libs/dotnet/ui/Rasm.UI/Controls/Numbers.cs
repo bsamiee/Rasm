@@ -162,10 +162,11 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     private T Moved(Numbers<T> numbers, Scale scale, T value, int index, float share) {
         Seq<double> now = numbers.Read(value);
         double target = scale.Moved(scale.Ends.Low, share, Gear.Normal);
-        Seq<double> neighbours = now.Take(index).Last.ToSeq() + now.Skip(index + 1).Head.ToSeq();
-        double placed = now.At(index).Filter(_ => numbers.Ordered || Ends).Map(held => double.Clamp(target,
-                Enumerable.Max(neighbours.Filter(neighbour => neighbour <= held).Add(double.NegativeInfinity)),
-                Enumerable.Min(neighbours.Filter(neighbour => neighbour > held).Add(double.PositiveInfinity))))
+        Option<double> before = now.Take(index).Last;
+        Option<double> after = now.Skip(index + 1).Head;
+        (Option<double> Floor, Option<double> Ceiling) bounds = now.Head.Exists(first => now.Last.Exists(last => first > last)) ? (after, before) : (before, after);
+        double placed = now.At(index).Filter(_ => numbers.Ordered || Ends)
+            .Map(_ => double.Max(double.Min(target, bounds.Ceiling.IfNone(double.PositiveInfinity)), bounds.Floor.IfNone(double.NegativeInfinity)))
             .IfNone(target);
         return numbers.Written(value, now.Map((held, at) => at == index ? placed : held)).IfFail(value);
     }

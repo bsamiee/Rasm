@@ -455,7 +455,7 @@ auto sample_values(List& list, Evaluation& evaluation, Clock::time_point now) ->
         const rhino_transition& transition = alike.front().transition;
         const auto time = evaluation.complete ? std::nullopt : progress(transition, alike.front().changed, now);
         evaluation.components.append_range(alike | std::views::transform([&transition, time](const Value& value) {
-            const double end = span_of(transition) > 0.0 ? value.requested : value.current;
+            const double end = transition.seconds > 0.0 ? value.requested : value.current;
             return time ? std::lerp(value.from, end, *time) : end;
         }));
     };
@@ -709,9 +709,8 @@ auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&
 
 auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&> {
     return view_of(pipeline).and_then([&](const View& view) -> std::optional<Evaluation&> {
-        const bool complete = pipeline.RequiresCompleteDraw() || pipeline.IsPrinting() || pipeline.InViewCapture();
-        Evaluation& evaluation = evaluation_for(list, view.serial, complete);
-        const unsigned int serial = frame_serial();
+        Evaluation& evaluation = evaluation_for(list, view.serial, pipeline.RequiresCompleteDraw());
+        const unsigned int serial = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
         const auto alike = [&view, serial](const Frame& held) {
             return held.serial == serial && held.view.projection == view.projection && held.view.port == view.port && held.view.dark == view.dark
                    && identical(std::array{held.view.dpi, held.view.point_size}, std::array{view.dpi, view.point_size});
@@ -854,7 +853,7 @@ auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state stat
     const rhino_transition& transition = std::span{row.states}[state].transition;
     Look look = resolve_look(reader, row, state, entry_of(reader, row, state, now));
     const double inactive = inactive_of(reader, row, now);
-    const auto previewed = span_of(transition) > 0.0 && !reader.evaluation().complete ? progress(transition, latest_of(reader), now) : std::nullopt;
+    const auto previewed = reader.evaluation().complete ? std::nullopt : progress(transition, latest_of(reader), now);
     const auto tinted = [&tint = reader.list().marked[reader.part()].tint](const ON_Color& color) { return visible(color) ? tint.value_or(color) : color; };
     look.stroke = tinted(look.stroke);
     look.ink = tinted(look.ink);

@@ -51,6 +51,14 @@ public sealed class ConvexHullTests {
                 }).Order());
         }, iter: 24);
 
+    [Fact]
+    public void ReplacingTheHullMeshReplacesTheGeometryTheHullReleases() {
+        using Mesh original = new();
+        using Mesh replacement = new();
+        HullMesh swapped = new HullMesh(original, [], []) with { Mesh = replacement };
+        Assert.Same(replacement, Assert.Single(swapped.Geometry));
+    }
+
     [Theory]
     [InlineData(-1)]
     [InlineData(3)]

@@ -136,20 +136,13 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
             .Bind(path => answered(new Entered<string>(path, GotDefault: request.Default == Some(path))))).OnMainThread;
 
     private static IO<TOut> Colored<TOut>(RhinoDoc doc, Asked<TOut> asked, ValueRequest<System.Drawing.Color> request, Func<Entered<System.Drawing.Color>, IO<TOut>> answered)
-        => asked.Bare
-            ? asked.Closed(
-                IO.lift(() => {
-                    System.Drawing.Color color = Conversions.Unset(request.Default);
-                    return (RhinoGet.GetColor(asked.Shown, acceptNothing: false, ref color), color);
-                }),
-                color => answered(new Entered<System.Drawing.Color>(color, GotDefault: request.Default.Exists(held => Conversions.Same(held, color)))))
-            : asked.Run(
-                doc,
-                static () => new GetOption(),
-                (getter, _) => IO.lift(() => getter.AcceptColor(enable: true))
-                    .Bind(_ => request.Default.Traverse(held => IO.lift(() => getter.SetDefaultColor(held))).As())
-                    .Map(_ => getter.Get()),
-                getter => [new Route<TOut>(GetResult.Color, IO.lift(() => new Entered<System.Drawing.Color>(getter.Color(), getter.GotDefault())).Bind(answered))]);
+        => asked.Run(
+            doc,
+            static () => new GetOption(),
+            (getter, _) => IO.lift(() => getter.AcceptColor(enable: true))
+                .Bind(_ => request.Default.Traverse(held => IO.lift(() => getter.SetDefaultColor(held))).As())
+                .Map(_ => getter.Get()),
+            getter => [new Route<TOut>(GetResult.Color, IO.lift(() => new Entered<System.Drawing.Color>(getter.Color(), getter.GotDefault())).Bind(answered))]);
 }
 
 public sealed record ViewRequest : Request<Seq<RhinoViewport>> {

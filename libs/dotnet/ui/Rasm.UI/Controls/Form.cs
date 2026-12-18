@@ -94,7 +94,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         }).ToSeq()
             + group.On.Map(on => Form.Control(on, State)).ToSeq()
             + (group.Actions.IsEmpty ? [] : Seq<View>(new Strip<TState>(group.Actions.Map(static action => (Row<TState>)action), State) { Axis = PhysicalAxis.Horizontal }))
-            + (group.Folded ? Seq(Disclosure.Drawn(open, Some(Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([key]) })))) : []);
+            + (group.Folded ? Seq(Disclosure.Of(open).Drawn(Some(Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([key]) })))) : []);
         Seq<Seq<View>> cells = rows.Bind(static row => row.Cells).Strict();
         View content = arrangement switch {
             Arrangement.Sentence sentence => Sentence(group, sentence, rows, context),
@@ -153,7 +153,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         View caption = Quieted(State.Refused.Find(key).Match(
             Some: static error => new Text(error.Message) { Style = new(StyleRole.Caption) { States = [StyleState.Refused] } },
             None: () => new Text(Filter.Marked(name, culture))) with {
-            Key = key.Caption,
+            Key = key.Caption(),
             Role = TypeRole.Label,
             MaxLines = 1,
             Behavior = Behavior.None with { Help = (field.Help || field.Property.Help).Map(static help => (View)new Text(help) { Role = TypeRole.Note }) },
@@ -165,7 +165,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             }).ToSeq();
         bool wide = scrubs || (Results || field.Arrangement).Exists(static arrangement =>
             arrangement is Arrangement.List or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets);
-        View named = held.LabelledBy(key.Caption);
+        View named = held.LabelledBy(key.Caption());
         Seq<View> line = (tools.IsEmpty, wide) switch {
             (true, true) => [Spanned(held, columns)],
             (true, false) => [caption, named],
@@ -201,7 +201,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
     // --- [ROWS]
 
     private View Disclosed(Group<TState> group, bool open, Key key) {
-        View chevron = Disclosure.Drawn(open, Some(Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([key]) })));
+        View chevron = Disclosure.Of(open).Drawn(Some(Relaid(layout => layout with { Unfolded = layout.Unfolded.SymmetricExcept([key]) })));
         return open || group.Rows.Exists(Holds) ? chevron.WithState(StyleState.Changed) : chevron;
     }
 
@@ -347,6 +347,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
 
     public override View Read<T>(Field<TState, T> field) {
         Bound<T> bound = Linked(field.Member.In(State));
+        bool masked = TextField.Masked(bound.Domain, field.Form);
         Func<T, Item<T>> face = State.Targets.Head.Match<Func<T, Item<T>>>(Some: head => value =>
             field.Face(head, value), None: static () => static value => Item.Named(unit, value));
         View control = Locked(bound, field.Control switch {
@@ -361,13 +362,13 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
                         .. (bound.Domain.Marked(bound.Value).Map(static held => (Name: held.Mark.Title, held.Value)) + field.Presets)
                         .Map(preset => Row.Run<Unit>(preset.Name, _ => bound.Write(EditPhase.Commit, preset.Value)))]
                     : control.Behavior.Menu,
-                Lift = control.Behavior.Lift || Some(Lift.Text(_ => bound.Text)),
+                Lift = control.Behavior.Lift || (masked ? None : Some(Lift.Text(_ => bound.Text))),
                 Drop = control.Behavior.Drop || Pasted(bound),
             },
             Spoken = control.Spoken with {
                 Label = control.Spoken.Label || Some(bound.Name),
                 Help = control.Spoken.Help || bound.Help,
-                Value = control.Spoken.Value || bound.Text.Map<AccessValue>(static text => new AccessValue.Text(text)),
+                Value = control.Spoken.Value || (masked ? None : bound.Text.Map<AccessValue>(static text => new AccessValue.Text(text))),
             },
         };
     }
@@ -400,6 +401,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
 
     private View Chosen<T>(Field<TState, T> field, Bound<T> bound, Func<T, Item<T>> face) where T : notnull
         => (bound, field.Form) switch {
+            (Bound<string> text, var form) when TextField.Masked(text.Domain, form) => new TextField(text) { Form = form.IfNone(ControlForm.Entry) },
             ( { Settable: false }, var form) => new Reading<T>(bound) { Form = form },
             (Bound<bool> flag, var form) => new Toggle(flag) { Form = form.IfNone(ControlForm.Lever) },
             ( { Domain: Domain<T>.Offered }, var form) => new Choice<T>(new Chosen<T>.One(bound)) {

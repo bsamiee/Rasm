@@ -176,7 +176,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
             + Seq<View>(Flag(row.Item, StyleRole.Lock, static lane => lane.Locked, static (lane, locked) => lane with { Locked = locked }),
                 Flag(row.Item, StyleRole.Visibility, static lane => !lane.Muted, static (lane, audible) => lane with { Muted = !audible }))) {
             Style = new(StyleRole.Lane),
-            Spoken = Accessible.Derived with { Role = AccessRole.TreeItem, Label = row.Item.Name, Expanded = row.Open },
+            Spoken = Accessible.Derived with { Role = AccessRole.TreeItem, Label = row.Item.Name, Expanded = row.Disclosure.Expanded },
         };
 
     private Toggle Flag(Lane<T> lane, StyleRole glyph, Func<Lane<T>, bool> read, Func<Lane<T>, bool, Lane<T>> write)

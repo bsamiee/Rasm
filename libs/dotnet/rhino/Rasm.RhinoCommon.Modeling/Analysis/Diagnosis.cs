@@ -58,7 +58,8 @@ public static class Diagnosis {
         ]);
 
     public static IO<Diagnosis<Brep>> Of(Conditions conditions, Brep brep)
-        => Repaired(conditions, brep, [(DefectKind.Invalid, new BrepEdit.Repair()), (DefectKind.NakedEdges, new BrepEdit.JoinNaked()), (DefectKind.InwardSolid, new BrepEdit.Flip())]);
+        => Repaired(conditions, brep,
+            [(DefectKind.Invalid, new BrepEdit.Repair()), (DefectKind.NakedEdges, new BrepEdit.JoinNaked()), (DefectKind.InwardSolid, new BrepEdit.Flip())]);
 
     public static IO<Diagnosis<Curve>> Of(Conditions conditions, Curve curve)
         => Repaired(conditions, curve, [(DefectKind.Invalid, new CurveEdit.Repair()), (DefectKind.OpenCurve, new CurveEdit.Close())]);
@@ -70,7 +71,7 @@ public static class Diagnosis {
             from validity in IO.lift(() => (Valid: geometry.IsValidWithLog(out string log), Log: Conversions.Present(log)))
             from family in geometry switch {
                 Mesh mesh => MeshManifold.Of(mesh).Bind(manifold => IO.lift(() => Meshed(mesh, manifold))),
-                Brep brep => IO.lift(() => Breps(brep)),
+                Brep brep when validity.Valid => IO.lift(() => Breps(brep)),
                 Curve curve => IO.lift(() => (Logs: Seq<string>(), Rows: Curves(conditions.Tolerances, curve))),
                 _ => IO.pure((Logs: Seq<string>(), Rows: Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)>())),
             }
@@ -91,11 +92,14 @@ public static class Diagnosis {
         return (Conversions.Present(log.ToString()).ToSeq(), [
             (DefectKind.ZeroAreaFaces, counts.DegenerateFaceCount, counts.DegenerateFaceCount > 0 && mesh.Faces.GetZeroAreaFaces(out int[] whole, out int[] partial)
                 ? Components(ComponentIndexType.MeshFace, Conversions.Rows(whole) + Conversions.Rows(partial)) : []),
-            (DefectKind.NakedEdges, counts.NakedEdgeCount, Components(ComponentIndexType.MeshTopologyEdge, edges.Filter(static edge => edge.Faces is 1).Map(static edge => edge.Edge))),
-            (DefectKind.NonManifoldEdges, counts.NonManifoldEdgeCount, Components(ComponentIndexType.MeshTopologyEdge, edges.Filter(static edge => edge.Faces >= 3).Map(static edge => edge.Edge))),
+            (DefectKind.NakedEdges, counts.NakedEdgeCount,
+                Components(ComponentIndexType.MeshTopologyEdge, edges.Filter(static edge => edge.Faces is 1).Map(static edge => edge.Edge))),
+            (DefectKind.NonManifoldEdges, counts.NonManifoldEdgeCount,
+                Components(ComponentIndexType.MeshTopologyEdge, edges.Filter(static edge => edge.Faces >= 3).Map(static edge => edge.Edge))),
             (DefectKind.ShortEdges, counts.ExtremelyShortEdgeCount, []),
             (DefectKind.BadNormals, counts.NonUnitVectorNormalCount + counts.ZeroLengthNormalCount + counts.VertexFaceNormalsDifferCount, []),
-            (DefectKind.DuplicateFaces, counts.DuplicateFaceCount, counts.DuplicateFaceCount > 0 ? Components(ComponentIndexType.MeshFace, Conversions.Rows(mesh.Faces.GetDuplicateFaces())) : []),
+            (DefectKind.DuplicateFaces, counts.DuplicateFaceCount,
+                counts.DuplicateFaceCount > 0 ? Components(ComponentIndexType.MeshFace, Conversions.Rows(mesh.Faces.GetDuplicateFaces())) : []),
             (DefectKind.RandomNormals, counts.RandomFaceNormalCount, []),
             (DefectKind.DisjointPieces, counts.DisjointMeshCount > 1 ? counts.DisjointMeshCount : 0, []),
             (DefectKind.UnusedVertices, counts.UnusedVertexCount, counts.UnusedVertexCount > 0
@@ -110,13 +114,12 @@ public static class Diagnosis {
     }
 
     private static (Seq<string> Logs, Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)> Rows) Breps(Brep brep) {
-        System.Linq.ILookup<EdgeAdjacency, ComponentIndex> edges = brep.Edges.ToLookup(static edge => edge.Valence, static edge => new ComponentIndex(ComponentIndexType.BrepEdge, edge.EdgeIndex));
+        System.Linq.ILookup<EdgeAdjacency, ComponentIndex> edges = brep.Edges
+            .ToLookup(static edge => edge.Valence, static edge => new ComponentIndex(ComponentIndexType.BrepEdge, edge.EdgeIndex));
         Seq<ComponentIndex> naked = toSeq(edges[EdgeAdjacency.Naked]).Strict();
         Seq<ComponentIndex> nonManifold = toSeq(edges[EdgeAdjacency.NonManifold]).Strict();
-        _ = brep.IsValidTopology(out string topology);
-        _ = brep.IsValidGeometry(out string shape);
         _ = brep.IsValidTolerancesAndFlags(out string flags);
-        return (Seq(Conversions.Present(topology), Conversions.Present(shape), Conversions.Present(flags)).Somes().Strict(), [
+        return (Conversions.Present(flags).ToSeq(), [
             (DefectKind.NakedEdges, naked.Count, naked),
             (DefectKind.NonManifoldEdges, nonManifold.Count, nonManifold),
             (DefectKind.InwardSolid, brep.SolidOrientation is BrepSolidOrientation.Inward ? 1 : 0, []),

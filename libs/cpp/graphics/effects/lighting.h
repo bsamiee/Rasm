@@ -81,7 +81,7 @@ static inline auto normal_distribution(const float3 half_vector, const float2 ro
 
 static inline auto visible_distribution(const float3 view, const float3 light, const float2 alpha) -> float {
     const float a = light.z * metal::fast::length(view * float3(alpha, 1.0F));
-    const float b = view.z * metal::fast::length(light * float3(alpha, 1.0F));
+    const float b = metal::max(view.z, 0.0F) * metal::fast::length(light * float3(alpha, 1.0F));
     return 0.5F / metal::max(a + b, 1e-5F);
 }
 

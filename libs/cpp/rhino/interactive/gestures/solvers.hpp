@@ -108,11 +108,13 @@ struct Event {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Anchor_key {
+    std::shared_ptr<const scene::Rows> rows;
     ON_Xform before;
     ON_3dPoint after;
+    ON_Interval limit;
     std::uint32_t component;
     std::uint64_t held;
-    std::uint64_t candidates;
+    std::uint64_t marks;
 
     auto operator==(const Anchor_key&) const -> bool = default;
 };

@@ -86,7 +86,7 @@ internal closed partial record Frame {
     }
 
     internal static IO<T> Completed<T>(PipeWriter writer, IO<T> send)
-        => use(IO.pure(writer), static pipe => IO.liftVAsync(() => pipe.CompleteAsync().ToUnit()))
+        => use(IO.pure(writer), static pipe => IO.lift(() => pipe.Complete()))
             .Bind(held => send.IfFail(error => IO.liftVAsync(() => held.CompleteAsync(error.ToException()).ToUnit())
                 .Uninterrupted.Bind(_ => IO.fail<T>(error))))
             .Bracket();
@@ -166,14 +166,13 @@ internal closed record FilterExpression {
     internal sealed record IsNull(string Column) : FilterExpression;
 
     internal static FilterExpression From<T>(Filter<T> filter) where T : class
-        => filter switch {
-            Filter<T>.All { Terms: var terms } => new All(terms.Map(static term => From(term))),
-            Filter<T>.Any { Terms: var terms } => new Any(terms.Map(static term => From(term))),
-            Filter<T>.Not { Term: var term } => new Not(From(term)),
-            Filter<T>.Compare { Column: var column, Op: var op, Value: var value } => new Compare(column.MemberName, op, value),
-            Filter<T>.In { Column: var column, Values: var values } => new In(column.MemberName, values),
-            Filter<T>.IsNull { Column: var column } => new IsNull(column.MemberName),
-        };
+        => filter.Fold<FilterExpression>(
+            static terms => new All(terms),
+            static terms => new Any(terms),
+            static term => new Not(term),
+            static comparison => new Compare(comparison.Column.MemberName, comparison.Op, comparison.Value),
+            static members => new In(members.Column.MemberName, members.Values),
+            static absent => new IsNull(absent.Column.MemberName));
 
     internal Fin<Filter<T>> Bind<T>() where T : class
         => this switch {

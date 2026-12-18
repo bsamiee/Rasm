@@ -69,7 +69,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
     internal static Option<Seq<Row<TState>>> Offering(Command<TState> command, Snapshot<TState> state) => state.Targets.Head.Bind(target => command.Read(new Offerings(target)));
 
     internal static Fin<Option<IO<Unit>>> Ran(Command<TState> command, Snapshot<TState> state)
-        => state.Targets.Head.ToFin(Fault.Of(UIReason.Missing, typeof(TState))).Bind(command.Ready).Map(_ => command.Read(new Running(state)));
+        => state.Targets.Head.ToFin(Fault.Of(UIReason.Missing, typeof(TState))).Bind(_ => command.Read(new Running(state)));
 
     private sealed record Offerings(TState Target) : CommandReader<TState, Option<Seq<Row<TState>>>> {
         public override Option<Seq<Row<TState>>> Read(Update<TState> change) => None;
@@ -84,17 +84,17 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                 }));
     }
 
-    private sealed record Running(Snapshot<TState> State) : CommandReader<TState, Option<IO<Unit>>> {
-        public override Option<IO<Unit>> Read(Update<TState> change)
-            => Some(State.Edited(
+    private sealed record Running(Snapshot<TState> State) : CommandReader<TState, Fin<Option<IO<Unit>>>> {
+        public override Fin<Option<IO<Unit>>> Read(Update<TState> change)
+            => State.Targets.Traverse(change.Ready).As().Map(_ => Some(State.Edited(
                 change.Name.Fold(change.Key.Fold(Property.Of<TState, TState>(static held => held), static (property, key) => property with { Key = key }),
                     static (property, name) => property with { Name = name }),
-                new Edit<TState>(EditPhase.Commit, change.Apply)));
+                new Edit<TState>(EditPhase.Commit, change.Apply))));
 
-        public override Option<IO<Unit>> Read(Operation<TState> effect)
-            => State.Targets.Traverse(effect.Effect).As().ToOption().Map(static runs => runs.MapM(static run => run).Map(static _ => unit));
+        public override Fin<Option<IO<Unit>>> Read(Operation<TState> effect)
+            => State.Targets.Traverse(effect.Effect).As().Map(static runs => Some(runs.MapM(static run => run).Map(static _ => unit)));
 
-        public override Option<IO<Unit>> Read<T>(Offer<TState, T> offer) => None;
+        public override Fin<Option<IO<Unit>>> Read<T>(Offer<TState, T> offer) => State.Targets.Traverse(offer.Ready).As().Map(static _ => Option<IO<Unit>>.None);
     }
 }
 
@@ -188,11 +188,11 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
         };
     }
 
-    private static Flex Checked(Field<TState, bool> flag, Bound<bool> bound, Search found, CultureInfo culture)
-        => new(PhysicalAxis.Horizontal,
-            new Layers { Style = new(StyleRole.Checkmark) { States = bound.Value.Exists(static on => on) ? [StyleState.Chosen] : [] } }, Labeled(flag, found, culture)) {
+    private static Flex Checked(Field<TState, bool> flag, Bound<bool> bound, Search found, CultureInfo culture) {
+        HashSet<StyleState> states = toHashSet(Check.Of(bound.Value).State.ToSeq()).Union(bound.Marks);
+        return new(PhysicalAxis.Horizontal, new Layers { Style = new(StyleRole.Checkmark) { States = states } }, Labeled(flag, found, culture)) {
             Align = UnitPoint.Leading,
-            Style = new(StyleRole.ListRow) { States = bound.Settable && bound.Refused.IsNone ? [] : [StyleState.Disabled] },
+            Style = new(StyleRole.ListRow) { States = states.Union(bound.Settable && bound.Refused.IsNone ? [] : [StyleState.Disabled]) },
             Behavior = Behavior.None with {
                 Part = Toggle.Flipped(bound, flag.Form.IfNone(ControlForm.Check)),
                 Help = bound.Refused.Map(static reason => (View)new Text(reason.Message) { Role = TypeRole.Note }),
@@ -200,11 +200,11 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             Spoken = Accessible.Derived with {
                 Role = AccessRole.CheckBox,
                 Label = flag.Name,
-                Expanded = bound.Value,
                 Shortcut = flag.Keys,
                 Help = bound.Refused.Map(static reason => reason.Message),
             },
         };
+    }
 
     private static Opening Opened(View face, Menu<TState> submenu)
         => new(new Flex(PhysicalAxis.Horizontal, face, new Layers().Stretched(PhysicalAxis.Horizontal), new Layers { Style = new(StyleRole.Chevron) }) {

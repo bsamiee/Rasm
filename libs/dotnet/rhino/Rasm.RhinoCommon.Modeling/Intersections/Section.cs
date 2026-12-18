@@ -45,7 +45,9 @@ public closed record SectionSubject {
         };
 }
 
-public sealed record SectionShapes(Seq<(Plane Plane, Seq<Curve> Curves, Seq<Point3d> Points)> Cuts) : Shapes<Curve>(Cuts.Bind(static cut => cut.Curves).Strict());
+public sealed record SectionShapes(Seq<(Plane Plane, Seq<Curve> Curves, Seq<Point3d> Points)> Cuts) : Shapes {
+    public override Seq<GeometryBase> Geometry => Cuts.Bind(static cut => cut.Curves.Map(static GeometryBase (curve) => curve)).Strict();
+}
 
 public sealed record Section(FrameArray Planes) : IOperation<SectionSubject, SectionShapes> {
     public bool Join { get; init; } = true;
@@ -53,7 +55,7 @@ public sealed record Section(FrameArray Planes) : IOperation<SectionSubject, Sec
     public IO<SectionShapes> Run(Conditions conditions, SectionSubject subject) {
         Tolerances tolerances = conditions.Tolerances;
         Seq<GeometryBase> guides = Planes switch {
-            FrameArray.Along along => [along.Rail.Path, subject.Source],
+            FrameArray.Along along => [.. along.Rail.Guides, subject.Source],
             FrameArray.OnSurface on => [on.Surface, subject.Source],
             FrameArray.Through or FrameArray.Linear or FrameArray.Grid or FrameArray.Polar => [subject.Source],
         };

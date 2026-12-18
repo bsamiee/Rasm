@@ -17,7 +17,7 @@ using Xunit;
 
 namespace Arches.Tests;
 
-public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
+public sealed class DocumentTests(Fixtures fixtures) {
     private static Point3d Extent(RhinoDoc doc, Guid id) => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry.GetBoundingBox(accurate: true).Max;
 
     [Fact]
@@ -25,7 +25,7 @@ public sealed class DocumentTests(Fixtures fixtures, Springings feet) {
         string path = await fixtures.PathAsync("Arcade.3dm");
         using LineCurve guide = new(new Point3d(-5d, 0d, 0d), new Point3d(20d, 0d, 0d));
         ArchRow row = new(2) { Pier = Some(5d), Rail = ArchRail.Of(guide).ThrowIfFail() };
-        Arch arch = (feet.Semicircle with {
+        Arch arch = (Springings.Semicircle with {
             Ring = Some(new ArchRing(1d, 2d) { Count = 5, Keystone = true, KeyWidth = 2d, Projection = 0.5, Corner = ArcCorner.Round }),
         }).Rowed(row).ThrowIfFail();
         Assert.True(guide.Translate(Vector3d.YAxis));

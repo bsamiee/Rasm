@@ -23,7 +23,8 @@ public sealed partial class PresetName {
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
         => (validationError, value) = value.Trim() switch {
-            var trimmed when NamePart.From(trimmed).ToOption().Exists(part => string.Equals(part.To(), trimmed, StringComparison.Ordinal)) => (default(Fault<RhinoReason>?), trimmed),
+            var trimmed when NamePart.From(trimmed).ToOption().Exists(part => string.Equals(part.To(), trimmed, StringComparison.Ordinal))
+                => (default(Fault<RhinoReason>?), trimmed),
             _ => (Fault.Of(RhinoReason.Unqualified, value), value),
         };
 }
@@ -129,7 +130,8 @@ public sealed record PresetBinding(
         };
 
     public IO<Source<Unit>> Changed
-        => Stores.MapM(tier => useAsync(tier.Address.Open(Now)).Bind(store => store.Run(ChangeNotice.Watch(tier.Collection))))
+        => Stores.MapM(tier => Scopes.Acquired(tier.Address.Open(Now), static store => IO.liftVAsync(() => store.DisposeAsync().ToUnit()))
+                .Bind(store => store.Run(ChangeNotice.Watch(tier.Collection))))
             .Map(static sources => sources.IsEmpty ? Source.empty<Unit>() : Source.merge(sources).Map(static _ => unit));
 
     public IO<Option<Preset>> Current(PresetShelf shelf)

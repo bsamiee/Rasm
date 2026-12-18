@@ -3,13 +3,11 @@ using System.Xml.Linq;
 using Arches.Commands;
 using Arches.Masonry;
 using Arches.Profiles;
-using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling;
-using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.UI.Editing.Quantities;
@@ -23,13 +21,9 @@ using Xunit;
 namespace Arches.Tests;
 
 public sealed class CommandSession : IAsyncLifetime {
-    private readonly string _shell = Assert.IsType<string>(AppContext.GetData("RhinoPlugIn"));
+    internal XDocument File => XDocument.Load(Path.ChangeExtension(RhinoPlugIn.Shell.To(), ".rui"));
 
-    internal XDocument File => XDocument.Load(Path.ChangeExtension(_shell, ".rui"));
-
-    public async ValueTask InitializeAsync()
-        => _ = await RhinoHost.RunAsync(InstalledPlugIns.Load(new PlugInReference.Located(FilePath.From(_shell).ThrowIfFail()), new()).OnMainThread
-            .Bind(static _ => MainLoop.Turn));
+    public async ValueTask InitializeAsync() => _ = await RhinoHost.RunAsync(RhinoHost.Native(Calls.Each(ArchesPlugIn.Definition.Commands.Map(static command => command.Dynamic))));
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }
@@ -49,7 +43,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         Assert.Contains(button.Descendants("help_text"), text => string.Equals(text.Value, help, StringComparison.Ordinal));
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
 
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunAsync(RhinoHost.Native(
             from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY))).OnMainThread
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let span = new Line(new Point3d(-3d * metre, metre, 0d), new Point3d(7d * metre, metre, 0d))
@@ -68,7 +62,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             }).OnMainThread
             from undone in UndoRecords.Undo(doc).OnMainThread
             from removed in IO.lift(() => Assert.Null(doc.Objects.FindId(placed))).OnMainThread
-            select removed).OnMainThread);
+            select removed));
     }
 
     public static TheoryData<string, string, double, bool> Placements
@@ -89,7 +83,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     [MemberData(nameof(Placements))]
     public async Task AFamilyScriptEndsOnItsLastPickAndSelectsTheNamedProfile(string family, string type, double height, bool chosen) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunAsync(RhinoHost.Native(
             from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY))).OnMainThread
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let end = new Point3d(4d * metre, 0d, 0d)
@@ -105,13 +99,13 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 RhinoHost.PointsClose(end, line.PointAtEnd, doc.ModelAbsoluteTolerance);
                 RhinoHost.PointsClose(top, line.PointAtNormalizedLength(0.5), doc.ModelAbsoluteTolerance);
             })
-            select placed).OnMainThread);
+            select placed));
     }
 
     [Fact]
     public async Task ReplacingTheSecondPickRecomputesTheTudorLimitsAndARefusalKeepsTheCrownPromptOpen() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunAsync(RhinoHost.Native(
             from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY))).OnMainThread
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let history = RhinoApp.CommandHistoryWindowText.Length
@@ -129,7 +123,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.Contains(RhinoQuantities.Of(doc).Write(length, 1d), refusal, StringComparison.Ordinal);
                 Assert.Contains(RhinoQuantities.Of(doc).Write(length, 2d * (double.Sqrt(17d - 8d * double.Sqrt(2d)) - double.Sqrt(2d))), refusal, StringComparison.Ordinal);
             }).OnMainThread
-            select corrected).OnMainThread);
+            select corrected));
     }
 
     [Theory]
@@ -138,7 +132,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     public async Task PlacementFitsTheRequestedStoneCountAndAppliesSignedDepthOnce(double span, double depth) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         const int Count = 50;
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunAsync(RhinoHost.Native(
             from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY)))
             let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
             let command = Macro.Of(ArchPlacement.Definitions[ArchFamily.Circular],
@@ -159,13 +153,13 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.Equal(double.Min(0d, -depth * metre), bounds.Min.Z, doc.ModelAbsoluteTolerance);
                 Assert.Equal(double.Max(0d, -depth * metre), bounds.Max.Z, doc.ModelAbsoluteTolerance);
             })
-            select placed).OnMainThread);
+            select placed));
     }
 
     [Fact]
     public async Task OppositeJambAnglesTypedIntoArchEditSkewTheBackWithoutChangingItsWidth() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunAsync(RhinoHost.Native(
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             let span = ArchSpan.Create(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis)
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, 2d * metre) { Count = 5 }) }
@@ -182,7 +176,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.Equal(8d * metre, back.Max.X, doc.ModelAbsoluteTolerance);
                 Assert.Equal(-6d * metre, result.GetBoundingBox(accurate: true).Min.X, doc.ModelAbsoluteTolerance);
             }).OnMainThread
-            select measured).OnMainThread);
+            select measured));
     }
 
     [Fact]
@@ -191,7 +185,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
         Arch arch = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(new Point3d(-5d, 0d, 0d), new Point3d(5d, 0d, 0d), Vector3d.ZAxis)) {
             Ring = Some(new ArchRing(1d, 0.5) { Count = 5 }),
         };
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunAsync(RhinoHost.Native(
             from recording in Scopes.Changed(static () => HistorySettings.RecordingEnabled, static value => HistorySettings.RecordingEnabled = value, value: true)
             from replay in Scopes.Changed(static () => HistorySettings.UpdateEnabled, static value => HistorySettings.UpdateEnabled = value, value: true)
             from wall in use(static () => Brep.CreateFromBox(new BoundingBox(-10d, -1d, -2d, 10d, 10d, 0d)))
@@ -219,7 +213,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 RhinoObject arch = Assert.IsType<RhinoObject>(doc.Objects.FindId(ring), exactMatch: false);
                 Assert.Equal(2d, arch.Geometry.GetBoundingBox(accurate: true).Diagonal.Z, doc.ModelAbsoluteTolerance);
             }).OnMainThread
-            select recut).Bracket().OnMainThread);
+            select recut));
     }
 
     [Fact]
@@ -233,7 +227,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from picked in Calls.Accepted(() => doc.Objects.Select(id))
             select (id, added, RhinoApp.CommandHistoryWindowText.Length)).Bracket().OnMainThread);
 
-        _ = await RhinoHost.RunSafeAsync(Macro.Of(WallOpening.Definition).Run(doc).OnMainThread);
+        _ = await RhinoHost.RunSafeAsync(RhinoHost.Native(Macro.Of(WallOpening.Definition).Run(doc)));
         await RhinoHost.RunAsync(IO.lift(() => {
             Assert.Equal(Result.Failure, Command.LastCommandResult);
             Assert.Contains(ArchReason.WallMissed.Message, RhinoApp.CommandHistoryWindowText[start..], StringComparison.Ordinal);
@@ -257,7 +251,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from selected in Calls.Accepted(() => doc.Objects.Select(first) && doc.Objects.Select(middle) && doc.Objects.Select(last))
             select (first, middle, last, RhinoApp.CommandHistoryWindowText.Length)).OnMainThread);
 
-        _ = await RhinoHost.RunSafeAsync(Macro.Of(ArchEditing.Stones).Run(doc).OnMainThread);
+        _ = await RhinoHost.RunSafeAsync(RhinoHost.Native(Macro.Of(ArchEditing.Stones).Run(doc)));
         await RhinoHost.RunAsync(IO.lift(() => {
             Assert.Equal(new[] { left, line, right }.Order(), doc.Objects.Select(static obj => obj.Id).Order());
             Assert.All(doc.Objects, static obj => Assert.True(Arch.Definition.State(obj).IsSucc));
@@ -270,7 +264,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
     [Fact]
     public async Task SeparatingStonesNumbersTheGroupFromTheLeftAndUndoRestoresTheEditableRing() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync((
+        await RhinoHost.RunAsync(RhinoHost.Native(
             from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
             let span = ArchSpan.Create(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis)
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, KeyProjection = metre }) }
@@ -302,6 +296,6 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.Equal(arch.Ring, recovered.Ring);
                 Assert.Equal(7d * metre, original.Geometry.GetBoundingBox(accurate: true).Max.Y, doc.ModelAbsoluteTolerance);
             }).OnMainThread
-            select restored).OnMainThread);
+            select restored));
     }
 }

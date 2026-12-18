@@ -196,10 +196,7 @@ auto step_of(const scene::List& list, std::uint32_t part) -> std::optional<std::
 template <std::invocable Step>
 auto settle(Step& step) -> std::invoke_result_t<Step&>::value_type {
     auto answer = std::invoke(step);
-    while (!answer) {
-        answer = std::invoke(step);
-    }
-    return *std::move(answer);
+    return answer ? *std::move(answer) : settle(step);
 }
 
 auto gizmo(scene::Scene& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;

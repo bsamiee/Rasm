@@ -358,10 +358,11 @@ public closed record CoverageSource {
             new ColorTransform.Range(Some((low, 0f)), Some((high, 1f))),
         ])).Opaque;
 
-    private static PixelPass KeyedSky(PixelPass input, EffectContext context) {
+    private static PixelPass.Filtered KeyedSky(PixelPass input, EffectContext context) {
         PixelPass linear = LinearSrgb(input.Straight, context);
         PixelPass profile = new PixelPass.Generated(s_skyProfile, new ProceduralField.SkyProfile(linear));
-        return context.Field(new ProceduralField.SkyKey(linear, profile));
+        return new PixelPass.Filtered(context.Field(new ProceduralField.SkyKey(linear, profile)),
+            new ImageFilter.Guided(linear, 2 * int.Max(1, context.Extent.ShortSide / 256) + 1, 1e-3f));
     }
 
     private static PixelPass.Generated Peaked(PixelPass input, double sigma, float stops, float within, EffectContext context) {

@@ -99,6 +99,8 @@ struct Part_facts {
     bool field{};
 
     auto strokes_on(std::uint32_t copy) const -> std::span<const std::uint32_t> { return copy == 0U ? strokes : repeated; }
+
+    auto primitives_on(std::uint32_t copy) const { return std::array{std::span<const std::uint32_t>{points}, strokes_on(copy)} | std::views::join; }
 };
 
 struct Refusal {
@@ -636,10 +638,6 @@ inline auto selected(List& list, Evaluation& evaluation, const Selection& select
     return indices_of(parts_of(list, selection))
            | std::views::transform([&list, &evaluation](std::uint32_t part) { return Reader{list, evaluation, part}; })
            | std::views::filter([selection](const Reader& reader) { return is_selected(reader, selection) && !is_disabled(reader.list(), reader.part()); });
-}
-
-inline auto placed_parts(const Reader& reader) {
-    return std::views::indices(reader.placement().copies) | std::views::transform([&placement = reader.placement()](std::uint32_t copy) { return placement.frame.sized * copy_of(placement, copy); });
 }
 
 }

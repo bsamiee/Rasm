@@ -168,14 +168,17 @@ extern "C" rhino_status rhino_surface_indicators_set(const bool* _Nullable shown
 }
 
 extern "C" rhino_status rhino_world_axes_icon_read(rhino_world_axes_icon* icon) noexcept {
-    return values::boundary(values::borrowed(icon), [] {
-        const CRhinoAppSettings& settings = RhinoApp().AppSettings();
-        return std::expected<rhino_world_axes_icon, values::Rhino_error>{std::in_place, settings.WorldCoordIconAxisSize(), settings.WorldCoordIconLabelSize()};
+    return values::boundary(values::borrowed(icon), [] static {
+        return values::require_main_thread().transform([] static {
+            const CRhinoAppSettings& settings = RhinoApp().AppSettings();
+            return rhino_world_axes_icon{.axis_length = settings.WorldCoordIconAxisSize(), .label_radius = settings.WorldCoordIconLabelSize()};
+        });
     });
 }
 
 extern "C" rhino_status rhino_view_content_read(uint32_t view, void* _Nullable* _Nonnull content) noexcept {
-    return values::boundary(values::borrowed(content), [view] { return values::view_of(view).transform([](CRhinoView& found) static { return (__bridge void*)found.OSXView(); }); });
+    return values::boundary(values::borrowed(content),
+        [view] { return values::require_main_thread().and_then([view] { return values::view_of(view); }).transform([](CRhinoView& found) static { return (__bridge void*)found.OSXView(); }); });
 }
 
 }

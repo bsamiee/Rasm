@@ -92,6 +92,17 @@ public sealed class LayoutTests(RasterFixture ui) {
         Assert.Equal(new Key.Path([Pane, new Key.Ordinal(chosen)]), Assert.Single(panel.Spoken[Pane].Flattened).Key);
     }
 
+    [Fact]
+    public void AOneLineWrappedColumnStartsWhereAnUnwrappedColumnStartsInRightToLeftText() {
+        Key wrapped = new Key.Ordinal(0);
+        Key single = new Key.Ordinal(1);
+        static View Column(Key key, bool wraps) => new View.Flex(PhysicalAxis.Vertical, Cell(key, 20f, 20f)) { Wraps = wraps, BoxSizing = new(Sizing.Fill, Sizing.Content) };
+        Mount panel = Mounted(new View.Flex(PhysicalAxis.Vertical, Column(wrapped, true), Column(single, false)), new SKSize(300f, 100f), CultureInfo.GetCultureInfo("fa-IR"));
+        Assert.True(Framed(panel, single).Left > 150f);
+
+        Assert.Equal(Framed(panel, single).Left, Framed(panel, wrapped).Left);
+    }
+
     // --- [GRID]
 
     [Fact]
@@ -165,6 +176,17 @@ public sealed class LayoutTests(RasterFixture ui) {
         Assert.Contains(rows, static node => node.Frame.Bottom <= 0f);
         Assert.Contains(rows, static node => node.Frame.Top >= 100f);
         Assert.True(rows.Count < keys.Count / 2);
+    }
+
+    [Fact]
+    public void ARightToLeftRowRealizesTheItemsDrawnUnderItsViewport() {
+        Seq<Key> keys = toSeq(Range(0, 100)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
+        View.List list = new(PhysicalAxis.Horizontal, keys, static key => Cell(key, 20f, 20f)) { Extent = new Metric.Points(20f) };
+        Mount panel = Mounted(new View.Scroll(PhysicalAxis.Horizontal, list), new SKSize(100f, 60f), CultureInfo.GetCultureInfo("fa-IR"));
+        Seq<AccessibilityNode> cells = panel.Spoken[Pane].Flattened.Filter(static node => node.Role == AccessRole.Group);
+
+        Assert.Contains(cells, static node => node.Frame.Left <= 50f && node.Frame.Right >= 50f);
+        Assert.True(cells.Count < keys.Count / 2);
     }
 
     [Fact]

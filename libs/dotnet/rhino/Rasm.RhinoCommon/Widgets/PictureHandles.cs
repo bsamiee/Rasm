@@ -17,18 +17,16 @@ public static class PictureHandles {
         public Handle Point(Bound<Vector2> at) => Handles.Of(sheet.Dragged(at));
 
         public Widget Line(Bound<UnitLine> line)
-            => new WidgetPart(new Primitive.Path(sheet.Placed(line, 0), sheet.Placed(line, 2))) { Role = WidgetRole.Line }
+            => new WidgetPart(new Primitive.Path(sheet.Placed(line, 0, 1), sheet.Placed(line, 2, 3))) { Role = WidgetRole.Line }
                 + Handles.Of(sheet.Dragged(line.Part(new Key.Named(nameof(UnitLine.From)), static held => held.From, static (held, from) => held with { From = from })))
                 + Handles.Of(sheet.Dragged(line.Part(new Key.Named(nameof(UnitLine.To)), static held => held.To, static (held, to) => held with { To = to })));
 
-        public Widget Area(Bound<UnitRect> area) {
-            (ScalarPoint low, ScalarPoint high) = (sheet.Placed(area, 0), sheet.Placed(area, 2));
-            return new WidgetPart(new Primitive.Path(low, new ScalarPoint(high.X, low.Y, low.Z), high, new ScalarPoint(low.X, high.Y, high.Z)) { Closed = true }) {
+        public Widget Area(Bound<UnitRect> area)
+            => new WidgetPart(new Primitive.Path(sheet.Placed(area, 0, 1), sheet.Placed(area, 2, 1), sheet.Placed(area, 2, 3), sheet.Placed(area, 0, 3)) { Closed = true }) {
                 Role = WidgetRole.Line,
             }
                 + Handles.Of(sheet.Dragged(area.Part(new Key.Named(nameof(UnitRect.Low)), static held => held.Low, static (held, low) => held with { Low = low })))
                 + Handles.Of(sheet.Dragged(area.Part(new Key.Named(nameof(UnitRect.High)), static held => held.High, static (held, high) => held with { High = high })));
-        }
 
         public Widget Each(Seq<Bound> values)
             => Monoid.combine(values.Map(value => value switch {
@@ -50,7 +48,7 @@ public static class PictureHandles {
                 SnapPoints = s_thirds.Bind(x => s_thirds.Map(y => sheet.Plane.PointAt(sheet.X.ParameterAt(x), sheet.Y.ParameterAt(1d - y)))).Strict(),
             };
 
-        private ScalarPoint Placed(Bound bound, int first)
-            => ScalarPoint.On(sheet.Plane, sheet.X.T0 + bound.Number(first) * sheet.X.Length, sheet.Y.T1 - bound.Number(first + 1) * sheet.Y.Length);
+        private ScalarPoint Placed(Bound bound, int across, int down)
+            => ScalarPoint.On(sheet.Plane, sheet.X.T0 + bound.Number(across) * sheet.X.Length, sheet.Y.T1 - bound.Number(down) * sheet.Y.Length);
     }
 }

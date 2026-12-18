@@ -160,7 +160,8 @@ public static class ObjectEdits {
 
     private static IO<T> Parented<T>(RhinoDoc doc, T live, T staged) where T : GeometryBase
         => (live, staged) switch {
-            (AnnotationBase annotation, AnnotationBase copy) => DimensionStyles.Parent(doc, annotation).Bind(parent => IO.lift(() => copy.ParentDimensionStyle = parent)).Map(_ => staged),
+            (AnnotationBase annotation, AnnotationBase copy)
+                => DimensionStyles.Parent(doc, annotation).Bind(parent => IO.lift(() => copy.ParentDimensionStyle = parent)).Map(_ => staged),
             _ => IO.pure(staged),
         };
 
@@ -170,9 +171,11 @@ public static class ObjectEdits {
         => (from tolerances in Tolerances.Read(doc)
             from found in target.In(doc)
             from pieces in found.MapM(source =>
-                from made in Calls.Of(() => thickness.Match(
-                    Some: width => (source.CreateSlices(plane, name, width, tolerances.Absolute, out ObjectAttributes[] rows), rows),
-                    None: () => (source.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows)))
+                from made in thickness.Match(
+                    Some: width => Calls.Of(() => (source.CreateSlices(plane, name, width, tolerances.Absolute, out ObjectAttributes[] rows), rows)),
+                    None: () => IO.lift(() => Fault.Unless(
+                            RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, RhinoReason.Unavailable, (source.Id, doc.RuntimeSerialNumber)))
+                        >> Calls.Of(() => (source.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows)))
                 from geometry in Scopes.Acquired(IO.pure(toSeq(made.Value)))
                 from attributes in Scopes.Acquired(IO.pure(toSeq(made.Out)))
                 from paired in IO.lift(() => Fault.Unless(geometry.Count == attributes.Count, RhinoReason.Mismatched, (source.Id, geometry.Count, attributes.Count)))
@@ -185,7 +188,8 @@ public static class ObjectEdits {
         RhinoDoc doc, ObjectTarget first, ObjectTarget second, double distance, MeshType meshType, MeshingParameters parameters)
         => (from setA in first.In(doc)
             from setB in first == second ? IO.pure(setA) : second.In(doc)
-            from found in IO.lift(() => toSeq(MeshClash.Search(setA, setB, distance, meshType, parameters)).Filter(static clash => Conversions.Present(clash.IndexA).IsSome).Strict())
+            from found in IO.lift(() => toSeq(MeshClash.Search(setA, setB, distance, meshType, parameters))
+                .Filter(static clash => Conversions.Present(clash.IndexA).IsSome).Strict())
             select found).OnMainThread;
 
     // --- [FACTS]

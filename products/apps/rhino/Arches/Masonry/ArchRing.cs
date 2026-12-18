@@ -89,6 +89,7 @@ internal sealed class RingSection {
         double gap = ring.Joint / Length;
         Beds = (left + (middle is 0 ? left.Init : left).Rev().Map(static along => 2d - along)).Strict();
         Stones = Beds.Zip(Beds.Tail).Map((pair, stone) => (From: pair.First + (stone is 0 ? 0d : gap), To: pair.Second - (stone == ring.Count - 1 ? 0d : gap))).Strict();
+        Middle = middle is 0 ? None : Some(side);
         KeystoneLimit = Middle.Map(stone => Profile.ThickestFrom(Stones[stone].From)).IfNone(double.PositiveInfinity);
         Ring = ring.Keystone && ring.Crown > 0d && ring.Crown + ring.KeyProjection > KeystoneLimit
             ? ring with { Projection = double.Max(0d, KeystoneLimit / ring.Crown - 1d) }
@@ -122,7 +123,7 @@ internal sealed class RingSection {
 
     // --- [STONES]
 
-    public Option<int> Middle => int.IsOddInteger(Ring.Count) ? Some(Ring.Count / 2) : None;
+    public Option<int> Middle { get; }
 
     public double KeystoneLimit { get; }
 

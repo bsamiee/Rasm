@@ -127,23 +127,20 @@ file sealed class DeclaredTable(string name, Seq<(string Name, string Definition
         };
     }
 
-    private SchemaStep.Rebuild Rebuilt(string table, string temporary, Seq<(SystemColumn Declared, SystemColumn Live)> shared) {
+    private SchemaStep Rebuilt(string table, string temporary, Seq<(SystemColumn Declared, SystemColumn Live)> shared) {
         string rebuilt = ClickHouseTypes.Quoted($"{temporary}_rebuild");
         Seq<(string To, string From)> carried = shared.Filter(pair => !generated.Contains(pair.Declared.Name))
             .Map(static pair => (To: ClickHouseTypes.Quoted(pair.Declared.Name), From: ClickHouseTypes.Quoted(pair.Live.Name)))
             .Strict();
-        Seq<string> copied = carried.IsEmpty
-            ? []
-            : [
+        return carried.IsEmpty
+            ? new SchemaStep.Hazard(name, "rebuilding would retain no writable column")
+            : new SchemaStep.Rebuild(name, [
+                $"CREATE TABLE {rebuilt} ({_listed}) ENGINE = {layout.Clauses}",
                 $"INSERT INTO {rebuilt} ({string.Join(", ", carried.Map(static pair => pair.To))}) "
                 + $"SELECT {string.Join(", ", carried.Map(static pair => pair.From))} FROM {table}",
-            ];
-        return new(name, [
-            $"CREATE TABLE {rebuilt} ({_listed}) ENGINE = {layout.Clauses}",
-            .. copied,
-            $"EXCHANGE TABLES {rebuilt} AND {table}",
-            $"DROP TABLE {rebuilt}",
-        ]);
+                $"EXCHANGE TABLES {rebuilt} AND {table}",
+                $"DROP TABLE {rebuilt}",
+            ]);
     }
 }
 

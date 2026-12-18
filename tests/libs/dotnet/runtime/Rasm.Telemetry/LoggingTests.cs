@@ -29,6 +29,18 @@ public sealed partial class LoggingTests(Fixtures fixtures) {
         Assert.Equal(($"PLOT_{key}", value), (refusal.Setting, refusal.Value));
     }
 
+    [Theory]
+    [InlineData("LOG_SIZE", "1")]
+    [InlineData("LOG_FILES", "1")]
+    [InlineData("LOG_AGE", "month")]
+    [InlineData("LOG_LEVEL", "warn")]
+    [InlineData("LOG_FILTER", "Plot.*=debug")]
+    public void AValueAtTheEdgeOfWhatASettingAcceptsIsTakenWithoutARefusal(string key, string value) {
+        using ConfigurationManager settings = new() { [key] = value };
+
+        Assert.Empty(LogSettings.Read(settings, "plot", ["Plot"]).Rejected);
+    }
+
     [Fact]
     public async Task ReloadingAFaultyFilterRetainsValidRulesAndReportsOnlyNewRefusals() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);

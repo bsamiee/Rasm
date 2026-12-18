@@ -419,9 +419,9 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix) => IO.pure(IO.pure(Sources.Notices.Heard(channel, prefix)));
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels) {
-        string slot = PostgresSources.Slot(Sources.Address, subscriber);
         string publication = PostgresSources.Channel(Sources.Address);
-        IO<Unit> prepared = Opened(SqlAccess.Direct, None, db =>
+        IO<string> prepared = Opened(SqlAccess.Direct, None, db =>
+            from slot in Scalar<string>(db, $"SELECT {PostgresSources.Slot(Sources.Address, subscriber)}")
             from dropped in IO.liftAsync(env => db.ExecuteAsync(
                 "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots"
                 + " WHERE database = current_database() AND slot_name = @slot AND invalidation_reason IS NOT NULL",
@@ -431,25 +431,25 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 + " WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = @slot))"
                 + " SELECT pg_logical_emit_message(true, @slot, '') FROM started",
                 new { slot }, env.Token))
-            select unit);
-        IO<PostgresFeed> connect = (
-            from ready in prepared
-            let settings = Sources.Address.Connections.Subscriber($"{Sources.Address.DatabaseSchema} {subscriber}")
-            from connection in useAsync(IO.lift(() => new LogicalReplicationConnection(settings) { WalReceiverStatusInterval = TimeSpan.FromSeconds(1) }))
-            from opened in IO.liftAsync(env => connection.Open(env.Token).ToUnit())
-            from feed in IO.lift(env => new PostgresFeed(connection, publication, slot, env.Token))
-            select feed).BracketFail();
+            select slot);
         Seq<string> requested = channels.Distinct().Strict();
         Seq<ChangeNotice> Routed(Option<ChangeNotice> found)
             => found.ToSeq().Bind(notice => requested
                 .Filter(channel => notice.Channel.Length is 0 || string.Equals(channel, notice.Channel, StringComparison.Ordinal))
                 .Map(channel => notice with { Channel = channel }));
 
-        return IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
-            .liftIO<IO, Atom<Option<PostgresFeed>>>(PostgresFeed.Held)
-            .Bind(open => SourceT.foreverM(PostgresFeed.Next(open, connect).MapFail(Faulted).Map(Routed))
-                .Filter(static notices => !notices.IsEmpty)
-                .Bind(static notices => notices.FoldMap(Source.pure).runSource)))));
+        return Sources.Address.Connections.Subscriber($"{Sources.Address.DatabaseSchema} {subscriber}")
+            .Map(settings => (
+                from slot in prepared
+                from connection in useAsync(IO.lift(() => new LogicalReplicationConnection(settings) { WalReceiverStatusInterval = TimeSpan.FromSeconds(1) }))
+                from opened in IO.liftAsync(env => connection.Open(env.Token).ToUnit())
+                from feed in IO.lift(env => new PostgresFeed(connection, publication, slot, env.Token))
+                select feed).BracketFail())
+            .Map(connect => IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
+                .liftIO<IO, Atom<Option<PostgresFeed>>>(PostgresFeed.Held)
+                .Bind(open => SourceT.foreverM(PostgresFeed.Next(open, connect).MapFail(Faulted).Map(Routed))
+                    .Filter(static notices => !notices.IsEmpty)
+                    .Bind(static notices => notices.FoldMap(Source.pure).runSource))))));
     }
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message) {

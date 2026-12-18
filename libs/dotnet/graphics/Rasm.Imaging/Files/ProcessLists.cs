@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Numerics.Tensors;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
@@ -185,7 +186,7 @@ internal static partial class ProcessLists {
             .Map(static values => (ColorTransform)new ColorTransform.Cdl(CdlStyle.FwdNoClamp, values.Slope, values.Offset, values.Power, values.Saturation));
 
     internal static Option<XElement> Correction(ColorTransform table, string name, Seq<string> ancestors)
-        => table.Steps is [ColorTransform.Cdl cdl] && (cdl.Style == CdlStyle.Fwd || cdl.Style == CdlStyle.FwdNoClamp)
+        => table.Steps is [ColorTransform.Cdl cdl] && cdl.Style == CdlStyle.FwdNoClamp
             ? Some(ancestors.FoldBack(new XElement(s_asc + CorrectionNode, new XAttribute(Identifier, name), CorrectionNodes(s_asc, cdl)), static (inner, ancestor)
                 => new XElement(s_asc + ancestor, inner)))
             : None;
@@ -278,8 +279,9 @@ internal static partial class ProcessLists {
             Some: map =>
                 from entries in LutFormat.Numbers(map.Value.Replace('@', ' ')).Bind(static values => values is [var low, var lowAt, var high, var highAt]
                     ? Some((Low: low, LowAt: lowAt, High: high, HighAt: highAt)) : None).ToFin(Malformed(map))
-                select ColorTransform.Of([new ColorTransform.Range((entries.Low / scale, entries.LowAt / (length - 1)), (entries.High / scale,
-                    entries.HighAt / (length - 1))), table]),
+                let range = new ColorTransform.Range((entries.Low / scale, entries.LowAt / (length - 1)), (entries.High / scale, entries.HighAt / (length - 1)))
+                from bounded in Bounded(range) ? Fin.Succ(unit) : Malformed(map)
+                select ColorTransform.Of([range, table]),
             None: () => table);
 
     private static Fin<Option<(float In, float Out)>> Bound(XElement node, string input, string output, (float In, float Out) scales)
@@ -365,6 +367,7 @@ internal static partial class ProcessLists {
                     => values[at])));
             }),
             ColorTransform.ChannelCurve curve => (curve.Inversion.IsSome, dialect == Dialect.Ctf) switch {
+                _ when !TensorPrimitives.IsFiniteAll(curve.Table.Data) => None,
                 (false, _) when curve.HueAdjust && !LutFormat.Uniform(curve.Table.DomainMinimum, curve.Table.DomainMaximum) => None,
                 (false, _) => Some((curve.Table.HalfDomain ? [] : Normalized(curve.Table.DomainMinimum, curve.Table.DomainMaximum)).Add(Curved(ClfNode.Lut1D.Key, curve))),
                 (true, true) => Some(Curved(ClfNode.InverseLut1D.Key, curve).Cons((curve.Table.DomainMinimum, curve.Table.DomainMaximum) == LutFormat.s_unitDomain

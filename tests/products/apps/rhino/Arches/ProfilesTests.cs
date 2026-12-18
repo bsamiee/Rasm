@@ -8,7 +8,7 @@ using Xunit;
 
 namespace Arches.Tests;
 
-public sealed class ProfilesTests(Springings feet) {
+public sealed class ProfilesTests {
     public static TheoryData<string, double> Proportions
         => new() {
         { nameof(ArchType.Semicircular), 0.5 },
@@ -157,7 +157,7 @@ public sealed class ProfilesTests(Springings feet) {
 
     [Fact]
     public async Task AnEvenLobedHorseshoeKeepsTheCrownGripOnTheCuspInsteadOfItsEnclosingCircle() {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.LobedHorseshoe), feet.Span), [], 1d);
+        ArchState state = new(new Arch(ArchShape.First(ArchType.LobedHorseshoe), Springings.Span), [], 1d);
         Arch even = ArchGuides.Lobes.Written(state, 6).ThrowIfFail().Arch;
         using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, even));
         Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
