@@ -151,31 +151,33 @@ template <typename Read>
     metal::texture2d<float, metal::access::read> exposure [[texture(4)]],
     constant shader_snow_cover& snow [[buffer(0)]],
     const uint2 at [[thread_position_in_grid]]) {
+    const float4 base = source.read(at);
     const float4 point = positions.read(at);
     const float sky = metal::saturate(exposure.read(at).r);
-    const float3 normal = safe_normalize(normals.read(at).xyz);
-    const float coarse = point.w > 0.0F ? gradient_noise(point.xyz * snow.grain, snow.seed) : 0.0F;
-    const float erosion = point.w > 0.0F ? gradient_noise(point.xyz * (3.0F * snow.grain), branch(snow.seed, 1U)) : 0.0F;
+    const float coverage = sky * metal::saturate(snow.tint.a) * snow.amount;
     const auto settled = [&] {
+        const float3 normal = safe_normalize(normals.read(at).xyz);
+        const float coarse = gradient_noise(point.xyz * snow.grain, snow.seed);
+        const float erosion = gradient_noise(point.xyz * (3.0F * snow.grain), branch(snow.seed, 1U));
         const float up = normal.y;
         const float rim = (0.7F * coarse + 0.3F * erosion) * snow.erosion;
         const float elevation = metal::smoothstep(-snow.feather, snow.feather, point.y - snow.height + rim * snow.feather);
         const float slope = metal::smoothstep(snow.slope.x, snow.slope.y, up + rim);
-        return elevation * slope * metal::saturate(up / snow.slope.x);
+        const float settle = elevation * slope * metal::saturate(up / snow.slope.x);
+        const float3 perturbed = safe_normalize(normal + snow.relief * float3(coarse, 0.0F, erosion));
+        const float diffuse = metal::saturate(metal::dot(perturbed, snow.light));
+        const float lit = metal::saturate(sky * metal::mix(snow.sky_fill, 1.0F, diffuse));
+        const float3 lighting = metal::mix(snow.sky * (1.0F - 0.55F * snow.shade), snow.sun, lit);
+        const auto glints = [&] {
+            const int3 grain = int3(metal::floor(point.xyz * (snow.grain * snow.sparkle_scale)));
+            const float pick = unit_draws(int4(grain, 0), branch(snow.seed, 2U)).x;
+            return metal::smoothstep(1.0F - snow.sparkle_density, 1.0F, pick) * diffuse * sky * snow.sparkle;
+        };
+        const float sparkle = snow.sparkle > 0.0F && snow.sparkle_density > 0.0F ? glints() : 0.0F;
+        const float rim_weight = metal::smoothstep(0.0F, 0.45F, settle) * (1.0F - metal::smoothstep(0.45F, 0.92F, settle));
+        const float shade = 1.0F - coverage * snow.occlusion * rim_weight;
+        const float3 snow_rgb = (snow.tint.rgb * lighting + sparkle * snow.sun) * base.a;
+        return float4(metal::mix(base.rgb, snow_rgb, coverage * settle) * shade, base.a);
     };
-    const float settle = point.w > 0.0F && sky > 0.0F ? settled() : 0.0F;
-    const float opacity = sky * snow.tint.a * snow.amount * settle;
-    const float4 base = source.read(at);
-    const float3 sun_dir = safe_normalize(float3(0.45F, 0.78F, 0.42F));
-    const float3 perturbed = safe_normalize(normal + float3(0.18F * coarse, 0.0F, 0.18F * erosion));
-    const float diffuse = metal::saturate(metal::dot(perturbed, sun_dir));
-    const float shadow_mix = metal::saturate(sky * (0.35F + 0.65F * diffuse));
-    const float3 cool_shadow = float3(0.74F, 0.83F, 0.96F) * (1.0F - 0.55F * snow.shade);
-    const float3 warm_sun = float3(1.04F, 1.01F, 0.96F);
-    const float3 lighting = metal::mix(cool_shadow, warm_sun, shadow_mix);
-    const float sparkle_noise = unit_draws(int4(int3(metal::floor(point.xyz * (snow.grain * 24.0F))), 0), branch(snow.seed, 2U)).x;
-    const float sparkle = metal::smoothstep(0.985F, 1.0F, sparkle_noise) * diffuse * sky * 0.55F;
-    const float lip_ao = 1.0F - 0.18F * metal::smoothstep(0.0F, 0.45F, settle) * (1.0F - metal::smoothstep(0.45F, 0.92F, settle));
-    const float3 snow_rgb = (snow.tint.rgb * lighting + float3(sparkle)) * (base.a * lip_ao);
-    output.write(float4(metal::mix(base.rgb * lip_ao, snow_rgb, opacity), base.a), at);
+    output.write(point.w > 0.0F && coverage > 0.0F ? settled() : base, at);
 }

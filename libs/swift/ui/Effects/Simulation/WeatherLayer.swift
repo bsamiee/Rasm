@@ -1,6 +1,7 @@
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -8,6 +9,33 @@ public enum WeatherLayer: Sendable {
     public enum Kind: Equatable, Sendable {
         case rain
         case snow
+    }
+
+    public struct SnowAppearance: Equatable, Sendable {
+        public var lightDirection: SIMD3<Float>
+        public var directLight: SIMD3<Float>
+        public var diffuseLight: SIMD3<Float>
+        public var skyFill: Float
+        public var relief: Float
+        public var sparkle: Float
+        public var sparkleDensity: Float
+        public var sparkleScale: Float
+        public var edgeOcclusion: Float
+
+        public init(
+            lightDirection: SIMD3<Float> = SIMD3(0.45, 0.78, 0.42), directLight: SIMD3<Float> = SIMD3(1.04, 1.01, 0.96), diffuseLight: SIMD3<Float> = SIMD3(0.74, 0.83, 0.96),
+            skyFill: Float = 0.35, relief: Float = 0.18, sparkle: Float = 0.55, sparkleDensity: Float = 0.015, sparkleScale: Float = 24, edgeOcclusion: Float = 0.18
+        ) {
+            self.lightDirection = lightDirection
+            self.directLight = directLight
+            self.diffuseLight = diffuseLight
+            self.skyFill = skyFill
+            self.relief = relief
+            self.sparkle = sparkle
+            self.sparkleDensity = sparkleDensity
+            self.sparkleScale = sparkleScale
+            self.edgeOcclusion = edgeOcclusion
+        }
     }
 
     // --- [PRECIPITATION]
@@ -48,14 +76,24 @@ public enum WeatherLayer: Sendable {
     public static func cover(
         source: any MTLTexture, worldPosition: any MTLTexture, normals: any MTLTexture, skyExposure: any MTLTexture, destination: any MTLTexture, amount: Float, height: Float, feather: Float,
         grain: Float, into graph: inout PassGraph, tint: SIMD4<Float> = SIMD4(repeating: 1), seed: UInt32 = 0, edgeNoise: Float = 0.2, depthShade: Float = 0.25,
-        slopeDegrees: ClosedRange<Float> = 32...55
+        slopeDegrees: ClosedRange<Float> = 32...55, appearance: SnowAppearance = SnowAppearance()
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source, worldPosition, normals, skyExposure], device: graph.commandQueue.device)
+        let colors = [appearance.directLight, appearance.diffuseLight]
+        let unit = [appearance.skyFill, appearance.sparkleDensity, appearance.edgeOcclusion, edgeNoise, depthShade]
+        let magnitudes = [appearance.relief, appearance.sparkle, appearance.sparkleScale]
+        let direction = appearance.lightDirection
+        let directionSquared = simd_length_squared(direction)
         try RenderingError.require(
-            [amount, height, feather, grain, edgeNoise, depthShade].allSatisfy(\.isFinite) && feather > 0 && grain > 0 && 0...1 ~= edgeNoise && 0...1 ~= depthShade && slopeDegrees.lowerBound >= 0
-                && slopeDegrees.lowerBound < slopeDegrees.upperBound && slopeDegrees.upperBound < 90, .parameters)
+            [amount, height, feather, grain].allSatisfy(\.isFinite) && feather > 0 && grain > 0 && unit.allSatisfy { 0...1 ~= $0 }
+                && magnitudes.allSatisfy { $0.isFinite && $0 >= 0 } && directionSquared.isFinite && directionSquared > 0
+                && colors.allSatisfy { [$0.x, $0.y, $0.z].allSatisfy { $0.isFinite && $0 >= 0 } }
+                && slopeDegrees.lowerBound >= 0 && slopeDegrees.lowerBound < slopeDegrees.upperBound && slopeDegrees.upperBound < 90, .parameters)
         let slope = SIMD2(cos(slopeDegrees.upperBound * .pi / 180), cos(slopeDegrees.lowerBound * .pi / 180))
-        let record = SnowCoverRecord(tint: tint, slope: slope, amount: min(max(0, amount), 1), grain: grain, height: height, feather: feather, erosion: edgeNoise, shade: depthShade, seed: seed)
+        let record = SnowCoverRecord(
+            tint: tint, sun: appearance.directLight, sky: appearance.diffuseLight, light: direction / directionSquared.squareRoot(), slope: slope, amount: min(max(0, amount), 1), grain: grain,
+            height: height, feather: feather, erosion: edgeNoise, shade: depthShade, seed: seed, sparkle: appearance.sparkle, sparkle_density: appearance.sparkleDensity,
+            occlusion: appearance.edgeOcclusion, relief: appearance.relief, sky_fill: appearance.skyFill, sparkle_scale: appearance.sparkleScale, reserved: 0)
         let effect = EffectLibrary.pass("snow_cover", textures: [destination, source, worldPosition, normals, skyExposure], buffers: [.value(record)])
         try EffectLibrary.encode([effect], into: &graph)
     }

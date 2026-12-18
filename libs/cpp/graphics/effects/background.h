@@ -235,6 +235,9 @@ typedef struct shader_weather {
 
 typedef struct shader_snow_cover {
     simd_float4 tint;
+    simd_float3 sun;
+    simd_float3 sky;
+    simd_float3 light;
     simd_float2 slope;
     float amount;
     float grain;
@@ -243,6 +246,13 @@ typedef struct shader_snow_cover {
     float erosion;
     float shade;
     uint32_t seed;
+    float sparkle;
+    float sparkle_density;
+    float occlusion;
+    float relief;
+    float sky_fill;
+    float sparkle_scale;
+    uint32_t reserved;
 } shader_snow_cover;
 
 static_assert(sizeof(shader_color_point) == 24U && alignof(shader_color_point) == 8U);
@@ -262,4 +272,4 @@ static_assert(sizeof(shader_clear_sky) == 64U && alignof(shader_clear_sky) == 16
 static_assert(sizeof(shader_clouds) == 128U && alignof(shader_clouds) == 16U);
 static_assert(sizeof(shader_ground_cover) == 208U && alignof(shader_ground_cover) == 16U);
 static_assert(sizeof(shader_weather) == 352U && alignof(shader_weather) == 16U);
-static_assert(sizeof(shader_snow_cover) == 64U && alignof(shader_snow_cover) == 16U);
+static_assert(sizeof(shader_snow_cover) == 128U && alignof(shader_snow_cover) == 16U);
