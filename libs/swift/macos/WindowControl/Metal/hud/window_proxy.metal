@@ -41,7 +41,7 @@ constant uint window_proxy_mode [[function_constant(0)]];
     const bool continuous = ((inst.flags | uniforms.flags) & overlay_window_proxy_flags_continuous_corners) != 0U;
     const bool is_hovered_or_selected = (inst.flags & (overlay_window_proxy_flags_hovered | overlay_window_proxy_flags_selected)) != 0U;
     const uint requested_mode = is_function_constant_defined(window_proxy_mode) ? window_proxy_mode : uint(uniforms.mode);
-    const uint active_mode = reduce_motion && requested_mode != overlay_window_proxy_mode_edge_peek ? uint(overlay_window_proxy_mode_card) : requested_mode;
+    const uint active_mode = metal::select(requested_mode, uint(overlay_window_proxy_mode_card), reduce_motion && requested_mode != overlay_window_proxy_mode_edge_peek);
 
     const float p = metal::saturate(inst.progress);
     const float2 bounds_size = metal::max(inst.bounds.zw, float2(1.0F));
@@ -76,7 +76,7 @@ constant uint window_proxy_mode [[function_constant(0)]];
     const float2 sample_uv = is_genie ? funneled() : active_mode == overlay_window_proxy_mode_pixelate ? blocked() : uv;
     const float2 atlas_uv = inst.uv_bounds.xy + metal::saturate(sample_uv) * inst.uv_bounds.zw;
     const bool textured = !is_function_constant_defined(window_proxy_mode) || window_proxy_mode != overlay_window_proxy_mode_edge_peek;
-    constexpr metal::sampler linear_zero(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_zero);
+    constexpr metal::sampler linear_zero(metal::filter::linear, metal::address::clamp_to_zero);
     const half4 sampled = textured ? proxy_texture.sample(linear_zero, atlas_uv) : half4(0.0H);
 
     const float2 proxy_local = metal::select(local, (sample_uv - 0.5F) * bounds_size, is_genie);
@@ -106,7 +106,7 @@ constant uint window_proxy_mode [[function_constant(0)]];
         const float2 spans = oriented(bounds_size);
         const half vignette = half(metal::smoothstep(0.0F, peek_band, (1.0F - metal::saturate(along())) * spans.y));
         const half pill = half(sdf_aa_fill(metal::abs(oriented(uv).x - 0.5F) * spans.x - metal::min(spans.x * 0.15F, peek_band * 2.0F), aa));
-        return half2(reduce_motion ? 1.0H : metal::mix(1.0H, vignette, 0.5H), pill * (1.0H - vignette) * 0.45H) * simple_fade;
+        return half2(metal::select(metal::mix(1.0H, vignette, 0.5H), 1.0H, reduce_motion), pill * (1.0H - vignette) * 0.45H) * simple_fade;
     };
     const auto [mode_mask, accent_mask] = [&]() -> half2 {
         switch (overlay_window_proxy_mode(active_mode)) {
@@ -130,8 +130,8 @@ constant uint window_proxy_mode [[function_constant(0)]];
     const half opacity = overlay_effective_alpha(half(metal::saturate(inst.opacity)), reduce_transparency);
     const half active_mask = mode_mask * opacity;
     const half4 base_proxy = sampled * clip_mask * active_mask;
-    const half hdr = active_mode == overlay_window_proxy_mode_burn ? half(1.0F + uniforms.hdr_boost) : 1.0H;
-    const half4 accent = accent_mask > 0.0H ? premultiply(half4(half3(uniforms.burn_color.rgb) * hdr, half(uniforms.burn_color.a)), accent_mask * clip_mask * opacity) : half4(0.0H);
+    const half hdr = metal::select(1.0H, half(1.0F + uniforms.hdr_boost), active_mode == overlay_window_proxy_mode_burn);
+    const half4 accent = premultiply(half4(half3(uniforms.burn_color.rgb) * hdr, half(uniforms.burn_color.a)), accent_mask * clip_mask * opacity);
     const half4 proxy_premul = blend_normal_premul(base_proxy, accent);
 
     const half4 rim_premul = premultiply(half4(uniforms.rim_color), rim_mask * active_mask);

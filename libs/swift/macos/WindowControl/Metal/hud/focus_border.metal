@@ -77,14 +77,19 @@ static inline auto focus_border_glows(const float glow_radius) -> bool { return 
     const auto dashed = [&] {
         const float2 scaled = local * inv_extent;
         const float2 edge = local / metal::max(2.0F * metal::max(metal::abs(scaled.x), metal::abs(scaled.y)), 1e-4F);
-        const float arc = metal::abs(scaled.x) > metal::abs(scaled.y) ? (local.x > 0.0F ? 2.0F * half_size.x + half_size.y + edge.y : 4.0F * half_size.x + 3.0F * half_size.y - edge.y)
-                                                                      : (local.y > 0.0F ? 3.0F * half_size.x + 2.0F * half_size.y - edge.x : half_size.x + edge.x);
+        const bool across = metal::abs(scaled.x) > metal::abs(scaled.y);
+        const float arc = float4(half_size.x + edge.x,
+            3.0F * half_size.x + 2.0F * half_size.y - edge.x,
+            4.0F * half_size.x + 3.0F * half_size.y - edge.y,
+            2.0F * half_size.x + half_size.y + edge.y)[2U * uint(across) + uint(metal::select(local.y, local.x, across) > 0.0F)];
         const float perimeter = metal::max(4.0F * (half_size.x + half_size.y), aa);
         const float spacing = perimeter / metal::max(metal::round(perimeter / (6.0F * metal::max(inst.thickness, aa))), 1.0F);
         const float dash = metal::abs(metal::fract(arc / spacing + 0.5F) - 0.5F) * spacing;
         return half4(primary, half(sdf_aa_fill(dash - spacing * 0.3F, aa)));
     };
-    const auto throbbing = [&](const half3 peak, const half level, const half rest) { return half4(metal::mix(primary, peak, level), reduce_transparency ? 1.0H : metal::mix(rest, 1.0H, level)); };
+    const auto throbbing = [&](const half3 peak, const half level, const half rest) {
+        return half4(metal::mix(primary, peak, level), metal::select(metal::mix(rest, 1.0H, level), 1.0H, reduce_transparency));
+    };
     const auto neon = [&] {
         const half crest = half(metal::smoothstep(0.6F, 0.98F, swing(metal::fract(time))));
         return throbbing(secondary, crest, 0.7H) * half4(half3(1.0H + 0.25H * crest), 1.0H);
