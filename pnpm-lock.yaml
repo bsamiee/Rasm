@@ -7040,9 +7040,6 @@ importers:
       nx:
         specifier: 'catalog:'
         version: 24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2)
-      sh-syntax:
-        specifier: 'catalog:'
-        version: 0.8.7
     devDependencies:
       '@types/node':
         specifier: 26.6.12

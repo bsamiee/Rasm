@@ -195,7 +195,6 @@ Names derive from path and concept, so each fact sits in one place, with identif
 |  [16]   | `FORWARDING_FUNCTION`           | Functions forwarding parameters unchanged      | [Taraz][forwarding-function]               |
 |  [17]   | `REEXPORTED_DEPENDENCY`         | Dependency re-exports no signature names       | [Taraz][reexported-dependency]             |
 |  [18]   | `NEEDLESS_IMPORT_RENAME`        | Named aliases in imports and exports           | [Taraz][needless-import-rename]            |
-|  [19]   | `tests-layout`                  | Benchmark manifests declaring a library        | `nx.json` `conformance.rules`              |
 
 [orphan-module]: ../../products/developer/dylint/taraz/rules/orphan_module.md
 [single-reader]: ../../products/developer/dylint/taraz/rules/single_reader.md

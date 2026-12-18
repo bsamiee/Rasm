@@ -10,7 +10,6 @@
         "./boundaries/rule": "./boundaries/rule.ts",
         "./targets/rule": "./targets/rule.ts",
         "./tasks/rule": "./tasks/rule.ts",
-        "./tests-layout/rule": "./tests-layout/rule.ts",
         "./typescript/rule": "./typescript/rule.ts",
         "./workspace/rule": "./workspace/rule.ts",
         "./package.json": "./package.json"
@@ -23,8 +22,7 @@
         "@rasm/process": "workspace:*",
         "ajv": "catalog:",
         "effect": "catalog:",
-        "nx": "catalog:",
-        "sh-syntax": "catalog:"
+        "nx": "catalog:"
     },
     "devDependencies": {
         "@types/node": "catalog:",

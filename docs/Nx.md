@@ -31,8 +31,7 @@ Plugin rules, globs, metadata, `targetDefaults`, and what Nx does with each:
 - `targetDefaults` rows accept `filter.projects` (`tag:release`) and merge into inferred targets without creating missing ones
 - Configuration options merge over target defaults, and outputs vary per configuration only through `{options.<name>}`
 - Add custom runners to `dependsOn` for `test` or `bench` while preserving inferred dependencies with `"..."`
-- Nx skips a self or `^<target>` `dependsOn` entry whose project omits the target, and conformance refuses one no project declares
-- Conformance refuses a `dependsOn` entry whose named projects all lack its target
+- Nx skips implicit dependencies when their targets are absent. Conformance reports an explicit project dependency that resolves to no task
 - `nx conformance:check` loads the rules registered in `nx.json` from `tools/conformance/`
 - TypeScript conformance reports missing package export files. TypeScript reports compiler configuration and program errors
 

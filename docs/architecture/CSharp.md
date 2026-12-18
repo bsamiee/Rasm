@@ -92,7 +92,7 @@ Public surface is the SDK an outside project reads:
 - `public` marks what consumers name: owner types, their cases, the reason type, and entry operations
 - Interfaces stand for a seam each platform or host implements in full, and a lone implementation is a concrete type
 - Root targets grant `InternalsVisibleTo` to `<Assembly>.Tests`, `<Assembly>.Pure.Tests`, and `<Assembly>.Benchmarks` alone
-- Assemblies granting no suite keep `internal` closed, so `TRZ3015` folds an internal member with one reader into it as `TRZ3001` folds a private one
+- Taraz keeps members accessible to a friend assembly
 - Field prefixes (`_camelCase`, `s_camelCase`) are naming, and privacy comes from the modifier
 
 | [INDEX] | [SMELL]                                                                   | [REBUILD]                                                   |
@@ -160,4 +160,3 @@ Names take these forms, with identifier casing from `docs/Naming.md` and test pr
 |  [11]   | `RS1043`       | `file` types implementing analyzers, generators, or fixes | `Microsoft.CodeAnalysis.Analyzers`                    |
 |  [12]   | `file-names`   | `.cs` files named after their folder                      | `.config/hk.pkl`                                      |
 |  [13]   | `boundaries`   | Libraries referencing products, project cycles            | `nx.json` `conformance.rules`                         |
-|  [14]   | `tests-layout` | BenchmarkDotNet outside benchmark and support roots       | `nx.json` `conformance.rules`                         |

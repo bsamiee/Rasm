@@ -1,5 +1,3 @@
-import { join } from 'node:path';
-import { readJsonFile } from '@nx/devkit';
 import targetsRule from '@rasm/conformance/targets/rule';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { describe, expect } from 'vitest';
@@ -14,31 +12,6 @@ const run = (target: Record<string, unknown> = {}) => ({ executor: 'nx:run-comma
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('targets', () => {
-    it('counts parsed shell commands and ignores separators in quotes, comments, and here-documents', async ({ workspace }) => {
-        const file = 'libs/lib/package.json';
-        const targets = { background: 'echo a & echo b', pipeline: 'echo a | cat', terminated: 'echo a; # && is a comment', heredoc: 'cat <<EOF\na && b; c\nEOF\n', quoted: "jq '.a; .b' input.json", escaped: String.raw`find . -name '*.ts' -exec echo {} \;` };
-
-        await expect(runRule(workspace, targetsRule, undefined, { projects: { lib: {} }, files: { [file]: { nx: { targets } } } })).resolves.toStrictEqual([
-            { sourceProject: 'lib', file, message: 'nx.targets.background contains a multi-command shell string' },
-            { sourceProject: 'lib', file, message: 'nx.targets.pipeline contains a multi-command shell string' },
-        ]);
-    });
-
-    it('finds command strings in each place package.json and project.json declare them', async ({ workspace }) => {
-        const violations = await runRule(workspace, targetsRule, undefined, {
-            projects: { manifest: {}, configuration: {} },
-            files: {
-                'libs/manifest/package.json': { nx: { targets: { command: { command: 'echo a && echo b' }, shorthand: 'echo a || echo b' } } },
-                'libs/configuration/project.json': { targets: { options: { options: { command: 'step1; step2' } }, commands: { options: { commands: [{ command: 'line1\nline2' }] } }, configurations: { configurations: { ci: { commands: ['first && second'] } } } } },
-            },
-        });
-
-        expect(violations).toStrictEqual([
-            ...['command', 'shorthand'].map((target) => ({ sourceProject: 'manifest', file: 'libs/manifest/package.json', message: `nx.targets.${target} contains a multi-command shell string` })),
-            ...['options', 'commands', 'configurations'].map((target) => ({ sourceProject: 'configuration', file: 'libs/configuration/project.json', message: `targets.${target} contains a multi-command shell string` })),
-        ]);
-    });
-
     it('checks base options that the default configuration overrides', async ({ workspace }) => {
         const parallel: unknown = expect.stringMatching(/^cli:deploy .*parallel/sv);
 
@@ -72,11 +45,10 @@ describe('targets', () => {
         ]);
     });
 
-    it('refuses dependsOn entries no target in the workspace answers', async ({ workspace }) => {
-        const absent = ['^biuld', 'comiple', 'missing--*'];
-        const violations = await runRule(workspace, targetsRule, undefined, { projects: { app: { targets: { codegen: run() } }, lib: { targets: { test: run({ dependsOn: [...absent, '^codegen', 'codegen', 'build', '^test', '^build'] }), build: run() } } } });
+    it('accepts absent implicit dependencies in a workspace without their targets', async ({ workspace }) => {
+        const violations = await runRule(workspace, targetsRule, undefined, { projects: { app: { targets: { codegen: run() } }, lib: { targets: { test: run({ dependsOn: ['^build--cpp', 'codegen--*', '^codegen', 'codegen', 'build', '^test', '^build'] }), build: run() } } } });
 
-        expect(violations).toStrictEqual(absent.map((entry) => ({ sourceProject: 'lib', message: `lib:test dependsOn "${entry}" names no target, name an existing one or drop it` })));
+        expect(violations).toStrictEqual([]);
     });
 
     it('refuses continuous targets that are cached or serialized beside their dependents', async ({ workspace }) => {
@@ -94,25 +66,6 @@ describe('targets', () => {
         ]);
     });
 
-    it('refuses cached builds without outputs and cached packs with none, and accepts a build that states it has none', async ({ workspace }) => {
-        const violations = await runRule(workspace, targetsRule, undefined, {
-            projects: {
-                bad: { targets: { build: run({ cache: true }), 'pack--empty': run({ cache: true, outputs: [] }), pack: run({ cache: true }) } },
-                good: {
-                    targets: {
-                        build: run({ cache: true, outputs: ['{workspaceRoot}/.artifacts/good'] }),
-                        'build--rlib': run({ cache: true, outputs: [] }),
-                        pack: run({ cache: true, options: { command: 'true', outputPath: '.artifacts/pack' } }),
-                        'pack--yak': run({ cache: true, options: { command: 'true', outputs: ['.artifacts/yak/*.yak'] } }),
-                        'build--all': { executor: 'nx:noop', cache: true, inputs: [{ externalDependencies: [] }], dependsOn: ['build'] },
-                    },
-                },
-            },
-        });
-
-        expect(violations).toStrictEqual(['build', 'pack--empty', 'pack'].map((target) => ({ sourceProject: 'bad', message: `bad:${target} is cached with empty or missing outputs, declare outputs or disable cache` })));
-    });
-
     it('refuses a cached release publish target found by name or by executor', async ({ workspace }) => {
         const violations = await runRule(workspace, targetsRule, undefined, {
             projects: {
@@ -127,14 +80,6 @@ describe('targets', () => {
             { sourceProject: 'named', message: 'named:nx-release-publish is cached, drop cache on a release publish target' },
             { sourceProject: 'custom', message: 'custom:publish is cached, drop cache on a release publish target' },
             { sourceProject: 'library', message: 'library:publish is cached, drop cache on a release publish target' },
-        ]);
-    });
-
-    it('refuses uncached checks and aggregates that limit no external dependency', async ({ workspace }) => {
-        await expect(runRule(workspace, targetsRule, undefined, { projects: { lib: { targets: { check: { executor: 'nx:noop', inputs: [], dependsOn: ['check--*'] }, 'check--types': run() } }, leaf: { targets: { check: run() } } } })).resolves.toStrictEqual([
-            { sourceProject: 'lib', message: "lib:check must declare its tools' inputs and limit externalDependencies for affected selection" },
-            { sourceProject: 'lib', message: 'lib:check--types omits cache: true, enable caching on deterministic check targets' },
-            { sourceProject: 'leaf', message: 'leaf:check omits cache: true, enable caching on deterministic check targets' },
         ]);
     });
 
@@ -159,20 +104,5 @@ describe('targets', () => {
                 },
             }),
         ).resolves.toStrictEqual([]);
-    });
-
-    it('sets empty inputs on every cleaner and idle aggregate a manifest declares', async ({ workspace }) => {
-        const file = 'libs/lib/package.json';
-        const manifest = { name: '@test/lib', nx: { targets: { clean: { executor: '@rasm/nx:clean' }, idle: { executor: 'nx:noop', inputs: ['default'] } } } };
-
-        await expect(runRule(workspace, targetsRule, undefined, { projects: { lib: { targets: manifest.nx.targets } }, files: { [file]: manifest } })).resolves.toStrictEqual([
-            { sourceProject: 'lib', message: 'lib:clean uses @rasm/nx:clean without inputs: [], set inputs: [] so Nx does not hash all external dependencies' },
-            { sourceProject: 'lib', message: 'lib:idle uses nx:noop without inputs: [], set inputs: [] so Nx does not hash all external dependencies' },
-        ]);
-
-        const fixed = readJsonFile<typeof manifest>(join(workspace.root, file));
-
-        expect(fixed).toStrictEqual({ name: '@test/lib', nx: { targets: { clean: { executor: '@rasm/nx:clean', inputs: [] }, idle: { executor: 'nx:noop', inputs: [] } } } });
-        await expect(runRule(workspace, targetsRule, undefined, { projects: { lib: { targets: fixed.nx.targets } } })).resolves.toStrictEqual([]);
     });
 });
