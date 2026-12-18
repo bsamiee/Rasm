@@ -98,7 +98,7 @@ internal sealed record Pointers {
         => this with {
             Coasts = Coasts.Filter((owner, _) => !scroll(owner)),
             Flung = Flung.Filter(flung => !scroll(flung.Owner)),
-            Latch = Latch.Filter(latch => latch is not Latch.Scroll || !scroll(latch.Owner)),
+            Latch = Latch.Filter(latch => latch is not Latch.Scroll { Owner: var owner } || !scroll(owner)),
         };
 
     internal Pointers Dismissed => this with { Help = None, Refusal = None };
