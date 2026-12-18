@@ -132,7 +132,7 @@ public sealed class DocumentMark(
     public IO<DocumentStamp> Stamp { get; } = stamp;
     public IO<Unit> Reset { get; } = reset;
 
-    public void Dispose() => Session.Joined(release).IfFail(static error => Session.Failed(error, nameof(Dispose)));
+    public void Dispose() => ignore(Session.Joined(release).IfFail(static error => Session.Failed(error, nameof(Dispose))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
