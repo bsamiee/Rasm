@@ -139,6 +139,8 @@ public sealed class KeptFrameTests(Studio studio) {
 
     [Fact]
     public async Task MovingTheComparisonLineRevealsThePriorRenderOnlyOnItsSide() {
+        const float Light = 0.25f;
+        const int Signal = 137;
         QueuedRender entry = QueuedRender.Of(new RenderView.Active());
         (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(entry);
         Seq<Seq<SKColor>> samples = await RhinoHost.RunAsync((
@@ -149,7 +151,7 @@ public sealed class KeptFrameTests(Studio studio) {
             from sized in IO.lift(camera.Sized(size))
             from canvas in RenderFrame.Create(doc, sized)
             from channels in canvas.Add(original.Channels)
-            from colors in Seq(Vector4.UnitX + Vector4.UnitW, Vector4.UnitY + Vector4.UnitW).MapM(color =>
+            from colors in Seq(Light * Vector4.UnitX + Vector4.UnitW, Light * Vector4.UnitY + Vector4.UnitW).MapM(color =>
                 canvas.Write(RenderWindow.StandardChannels.RGBA, area, PixelSamples.Create(size.Width, size.Height, _ => color)
                     .AsMemory().Cast<Vector4, float>().AsMemory2D(size.Height, size.Width * 4))
                     .Bind(_ => use(original.Patched(canvas, area, feather: 0))))
@@ -169,6 +171,7 @@ public sealed class KeptFrameTests(Studio studio) {
 
         Assert.Equal<int>([-1, 1, 1], samples[0].Map(static color => int.Sign(color.Green - color.Red)));
         Assert.Equal<int>([-1, -1, 1], samples[1].Map(static color => int.Sign(color.Green - color.Red)));
+        Assert.All(samples[0] + samples[1], static color => Assert.InRange(int.Max(color.Red, color.Green), Signal - 1, Signal + 1));
     }
 
     [Fact]

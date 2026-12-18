@@ -195,8 +195,10 @@ public closed class PixelPass {
     public static PixelPass Of(PixelFrame frame) => new Image(new ImageSource.Frame(frame));
 
     public static PixelPass Of(PixelFrame frame, ColorEncoding working)
-        => frame.Content.Encoding.Map(stated => stated.To(working)).Filter(static conversion => !conversion.Steps.IsEmpty)
-            .Fold(Of(frame), static (source, conversion) => new Point(source, conversion));
+        => frame.Content.Encoding.Fold(Of(frame), (source, stated) => source.Converted(stated, working));
+
+    public PixelPass Converted(ColorEncoding source, ColorEncoding target)
+        => source == target ? this : new Point(this, source.To(target));
 
     public static Fin<PixelPass> Table(ReadOnlySpan<Vector4> texels) => PixelFrame.Row(texels, new PixelContent.Values()).Map(Of);
 

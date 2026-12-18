@@ -13,6 +13,7 @@ using Metal;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Tone;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
@@ -174,7 +175,6 @@ internal static class RenderPicture {
 
     private static readonly UnitRect s_whole = new(UnitPoint.Start, UnitPoint.BottomTrailing);
     private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
-    private static readonly SKColorSpace s_linearSrgb = SKColorSpace.CreateSrgbLinear();
     private static readonly Unicolour s_white = new(ColourSpace.Rgb, 1d, 1d, 1d);
     private static readonly Unicolour s_burn = new(ColourSpace.Rgb, 1d, 0.384d, 0.259d);
     private static readonly DifferenceAlpha s_filmAlpha = new(58f / byte.MaxValue, 248f / byte.MaxValue, 1.7f);
@@ -191,24 +191,16 @@ internal static class RenderPicture {
                     CompareSide.Prior => room.Picture.Previous.Map<FramePicture>(static prior => prior) || Some<FramePicture>(EffectChain.Empty),
                     CompareSide.Channel channel => Some<FramePicture>(channel.Source),
                     CompareSide.Model => None,
-                }).Map(static ran => new CameraFrame(ran.Picture)),
+                }, output: Some(ColorEncoding.Srgb)).Map(static ran => new CameraFrame(ran.Picture)),
                 PictureKind.Isolated isolated => frame.Run(graph => Isolated(graph, isolated), isolated.Stack, extent,
                     MTLPixelFormat.RGBA32Float, needs: isolated.Mask.Needs).Map(static ran => new CameraFrame(ran.Picture)),
                 PictureKind.Film film => Differenced(cache, room.Picture, frame, film, extent,
                     static (texture, _) => IO.lift(() => texture.Retain().ToFin(Errors.Cancelled))).Map(static texture => new CameraFrame(texture)),
                 PictureKind.ModelCapture model => Model(cache, room, room.Picture.SourceId, model, extent).Map(static texture => new CameraFrame(texture)),
-            }).Map(picture => picture with { Tones = room.Picture.Tones });
+            }).Map(picture => picture with { Tones = room.Picture.Tones, ColorSpace = Some(s_srgb) });
 
     private static IO<CameraFrame> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent)
-        => frame.Run<ColorEncoding>(static graph => (graph.Root, Seq<PixelPass.Measured>(), graph.Context.Encoding),
-                stack, extent, MTLPixelFormat.RGBA32Float)
-            .Map(static ran => new CameraFrame(ran.Picture) {
-                ColorSpace = ran.Value switch {
-                    ColorEncoding { Gamut: var gamut, Transfer: Transfer.Linear } when gamut == Gamut.StandardRgb => Some(s_linearSrgb),
-                    var encoding when encoding == ColorEncoding.Srgb => Some(s_srgb),
-                    _ => None,
-                },
-            });
+        => frame.Run(stack, extent, format: MTLPixelFormat.RGBA32Float, output: Some(ColorEncoding.Srgb)).Map(static ran => new CameraFrame(ran.Picture));
 
     public static IO<(Rasm.UI.Media.ImageSource Image, MeasuredValue.Reach Reach)> Film(PictureCache cache,
         DarkroomState room, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
@@ -286,8 +278,8 @@ internal static class RenderPicture {
 
     private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, PixelPass.Measured Value)> Difference(EffectGraph graph, PictureKind.Film film)
         => graph.Without(film.Effect).Map(prior => {
-            PixelPass before = new PixelPass.Retained(prior.Root);
-            PixelPass after = new PixelPass.Retained(graph.Root);
+            PixelPass before = new PixelPass.Retained(prior.Root.Converted(prior.Context.Encoding, ColorEncoding.Srgb));
+            PixelPass after = new PixelPass.Retained(graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb));
             Measurement.Reach reach = film.Gain switch {
                 DifferenceGain.Fixed => new(before, ReachQuantile),
                 DifferenceGain.Scaled scaled => new(before, scaled.Quantile, scaled.Window, scaled.Analysis, scaled.Interior),
@@ -298,8 +290,10 @@ internal static class RenderPicture {
         });
 
     private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Unit Value)> Contours(EffectGraph graph, PictureKind.Stops stops) {
-        EffectContext context = graph.Context;
-        return (new PixelPass.Positional(graph.Root, new PositionalOperation.Contours(graph.LightStep.Pass,
+        EffectContext context = graph.Context.Shown(DisplayDevice.Srgb);
+        (PixelPass light, EffectContext scene) = graph.LightStep;
+        PixelPass basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
+        return (new PixelPass.Positional(basePicture, new PositionalOperation.Contours(light.Converted(scene.Encoding, new ColorEncoding(context.Working, new Transfer.Linear())),
             context.Working, context.Encoded(stops.Above), context.Encoded(s_white), context.Encoded(s_burn), stops.Step,
             Saturation: 0.35f, Dim: 0.82f, LineWidth: 0.62f, ZeroWidth: 1.05f, LineOpacity: 0.86f, HatchPitch: 9f, BurnOpacity: 0.55f,
             BurnStops: Some(stops.BurnStops)) {
@@ -311,17 +305,20 @@ internal static class RenderPicture {
         => isolated.Mask.Plane(graph.Steps.Head.Map(static step => step.Input).IfNone(graph.Root), graph.Start)
             .Map(mask => (mask.Fold(graph.Root, (root, plane) => new PixelPass.Positional(root, new PositionalOperation.Isolation(
                 plane, graph.Context.Working, graph.Context.Encoded(isolated.Outline), isolated.DimOutside ? 0.45f : 1f,
-                isolated.DimOutside ? 0.48f : 1f, LineWidth: 1.1f, OutlineOpacity: 0.95f, isolated.Hatch))), Seq<PixelPass.Measured>(), unit));
+                isolated.DimOutside ? 0.48f : 1f, LineWidth: 1.1f, OutlineOpacity: 0.95f, isolated.Hatch)))
+                .Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<PixelPass.Measured>(), unit));
 
     private static IO<TextureLease> Proxy(GradedFrame frame, EffectChain chain, Option<UnitRect> crop, PixelExtent extent)
-        => frame.Proxy(ProxySide, proxy => proxy.Run(chain, extent, crop: crop.Map(area => Pixels(proxy.Extent, area))).Map(static ran => ran.Picture));
+        => frame.Proxy(ProxySide, proxy => proxy.Run(chain, extent, crop: crop.Map(area => Pixels(proxy.Extent, area)), output: Some(ColorEncoding.Srgb))
+            .Map(static ran => ran.Picture));
 
     private static IO<TextureLease> Native(GradedFrame frame, EffectChain chain, UnitRect crop, PixelExtent extent) {
         Rectangle area = Pixels(frame.Extent, crop);
         int pad = int.Max(extent.Width, extent.Height) / 2;
         Rectangle padded = Rectangle.Intersect(new Rectangle(0, 0, frame.Extent.Width, frame.Extent.Height), Rectangle.Inflate(area, pad, pad));
         Rectangle inner = new(area.X - padded.X, area.Y - padded.Y, area.Width, area.Height);
-        return frame.Run<Unit>(static graph => (graph.Root, Seq<PixelPass.Measured>(), unit), chain, extent, crop: Some(inner), window: Some(padded))
+        return frame.Run<Unit>(static graph => (graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<PixelPass.Measured>(), unit),
+                chain, extent, crop: Some(inner), window: Some(padded))
             .Map(static ran => ran.Picture);
     }
 
