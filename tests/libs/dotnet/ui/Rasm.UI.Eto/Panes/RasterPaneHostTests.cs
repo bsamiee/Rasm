@@ -85,8 +85,13 @@ public sealed class RasterPaneHostTests {
                 ? primary.SwapIO(prior => prior.Add(received)).Map(static _ => true)
                 : IO.pure(value: false)).Run();
             Control.ICallback callbacks = (Control.ICallback)((ICallbackSource)view).Callback;
+            PointF press = new(21f, 36f);
+#if WINDOWS
+            WpfHost.MovePointer(page.Owner, press);
+#endif
             try {
-                callbacks.OnMouseDown(view, new MouseEventArgs(MouseButtons.Primary, Keys.None, new PointF(21f, 36f)));
+                Assert.False(view.IsMouseCaptured);
+                callbacks.OnMouseDown(view, new MouseEventArgs(MouseButtons.Primary, Keys.None, press));
                 Assert.True(view.IsMouseCaptured);
 
                 callbacks.OnMouseUp(view, new MouseEventArgs(MouseButtons.Alternate, Keys.None, new PointF(90f, 70f)));

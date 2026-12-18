@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using Eto;
+using Eto.Drawing;
 using Eto.Forms;
 using Xunit;
 using Xunit.Sdk;
@@ -25,6 +26,29 @@ public sealed partial class WpfHost : IAsyncLifetime {
 
     [LibraryImport("user32", SetLastError = true)]
     private static partial int CloseDesktop(nint desktop);
+
+    // --- [POINTER]
+
+    [LibraryImport("user32")]
+    private static partial nint SetCapture(nint window);
+
+    [LibraryImport("user32")]
+    private static partial int ReleaseCapture();
+
+    [LibraryImport("user32")]
+    private static partial nint SendMessageW(nint window, uint message, nuint wParam, nint lParam);
+
+    internal static void MovePointer(Form owner, PointF at) {
+        const uint MouseMove = 0x0200;
+        nint window = owner.NativeHandle;
+        Point pixels = Point.Round(at * owner.LogicalPixelSize);
+        nint previous = SetCapture(window);
+        try {
+            _ = SendMessageW(window, MouseMove, 0, (pixels.Y << 16) | (pixels.X & 0xffff));
+        } finally {
+            _ = previous is 0 ? ReleaseCapture() : SetCapture(previous);
+        }
+    }
 
     // --- [LIFETIME]
 
