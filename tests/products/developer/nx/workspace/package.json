@@ -1,10 +1,11 @@
 {
     "name": "@rasm/test-nx-workspace",
     "private": true,
-    "description": "@rasm/nx-workspace suites for root maintenance, manifest target aggregation, and task hooks",
+    "description": "@rasm/nx-workspace suites over the root clean and upgrade targets run through their executors, the inputs its checks hash, and its task hooks",
     "type": "module",
     "devDependencies": {
         "@nx/devkit": "catalog:",
+        "@rasm/nx": "workspace:*",
         "@rasm/nx-workspace": "workspace:*",
         "@rasm/testing-nx": "workspace:*",
         "@types/node": "catalog:",

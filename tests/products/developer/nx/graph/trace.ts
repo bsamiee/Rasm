@@ -61,12 +61,12 @@ const logEffect = (kind: string, what: unknown) => {
     const { at, outsideNx } = stackInfo();
     writeEvent({ kind, what: describe(what), at, owned: at !== '' || outsideNx });
 };
-const logRead = (kind: string, what: unknown) => {
-    const { at, throughNx } = stackInfo();
-    if (at !== '' && !throughNx) {
-        writeEvent({ kind, what: describe(what), at, owned: true });
-    }
-};
+const logRead = (kind: string, what: unknown) =>
+    [stackInfo()]
+        .filter(({ at, throughNx }) => at !== '' && !throughNx)
+        .forEach(({ at }) => {
+            writeEvent({ kind, what: describe(what), at, owned: true });
+        });
 
 wrap(childProcess, ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'], logEffect);
 wrap(fs, ['writeFile', 'writeFileSync', 'appendFile', 'appendFileSync'], logEffect);

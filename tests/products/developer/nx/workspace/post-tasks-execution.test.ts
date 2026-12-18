@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { TaskResult } from '@nx/devkit';
 import plugin from '@rasm/nx-workspace';
 import { Workspace } from '@rasm/testing-nx/workspace';
@@ -14,7 +15,7 @@ const ended = (workspaceRoot: string, rows: readonly TaskResult[]) => ({ id: 'ru
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('run hooks', () => {
+describe('postTasksExecution', () => {
     it.for([
         { on: 'true', printed: ['::error title=b%3Atest::b:test ended in failure with exit code 1', '::error title=c%3Aserve::c:serve ended in stopped with exit code 130'] },
         { on: 'false', printed: [] },
@@ -52,6 +53,7 @@ describe('run hooks', () => {
         const marker = `${data}/project-graph.json`;
         workspace.install(import.meta.resolve('nx/package.json')).write({ 'package.json': '{ "name": "repo", "private": true }', 'nx.json': '{}', [marker]: '{}' });
         vi.stubEnv('NX_WORKSPACE_DATA_DIRECTORY', data);
+        vi.stubEnv('NX_NATIVE_FILE_CACHE_DIRECTORY', join(workspace.root, '.cache/nx/native'));
         vi.stubEnv('GITHUB_ACTIONS', 'false');
         vi.stubEnv('NX_DRY_RUN', 'false');
 

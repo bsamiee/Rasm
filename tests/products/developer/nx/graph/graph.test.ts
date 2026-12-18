@@ -15,13 +15,13 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TRACER = import.meta.resolve('#/trace');
-const ROOT = workspaceRoot;
+const CHECKOUT = workspaceRoot;
 const NX = fileURLToPath(import.meta.resolve('nx/bin/nx'));
-const OWNERS = { GRAPH_PLUGINS: [join(workspaceRoot, 'products/developer/nx'), dirname(fileURLToPath(import.meta.resolve('@rasm/nx/package.json')))].join(delimiter), GRAPH_NX: dirname(fileURLToPath(import.meta.resolve('nx/package.json'))) };
+const OWNERS = { GRAPH_PLUGINS: [join(CHECKOUT, 'products/developer/nx'), dirname(fileURLToPath(import.meta.resolve('@rasm/nx/package.json')))].join(delimiter), GRAPH_NX: dirname(fileURLToPath(import.meta.resolve('nx/package.json'))) };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const graph = (workspace: Workspace, options: NodeJS.ProcessEnv = {}) => execFileSync(...workspace.spawned(execPath, [NX, 'show', 'projects', '--json'], { cwd: ROOT, env: options, stdio: ['ignore', 'pipe', 'pipe'] }));
+const graph = (workspace: Workspace, options: NodeJS.ProcessEnv = {}) => execFileSync(...workspace.spawned(execPath, [NX, 'show', 'projects', '--json'], { cwd: CHECKOUT, env: options, stdio: ['ignore', 'pipe', 'pipe'] }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

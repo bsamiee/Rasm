@@ -6361,9 +6361,6 @@ importers:
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
-      '@rasm/testing':
-        specifier: workspace:*
-        version: link:../../../../support/typescript/testing
       '@rasm/testing-nx':
         specifier: workspace:*
         version: link:../../../../support/typescript/nx
@@ -6745,6 +6742,9 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-beta.6(nx@24.2.0-beta.6(patch_hash=d9b5b6bca894f5e8298e22cf2a152e7e94643363a7f7c1909f99d80c0b6b2027)(@typescript/typescript6@6.0.2))
+      '@rasm/nx':
+        specifier: workspace:*
+        version: link:../../../../../libs/typescript/developer/nx
       '@rasm/nx-workspace':
         specifier: workspace:*
         version: link:../../../../../products/developer/nx/workspace
