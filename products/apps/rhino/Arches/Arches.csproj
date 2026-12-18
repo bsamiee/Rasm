@@ -8,7 +8,7 @@
 
     <PropertyGroup Label="Rhino Plug-In">
         <PlugInId>07134403-e825-43e4-b711-8fa2f330760a</PlugInId>
-        <RhinoToolbarSdkDirectory Condition="'$(RhinoToolbarSdkDirectory)' == ''">$(RepositoryRoot)assets/sdks/rhino/rhino/managed</RhinoToolbarSdkDirectory>
+        <GenerateRhinoToolbars>true</GenerateRhinoToolbars>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
