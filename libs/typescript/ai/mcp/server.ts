@@ -581,24 +581,8 @@ const prepare = Effect.fnUntraced(function* <E, R>(
     const shown = yield* Effect.filter([...server.tools, ...server.resources, ...server.resourceTemplates, ...server.prompts], ({ annotations }) => Context.get(annotations, Visibility));
     return { ...manifest, protocols: Server.protocols, instructions: Array.dedupe([...instructions, ...Array.flatMap(shown, ({ annotations }) => Context.get(annotations, Instructions))]).join('\n') };
 });
-
-// --- [SERVER] --------------------------------------------------------------------------
-
-class Server extends Context.Service<Server>()('@rasm/mcp/server', { make }) {
-    static readonly Handle = Handle;
-    static readonly HandleStore = HandleStore;
-    static readonly protocols = Option.getOrThrow(
-        Option.liftPredicate(
-            Array.sortWith(Record.values(McpProtocol), (adapter: McpProtocol.ProtocolAdapter) => adapter.protocolVersion, Order.flip(Order.String)),
-            Array.isArrayNonEmpty,
-        ),
-    );
-    static readonly scheme = Schema.decodeEffect(Scheme);
-    static readonly Instructions = Instructions;
-    static readonly Visibility = Visibility;
-    static readonly orInternalError = orInternalError;
-    static readonly prepare = prepare;
-    static readonly routes = <E, R>(manifest: Parameters<typeof prepare>[0], { address, hosts, ...settings }: Parameters<typeof prepare>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) => {
+const routes = Function.flow(
+    <E, R>(manifest: Parameters<typeof prepare>[0], { address, hosts, ...settings }: Parameters<typeof prepare>[1] & { readonly address: Host.HostPort; readonly hosts: readonly string[] }, app: Layer.Layer<never, E, R>) => {
         const names = ['localhost', ...Array.map(NetAddress.loopbackAddresses, NetAddress.formatUrlHost)];
         const bound = Host.formatHostPort(address);
         const allowedOrigins = Array.cartesianWith(['http', 'https'], [...hosts, ...Array.map([...hosts, ...names], (name) => `${name}:${address.port}`), bound], (scheme, host) => `${scheme}://${host}`);
@@ -618,24 +602,43 @@ class Server extends Context.Service<Server>()('@rasm/mcp/server', { make }) {
                     ),
                 ),
             ),
-            Layer.unwrap,
-            Layer.catchCause((cause) => {
-                const message = Cause.pretty(cause);
-                const serialization = RpcSerialization.jsonRpc({ strict: true });
-                const unavailable = HttpServerResponse.text(message, { status: HttpStatus.fromLiteral('ServiceUnavailable') });
-                const exit: RpcMessage.ResponseExitEncoded['exit'] = { _tag: 'Failure', cause: [{ _tag: 'Fail', error: McpSchema.InternalError.make({ message }) }] };
-                const answered = Effect.gen(function* () {
-                    const request = yield* HttpServerRequest.HttpServerRequest;
-                    const parser = serialization.makeUnsafe();
-                    const body = yield* request.text;
-                    const messages = yield* Effect.try({ try: () => parser.decode(body), catch: (error) => McpSchema.ParseError.make({ message: `${request.method} ${request.url} holds no JSON-RPC message`, data: error }) });
-                    const encoded = parser.encode(messages.filter(isCalled).map(({ id }): RpcMessage.ResponseExitEncoded => ({ _tag: 'Exit', requestId: id, exit })));
-                    return encoded === undefined ? HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Accepted') }) : HttpServerResponse.raw(encoded, { contentType: serialization.contentType });
-                });
-                return Layer.mergeAll(Layer.effectDiscard(Effect.logError('application failed to start', cause)), HttpRouter.add('POST', '/', answered), HttpRouter.add('GET', '/', unavailable), HttpRouter.add('DELETE', '/', unavailable));
-            }),
         );
-    };
+    },
+    Layer.unwrap,
+    Layer.catchCause((cause) => {
+        const message = Cause.pretty(cause);
+        const serialization = RpcSerialization.jsonRpc({ strict: true });
+        const unavailable = HttpServerResponse.text(message, { status: HttpStatus.fromLiteral('ServiceUnavailable') });
+        const exit: RpcMessage.ResponseExitEncoded['exit'] = { _tag: 'Failure', cause: [{ _tag: 'Fail', error: McpSchema.InternalError.make({ message }) }] };
+        const answered = Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const parser = serialization.makeUnsafe();
+            const body = yield* request.text;
+            const messages = yield* Effect.try({ try: () => parser.decode(body), catch: (error) => McpSchema.ParseError.make({ message: `${request.method} ${request.url} holds no JSON-RPC message`, data: error }) });
+            const encoded = parser.encode(messages.filter(isCalled).map(({ id }): RpcMessage.ResponseExitEncoded => ({ _tag: 'Exit', requestId: id, exit })));
+            return encoded === undefined ? HttpServerResponse.empty({ status: HttpStatus.fromLiteral('Accepted') }) : HttpServerResponse.raw(encoded, { contentType: serialization.contentType });
+        });
+        return Layer.mergeAll(Layer.effectDiscard(Effect.logError('application failed to start', cause)), HttpRouter.add('POST', '/', answered), HttpRouter.add('GET', '/', unavailable), HttpRouter.add('DELETE', '/', unavailable));
+    }),
+);
+
+// --- [SERVER] --------------------------------------------------------------------------
+
+class Server extends Context.Service<Server>()('@rasm/mcp/server', { make }) {
+    static readonly Handle = Handle;
+    static readonly HandleStore = HandleStore;
+    static readonly protocols = Option.getOrThrow(
+        Option.liftPredicate(
+            Array.sortWith(Record.values(McpProtocol), (adapter: McpProtocol.ProtocolAdapter) => adapter.protocolVersion, Order.flip(Order.String)),
+            Array.isArrayNonEmpty,
+        ),
+    );
+    static readonly scheme = Schema.decodeEffect(Scheme);
+    static readonly Instructions = Instructions;
+    static readonly Visibility = Visibility;
+    static readonly orInternalError = orInternalError;
+    static readonly prepare = prepare;
+    static readonly routes = routes;
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------
