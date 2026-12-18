@@ -312,8 +312,8 @@ Rhino host harness:
 - `xcode-asan` and `guard-malloc` insert their runtime libraries through `DYLD_INSERT_LIBRARIES` on macOS
 - `RhinoHost.props` alone resolves `RhinoApplication`: `~/Applications`, then `/Applications`, `Rhino <major>.app`, or the Windows registry
 - Hosts require the same major as `RhinoSdkLine` and a build at least as recent as its lower bound. Projects compile against SDK packages alone
-- Licensed macOS suites and benchmarks share a lease with the installed-app driver. Close interactive Rhino before running them
-- Rhino waits up to 2 minutes for license readiness unless a debugger is attached
+- Hosted macOS suites and benchmarks hold a scratch profile and share a lease with installed-app tests
+- Rhino waits up to 2 minutes for license readiness unless a debugger is attached. Stop the interactive Rhino instance before starting a leased host
 - Headless and Interface test runs collect a hang dump when a native call stops responding
 
 Other hosts and benchmarks:
@@ -343,6 +343,7 @@ Rhino plug-ins:
 - `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
 - Plug-ins publish into a clean folder, `Rasm.RhinoCommon.targets` writes the Yak manifest from project properties, and `YAK_TOKEN` pushes it
 - Yak archives target `mac`, `win`, or `any` from the plug-in's `SupportedPlatform` items
+- `nx install` replaces the entire Yak package directory and removes case-insensitive duplicates
 
 Taraz.CSharp:
 - `Analyzers.targets` loads source-built `Taraz.CSharp`, and `Taraz.Rhino` in projects using RhinoCommon, Grasshopper 2, or Eto
