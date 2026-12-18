@@ -45,7 +45,7 @@ internal static class ModeStore {
     internal static IO<ModeTable> Edited(Guid id, ModeTable before, Seq<Step<DisplayModeDescription>> steps)
         => (from copy in Scopes.Acquired(Scratch(id), Delete)
             from original in Native.Available
-                ? IO.lift(static () => new ModeValue.Flag(false).Formatted(None))
+                ? IO.lift(static () => new ModeValue.Flag(Value: false).Formatted(None))
                     .Bind(hidden => WriteRows(copy, new ModeTable(before.Rows.AddOrUpdate(ModeKey.AddToMenu, hidden)))) >> Keys(copy)
                 : Staged(copy, [], hidden: true)
             from edited in Staged(copy, steps, before.Rows.Find(ModeKey.Name), hidden: true)
@@ -66,7 +66,7 @@ internal static class ModeStore {
         => IO.lift(Guid.NewGuid).Bind(copy => Native.Available ? IO.lift(() => Copied(id, copy, persistent: false))
             : IO.lift(() => Conversions.Present(DisplayModeDescription.CopyDisplayMode(id, copy.ToString("D"))).ToFin(Fault.Of(RhinoReason.Declined, id))));
 
-    private static unsafe Fin<Guid> Copied(Guid source, Guid id, bool persistent)
+    private static Fin<Guid> Copied(Guid source, Guid id, bool persistent)
         => Native.Value<Unit>(id, _ => HostNative.rhino_display_mode_copy(source, id, persistent)).Map(_ => id);
 
     internal static IO<Unit> Delete(Guid id) => IO.lift(() => Fault.Unless(DisplayModeDescription.DeleteDisplayMode(id), RhinoReason.Declined, id)).OnMainThread;

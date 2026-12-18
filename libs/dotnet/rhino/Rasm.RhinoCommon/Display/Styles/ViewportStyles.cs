@@ -80,7 +80,7 @@ public static class ViewportStyles {
                     (new ModeKey("Shading", "ShadingEffect"), new ModeValue.Whole(1)),
                     (new ModeKey("Shading", "ParallelLineWidth"), new ModeValue.Whole(1)),
                     (new ModeKey("Shading", "ParallelLineSeparation"), new ModeValue.Whole(4)),
-                    (new ModeKey("Shading", "ParallelLineRotation"), new ModeValue.Whole(23)),
+                    (new ModeKey("Shading", "ParallelLineRotation"), new ModeValue.Whole(23))
                 )) },
                 Mode("Drawing Underlay", DisplayModeDescription.GhostedId, Paper("#f9f8f4", "#e4e9ec"), Pigment("#dfe4e5"), WithoutEdges,
                     DisplayModes.Attributes(static attributes => {

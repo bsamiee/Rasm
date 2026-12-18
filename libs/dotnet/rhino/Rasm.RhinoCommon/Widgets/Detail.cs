@@ -176,14 +176,14 @@ public sealed class DetailProjection {
         => point.IsValid && (!viewport.IsPerspectiveProjection || (point - viewport.CameraLocation) * viewport.CameraDirection > 0d);
 
     internal static bool ValidClip(Curve clip)
-        => clip is { IsValid: true, IsClosed: true } && clip.IsInPlane(Plane.WorldXY)
+        => clip is { IsValid: true, IsClosed: true } && clip.IsInPlane(Rhino.Geometry.Plane.WorldXY)
             && clip.GetBoundingBox(accurate: true) is { Min: { X: >= 0d, Y: >= 0d }, Max: { X: <= 1d, Y: <= 1d } };
 
     private static Option<double> Fitted(Seq<Vector2d> subject, double radius, Option<Curve> clip) {
         Seq<Vector2d> points = subject.Strict();
         Point3d center = new(UnitPoint.Center.Vector.X, UnitPoint.Center.Vector.Y, 0d);
         return !points.IsEmpty && points.ForAll(static point => point.IsValid) && radius is > 0d and < double.PositiveInfinity
-            && clip.ForAll(curve => ValidClip(curve) && curve.Contains(center, Plane.WorldXY, Rhino.RhinoMath.ZeroTolerance) is PointContainment.Inside)
+            && clip.ForAll(curve => ValidClip(curve) && curve.Contains(center, Rhino.Geometry.Plane.WorldXY, Rhino.RhinoMath.ZeroTolerance) is PointContainment.Inside)
             ? Some(points.Filter(static point => point.Length > 0d)
                 .Map(point => clip.Map(curve => 2d * radius * BoundaryDistance(curve, center, point)).IfNone(radius) / point.Length)
                 .Min(double.PositiveInfinity)).Filter(static scale => scale > 0d)
