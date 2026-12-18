@@ -36,8 +36,10 @@ const place = (text: string, { anchor, line }: Pick<Rule, 'anchor' | 'line'>) =>
         );
         const [at, ...more] = lines.flatMap((held, row) => (held.trim() === anchor.trim() ? [row] : []));
         const start = yield* at !== undefined && Array.isReadonlyArrayEmpty(more) ? Result.succeed(at) : Result.fail(`the anchor matches ${at === undefined ? 0 : more.length + 1} lines, name exactly one line of the file`);
-        const section = [lines[start] ?? '', ...Array.takeWhile(lines.slice(start + 1), (held) => !HEADING.test(held))];
-        const first = start + (yield* Result.fromOption(Array.findFirstIndex(section, (held) => ITEM.test(held)), () => 'no list follows the anchor inside its section'));
+        const named = lines[start] ?? '';
+        const section = Array.takeWhile(lines.slice(start + 1), (held) => !HEADING.test(held));
+        const reach = HEADING.test(named) ? section : Array.takeWhile(section, (held) => ITEM.test(held) || held.trim() === '');
+        const first = ITEM.test(named) ? start : start + 1 + (yield* Result.fromOption(Array.findFirstIndex(reach, (held) => ITEM.test(held)), () => 'no list follows the anchor: name a heading whose section holds a list, the sentence a list follows, or one item of the list'));
         const row = first + Array.takeWhile(lines.slice(first), (held) => ITEM.test(held) || CONTINUATION.test(held)).length;
         const lead = ITEM.exec(lines[first] ?? '')?.groups?.['lead'] ?? '';
         return Option.match(Array.findFirstIndex(lines, (held) => worded(ITEM.exec(held)?.groups?.['body'] ?? held) === worded(rule)), {
