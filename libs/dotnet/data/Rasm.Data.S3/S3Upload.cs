@@ -286,9 +286,10 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
             BlobSource.Bytes { Data: var data } => IO
                 .lift(() => HashMap((digest, ContentDigest.Compute(digest, data.Span))))
                 .Bind(digests => sent(UploadBody.Of(data), headers, digests)),
-            BlobSource.File { Path: var path } =>
+            BlobSource.File { Path: var path } => (
+                from content in Opened(path, 0)
                 from before in Stat(path)
-                from hashed in Bucket.Answered(path, Opened(path, 0).Bind(content => Bucket.Digest(content, digest, before.Length)).Bracket())
+                from hashed in Bucket.Answered(path, Bucket.Digest(content, digest, before.Length))
                 from outcome in sent(
                     new UploadBody.Local(before.Length, offset => Opened(path, offset)),
                     headers with {
@@ -307,7 +308,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                         .MapFail(refused => Fault.Of(DataReason.Corrupt, path) + refused)
                         .Bind(_ => IO.fail<Unit>(Fault.Of(DataReason.Corrupt, path))),
                 }
-                select outcome,
+                select outcome).Bracket(),
             BlobSource.Writer { Encode: var encode } => (
                 from path in use(
                     Bucket.Answered(typeof(BlobSource.Writer), IO.lift(Path.GetTempFileName)),

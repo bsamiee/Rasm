@@ -115,6 +115,11 @@ public sealed class TransferTests(RustFs server) {
         Assert.Equal(System.Net.HttpStatusCode.Forbidden, denied.StatusCode);
         Uri download = await store.Run(Blob.Presign(Key, PresignMethod.Get, NodaTime.Duration.FromMinutes(5))).RunAsync(token);
         Assert.Equal("private", await client.GetStringAsync(download, token));
+        Option<(long Length, string Text)> tail = await store.Run(Blob.Read(Key, static (meta, content) => IO.liftAsync(async env => {
+            using StreamReader reader = new(content, leaveOpen: true);
+            return (meta.ByteCount, await reader.ReadToEndAsync(env.Token));
+        }), new BlobRead.Range(3, Some(20L)))).RunAsync(token);
+        Assert.Equal(Some((7L, "vate")), tail);
         using AmazonS3Client raw = server.CreateClient();
         ListObjectsV2Response contents = await raw.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token);
         Assert.Equal(Key, Assert.Single(contents.S3Objects).Key);

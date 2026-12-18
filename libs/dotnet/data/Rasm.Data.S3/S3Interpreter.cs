@@ -305,13 +305,22 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
                         .Map(count => new ByteRange(offset, offset + (count - 1)))
                         .IfNone(() => new ByteRange(string.Create(CultureInfo.InvariantCulture, $"bytes={offset}-"))),
                 }, token)))
-                from total in IO.lift((ContentRangeHeaderValue.TryParse(response.ContentRange, out ContentRangeHeaderValue? range) ? Optional(range.Length) : None)
-                    .ToFin(Fault.Of(DataReason.Unreadable, (Key: key, Missing: nameof(response.ContentRange)))))
+                from total in IO.lift(RangeLength(key, response, offset, length))
                 from metadata in IO.lift(ObjectMetadata.From(key, response.ETag, response.LastModified, total, response.Headers, response.Metadata))
                 select (Metadata: metadata, Content: (Stream)new ObjectStream(response.ResponseStream, key)),
         })
             .Bind(opened => Verified(key, read, opened.Metadata, opened.Content))
             .BracketFail());
+
+    private static Fin<long> RangeLength(string key, GetObjectResponse response, long offset, Option<long> length)
+        => response.HttpStatusCode is HttpStatusCode.PartialContent
+            && ContentRangeHeaderValue.TryParse(response.ContentRange, out ContentRangeHeaderValue? range)
+            && range is { From: long first, To: long last, Length: long total }
+            && string.Equals(range.Unit, "bytes", StringComparison.OrdinalIgnoreCase)
+            && first == offset && total > first
+            && last - first + 1 == length.Fold(total - first, static (available, requested) => long.Min(available, requested))
+            ? total
+            : Fault.Of(DataReason.Unreadable, (Key: key, response.ContentRange));
 
     private static IO<(ObjectMetadata Metadata, Stream Content)> Verified(string key, BlobRead read, ObjectMetadata metadata, Stream content)
         => IO.lift(Fin<(ObjectMetadata Metadata, Stream Content)> () => read switch {
