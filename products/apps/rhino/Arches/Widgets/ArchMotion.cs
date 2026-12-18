@@ -90,7 +90,7 @@ internal static class ArchMotion {
         return anchor
             + Note(to, Readout.Of($"{name}   {value(before)}   →   ")
                 + new Readout(value(after).Runs.Map(static run => run with { Weight = Font.FontWeight.Semibold, Accent = 1d }).Strict()))
-            + (Line(new Primitive.Path(before.Arch.Contour.Map(static point => (ScalarPoint)point)), s_trace) with { Shown = Some(apart) })
+            + (before.Arch.Contour == after.Arch.Contour && before.Arch.Row == after.Arch.Row ? Widget.Empty : ArchParts.Contour(before.Arch, s_trace))
             + (Line(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active) with { Shown = Some(apart) })
             + (Line(new Primitive.Path(from), s_ink with { Extent = Some<Scalar>(7d) }) with { Shown = Some(apart) });
     }
