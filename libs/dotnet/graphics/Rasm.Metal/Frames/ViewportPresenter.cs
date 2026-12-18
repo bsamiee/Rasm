@@ -106,22 +106,23 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         (string vertexName, string fragmentName) = key.Uniforms == typeof(Present_uniforms)
             ? ("present_vertex", "present_fragment")
             : ("present_projected_vertex", "present_projected_fragment");
-        return (from vertex in IO.lift(() => _functions.Function(typeof(ViewportPresenter).Assembly, vertexName))
-                from fragment in IO.lift(() => _functions.Function(typeof(ViewportPresenter).Assembly, fragmentName))
-                from descriptor in use(() => new MTLRenderPipelineDescriptor {
-                    VertexFunction = vertex, FragmentFunction = fragment, DepthAttachmentPixelFormat = target.Depth,
-                    StencilAttachmentPixelFormat = target.Stencil, RasterSampleCount = target.SampleCount,
-                })
-                from state in IO.lift(() => {
-                    MTLRenderPipelineColorAttachmentDescriptor color = descriptor.ColorAttachments[0];
-                    color.PixelFormat = target.Color0;
-                    color.BlendingEnabled = target.Blend;
-                    color.DestinationRgbBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
-                    color.DestinationAlphaBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
-                    descriptor.ColorAttachments[1].PixelFormat = target.Color1;
-                    return PipelineCache.Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, target);
-                })
-                select state).Bracket().RunSafe();
+        using MTLRenderPipelineDescriptor descriptor = new() {
+            DepthAttachmentPixelFormat = target.Depth, StencilAttachmentPixelFormat = target.Stencil, RasterSampleCount = target.SampleCount,
+        };
+        MTLRenderPipelineColorAttachmentDescriptor color = descriptor.ColorAttachments[0];
+        color.PixelFormat = target.Color0;
+        color.BlendingEnabled = target.Blend;
+        color.DestinationRgbBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
+        color.DestinationAlphaBlendFactor = MTLBlendFactor.OneMinusSourceAlpha;
+        descriptor.ColorAttachments[1].PixelFormat = target.Color1;
+        return _functions.Function(typeof(ViewportPresenter).Assembly, vertexName).Bind(vertex => {
+            using IMTLFunction ownedVertex = vertex;
+            return _functions.Function(typeof(ViewportPresenter).Assembly, fragmentName).Bind(fragment => {
+                using IMTLFunction ownedFragment = fragment;
+                (descriptor.VertexFunction, descriptor.FragmentFunction) = (ownedVertex, ownedFragment);
+                return PipelineCache.Refused(device.CreateRenderPipelineState(descriptor, out NSError error), error, target);
+            });
+        });
     }
 
     // --- [RELEASE]

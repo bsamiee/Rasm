@@ -123,7 +123,8 @@ public static class ImageDestination {
                    using NSString zone = new(value);
                    exif[ImageIO.CGImageProperties.ExifOffsetTimeOriginal] = zone;
                });
-               metadata.Density.Map(NSNumber.FromDouble).Iter(density => {
+               metadata.Density.Iter(value => {
+                   using NSNumber density = NSNumber.FromDouble(value);
                    properties[ImageIO.CGImageProperties.DPIWidth] = density;
                    properties[ImageIO.CGImageProperties.DPIHeight] = density;
                });

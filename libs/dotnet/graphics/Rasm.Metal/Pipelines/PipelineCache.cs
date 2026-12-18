@@ -99,7 +99,10 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     internal Fin<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry) => Cached(_kernels, (library, entry), KernelPipeline);
 
     private Fin<IMTLComputePipelineState> KernelPipeline((Assembly Library, string Entry) key)
-        => Function(key.Library, key.Entry).Bind(function => Refused(device.CreateComputePipelineState(function, out NSError error), error, key.Entry));
+        => Function(key.Library, key.Entry).Bind(function => {
+            using IMTLFunction owned = function;
+            return Refused(device.CreateComputePipelineState(owned, out NSError error), error, key.Entry);
+        });
 
     internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
         => cache.ScopedTryGet(key, out Lifetime<T>? held)
@@ -108,18 +111,19 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     private Fin<IMTLComputePipelineState> StitchedFrom(Lifetime<IMTLLibrary> library, Seq<string> functions) {
         using Lifetime<IMTLLibrary> ownedLibrary = library;
-        return (from linked in functions.Distinct().Add(StepFunction).MapM(name => IO.lift(() => Function(ownedLibrary.Value, name)))
-                from stitched in use(IO.lift(() => Stitched(functions, linked)))
-                from compiled in IO.lift(() => CompileStitched(ownedLibrary.Value, stitched, functions))
-                select compiled).Bracket().RunSafe();
+        return use(functions.Distinct().Add(StepFunction).MapM(name => IO.lift(() => Function(ownedLibrary.Value, name))).Using(
+                linked => IO.lift(() => Stitched(functions, linked)), static linked => IO.lift(() => linked.Iter(static function => function.Dispose()))))
+            .Bind(stitched => IO.lift(() => CompileStitched(ownedLibrary.Value, stitched, functions)))
+            .Bracket().RunSafe();
     }
 
     private Fin<IMTLComputePipelineState> CompileStitched(IMTLLibrary library, IMTLLibrary stitched, Seq<string> functions)
         => Function(stitched, RunFunction).Bind(run => {
             using IMTLFunction ownedRun = run;
             return Function(library, "color_program").Bind(program => {
+                using IMTLFunction ownedProgram = program;
                 using MTLLinkedFunctions linkedFunctions = Linked(ownedRun);
-                using MTLComputePipelineDescriptor descriptor = new() { ComputeFunction = program, LinkedFunctions = linkedFunctions };
+                using MTLComputePipelineDescriptor descriptor = new() { ComputeFunction = ownedProgram, LinkedFunctions = linkedFunctions };
                 return Refused(
                     device.CreateComputePipelineState(descriptor, MTLPipelineOption.None, out MTLComputePipelineReflection _, out NSError pipelineError),
                     pipelineError, functions);

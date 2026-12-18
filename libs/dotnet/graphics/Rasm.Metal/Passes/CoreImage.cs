@@ -148,16 +148,18 @@ internal static class CoreImageRendering {
         int side = field.Side;
         int rows = field.Extent.Height / side;
         Seq<(int Index, string Item)> ink = toSeq(field.Elements.Index()).Filter(static held => !string.IsNullOrWhiteSpace(held.Item)).Strict();
-        return (from font in Fitted(field.Font, ink.Map(static held => held.Item), side)
-                from tiles in ink.MapM(held => Tile(held.Item, font, new Point(held.Index % field.Columns, rows - 1 - held.Index / field.Columns), side))
-                from atlas in tiles.FoldM(CIImage.ClearImage, static (atlas, tile) => use(() => tile.CreateByCompositingOverImage(atlas)))
-                from written in Render(scope, atlas, destination, flipped: true)
-                select written).Bracket();
+        return Fitted(field.Font, ink.Map(static held => held.Item), side).Using(
+            font => from tiles in ink.MapM(held => Tile(held.Item, font, new Point(held.Index % field.Columns, rows - 1 - held.Index / field.Columns), side))
+                    from atlas in tiles.FoldM(CIImage.ClearImage, static (atlas, tile) => use(() => tile.CreateByCompositingOverImage(atlas)))
+                    from written in Render(scope, atlas, destination, flipped: true)
+                    select written,
+            static font => IO.lift(font.Dispose));
     }
 
     private static IO<NSFont> Fitted(Option<string> font, Seq<string> elements, int side)
-        => from nominal in IO.lift(() => GlyphFonts.Open(font, side))
-           from sizes in elements.MapM(element => use(() => new NSAttributedString(element, new NSStringAttributes { Font = nominal })).Map(static text => text.GetSize()))
+        => from sizes in IO.lift(() => GlyphFonts.Open(font, side)).Using(
+               nominal => elements.MapM(element => use(() => new NSAttributedString(element, new NSStringAttributes { Font = nominal })).Map(static text => text.GetSize())),
+               static nominal => IO.lift(nominal.Dispose))
            let most = sizes.Fold((Width: 1d, Height: 1d), static (held, size) => (double.Max(held.Width, size.Width), double.Max(held.Height, size.Height)))
            from fitted in IO.lift(() => GlyphFonts.Open(font, (NFloat)(side * double.Min(side / most.Width, side / most.Height))))
            select fitted;
