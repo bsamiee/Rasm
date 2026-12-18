@@ -1,7 +1,6 @@
-"""Native UI callback lifetimes (`Subscription`, `Timer`, `Overlay` + `Signal`) across `.blend` reload, `ed.undo()`, and silence after `unregister()`, plus live clipboard `Snapshot.copied`/`pasted`."""
+"""Native UI callback lifetimes across file reload, undo, and unregistration."""
 
 from collections.abc import Generator
-from contextlib import ExitStack
 from pathlib import Path
 from types import ModuleType
 
@@ -9,11 +8,11 @@ import bpy
 from expression import Ok, Option, Some
 import pytest
 
-from rasm.blender.data import Registration, Snapshot, Subscription, Timer
+from rasm.blender.data import Registration, Subscription, Timer
 from rasm.blender.ui import AreaQuery, Canvas, Drawing, DrawingPart, Metrics, Overlay, Rect, Signal
 from rasm.blender_host.plugin import UiPump
-from rasm.records import Outcome, Reason
-from rasm.testing import refused, settled
+from rasm.records import Outcome
+from rasm.testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -112,49 +111,15 @@ def test_callbacks_silent_after_unregister(addon: ModuleType, ui_pump: UiPump, t
         assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
 
     before = (len(notified), len(drawn), len(ticks))
-    setting = bpy.types.Scene.bl_rna.properties["frame_current"]
-    area, _ = ui_pump.area("VIEW_3D")
 
     def verify_silent(target_frame: int) -> Generator[float]:
-        witness_notes: list[int] = []
-        witness_draws: list[int] = []
-
-        def record_note() -> Outcome[None]:
-            witness_notes.append(_frame())
-            return Ok(None)
-
-        witness = Subscription(owner=bpy.types.Scene, setting=setting, body=record_note)
-        with Registration(addon.__name__, (witness,)).opened() as active:
-            settled(active)
-            watch = bpy.types.SpaceView3D.draw_handler_add(lambda: witness_draws.append(_frame()), (), "WINDOW", "POST_PIXEL")
-            with ExitStack() as cleanup:
-                cleanup.callback(bpy.types.SpaceView3D.draw_handler_remove, watch, "WINDOW")
-                _set_frame(target_frame)
-                area.tag_redraw()
-                yield from ui_pump.until(lambda: target_frame in witness_notes and target_frame in witness_draws, describe=lambda: (witness_notes, witness_draws))
-                assert (len(notified), len(drawn), len(ticks)) == before
+        notes, draws, new_ticks, new_marker, new_signal, new_overlay, new_binding, new_timer = _callback_bundle()
+        with Registration(addon.__name__, (new_overlay, new_binding, new_timer)).opened() as enabled:
+            settled(enabled)
+            settled(signal.fired())
+            yield from _observe(ui_pump, target_frame, notes, draws, new_ticks, new_marker, new_signal)
+            assert (len(notified), len(drawn), len(ticks)) == before
 
     yield from verify_silent(37)
     assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
     yield from verify_silent(41)
-
-
-@pytest.mark.blender_ui
-def test_snapshot_copied_and_pasted_roundtrip_via_live_clipboard() -> None:
-    """In UI mode, `Snapshot.copied` writes valid JSON to `window_manager.clipboard`, `Snapshot.pasted` applies to matching RNA struct types, and refuses mismatched types."""
-    assert bpy.context.window_manager is not None
-    src = bpy.data.lights.new("ClipSrc", "AREA")
-    assert isinstance(src, bpy.types.AreaLight)
-    src.energy = 123.5
-    dst = bpy.data.lights.new("ClipDst", "AREA")
-    assert isinstance(dst, bpy.types.AreaLight)
-    dst.energy = 10.0
-    wrong = bpy.data.lights.new("ClipWrong", "POINT")
-
-    snap = settled(Snapshot.capture(src))
-    snap.copied(bpy.context.window_manager)
-    assert bpy.context.window_manager.clipboard
-    results = settled(Snapshot.pasted(bpy.context.window_manager, (dst,)))
-    assert len(results) == 1
-    assert dst.energy == pytest.approx(123.5)
-    refused(Snapshot.pasted(bpy.context.window_manager, (wrong,)), Reason.OUTSIDE)

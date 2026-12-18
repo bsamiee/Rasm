@@ -200,12 +200,14 @@ def test_tier_bands_acquire_in_order_and_unwind_in_exact_reverse(addon: ModuleTy
     assert [name for action, name in events if action == "release"] == list(reversed(expected))
 
 
-def test_property_group_topological_sort_and_cycle_refusal(addon: ModuleType, registered: Registered) -> None:
-    """Parent `PropertyGroup` pointing to `LeafGroup` registers cleanly even when declared parent-first, while cyclic groups refuse `UNREGISTERED`."""
-    registered((ParentGroup, LeafGroup))
-    assert "bl_rna" in vars(LeafGroup)
-    assert "bl_rna" in vars(ParentGroup)
-    assert (LeafGroup.__name__, ParentGroup.__name__) == ("LeafGroup", "ParentGroup")
+def test_property_group_topological_sort_and_cycle_refusal(addon: ModuleType, registered: Registered, scene: bpy.types.Scene) -> None:
+    """A parent-first declaration installs usable nested scene settings and refuses cyclic pointers."""
+    attachment = Attachment(key="nested_settings", form=ParentGroup, owner=bpy.types.Scene)
+    active = registered((attachment, LeafGroup))
+    settings = settled(attachment.read(active, scene))
+    assert settings.leaf.weight == 2.5
+    settings.leaf.weight = 7.5
+    assert settled(attachment.read(active, scene)).leaf.weight == 7.5
 
     with Registration(addon.__name__, (CycleA, CycleB)).opened() as cyclic:
         refused(cyclic, Refusal.UNREGISTERED)

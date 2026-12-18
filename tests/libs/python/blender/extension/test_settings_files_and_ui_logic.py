@@ -9,6 +9,7 @@ import bpy
 from coloraide.everything import ColorAll
 from expression import NOTHING, Ok, Some
 import msgspec
+import pytest
 
 from rasm.blender.commands import Answer, Button, Call, Chord, Done, Empty, Keymap, Operator, Placement
 from rasm.blender.commands.keymaps import nesting, resolved
@@ -137,9 +138,10 @@ def test_interface_contrast_solver_and_keymap_macos_mirroring(registered: Regist
         cleanup.callback(installed_path.unlink, missing_ok=True)
         assert installed_path.is_file()
         assert bpy.context.preferences is not None
-        color = bpy.context.preferences.themes[0].outliner.space.text
-        solved_rgb = (color.r, color.g, color.b)
-        assert ColorAll("srgb", solved_rgb).contrast(ColorAll(ground)) >= 4.5
+        outliner = bpy.context.preferences.themes[0].outliner.space
+        background = ColorAll("srgb", tuple(outliner.back))
+        assert background.coords() == pytest.approx(ColorAll(ground).coords(), abs=1 / 255)
+        assert ColorAll("srgb", tuple(outliner.text)).contrast(background) >= 4.5
 
     @Operator.of(Empty)
     def _km_op(_call: Call[Empty]) -> Outcome[Answer]:

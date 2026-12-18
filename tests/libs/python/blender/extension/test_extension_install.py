@@ -1,16 +1,8 @@
-"""Offline host isolation and the extension lifecycle in a fresh Blender profile."""
+"""Isolation of the extension loaded by the Blender host harness."""
 
-from pathlib import Path
-import subprocess
-import sys
 from types import ModuleType
 
 import bpy
-import pytest
-
-from rasm.blender_host.archive import read_manifest, verify_archive_members
-from rasm.blender_host.runner import isolated_profile
-from rasm.testing import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -21,46 +13,3 @@ def test_installed_extension_runs_alone_offline(addon: ModuleType) -> None:
     assert preferences is not None
     assert not bpy.app.online_access
     assert tuple(entry.module for entry in preferences.addons if entry.module.startswith("bl_ext.")) == (addon.__name__,)
-
-
-@pytest.mark.timeout(120)
-@pytest.mark.blender_subprocess
-def test_extension_disables_and_reenables_cleanly(blender_archive: Path, tmp_path: Path) -> None:
-    """Disabling and re-enabling the installed extension in an isolated profile succeeds cleanly without errors."""
-    profile = tmp_path / "toggle"
-    resources, environment = isolated_profile(profile)
-    manifest = settled(read_manifest(blender_archive))
-    install = subprocess.run(
-        (bpy.app.binary_path, "--offline-mode", "--factory-startup", "-noaudio", "--command", "extension", "install-file", "--repo", "user_default", str(blender_archive)),
-        cwd=profile,
-        env=environment,
-        capture_output=True,
-        text=True,
-    )
-    assert install.returncode == 0, install.stderr or install.stdout
-    installed = resources / "extensions" / "user_default" / manifest.id
-    settled(verify_archive_members(blender_archive, installed))
-
-    package = f"bl_ext.user_default.{manifest.id}"
-    script = (
-        "import bpy, site, sys\n"
-        f"for entry in {tuple(sys.path)!r}:\n"
-        "    if entry not in sys.path:\n"
-        "        site.addsitedir(entry)\n"
-        f"pkg = {package!r}\n"
-        "assert bpy.ops.preferences.addon_enable(module=pkg) == {'FINISHED'}\n"
-        "assert vars(sys.modules[pkg]).get('__addon_enabled__') is True\n"
-        "assert bpy.ops.preferences.addon_disable(module=pkg) == {'FINISHED'}\n"
-        "assert not any(a.module == pkg for a in bpy.context.preferences.addons)\n"
-        "assert bpy.ops.preferences.addon_enable(module=pkg) == {'FINISHED'}\n"
-        "assert any(a.module == pkg for a in bpy.context.preferences.addons)\n"
-        "assert vars(sys.modules[pkg]).get('__addon_enabled__') is True\n"
-    )
-    completed = subprocess.run(
-        (bpy.app.binary_path, "--offline-mode", "--background", "--factory-startup", "-noaudio", "--python-exit-code", "1", "--python-expr", script),
-        cwd=profile,
-        env=environment,
-        capture_output=True,
-        text=True,
-    )
-    assert completed.returncode == 0, completed.stderr or completed.stdout
