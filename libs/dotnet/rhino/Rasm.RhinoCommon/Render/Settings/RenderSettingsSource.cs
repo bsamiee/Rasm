@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.Traversals;
 using Rhino;
@@ -35,7 +36,9 @@ public closed record RenderSettingsSource {
             Detached { Scope: var scope } => read(scope),
         };
 
-    public static IO<RenderSettings> Snapshot(RhinoDoc doc) => Opened(doc, static scope => IO.lift(scope.Settings.Duplicate));
+    public static IO<RenderSettings> Snapshot(RhinoDoc doc) => Opened(doc, static scope => Copied(scope.Settings));
+
+    private static IO<RenderSettings> Copied(RenderSettings settings) => Scopes.Transfer(settings.Duplicate, copy => EffectList.OrderedLike(copy, settings).Map(copy));
 
     private static IO<T> Opened<T>(RhinoDoc doc, Func<RenderSettingsScope, IO<T>> body)
         => use(() => doc.RenderSettings).Bind(settings => body(new RenderSettingsScope(settings, doc.ModelUnits))).Bracket();
@@ -50,7 +53,7 @@ public closed record RenderSettingsSource {
                 let recording = document.UndoRecordingIsActive
                 from written in iff(
                     recording,
-                    IO.lift(edited.Duplicate).Bind(next => UndoRecords.Write(document, nameof(RhinoDoc.RenderSettings), Snapshot(document), settings => Assigned(document, settings), next)),
+                    Copied(edited).Bind(next => UndoRecords.Write(document, nameof(RhinoDoc.RenderSettings), Snapshot(document), settings => Assigned(document, settings), next)),
                     Assigned(document, edited)).As()
                 select unit).Bracket(),
             Section { Host: var host } => SectionModels.Write(host, Provider.RhinoSettings, data => (
@@ -74,7 +77,9 @@ public closed record RenderSettingsSource {
     public static Step<RenderSettings> Part<T>(Func<RenderSettings, T> part, params Seq<Step<T>> steps) where T : class, IDisposable
         => Step.Then<RenderSettings>(settings => use(() => part(settings)).Bind(held => EditStage.InPlace<T>().Apply(held, steps)).Map(_ => settings).Bracket());
 
-    private static IO<Unit> Assigned(RhinoDoc doc, RenderSettings settings) => IO.lift(() => ignore(doc.RenderSettings = settings));
+    private static IO<Unit> Assigned(RhinoDoc doc, RenderSettings settings)
+        => IO.lift(() => ignore(doc.RenderSettings = settings))
+            >> Opened(doc, scope => EffectList.OrderedLike(scope.Settings, settings));
 
     // --- [DICTIONARY]
 

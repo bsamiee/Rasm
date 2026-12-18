@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rhino;
+using Rhino.FileIO;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
 using Xunit;
@@ -25,7 +26,7 @@ public sealed class EffectListTests(Fixtures fixtures) {
 
     [Fact]
     public async Task RestoringACopiedStackRestoresTheHostSwitchesAndEffectOrder() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        RhinoDoc doc = await DocumentWithEffectsAsync();
         await RhinoHost.RunAsync((
             from saved in use(() => doc.RenderSettings)
             from snapshot in use(saved.Duplicate)
@@ -52,7 +53,7 @@ public sealed class EffectListTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AnUnknownEffectAbortsTheWholeLiveStackEdit() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        RhinoDoc doc = await DocumentWithEffectsAsync();
         (Guid id, bool on, bool shown) = await RhinoHost.RunAsync(IO.lift(() => {
             using RenderSettings settings = doc.RenderSettings;
             using PostEffectCollection effects = settings.PostEffects;
@@ -66,6 +67,16 @@ public sealed class EffectListTests(Fixtures fixtures) {
             using PostEffectCollection effects = settings.PostEffects;
             using PostEffectData target = effects.PostEffectDataFromId(id);
             Assert.Equal((on, shown), (target.On, target.Shown));
+        }).OnMainThread);
+    }
+
+    private async Task<RhinoDoc> DocumentWithEffectsAsync() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        return await RhinoHost.RunAsync(IO.lift(() => {
+            using File3dm model = Assert.IsType<File3dm>(File3dm.Read(Path.Join(AppContext.BaseDirectory, "Render", "Effects.3dm")));
+            using RenderSettings settings = model.Settings.RenderSettings;
+            doc.RenderSettings = settings;
+            return doc;
         }).OnMainThread);
     }
 }

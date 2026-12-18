@@ -26,6 +26,7 @@
 
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
+        <None Update="Render/Effects.3dm" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
