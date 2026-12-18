@@ -1,11 +1,11 @@
 ---
 name: phone
-description: "Use when work reads or drives the owner's paired iPhone from this Mac (screenshots, taps, typing, apps, URLs, pasteboard, settings, location, logs, files, metrics), covering devicectl, Device Hub's mirror driven through Rasad for taps and typing, pymobiledevice3 input when Device Hub cannot act, lock and owner steps, and Xcode's simulator-only DeviceInteraction tools"
+description: "Use when work reads or drives the owner's paired iPhone from this Mac (screenshots, taps, typing, apps, URLs, pasteboard, settings, location, logs, files, metrics), covering devicectl, pymobiledevice3 taps and typing that take no Mac focus, Device Hub's mirror read through Rasad, lock and owner steps, and Xcode's simulator-only DeviceInteraction tools"
 ---
 
 # [TOOL_PHONE]
 
-Mac reads the phone over CoreDevice on the same Wi-Fi or a cable, with nothing installed on the phone. `devicectl` runs every job it has a command for, `pymobiledevice3` adds element captions, Media files, live logs, and metrics, and Rasad drives taps and typing through the phone's mirror in Xcode's Device Hub. Jobs need phone settings Developer Mode, Developer > Enable UI Automation, and Safari > Advanced > Web Inspector and Remote Automation on.
+Mac reads the phone over CoreDevice on the same Wi-Fi or a cable, with nothing installed on the phone. `devicectl` runs every job it has a command for, `pymobiledevice3` adds taps, typing, element captions, Media files, live logs, and metrics, and Rasad reads the phone's live mirror in Xcode's Device Hub with that window behind. Jobs need phone settings Developer Mode, Developer > Enable UI Automation, and Safari > Advanced > Web Inspector and Remote Automation on.
 
 ## [01]-[TARGET]
 
@@ -28,7 +28,7 @@ devicectl device info displays -d <udid> -q -j - | jq -c '.result.displays[0] | 
 
 ## [02]-[JOBS]
 
-Taps, typing, and buttons run through Device Hub's mirror in [03], and this table holds every other job:
+Taps, typing, and buttons run over HID in [03], and this table holds every other job:
 
 | [INDEX] | [JOB]           | [COMMAND]                                                                                                             |
 | :-----: | :-------------- | :-------------------------------------------------------------------------------------------------------------------- |
@@ -64,41 +64,33 @@ Taps, typing, and buttons run through Device Hub's mirror in [03], and this tabl
 
 ## [03]-[TOUCH]
 
-Taps, typing, and buttons run through Device Hub's mirror, driven by Rasad (`DeviceHub` in `applications`), its focus change for the length of each act included. A press on the mirror lands on the phone at the same point, and Device Hub passes input only while its window is in front and the Mac's screen is unlocked.
+Taps, typing, and buttons reach the phone over `HID`, short for `pymobiledevice3 developer core-device universal-hid-service`, which takes no Mac focus and works while the Mac's screen is locked. Device Hub's mirror, read through Rasad (`DeviceHub` in `applications`), shows the screen they act on. Its window stays behind the owner's front application for the whole task, as Device Hub passes presses and keys to the phone only while in front.
 
 [STEPS]:
-1. Open: `applications` open `DeviceHub` (it opens behind), then press `View Screen` when the window shows no mirror
-2. Read: `view` of the window (`of` its reference) shows the live mirror from its backing store with Device Hub behind, pixels as `act` points
-3. Locate: take the target's center in that image, add `list-items` captions to tell lookalike controls apart
-4. Front: `applications` lists the front application, then open `DeviceHub` with `activate: true`
-5. Act: one `act` call holding every step, pointer presses with `hold: 0.15`, Device Hub's `Home` and `Rotate Left` buttons
-6. Type: in the same call, `Capture Keyboard` on, key steps, then `Capture Keyboard` off, as Device Hub sends every Mac key to the phone while on
-7. Return: next call opens the noted front application with `activate: true`, then `DeviceHub` without `activate`, as each open retargets the handle
-8. Verify: `view` the mirror again before the next act, as presses land on what moved during an animation
+1. Open: `applications` open `DeviceHub` without `activate` (it opens behind), then press `View Screen` when the window shows no mirror
+2. Read: `view` of the window (`of` its reference) shows the live mirror from its backing store with Device Hub behind
+3. Locate: `view` the phone screen's rectangle in that image (`of: [x, y, width, height]`), take the target's center `px`, `py` in the result, and add `list-items` captions to tell lookalike controls apart
+4. Act: `HID` commands at `x = round(px * 65535 / W)` and `y = round(py * 65535 / H)`, where `W` and `H` are the size of the image from step 3
+5. Verify: `view` the mirror again before the next act, as taps land on what moved during an animation
 
-Mirror cases:
-- Characters outside the Mac keyboard layout (emoji) -> `pasteboard copy` the text, press the field with `hold: 1`, and press Paste
-- Key steps type accented letters the layout holds and a wrong letter for emoji
-- Mirror shows "Error displaying screen contents" -> press its `Close`, then `View Screen`
-- Rasad drops its connection mid-call -> open `DeviceHub` again, set `Capture Keyboard` to off, then return focus, before any other step
-- Holding Escape for 1.2 s also ends keyboard capture
-
-### [03.1]-[HID_FALLBACK]
-
-HID input takes over at once when Device Hub cannot act: the Mac's screen is locked, the mirror keeps erroring after `Close` and `View Screen`, or an `act` on the mirror answers `unanswered` while Device Hub reads `active: false`, which no retry or `activate: true` open changes. `HID` stands for `pymobiledevice3 developer core-device universal-hid-service`, and coordinates run 0 to 65535, `x = round(px * 65535 / W)` and `y = round(py * 65535 / H)`, where `W` and `H` are the size of the image `px` and `py` were read from:
+`HID` coordinates run 0 to 65535 across the screen, and one command sends each gesture:
 
 | [INDEX] | [JOB]         | [COMMAND]                                                                                        |
 | :-----: | :------------ | :----------------------------------------------------------------------------------------------- |
 |  [01]   | Tap, scroll   | `HID tap -- <x> <y>`, `HID drag -- <x1> <y1> <x2> <y2>`, `HID multi-tap`, `HID multi-drag`       |
-|  [02]   | Gesture batch | `printf 'tap <x> <y>\nsleep 0.5\ndrag <x1> <y1> <x2> <y2>\n' \| HID session`                     |
-|  [03]   | Type, keys    | `HID type '<ascii>'`, `HID key enter\|backspace\|escape\|tab\|left\|right\|up\|down --count <n>` |
-|  [04]   | Buttons       | `pymobiledevice3 developer core-device hid button home\|volume-up\|volume-down\|mute\|siri`      |
+|  [02]   | Long press    | `HID drag --duration 1 -- <x> <y> <x> <y>`                                                       |
+|  [03]   | Gesture batch | `printf 'tap <x> <y>\nsleep 0.5\ndrag <x1> <y1> <x2> <y2>\n' \| HID session`                     |
+|  [04]   | Type, keys    | `HID type '<ascii>'`, `HID key enter\|backspace\|escape\|tab\|left\|right\|up\|down --count <n>` |
+|  [05]   | Buttons       | `pymobiledevice3 developer core-device hid button home\|volume-up\|volume-down\|mute\|siri`      |
 
 - `HID drag` scrolls, `HID swipe` moves a pointer with no contact and scrolls nothing
 - `HID session` opens one input stream for a whole batch, where back-to-back single calls each open their own
 - `HID type` sends printable ASCII alone, turns a newline into Return, and drops or doubles a character in some composers (ChatGPT)
 - Long strings lose characters in one `HID type`, so text goes in `HID type` calls of at most 7 characters, 0.4 s apart
 - One-use codes typed over HID get compared with a screenshot of their field before submit, as a wrong character spends the code
+- Characters outside printable ASCII (accents, emoji) -> `pasteboard copy` the text, long-press the field, and tap Paste
+- Mirror shows "Error displaying screen contents" -> press its `Close`, then `View Screen`
+- Mirror still erroring after `Close` and `View Screen` -> `devicectl device capture screenshot` supplies the image of step 3
 
 ## [04]-[CHANGES]
 
