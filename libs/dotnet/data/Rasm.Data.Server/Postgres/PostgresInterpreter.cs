@@ -40,7 +40,7 @@ internal sealed record TextTag(string Value) {
 
     internal static Fin<Seq<TextTag>> From(Seq<(string Kind, string Value)> tags)
         => Fault.Unless(!tags.Exists(static tag => tag.Kind.Contains(Separator, StringComparison.Ordinal)), DataReason.Invalid, tags)
-            .Map(_ => tags.Map(static tag => new TextTag($"{tag.Kind}{Separator}{tag.Value}")).Strict());
+            .Map(_ => tags.Distinct().Map(static tag => new TextTag($"{tag.Kind}{Separator}{tag.Value}")).Strict());
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -67,16 +67,18 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             from written in Sources.Written.ValueIO
             from caught in when(
                 route is SqlAccess.Read && Sources.Replicated && written > default(NpgsqlLogSequenceNumber),
-                Reached(db, written, Sources.Address.Limits.Statement, TargetSessionAttributes.PreferStandby))
+                Reached(connection, written, Sources.Address.Limits.Statement, TargetSessionAttributes.PreferStandby))
             from value in isolation.Match(Some: level => Transacted(connection, level, options, body), None: () => body(db))
             from noted in when(access is SqlAccess.Write, Noted(db))
             select value);
     }
 
     private IO<T> Connected<T>(SqlAccess access, Func<NpgsqlConnection, DataConnection, IO<T>> body)
-        => IO.liftVAsync(env => Sources[access].OpenConnectionAsync(env.Token)).Using(connection =>
+        => Connection(access).Using(connection =>
             IO.lift(() => new DataConnection(Sources.Options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false)))
                 .Using(db => body(connection, db)));
+
+    private IO<NpgsqlConnection> Connection(SqlAccess access) => IO.liftVAsync(env => Sources[access].OpenConnectionAsync(env.Token));
 
     private IO<T> Transacted<T>(NpgsqlConnection connection, IsolationLevel level, NpgsqlTransactionOptions options, Func<DataConnection, IO<T>> body)
         => IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)).Using(transaction =>
@@ -100,13 +102,18 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 from backend in Scalar<int>(db, "SELECT pg_backend_pid()")
                 let connection = (NpgsqlConnection)db.OpenDbConnection()
                 from direct in guard<Error>(backend == connection.ProcessID, () => Fault.Of(DataReason.Unsupported, (Backend: backend, Client: connection.ProcessID)))
-                from bounded in Run(db, $"SET lock_timeout = '{Milliseconds(Sources.Address.Limits.Lock)}'; SET statement_timeout = 0; SET transaction_timeout = 0")
                 let key = unchecked((int)ContentKeys.Of("schema", hash => hash.Text(Sources.Address.DatabaseSchema)))
-                from value in IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
-                    _ => from result in run(db, at)
-                         from noted in Noted(db)
-                         select result,
-                    _ => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit()))
+                from value in Scalar<string>(db, """
+                    SELECT format('SET lock_timeout = %L; SET statement_timeout = %L; SET transaction_timeout = %L',
+                        current_setting('lock_timeout'), current_setting('statement_timeout'), current_setting('transaction_timeout'))
+                    """).Using(
+                    _ => Run(db, $"SET lock_timeout = '{Milliseconds(Sources.Address.Limits.Lock)}'; SET statement_timeout = 0; SET transaction_timeout = 0")
+                        .Bind(_ => IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
+                            _ => from result in run(db, at)
+                                 from noted in Noted(db)
+                                 select result,
+                            _ => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit()))),
+                    restore => Run(db, restore).Map(unit).Uninterrupted)
                 select value),
             scope: scope);
 
@@ -126,12 +133,14 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     internal Fin<IO<IO<Unit>>> WaitForReplay(NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, Option<Scope> scope)
         => Fault.Unless(scope.IsNone && AmbientScope.IsNone, DataReason.Unsupported, (Scope: scope, Operation: nameof(PostgresAddress.WaitForLsn)))
-            .Map(_ => when(Sources.Replicated, Connected(SqlAccess.Read, (_, db) => Reached(db, lsn, timeout, TargetSessionAttributes.Standby))).As()
+            .Map(_ => when(Sources.Replicated, Connection(SqlAccess.Read).Using(connection => Reached(connection, lsn, timeout, TargetSessionAttributes.Standby))).As()
                 .MapFail(Faulted)
                 .Map(IO.pure));
 
-    private static IO<Unit> Reached(DataConnection db, NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, TargetSessionAttributes target)
-        => from status in Scalar<string>(db, $"WAIT FOR LSN '{lsn}' WITH (TIMEOUT '{Milliseconds(timeout)}', NO_THROW)")
+    private static IO<Unit> Reached(NpgsqlConnection connection, NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, TargetSessionAttributes target)
+        => from status in IO.lift(() => new NpgsqlCommand($"WAIT FOR LSN '{lsn}' WITH (TIMEOUT '{Milliseconds(timeout)}', NO_THROW)", connection) {
+                   CommandTimeout = 0,
+               }).Using(command => IO.liftAsync(env => command.ExecuteScalarAsync(env.Token)))
            from replayed in guard<Error>(
                status is "success" || (target, status) is (TargetSessionAttributes.PreferStandby, "not in recovery"),
                () => Fault.Of(DataReason.Unavailable, (Lsn: lsn, Status: status)))

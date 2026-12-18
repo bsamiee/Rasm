@@ -182,7 +182,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
 
     public static Operation<Unit> WaitForLsn(NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout)
         => Operation.For<PostgresInterpreter, Unit>(Replay.Once, (postgres, scope) => Fault
-            .Unless(timeout >= NodaTime.Duration.FromMilliseconds(1), DataReason.Invalid, (Lsn: lsn, Timeout: timeout))
+            .Unless(timeout.TotalMilliseconds is >= 1d and <= int.MaxValue, DataReason.Invalid, (Lsn: lsn, Timeout: timeout))
             .Bind(_ => postgres.WaitForReplay(lsn, timeout, scope)));
 
     // --- [TABLES]
