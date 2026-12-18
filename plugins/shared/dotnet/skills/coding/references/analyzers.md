@@ -13,8 +13,9 @@ Checks go to the first owner able to state them, as each later owner costs a pac
 Custom packages take one shape:
 - Folders group analyzers by field (code standards, host SDKs), each field one category the descriptors name
 - One file holds every `DiagnosticDescriptor`, its ID ranges grouped by field
-- Code fixes sit beside their analyzer in a separate assembly, as the analyzer assembly loads into every build and fixes load into the editor alone
-- Analyzer and fix assemblies compile the descriptors and the stored edit type as shared source, and every rule decision stays in the analyzer
+- Code fixes compile into their analyzer's assembly, as compilers instantiate the `[DiagnosticAnalyzer]` types metadata names and load no fix
+- Analyzer types each carry `[DiagnosticAnalyzer]`, as `Assembly.GetTypes` loads fix types and fails in a compiler without Workspaces
+- `roslyn_correctness.assembly_reference_validation = relaxed` replaces RS1038, which reports any Workspaces reference, with RS1022 on analyzer types
 - Banned-symbol lists are `buildTransitive` `AdditionalFiles` named `BannedSymbols.*.txt`, a list for libraries alone conditioned on `OutputType`
 - Member lists a rule reads are `AdditionalFiles` of one documentation id per line, so each package states its own members
 - `CompilerVisibleProperty` items in `buildTransitive` props expose MSBuild properties a rule reads through `AnalyzerConfigOptionsProvider`
@@ -45,8 +46,7 @@ Compilation-start state holds resolved symbols and compilation-dependent caches,
 - Descriptors reported at compilation end alone hold `WellKnownDiagnosticTags.CompilationEnd`, and a type-scoped rule reports live in editors
 - `GeneratedCodeAnalysisFlags.Analyze` enables callbacks in generated code, and `ReportDiagnostics` controls findings located there
 - `AnalyzerConfigOptionsProvider` answers per syntax tree and additional file, and global options hold none of those values
-- `SpecificDiagnosticOptions` and `SyntaxTreeOptionsProvider.TryGetGlobalDiagnosticValue` state each rule's severity when a compilation starts
-- Rules off there register no action unless `TryGetDiagnosticValue` turns one on for a tree, as filtering reported diagnostics saves no work
+- Each rule group is one `[DiagnosticAnalyzer]`, which the driver skips when its options turn every rule off and times apart
 
 ## [03]-[BINDING]
 
@@ -85,7 +85,8 @@ internal static class Contracts {
 Shared facts are collected once at their narrowest common scope, in place of a whole-body walk per operation:
 - Callback contexts supply graphs the driver builds once per body and frees (`OperationAnalysisContext.GetControlFlowGraph`)
 - Syntax filters run before a graph is asked for, and `ControlFlowGraph.Create` builds a second one the rule then owns
-- `Descendants` and `DescendantsAndSelf` iterate with an explicit stack and enter nested functions, and `OperationWalker` recurses
+- `Descendants` and `DescendantsAndSelf` iterate with an explicit stack and enter nested functions unless `descendIntoChildren` stops them
+- `OperationWalker` recurses, and a full walk filtered after the fact pays for every node a predicate would skip
 - Nested functions take local-function or anonymous-function graphs from their parent graph
 - Delegate targets and captured values follow the definitions reaching each invocation
 - `ControlFlowGraph` holds lowered operations distinct from `OriginalOperation`, and one syntax span can name more than one of them
@@ -104,7 +105,8 @@ Cached facts serve repeated consumers of the same semantic inputs:
 - Caches are state of the compilation start action, freed with its compilation, where a static table outlives every snapshot an editor analyzes
 - Concurrent dictionary factories can rerun, and each computes one value holding every related fact
 - `Lazy` caches a canceled computation as its exception, and a cache publishes completed answers alone, absence included
-- `SyntaxTreeValueProvider` takes no cancellation token and turns a callback exception into a failed lookup
+- `AdditionalTextValueProvider`, `SourceTextValueProvider`, and `SyntaxTreeValueProvider` cache a decode across compilations through `TryGetValue`
+- Value providers take no cancellation token and turn a callback exception into a failed lookup
 - Long traversals observe the callback token and propagate its cancellation to Roslyn
 
 ## [06]-[EDITS]
