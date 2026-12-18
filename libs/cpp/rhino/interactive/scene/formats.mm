@@ -252,8 +252,8 @@ auto length_value(const Stated& stated, const ON_wString& text, const ON_ParseSe
     const ON_wString tail = dimension > 1 || units.IsCustomUnitSystem() ? power_of(dimension, units) : ON_wString{};
     const bool named = tail.IsNotEmpty() && std::wstring_view{text}.ends_with(std::wstring_view{tail});
     return dimension > 1 || !units.IsSet() || named ? number_value(text.Left(text.Length() - (named ? tail.Length() : 0)), settings)
-                                                    : parse_with(text, [&](const wchar_t* characters, int count, ON_ParseSettings* results, double* value) {
-                                                          return ON_ParseLengthExpression(characters, count, settings, units, value, results, nullptr);
+                                                    : parse_with(text, [&](const wchar_t* characters, int, ON_ParseSettings* results, double* value) {
+                                                          return ON_ParseLengthExpression(characters, -1, settings, units, value, results, nullptr);
                                                       });
 }
 

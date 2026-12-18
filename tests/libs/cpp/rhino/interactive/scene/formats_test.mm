@@ -197,7 +197,7 @@ TEST_CASE_METHOD(test::Headless_document, "Fractional labels retain the denomina
     };
     rows.strings = {{key_of({}), ON_wString{}}};
     const ON_wString label = tick_writer_of(rows, {.step = step * scale, .marks = {}, .format = 0U, .reserved = 0U}, *document)({.value = value * scale, .index = 0.0});
-    CAPTURE(step, value, label);
+    CAPTURE(step, value, ON_String{label.Array()}.Array());
     CHECK(std::wstring_view{label}.contains(fraction));
     const auto parsed = parse(rows, rows.formats.front(), label, *document);
     REQUIRE(parsed.has_value());
