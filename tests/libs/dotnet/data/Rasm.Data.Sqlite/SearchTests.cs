@@ -46,6 +46,19 @@ public sealed class SqliteSearchTests(Fixtures fixtures) : SearchTests("unicode6
         Assert.Empty(await store.Run(SearchIndex.Query<Sheet>(oak, 2)).RunAsync(token));
         _ = await store.Run(SearchIndex.Rebuild<Sheet>()).RunAsync(token);
         Assert.Equal(1, Assert.Single(await store.Run(SearchIndex.Query<Sheet>(oak, 2)).RunAsync(token)).Value.Id);
+
+        await using SqliteConnection external = new(new SqliteConnectionStringBuilder { DataSource = path.To(), Pooling = false }.ConnectionString);
+        await external.OpenAsync(token);
+        await using SqliteCommand remove = new("DROP TRIGGER words_ai; DROP TABLE words", external);
+        _ = await remove.ExecuteNonQueryAsync(token);
+        Seq<SchemaStep> plan = await store.Run(StoreSchema.Reconcile(SchemaMode.PlanOnly)).RunAsync(token);
+        Assert.Contains(plan, static step => step is SchemaStep.Create { ObjectName: "words" });
+        Assert.Contains(plan, static step => step is SchemaStep.Create { ObjectName: "words_ai" });
+        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        Assert.Equal(1, Assert.Single(await store.Run(SearchIndex.Query<Sheet>(oak, 2)).RunAsync(token)).Value.Id);
+
+        _ = await store.Run(Tables.Write<Sheet>(WriteMode.Insert, [new(3, "oak", "timber")])).RunAsync(token);
+        Assert.Equal([1, 3], (await store.Run(SearchIndex.Query<Sheet>(oak, 2)).RunAsync(token)).AsEnumerable().Select(static hit => hit.Value.Id).Order());
     }
 
     [Fact]

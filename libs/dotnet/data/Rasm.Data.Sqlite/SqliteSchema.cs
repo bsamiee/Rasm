@@ -145,10 +145,13 @@ internal sealed record SqliteVector(string Name, ColumnDescriptor Column, int Di
             + $"FROM {table.Quoted()} WHERE {Column.ColumnName.Quoted()} IS NOT NULL",
         ];
 
-    internal string Missing(string table, string rowId)
+    internal string MembershipFindings(string table, string rowId)
         => $"""
-            SELECT {Name.Quoted('\'')}, 'row ' || rowid || ' of ' || {table.Quoted('\'')} || ' is not indexed' FROM (
-                SELECT {rowId.Quoted()} AS rowid FROM {table.Quoted()} WHERE {Column.ColumnName.Quoted()} IS NOT NULL EXCEPT SELECT rowid FROM {Name.Quoted()})
+            SELECT {Name.Quoted('\'')}, 'row ' || rowid || ' of ' || {table.Quoted('\'')} || ' is not indexed'
+            FROM (SELECT {rowId.Quoted()} AS rowid FROM {table.Quoted()} WHERE {Column.ColumnName.Quoted()} IS NOT NULL EXCEPT SELECT rowid FROM {Name.Quoted()})
+            UNION ALL
+            SELECT {Name.Quoted('\'')}, 'row ' || rowid || ' has no vector in ' || {table.Quoted('\'')}
+            FROM (SELECT rowid FROM {Name.Quoted()} EXCEPT SELECT {rowId.Quoted()} FROM {table.Quoted()} WHERE {Column.ColumnName.Quoted()} IS NOT NULL)
             """;
 }
 
@@ -381,23 +384,50 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
     internal IO<Seq<SchemaStep>> Reconcile(DataConnection db, SchemaMode mode)
         => mode switch {
             SchemaMode.PlanOnly => Planned(db).Map(static plan => plan.Steps.Map(static row => row.Step).Strict()),
-            SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild => db.Executed("PRAGMA foreign_keys = OFF;")
-                .Bind(_ => Applied(db, mode))
-                .Ensuring(db.Executed("PRAGMA foreign_keys = ON;")),
+            SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild =>
+                from handle in IO.lift(() => SqliteDatabase.Handle((SqliteConnection)db.OpenDbConnection()))
+                from applied in (from saved in ForeignKeys(handle, -1)
+                                 from disabled in use(ForeignKeys(handle, 0), _ => ForeignKeys(handle, saved).Map(static _ => unit))
+                                 from steps in Applied(db, mode)
+                                 select steps).Bracket()
+                select applied,
         };
+
+    private static IO<int> ForeignKeys(sqlite3 handle, int enabled)
+        => IO.lift(() => {
+            int code = raw.sqlite3_db_config(handle, raw.SQLITE_DBCONFIG_ENABLE_FKEY, enabled, out int current);
+            SqliteException.ThrowExceptionForRC(code, handle);
+            return current;
+        });
 
     private IO<(Seq<(Phase Phase, SchemaStep Step)> Steps, Seq<SqliteObject> Recorded, HashSet<(SqliteObjectKind Kind, string Name)> Attached)> Planned(DataConnection db)
         => from exists in IO.liftAsync(env => db.ExecuteAsync<long>(
-               "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = @ledger)",
+               "SELECT EXISTS(SELECT 1 FROM main.sqlite_schema WHERE type = 'table' AND name = @ledger)",
                env.Token,
                new DataParameter("ledger", db.MappingSchema.GetEntityDescriptor(typeof(SqliteObject)).Name.Name)))
            from recorded in exists is 0 ? IO.pure<SqliteObject[]>([]) : IO.liftAsync(env => db.GetTable<SqliteObject>().ToArrayAsync(env.Token))
            from columns in IO.liftAsync(env => db.QueryToArrayAsync(
                static row => (Table: row.GetString(0), Name: row.GetString(1)),
-               "SELECT l.name, x.name FROM pragma_table_list AS l, pragma_table_xinfo(l.name) AS x WHERE l.schema = 'main' AND l.type = 'table'",
+               "SELECT l.name, x.name FROM pragma_table_list AS l, pragma_table_xinfo(l.name, l.schema) AS x WHERE l.schema = 'main' AND l.type = 'table'",
                env.Token))
+           from attachments in IO.liftAsync(env => db.QueryToArrayAsync(
+               static row => (Type: row.GetString(0), Table: row.GetString(1), Name: row.GetString(2)),
+               """
+               SELECT type, tbl_name, name FROM main.sqlite_schema WHERE type IN ('index', 'trigger') AND sql IS NOT NULL
+               UNION ALL
+               SELECT type, name, name FROM pragma_table_list WHERE schema = 'main' AND type = 'virtual'
+               """,
+               env.Token))
+           let live = toHashSet(attachments)
+           let present = toSeq(recorded).Filter(row => row.Kind switch {
+               SqliteObjectKind.Index => live.Contains(("index", row.Owner, row.Name)),
+               SqliteObjectKind.Trigger => live.Contains(("trigger", row.Owner, row.Name)),
+               SqliteObjectKind.Lexical => live.Contains(("virtual", row.Name, row.Name)),
+               SqliteObjectKind.Vector => Vec0.IsNone || live.Contains(("virtual", row.Name, row.Name)),
+               SqliteObjectKind.Table or SqliteObjectKind.Column or SqliteObjectKind.NotNull or SqliteObjectKind.Check or SqliteObjectKind.RowId => true,
+           })
            let plan = Plan(
-               toSeq(recorded),
+               present,
                toHashMap(columns
                    .ToLookup(static column => column.Table, static column => column.Name, StringComparer.Ordinal)
                    .Select(static table => (table.Key, toHashSet(table)))))
@@ -469,7 +499,7 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                    SELECT 'database' AS "Subject", integrity_check AS "Reason" FROM pragma_integrity_check WHERE integrity_check <> 'ok'
                    UNION ALL
                    SELECT "table", 'row ' || coalesce(rowid, '') || ' refers to no row of ' || parent FROM pragma_foreign_key_check
-                   """.Cons(toSeq(Tables.Values).Choose(static table => table.Vector.Map(vector => vector.Missing(table.Descriptor.Name.Name, table.RowId))))),
+                   """.Cons(toSeq(Tables.Values).Choose(static table => table.Vector.Map(vector => vector.MembershipFindings(table.Descriptor.Name.Name, table.RowId))))),
                env.Token))
                from lexical in toSeq(Tables.Values)
                    .Choose(static table => table.Lexical)

@@ -36,11 +36,17 @@ public sealed class SchemaTests(Fixtures fixtures) {
         SqliteAddress database = new(path, s_invoices);
         await using (Store store = await database.Open(s_now).RunAsync(token)) {
             _ = await store.Run(Tables.Write<Invoice>(WriteMode.Insert, [new(1, "first", 9007199254740993.01m), new(2, "second", -0.01m)])).RunAsync(token);
-            Assert.True(new FileInfo(path.To() + "-wal").Length > 0);
+            string wal = path.To() + "-wal";
+            long length = new FileInfo(wal).Length;
+            Assert.True(length > 0);
+            (int log, int checkpointed) = await store.Run(SqliteAddress.Checkpoint(SqliteCheckpoint.Noop)).RunAsync(token);
+            Assert.True(log > 0);
+            Assert.InRange(checkpointed, 0, log);
+            Assert.Equal(length, new FileInfo(wal).Length);
             _ = await store.Run(SqliteAddress.Backup(snapshot)).RunAsync(token);
             _ = await store.Run(Tables.Delete(Filter.Compare(static (Invoice row) => row.Id, 1))).RunAsync(token);
             _ = await store.Run(SqliteAddress.Checkpoint(SqliteCheckpoint.Truncate)).RunAsync(token);
-            Assert.Equal(0, new FileInfo(path.To() + "-wal").Length);
+            Assert.Equal(0, new FileInfo(wal).Length);
         }
 
         await using SqliteConnection copy = new(new SqliteConnectionStringBuilder { DataSource = snapshot.To(), Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString);
@@ -159,8 +165,8 @@ public sealed class SchemaTests(Fixtures fixtures) {
         ]));
         SqliteAddress database = new(path, linked);
         Operation<Seq<SchemaStep>> rebuild = StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild);
-        await using (Store refused = await database.Open(s_now).RunAsync(token))
-            _ = await Expect.FailReasonAsync(refused.Run(rebuild), DataReason.SchemaBlocked);
+        await using Store repaired = await database.Open(s_now).RunAsync(token);
+        _ = await Expect.FailReasonAsync(repaired.Run(rebuild), DataReason.SchemaBlocked);
 
         await using (SqliteConnection db = new(new SqliteConnectionStringBuilder { DataSource = path.To(), Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString)) {
             await db.OpenAsync(token);
@@ -168,7 +174,6 @@ public sealed class SchemaTests(Fixtures fixtures) {
             Assert.Equal(7L, await query.ExecuteScalarAsync(token));
         }
 
-        await using Store repaired = await database.Open(s_now).RunAsync(token);
         _ = await repaired.Run(Tables.Write<Invoice>(WriteMode.Insert, [new(7, "restored", 1m)])).RunAsync(token);
         Assert.Contains(await repaired.Run(rebuild).RunAsync(token), static step => step is SchemaStep.Rebuild);
         _ = await Expect.FailReasonAsync(repaired.Run(Tables.Delete(Filter.Compare(static (Invoice row) => row.Id, 7))), DataReason.Invalid);

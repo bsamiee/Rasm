@@ -26,6 +26,10 @@ internal sealed record SqliteDatabase(SqliteAddress Address, SqlDialect Dialect,
     internal DataOptions Options { get; } = new DataOptions().UseMappingSchema(Schema.Mapping)
         .UseBulkCopyMaxParametersForBatch(raw.sqlite3_limit(Writer.Handle, raw.SQLITE_LIMIT_VARIABLE_NUMBER, -1));
 
+    internal static Fin<sqlite3> Handle(SqliteConnection connection)
+        => Optional(connection.Handle).Filter(static held => !held.IsClosed && !held.IsInvalid)
+            .ToFin(Fault.Of(DataReason.Unavailable, typeof(SqliteConnection)));
+
     public ValueTask DisposeAsync()
         => new(use(IO.liftAsync(env => Gate.EnterAsync(env.Token)))
             .Bind(_ => IO.lift(() => new DataConnection(Options.UseConnection(Dialect.Provider, Writer, disposeConnection: true))).Using(db =>
@@ -102,9 +106,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     private static IO<SqliteConnection> Connected(string source, Option<string> vec0, Option<int> busyTimeoutMs)
         => (from connection in use(() => new SqliteConnection(source))
             from opened in IO.liftAsync(env => connection.OpenAsync(env.Token).ToUnit())
-            from handle in IO.lift(Optional(connection.Handle)
-                .Filter(static held => !held.IsClosed && !held.IsInvalid)
-                .ToFin(Fault.Of(DataReason.Unavailable, typeof(SqliteConnection))))
+            from handle in IO.lift(SqliteDatabase.Handle(connection))
             from timed in busyTimeoutMs.Traverse(ms => Timeout(handle, ms)).As()
             from extended in vec0.Traverse(module => Load(connection, handle, module)).As()
             select connection).BracketFail();
@@ -165,23 +167,15 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                select published;
     }
 
-    internal Fin<IO<IO<(int LogPages, int CheckpointedPages)>>> Checkpoint(SqliteCheckpoint mode, Option<Scope> scope) {
-        return (Fault.Unless(Enum.IsDefined(mode), DataReason.Invalid, (typeof(SqliteAddress), mode)),
-                Database.Address.Path.ToFin(Fault.Of(DataReason.Unsupported, (typeof(SqliteAddress), mode))),
-                Optional(Database.Writer.Handle)
-                    .Filter(static held => !held.IsClosed && !held.IsInvalid)
-                    .ToFin(Fault.Of(DataReason.Unavailable, (typeof(SqliteAddress), mode))))
-            .Apply(static (_, _, handle) => handle)
-            .As()
-            .Bind(Planned);
-
-        Fin<IO<IO<(int LogPages, int CheckpointedPages)>>> Planned(sqlite3 handle)
-            => Session(SqlAccess.Direct, (_, _) => IO.lift(() => {
-                int code = raw.sqlite3_wal_checkpoint_v2(handle, Database.Writer.Database, (int)mode, out int log, out int moved);
-                SqliteException.ThrowExceptionForRC(code, handle);
-                return (LogPages: log, CheckpointedPages: moved);
-            }), scope: scope);
-    }
+    internal Fin<IO<IO<(int LogPages, int CheckpointedPages)>>> Checkpoint(SqliteCheckpoint mode, Option<Scope> scope)
+        => from valid in Fault.Unless(Enum.IsDefined(mode), DataReason.Invalid, (typeof(SqliteAddress), mode))
+           from onDisk in Fault.Unless(Database.Address.Path.IsSome, DataReason.Unsupported, (typeof(SqliteAddress), mode))
+           from plan in Session(SqlAccess.Direct, (_, _) => IO.lift(() => SqliteDatabase.Handle(Database.Writer)).Map(handle => {
+               int code = raw.sqlite3_wal_checkpoint_v2(handle, Database.Writer.Database, (int)mode, out int log, out int moved);
+               SqliteException.ThrowExceptionForRC(code, handle);
+               return (LogPages: log, CheckpointedPages: moved);
+           }), scope: scope)
+           select plan;
 
     // --- [SCHEMA]
 
