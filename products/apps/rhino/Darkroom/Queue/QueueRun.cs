@@ -280,19 +280,21 @@ internal static partial class QueueRun {
                         }).IfNone(() => entry.Job)
                         from kept in job.Run(doc, session =>
                             patch.Match(
-                            Some: part => Patched(entry, part, settings, stamp, session),
-                            None: () =>
-                                from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
-                                from looks in LookLibrary.Of(doc).Read
-                                from run in DarkroomEffect.Definition.Run(Some(doc), entry.Stack(looks.Head.IfNone(LookLibrary.Empty), stack))
-                                from camera in session.Camera
-                                from graded in use(GradedFrame.Open(run, session, camera))
-                                from saved in KeptFrames.Keep(entry.Id, 0, graded, settings.KeptSide, Some(stamp))
-                                select saved)
+                                Some: part => Patched(entry, part, settings, stamp, session),
+                                None: () => Kept(doc, entry, settings, stamp, session))
                             .Bind(_ => DarkroomState.Write(doc, view => view with { Entry = Some(entry.Id), Moment = 0 })))
                         select unit
            from started in IO.lift(() => ignore(Session.StartAsync(render.Bracket().OnMainThread.Ensuring(s_beats.SwapIO(static count => count + 1).Map(unit)))))
            select unit;
+
+    private static IO<Unit> Kept(RhinoDoc doc, QueuedRender entry, QueueSettings settings, DocumentStamp stamp, RenderSession session)
+        => from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
+           from looks in LookLibrary.Of(doc).Read
+           from run in DarkroomEffect.Definition.Run(Some(doc), entry.Stack(looks.Head.IfNone(LookLibrary.Empty), stack))
+           from camera in session.Camera
+           from graded in use(GradedFrame.Open(run, session, camera))
+           from saved in KeptFrames.Keep(entry.Id, 0, graded, settings.KeptSide, Some(stamp))
+           select saved;
 
     private static IO<Unit> Patched(QueuedRender entry, (GradedFrame Prior, Rectangle Window) part, QueueSettings settings, DocumentStamp stamp, RenderSession session)
         => (from result in use(KeptFrames.Patch(entry.Id, 0, part.Prior, session.Frame, part.Window, settings.KeptSide, Some(stamp)))
