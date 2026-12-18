@@ -29,10 +29,7 @@ namespace Darkroom.Interface;
 
 internal static class DarkroomPanes {
     internal static Func<string, Option<Icon>> IconFor { get; } =
-        memoUnsafe(static (string name) => Icon.Embedded(typeof(DarkroomPanes).Assembly, name).ToOption().Map<Icon>(static icon => icon switch {
-            Icon.Art art => art with { Tinted = true },
-            Icon.Outlined outline => outline,
-        }));
+        memoUnsafe(static (string name) => Icon.Embedded(typeof(DarkroomPanes).Assembly, name).ToOption());
     private static readonly StyleRole s_tile = new();
     private static readonly StyleRole s_words = new();
     private static readonly StyleRole s_veil = new();
