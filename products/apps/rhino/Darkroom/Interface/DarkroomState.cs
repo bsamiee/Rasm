@@ -274,14 +274,14 @@ internal sealed record DarkroomState(
         StateSource<DarkroomView> view = ViewOf(doc);
         StateSource<DarkroomState> state = StateSource.Join(
             StateSource.Join(StateSource.Join(
-                StackEffect.Of<DarkroomEffect>(doc), LookLibrary.ActiveLook(doc), LookLibrary.Of(doc), RenderQueue.Of(doc), DeliveryReading.Of(doc), view,
-                static (stack, active, looks, queue, delivery, shown) => (Stack: stack, Active: active, Looks: looks, Queue: queue, Delivery: delivery, View: shown),
+                DarkroomSnapshot.Of(doc), LookLibrary.Of(doc), RenderQueue.Of(doc), DeliveryReading.Of(doc), view,
+                static (grade, looks, queue, delivery, shown) => (Grade: grade, Looks: looks, Queue: queue, Delivery: delivery, View: shown),
                 static parts => parts),
                 QueueRun.Reading.State(doc), static (parts, run) => (Parts: parts, Run: run), static held => held.Parts),
             PictureReading.Of(doc, view),
-            (held, picture) => new DarkroomState(doc, held.Parts.Stack, held.Parts.Active, held.Parts.Looks,
+            (held, picture) => new DarkroomState(doc, held.Parts.Grade.Stack, held.Parts.Grade.ActiveLook, held.Parts.Looks,
                 held.Parts.Queue, held.Run, held.Parts.Delivery, picture, held.Parts.View),
-            static room => (Parts: (room.Stack, room.ActiveLook, room.Looks, room.Queue, room.Delivery, room.View), room.Run));
+            static room => (Parts: (new DarkroomSnapshot(room.Stack, room.ActiveLook), room.Looks, room.Queue, room.Delivery, room.View), room.Run));
         PictureCache cache = PictureCache.Of(doc);
         return state with { Read = state.Read.Bind(rooms => rooms.MapM(room => cache.Standing(room).Bind(DeliveryReading.WithPlan))) };
     }

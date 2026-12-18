@@ -4,10 +4,12 @@ using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.UI.Editing;
 using Rhino;
+using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Render.Effects;
 
@@ -59,9 +61,9 @@ public static class StackEffect {
                     select unit, echo: true)
                 .Map(unit));
 
-    public static IO<Unit> Write<TSelf>(RhinoDoc doc, EffectChain stack) where TSelf : StackEffect<TSelf>, IDefined<StackDefinition>, new()
+    public static IO<Unit> Write<TSelf>(RhinoDoc doc, EffectChain stack, params Seq<Step<RenderSettings>> steps)
+        where TSelf : StackEffect<TSelf>, IDefined<StackDefinition>, new()
         => from edit in IO.lift(ListEdit.State<TSelf, EffectChain>(stack))
-           from edited in EffectList.Edit(doc, edit)
-           from included in ChannelRequest.Include(doc, stack.Channels)
-           select unit;
+           from written in RenderSettingsSource.Edit(doc, [EffectList.Staged(edit), ChannelRequest.Including(stack.Channels), .. steps])
+           select written;
 }

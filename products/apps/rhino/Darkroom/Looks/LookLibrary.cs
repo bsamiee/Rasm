@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
@@ -194,13 +195,8 @@ internal sealed record LookLibrary {
 
     public static IO<Unit> Apply(RhinoDoc doc, Look look, string commitName)
         => from missing in IO.lift(() => MissingFiles(doc, look)).OnMainThread
-           from applied in Commits.Commit(doc, commitName,
-               from before in DarkroomSnapshot.Read(doc)
-               from stack in IO.lift(look.On(before.Stack, missing))
-               let active = look is Look.Stack ? Some(look.Id) : before.ActiveLook
-               from changed in new DarkroomSnapshot(stack, active).Write(doc)
-               select unit, echo: true)
-           from refreshed in s_edited.SwapIO(static ticks => ticks + 1)
+           from applied in DarkroomSnapshot.Of(doc).Write(new Commit<DarkroomSnapshot>(commitName, before => look.On(before.Stack, missing)
+               .Map(stack => new DarkroomSnapshot(stack, look is Look.Stack ? Some(look.Id) : before.ActiveLook))))
            from warned in IO.lift(() => missing.Iter(static path => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture,
                "Notice.Look.MissingFile", ("file", Path.GetFileName(path)))))).OnMainThread
            select unit;
@@ -208,7 +204,7 @@ internal sealed record LookLibrary {
     public static IO<Unit> Edit(RhinoDoc doc, LookEdit edit, string commitName)
         => Written(doc, new(commitName, library => library.Applied(edit)), edit is LookEdit.Saved { Look: Look.Stack stack } ? Some(stack) : None);
 
-    private static Source<Unit> Documents(RhinoDoc doc) => (DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.UndoRedone.In(doc).Signal() + HostEvent.Of(s_edited).Signal()).Feed;
+    private static Source<Unit> Documents(RhinoDoc doc) => (EffectList.Changed(doc) + HostEvent.Of(s_edited).Signal()).Feed;
 
     private static IO<Seq<Look>> Documented(RenderSettingsSource source)
         => RenderSettingsSource.Dictionary(source).Load(s_document)
@@ -247,9 +243,11 @@ internal sealed record LookLibrary {
             let tracked = documentedChange || activate.IsSome
             from published in rows.MapM(row => Publish(row.Tier, row.Files, next.Looks.Filter(look => changed.Contains(look.Id) && look.Place == row.Place)))
             from committed in when(tracked, Commits.Commit(doc, commit.Name,
-                from written in when(documentedChange, RenderSettingsSource.Dictionary(doc).Save(s_document, prepared)).As()
-                from selected in activate.Traverse(id => RenderSettingsSource.Dictionary(doc).Save(DarkroomSnapshot.Active, Some(id))).As()
-                select unit, echo: true).Map(unit)).As()
+                RenderSettingsSource.Edit(doc, Step.Write<RenderSettings>(settings => {
+                    DictionaryOwner owner = DictionaryOwner.Of(IO.pure(settings));
+                    return when(documentedChange, owner.Save(s_document, prepared)).As()
+                        >> activate.Traverse(id => owner.Save(DarkroomSnapshot.Active, Some(id))).As().Map(unit);
+                })), echo: true).Map(unit)).As()
             from cleaned in rows.MapM(row => row.Files.Filter(file => changed.Contains(file.Look.Id) && !next.Find(file.Look.Id).Exists(look => look.Place == row.Place))
                 .MapM(file => next.Find(file.Look.Id).Filter(static look => look.Place == LookPlace.Document).Match(
                     Some: target => AfterSave(doc, row.Tier, file, target.Id),

@@ -5,14 +5,17 @@ using Rasm.Data;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.UI.Editing;
 using Rhino;
 using Rhino.DocObjects.SnapShots;
+using Rhino.Render;
 using Rhino.Render.PostEffects;
 
 namespace Darkroom.Looks;
@@ -22,15 +25,34 @@ namespace Darkroom.Looks;
 internal sealed record DarkroomSnapshot(EffectChain Stack, Option<Guid> ActiveLook) {
     internal static DictionaryCodec<Option<Guid>> Active { get; } = DictionaryCodec.Json<Option<Guid>>(nameof(ActiveLook), 1);
 
-    internal static IO<DarkroomSnapshot> Read(RhinoDoc doc)
-        => from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
-           from active in RenderSettingsSource.Dictionary(doc).Load(Active)
-           select new DarkroomSnapshot(stack, active.IfNone(Option<Guid>.None));
+    internal static StateSource<DarkroomSnapshot> Of(RhinoDoc doc)
+        => new(Read(doc).Map(static snapshot => Seq(snapshot)), EffectList.Changed(doc).Feed,
+            commit => Commits.Commit(doc, commit.Name,
+                from prior in Read(doc)
+                from next in IO.lift(commit.Change(prior))
+                from written in prior.Edited(doc, next)
+                select written, echo: true).Map(unit));
 
-    internal IO<Unit> Write(RhinoDoc doc)
-        => from written in StackEffect.Write<DarkroomEffect>(doc, Stack)
-           from saved in RenderSettingsSource.Dictionary(doc).Save(Active, ActiveLook)
-           select unit;
+    internal static IO<DarkroomSnapshot> Read(RhinoDoc doc)
+        => RenderSettingsSource.Read(doc, static settings => {
+            RenderSettingsSource source = new RenderSettingsSource.Detached(settings);
+            return from stack in EffectList.State<DarkroomEffect, EffectChain>(source)
+                   from active in RenderSettingsSource.Dictionary(source).Load(Active)
+                   select new DarkroomSnapshot(stack, active.IfNone(Option<Guid>.None));
+        }).OnMainThread;
+
+    internal IO<Unit> Write(RhinoDoc doc) => StackEffect.Write<DarkroomEffect>(doc, Stack, Selected(ActiveLook));
+
+    private IO<Unit> Edited(RhinoDoc doc, DarkroomSnapshot next)
+        => (Stack == next.Stack, ActiveLook == next.ActiveLook) switch {
+            (true, true) => unitIO,
+            (true, false) => RenderSettingsSource.Edit(doc, Selected(next.ActiveLook)),
+            (false, true) => StackEffect.Write<DarkroomEffect>(doc, next.Stack),
+            (false, false) => next.Write(doc),
+        };
+
+    private static Step<RenderSettings> Selected(Option<Guid> active)
+        => Step.Write<RenderSettings>(settings => DictionaryOwner.Of(IO.pure(settings)).Save(Active, active));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -89,10 +111,6 @@ internal sealed class DarkroomEffect : StackEffect<DarkroomEffect>, IDefined<Sta
             .Bind(static snapshots => snapshots.Register);
 
     internal static IO<Unit> Requested
-        => DocumentEvents.PropertiesChanged.Marks().Within(
-                static serial => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread
-                    .Bind(found => found.Traverse(static doc => EffectList.State<DarkroomEffect, EffectChain>(doc)
-                        .Bind(stack => ChannelRequest.Include(doc, stack.Channels))).As()).Map(unit),
-                Delivery.Started)
-            .Scoped();
+        => DocumentEvents.Each(static doc => EffectList.State<DarkroomEffect, EffectChain>(doc)
+            .Bind(stack => ChannelRequest.Include(doc, stack.Channels)).OnMainThread, HeadlessSources.All);
 }
