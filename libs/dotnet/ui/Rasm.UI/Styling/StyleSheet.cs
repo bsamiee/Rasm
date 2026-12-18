@@ -336,7 +336,11 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Lengths = [(StyleLength.Extent, new Metric.Gaps(Gap.Row, 2f)), (StyleLength.Reach, Gap.Cell)],
             States = Between(s_ground, s_strong) + HashMap((StyleState.Changed, new ViewStyle { Fills = Solid(s_changed) })),
         }),
-        (StyleRole.EdgeHandle, ViewStyle.Unpainted with { Fills = Solid(s_mark), Shape = s_pill, Lengths = [(StyleLength.Extent, Gap.Row), (StyleLength.Reach, Gap.Cell)] }),
+        (StyleRole.EdgeHandle, s_quiet with {
+            Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell)],
+            Within = [(StyleRole.Chevron, new ViewStyle { Fills = Solid(s_inherited) })],
+            States = [(StyleState.Hovered, s_surface), (StyleState.Focused, s_surface), (StyleState.Pressed, s_surface)],
+        }),
         (StyleRole.Spinner, ViewStyle.Unpainted with {
             Strokes = Seq(new Stroke(s_accent)),
             Shape = s_pill,

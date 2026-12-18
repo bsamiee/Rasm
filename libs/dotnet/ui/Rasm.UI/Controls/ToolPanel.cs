@@ -136,18 +136,19 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
     }
 }
 
-public sealed record EdgeHandle(Bound<PanelState> Panel, Side Side) : View.Component {
+public sealed record EdgeHandle : View.Component {
+    public EdgeHandle(Bound<PanelState> panel, Side side) => (Panel, Side, Style) = (panel, side, new Look(StyleRole.Flex));
+
+    public Bound<PanelState> Panel { get; init; }
+    public Side Side { get; init; }
+
     public override View Drawn(Context context) {
         bool collapsed = Panel.Value.Exists(static state => state == PanelState.Collapsed);
         PanelState next = collapsed ? PanelState.Docked : PanelState.Collapsed;
-        Sizing breadth = new Sizing.Fixed(new Metric.Controls(0.4f));
-        Sizing length = new Sizing.Fixed(new Metric.Controls(1.4f));
         float turn = Side.Map(near: 180f, far: 0f, top: -90f, bottom: 90f) + (collapsed ? 180f : 0f);
         return Panel.Value.Exists(static state => state == PanelState.Closed) ? new Layers() : new Layers(new Layers {
             Style = new(StyleRole.Chevron) { Transform = SKMatrix.CreateRotationDegrees(turn) },
         }) {
-            BoxSizing = Side.Axis == PhysicalAxis.Horizontal ? new BoxSizing(breadth, length) : new BoxSizing(length, breadth),
-            Align = UnitPoint.Center,
             Style = new(StyleRole.EdgeHandle) { States = collapsed ? [StyleState.Chosen] : [] },
             Behavior = Behavior.None with { Part = Panel.Settable ? new Part.Press(_ => Panel.Write(EditPhase.Commit, next)) : None },
             Spoken = Accessible.Derived with {

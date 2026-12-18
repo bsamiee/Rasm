@@ -55,7 +55,7 @@ public sealed class StyleRole {
     public static readonly StyleRole Track = new();
     public static readonly StyleRole Span = new();
     public static readonly StyleRole Handle = new();
-    public static readonly StyleRole EdgeHandle = new(Handle);
+    public static readonly StyleRole EdgeHandle = new();
     public static readonly StyleRole Needle = new();
     public static readonly StyleRole Stop = new();
     public static readonly StyleRole Ring = new();
