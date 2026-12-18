@@ -164,9 +164,6 @@ jobs:
 
             # --- [TASKS]
 
-            - &remote-cache
-              name: Check Nx remote cache
-              uses: $/.github/actions/nx-remote-cache
             - &affected
               id: affected
               name: Select affected tasks
@@ -388,7 +385,6 @@ jobs:
 
             # --- [TASKS]
 
-            - *remote-cache
             - *affected
             # Rhino and build tools install after selection, as Nx hashes their versions even when every task restores from cache
             - id: rhino
@@ -563,7 +559,6 @@ jobs:
 
             # --- [TASKS]
 
-            - *remote-cache
             - *affected
             - *run-tasks
 

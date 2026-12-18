@@ -89,8 +89,6 @@ jobs:
 
             # --- [STACKS]
 
-            - name: Check Nx remote cache
-              uses: $/.github/actions/nx-remote-cache
             # Applying infrastructure writes the secrets that send repository_dispatch, so that event deploys apps alone
             - id: cloud
               name: ${{ case(github.event_name == 'push', 'Select affected stacks', github.event_name == 'repository_dispatch', 'Select hosted apps', 'Select all stacks') }}
