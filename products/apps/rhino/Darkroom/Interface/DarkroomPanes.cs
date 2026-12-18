@@ -35,6 +35,7 @@ internal static class DarkroomPanes {
     private static readonly StyleRole s_tile = new();
     private static readonly StyleRole s_restore = new(s_tile);
     private static readonly StyleRole s_words = new();
+    private static readonly StyleRole s_caption = new();
     private static readonly StyleRole s_veil = new();
     private static readonly StyleRole s_focusLine = new();
     private static readonly StyleRole s_focusHalo = new();
@@ -59,6 +60,14 @@ internal static class DarkroomPanes {
         Fills = Seq<Material>(new Material.Solid(new ColorValue.Ground())),
         Text = s_ink,
     };
+    private static readonly ViewStyle s_active = ViewStyle.Unpainted with {
+        Fills = Seq<Material>(new Material.Solid(s_ink)),
+        Text = new ColorValue.Contrasting(s_ink, [new ColorValue.Ground(), s_ink]),
+    };
+    private static readonly ViewStyle s_action = Frost with {
+        Fills = Seq<Material>(new Material.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.68f) })),
+        Lengths = [(StyleLength.Radius, Gap.Cell), (StyleLength.Extent, new Metric.Controls(1f)), (StyleLength.Inset, Gap.Inner)],
+    };
     private static readonly StyleSheet s_buttons = new([
         (s_tile, ViewStyle.Unpainted with {
             Backdrop = Glass,
@@ -66,22 +75,20 @@ internal static class DarkroomPanes {
             Text = s_ink,
             Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Stroke, new Metric.Points(1f))],
             States = [
-                (StyleState.Chosen, new ViewStyle { Strokes = Seq(new Stroke(s_ink with { Alpha = Fraction.Create(0.65f) })) }),
+                (StyleState.Chosen, s_active),
                 (StyleState.Hovered, s_pointed),
                 (StyleState.Focused, s_pointed),
             ],
         }),
         (s_restore, new ViewStyle { Opacity = Fraction.Create(0.4f) }),
-        (s_words, Frost with {
-            Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Inset, Gap.Inner), (StyleLength.Gap, Gap.Inner)],
-            Within = [(StyleRole.Button, ViewStyle.Unpainted with {
-                Text = s_ink,
-                Lengths = [(StyleLength.Radius, new Metric.Points(2f)), (StyleLength.Extent, new Metric.Points(24f)), (StyleLength.Inset, Gap.Inner)],
-                States = [
-                    (StyleState.Primary, ViewStyle.Unpainted with { Text = s_ink, Shadows = Seq(new Shadow(s_ink, 0f) { Inside = true, Y = -1f }) }),
-                    (StyleState.Hovered, ViewStyle.Unpainted),
-                ],
-            })],
+        (s_words, ViewStyle.Unpainted with {
+            Lengths = [(StyleLength.Gap, Gap.Cell)],
+            Within = [
+                (s_caption, s_action),
+                (StyleRole.Button, s_action with {
+                    States = [(StyleState.Primary, s_active), (StyleState.Chosen, s_active), (StyleState.Hovered, s_pointed)],
+                }),
+            ],
         }),
     ]);
     private static readonly UnitLine s_divider = new(UnitPoint.Bottom, UnitPoint.Top);
@@ -166,7 +173,9 @@ internal static class DarkroomPanes {
         new Group<DarkroomState> {
             Content = static (state, session, _, _) => [
                 Row.Show<DarkroomState>(nameof(Words), room => new View.Flex(PhysicalAxis.Horizontal,
-                    Pill(room, state, session).Filter(row => row.Shown(room)).Map(row => Form.Button(row, state))) {
+                    Pill(room, state, session).Filter(row => row.Shown(room)).Map(row => row is Display<DarkroomState>
+                        ? Form.Button(row, state) with { Style = new(s_caption) }
+                        : Form.Button(row, state))) {
                     Align = UnitPoint.Center,
                     Wraps = true,
                     Style = new(s_words) { Rules = s_buttons },
