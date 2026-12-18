@@ -42,6 +42,7 @@ internal static class ToneScope {
     private static readonly StyleRole s_signal = new(StyleRole.Series);
     private static readonly StyleRole s_sourceLine = new(StyleRole.Series);
     private static readonly StyleRole s_reference = new(StyleRole.Grid);
+    private static readonly StyleRole s_white = new(StyleRole.Grid);
     private static readonly StyleRole s_exposure = new(StyleRole.Grid);
     private static readonly StyleRole s_probe = new(StyleRole.Crosshair);
     private static readonly StyleRole s_target = new();
@@ -58,10 +59,6 @@ internal static class ToneScope {
             float total = xyz.X + xyz.Y + xyz.Z;
             return total > 0f ? Some(new Vector2(xyz.X / total, xyz.Y / total)) : None;
         }).Strict()) { Closed = true })).IfFail([]));
-    private static readonly Seq<(float Value, bool Major)> s_ticks =
-        toSeq(Range(int.CreateChecked(ScopeKind.Stops.Low), int.CreateChecked(ScopeKind.Stops.Span) + 1))
-            .Map(static stop => (Value: (float)stop, Major: stop % ScopeKind.ContourInterval == 0)).Strict();
-
     private static readonly StyleSheet s_styles = new([
         (s_plot, ViewStyle.Unpainted with {
             Clip = Clipping.Content,
@@ -75,11 +72,16 @@ internal static class ToneScope {
             ],
         }),
         (s_density, ViewStyle.Unpainted with {
-            Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.46f)))),
+            Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.4f)))),
         }),
         (s_signal, ViewStyle.Unpainted with { Fills = Seq<Material>(new Material.Solid(new ColorValue.Data())) }),
-        (s_sourceLine, Line(0.78f, 1.25f)),
+        (s_sourceLine, Line(0.81f, 1f)),
         (s_reference, Line(0.44f, 0.85f)),
+        (s_white, Line(0.38f, 0.85f) with {
+            Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Create(0.38f))) {
+                Cap = SKStrokeCap.Butt, Patterns = [Seq<PathEffect>(PathEffect.Dash.Validated([1f, 2f]).ThrowIfFail())],
+            }),
+        }),
         (s_exposure, Line(0.78f, 1f) with {
             Strokes = Seq(new Stroke(DarkroomInterface.Inked(Fraction.Create(0.78f))) {
                 Cap = SKStrokeCap.Butt, Patterns = [Seq<PathEffect>(PathEffect.Dash.Validated([3f, 2f]).ThrowIfFail())],
@@ -115,20 +117,20 @@ internal static class ToneScope {
         ];
 
     internal static View HighlightSummary(LevelsReading levels, CultureInfo culture)
-        => levels.NearWhite.Map<View>(share => new View.Text(DarkroomWords.Write(culture, "Levels.NearWhite",
+        => levels.Clipped.Map<View>(share => new View.Text(DarkroomWords.Write(culture, "Levels.Clipped",
             ("percent", double.Round(100d * (float)share, 1, MidpointRounding.AwayFromZero)))) {
             Role = TypeRole.Note,
             MaxLines = 1,
             Behavior = Behavior.None with {
-                Help = new View.Text(DarkroomWords.Write(culture, "Levels.HighlightHint", ("code", LevelsReading.NearWhiteCode), ("range", byte.MaxValue))),
+                Help = new View.Text(DarkroomWords.Write(culture, "Levels.HighlightHint")),
             },
         }).IfNone(static () => new View.Layers());
 
     internal static Chart Histogram(LevelsReading levels, Bound<float> exposure, bool columns, Option<IO<Unit>> activated = default) {
         CultureInfo culture = exposure.Format.Culture;
-        AxisRange stops = ScopeKind.Stops;
+        AxisRange stops = levels.Stops;
         Samples picture = levels.PictureHistogram;
-        Samples reference = levels.PlainHistogram;
+        Samples reference = Smooth(levels.PlainHistogram);
         float peak = Peak(picture.Reach.Joined(reference.Reach));
         AxisRange heights = AxisRange.Validated(0f, peak).ThrowIfFail();
         PlotPlane.Cartesian plane = new(new Axis.Linear(stops) { Notation = s_stops },
@@ -137,7 +139,7 @@ internal static class ToneScope {
             ? measured.Scale with { Notation = PicturePart.LightStops.Notation, Step = PicturePart.LightStops.Step }
             : PicturePart.LightStops;
         Figure density = columns
-            ? new Figure.Bars(Centers(picture), picture) { Width = Fraction.Create(0.82f), MinimumPixels = Factor.Clamped(1.25f) }
+            ? new Figure.Bars(Centers(picture), picture) { Width = Fraction.Create(0.7f), MinimumPixels = Factor.Clamped(1.5f) }
             : new Figure.Curve(Centers(picture), picture) { Fill = new Floor.Baseline(0f), Interpolation = Interpolation.Monotone };
         return new Chart(
             new Series(s_picture, DarkroomWords.Write(culture, "Strip.Picture"), density) { Role = s_density },
@@ -145,11 +147,13 @@ internal static class ToneScope {
                 new Figure.Curve(Centers(reference), reference) { Interpolation = Interpolation.Monotone }) { Role = s_sourceLine }) {
             Plane = plane,
             Guides = Some(Seq(new Guide(PhysicalAxis.Horizontal) {
-                Ticks = s_ticks,
+                Ticks = toSeq(Range(int.CreateChecked(stops.Low), int.CreateChecked(stops.Span) + 1))
+                    .Map(static stop => (Value: (float)stop, Major: stop % ScopeKind.ContourInterval == 0)),
                 Format = Some<Func<float, string>>(at => at is 0f && !columns ? DarkroomWords.Write(culture, "Strip.MiddleGrayAxis") : exposure.Format.Write(s_stops, at)),
             })),
             Annotations = [
                 Pin(plane, Grid(PhysicalAxis.Horizontal, 0f, s_reference)),
+                Pin(plane, Grid(PhysicalAxis.Horizontal, LevelsReading.DisplayWhite, s_white)),
                 .. exposure.Value.Filter(at => float.Abs(at) >= stops.Span / int.Max(2, picture.Values.Length))
                     .Map(at => Pin(plane, Grid(PhysicalAxis.Horizontal, at, s_exposure))).ToSeq(),
             ],
@@ -159,8 +163,8 @@ internal static class ToneScope {
                 (nearest.Data.Find(s_picture).Map(static sample => sample.Value) || nearest.Data.Find(s_source).Map(static sample => sample.Value))
                     .Map<View>(at => Readout(frame, at, DarkroomWords.Write(culture, "Levels.HistogramReading",
                         ("stop", exposure.Format.Write(s_probeStops, at.X)),
-                        ("picture", nearest.Data.Find(s_picture).Map(sample => exposure.Format.Write(s_count, sample.Value.Y)).IfNone("—")),
-                        ("source", nearest.Data.Find(s_source).Map(sample => exposure.Format.Write(s_count, sample.Value.Y)).IfNone("—"))), horizontal: false))
+                        ("picture", Count(picture, at.X, stops).Map(value => exposure.Format.Write(s_count, value)).IfNone("—")),
+                        ("source", Count(levels.PlainHistogram, at.X, stops).Map(value => exposure.Format.Write(s_count, value)).IfNone("—"))), horizontal: false))
                     .IfNone(static () => new View.Layers())),
             Interaction = new Part.Drag<float>(exposure with { Domain = new Domain<float>.Measured(light) }, new Grips<float>(
                 value => [new Grip(Key.Slot.Handle, new Vector2(float.Clamp(value, stops.Low, stops.High), heights.Mid))],
@@ -180,6 +184,16 @@ internal static class ToneScope {
             return AxisRange.Validated(stops.From + half, stops.To - half).ThrowIfFail();
         }
     }
+
+    private static Samples Smooth(Samples samples) {
+        float Sample(int index) => samples.Values.Span[int.Clamp(index, 0, samples.Values.Length - 1)];
+        return new Samples(Enumerable.Range(0, samples.Values.Length).Select(index =>
+            (Sample(index - 2) + 2f * Sample(index - 1) + 3f * Sample(index) + 2f * Sample(index + 1) + Sample(index + 2)) / 9f).ToArray());
+    }
+
+    private static Option<float> Count(Samples samples, float stop, AxisRange stops)
+        => samples.Values.IsEmpty ? None : Some(samples.Values.Span[int.Clamp(
+            int.CreateSaturating((stop - stops.Low) / stops.Span * samples.Values.Length), 0, samples.Values.Length - 1)]);
 
     internal static Fin<Figure.Field> Density(int columns, int rows, ReadOnlyMemory<float> values) {
         Samples counts = new(values);
@@ -209,7 +223,7 @@ internal static class ToneScope {
         };
     }
 
-    private static View Measuring(CultureInfo culture)
+    internal static View Measuring(CultureInfo culture)
         => new View.Flex(PhysicalAxis.Horizontal, new View.Text(DarkroomWords.Write(culture, "Levels.Measuring")) {
             Role = TypeRole.Note,
             Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite },

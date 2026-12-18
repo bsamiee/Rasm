@@ -8,7 +8,7 @@ include(consumer)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-test_consumer(rasm-rhino SYMBOLS rhino_)
+test_consumer(rasm-rhino SYMBOLS rhino_ HOST_DEPENDENCIES ${rhino_host_dependencies})
 
 if(rhino_runtime_link_options)
     foreach(extension IN ITEMS c cpp)

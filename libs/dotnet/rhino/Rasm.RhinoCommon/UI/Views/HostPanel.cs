@@ -226,7 +226,7 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, HostView.Panel>, 
         TSelf.Definition.MinimumSize.Iter(size => MinimumSize = size);
         if (_kind == PanelType.PerDoc || HostUtils.RunningOnOSX)
             ignore(Session.Run(DocumentEvents.Closing.WithHeadless().In(document)
-                .Within(_ => TearDown(_documentSerial, Some(PanelClose.Document)))
+                .Within(_ => TearDown(_documentSerial, PanelClose.Document))
                 .Scoped(Hosted.Scope)));
     }
 
@@ -259,7 +259,7 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, HostView.Panel>, 
     public void PanelClosing(uint documentSerialNumber, bool onCloseDocument) {
         if (!Matches(documentSerialNumber))
             return;
-        ignore(Session.Run(TearDown(documentSerialNumber, Some(onCloseDocument ? PanelClose.Document : PanelClose.Panel))));
+        ignore(Session.Run(TearDown(documentSerialNumber, onCloseDocument ? PanelClose.Document : PanelClose.Panel)));
     }
 
     protected override void Dispose(bool disposing) {
@@ -273,9 +273,9 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, HostView.Panel>, 
 
     private bool ClaimClose() => _lifecycle.Swap(static state => state.Closed ? (true, false) : (true, true)).JustClosed;
 
-    private IO<Unit> TearDown(uint documentSerialNumber, Option<PanelClose> reason)
+    private IO<Unit> TearDown(uint documentSerialNumber, PanelClose reason)
         => IO.lift(ClaimClose).Bind(claimed => when(claimed,
-            Hosted.Cleared.Ensuring(reason.Traverse(close =>
+            Hosted.Cleared.Ensuring(
                 IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(documentSerialNumber == 0 ? _documentSerial : documentSerialNumber)))
-                    .Bind(doc => doc.Traverse(open => TSelf.Definition.Closing(open, close)).As().Map(unit))).As().Map(unit))).As()).OnMainThread;
+                    .Bind(doc => doc.Traverse(open => TSelf.Definition.Closing(open, reason)).As().Map(unit)))).As()).OnMainThread;
 }

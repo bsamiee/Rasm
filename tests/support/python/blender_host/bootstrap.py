@@ -2,11 +2,12 @@
 
 import argparse
 from collections.abc import Callable, Generator
-from contextlib import AbstractContextManager, closing, nullcontext
-from functools import partial
+from contextlib import AbstractContextManager, contextmanager, nullcontext
+from dataclasses import dataclass
 from importlib import import_module
 import inspect
-from math import isfinite
+from io import StringIO
+from logging import LogRecord
 import os
 from pathlib import Path
 import site
@@ -15,7 +16,10 @@ from tempfile import NamedTemporaryFile
 import time
 import tomllib
 from traceback import format_exception, print_exc, print_exception
-from zipfile import ZipFile
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import pytest
 
 
 def _inject_site_paths(paths: tuple[str, ...], /) -> None:
@@ -32,82 +36,146 @@ def _require(checks: tuple[tuple[bool, str], ...], /) -> None:
             raise RuntimeError("\n".join(failures))
 
 
+def collect_ui_cases(collector: "pytest.Module | pytest.Class", name: str, function: Callable[..., object], /) -> "list[pytest.Function]":
+    """Builds timer-driven cases using pytest's native fixture and parametrization pipeline."""
+    return list(collector._genfunctions(name, function))
+
+
 def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, int]:
     import pytest
 
+    from _pytest.capture import CaptureManager
     from _pytest.config import _prepareconfig, ConftestImportFailure, PluginImportFailure, print_conftest_import_error, print_plugin_import_error, print_usage_error
+    from _pytest.logging import caplog_handler_key, caplog_records_key, LoggingPlugin
     from _pytest.outcomes import Exit
     from _pytest.runner import call_and_report, check_interactive_exception, get_reraise_exceptions, show_test_item
     from _pytest.timing import Instant
     from _pytest.warnings import catch_warnings_for_item
 
-    resume = pytest.StashKey[Callable[[], None]]()
+    @dataclass(slots=True)
+    class TimerCall:
+        steps: Generator[float | None] | None = None
+        delay: float | None = None
+        logs: tuple[list[LogRecord], StringIO] | None = None
+
+        @contextmanager
+        def capture_logs(self, item: pytest.Function, /) -> Generator[None]:
+            handler = item.stash.get(caplog_handler_key, None)
+            if handler is None:
+                yield
+                return
+            if self.logs is not None:
+                records, stream = self.logs
+                records.extend(handler.records)
+                stream.write(handler.stream.getvalue())
+                item.stash[caplog_records_key]["call"] = handler.records = records
+                handler.setStream(stream)
+            try:
+                yield
+            finally:
+                self.logs = handler.records, handler.stream
+
+        def advance(self, item: pytest.Function, /) -> None:
+            with self.capture_logs(item):
+                if self.steps is None:
+                    self.steps = item.obj(**{name: item.funcargs[name] for name in item._fixtureinfo.argnames})
+                try:
+                    interval = next(self.steps)
+                except StopIteration:
+                    return
+                match interval:
+                    case None:
+                        self.delay = 0.0
+                    case int() | float() if 0 <= interval <= sys.float_info.max:
+                        self.delay = float(interval)
+                    case _:
+                        raise ValueError(f"{item.nodeid} yielded an invalid Blender timer interval {interval!r}")
+
+    resume = pytest.StashKey[TimerCall]()
 
     class TimerCalls:
         @staticmethod
         @pytest.hookimpl(tryfirst=True)
         def pytest_pyfunc_call(pyfuncitem: pytest.Function) -> bool | None:
-            advance = pyfuncitem.stash.get(resume, None)
-            if advance is None:
+            if (timer := pyfuncitem.stash.get(resume, None)) is None:
                 return None
-            advance()
+            timer.advance(pyfuncitem)
             return True
 
     def warnings_for(item: pytest.Item, /) -> AbstractContextManager[None]:
         return catch_warnings_for_item(item.config, item.ihook, "runtest", item=item) if item.config.pluginmanager.has_plugin("warnings") else nullcontext()
 
-    def delays(item: pytest.Function, /) -> Generator[float]:
-        with closing(item.obj(**{name: item.funcargs[name] for name in item._fixtureinfo.argnames})) as steps:
-            for interval in steps:
-                match interval:
-                    case None:
-                        yield 0.0
-                    case int() | float() if isfinite(interval) and interval >= 0:
-                        yield float(interval)
-                    case _:
-                        raise ValueError(f"{item.nodeid} yielded an invalid Blender timer interval {interval!r}")
+    def logging_for(session: pytest.Session, /) -> AbstractContextManager[None]:
+        logging = session.config.pluginmanager.get_plugin("logging-plugin")
+        return contextmanager(logging.pytest_runtestloop)(session) if isinstance(logging, LoggingPlugin) else nullcontext()
+
+    def close_call(item: pytest.Function, timer: TimerCall, steps: Generator[float | None], /) -> None:
+        manager = item.config.pluginmanager
+        capture = manager.get_plugin("capturemanager")
+        logging = manager.get_plugin("logging-plugin")
+        with (
+            logging_for(item.session),
+            warnings_for(item),
+            capture.item_capture("call", item) if isinstance(capture, CaptureManager) else nullcontext(),
+            logging._runtest_for(item, "call") if isinstance(logging, LoggingPlugin) else nullcontext(),
+            timer.capture_logs(item),
+        ):
+            steps.close()
 
     def stepped(item: pytest.Function, /) -> Generator[float]:
         hooks = item.ihook
-        call_hook = partial(hooks.pytest_runtest_call, item=item)
         reraise = get_reraise_exceptions(item.config)
-        with closing(delays(item)) as steps:
-            delay: float | None
+        timer = TimerCall()
 
-            def advance() -> None:
-                nonlocal delay
-                delay = next(steps, None)
+        def call_tick() -> object:
+            timer.delay = None
+            with logging_for(item.session), warnings_for(item):
+                return hooks.pytest_runtest_call(item=item)
 
-            instant = Instant()
-            item.stash[resume] = advance
-            try:
-                while True:
-                    delay = None
-                    with warnings_for(item):
-                        call = pytest.CallInfo.from_call(call_hook, when="call", reraise=reraise)
-                    if call.excinfo is not None or delay is None:
-                        break
-                    yield delay
-            finally:
-                del item.stash[resume]
+        instant = Instant()
+        call: pytest.CallInfo[object] | None = None
+        item.stash[resume] = timer
+        try:
+            while True:
+                call = pytest.CallInfo.from_call(call_tick, when="call", reraise=reraise)
+                if call.excinfo is not None or timer.delay is None:
+                    break
+                yield timer.delay
+        finally:
+            del item.stash[resume]
+            if (steps := timer.steps) is not None and inspect.getgeneratorstate(steps) == inspect.GEN_SUSPENDED:
+                failure = sys.exception()
+                if failure is None and call is not None and call.excinfo is not None:
+                    failure = call.excinfo.value
+                try:
+                    close_call(item, timer, steps)
+                except BaseException as cleanup_failure:
+                    if failure is not None:
+                        failure.add_note("".join(format_exception(cleanup_failure, chain=False)).rstrip())
+                    elif call is None or isinstance(cleanup_failure, reraise):
+                        raise
+                    else:
+                        call.excinfo = pytest.ExceptionInfo.from_current()
 
         elapsed = instant.elapsed()
-        outcome = pytest.CallInfo(result=None, excinfo=call.excinfo, start=elapsed.start.time, stop=elapsed.stop.time, duration=elapsed.seconds, when="call", _ispytest=True)
-        report: pytest.TestReport = hooks.pytest_runtest_makereport(item=item, call=outcome)
-        hooks.pytest_runtest_logreport(report=report)
-        if check_interactive_exception(outcome, report):
-            hooks.pytest_exception_interact(node=item, call=outcome, report=report)
+        call.start, call.stop, call.duration = elapsed.start.time, elapsed.stop.time, elapsed.seconds
+        with logging_for(item.session), warnings_for(item):
+            report: pytest.TestReport = hooks.pytest_runtest_makereport(item=item, call=call)
+            hooks.pytest_runtest_logreport(report=report)
+            if check_interactive_exception(call, report):
+                hooks.pytest_exception_interact(node=item, call=call, report=report)
 
     def run_item(item: pytest.Item, nextitem: pytest.Item | None, /) -> Generator[float]:
         if not isinstance(item, pytest.Function) or not inspect.isgeneratorfunction(item.obj):
             if measured:
                 raise pytest.UsageError(f"Viewport benchmark {item.nodeid} must yield to Blender's event loop")
-            item.ihook.pytest_runtest_protocol(item=item, nextitem=nextitem)
+            with logging_for(item.session):
+                item.ihook.pytest_runtest_protocol(item=item, nextitem=nextitem)
             return
 
         item.ihook.pytest_runtest_logstart(nodeid=item.nodeid, location=item.location)
         try:
-            with warnings_for(item):
+            with logging_for(item.session), warnings_for(item):
                 setup = call_and_report(item, "setup")
                 setup_only = item.config.getoption("setuponly", False)
                 if setup.passed and item.config.getoption("setupshow", False):
@@ -117,9 +185,9 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
         finally:
             failure = sys.exception()
             try:
-                with warnings_for(item):
+                with logging_for(item.session), warnings_for(item):
                     call_and_report(item, "teardown", nextitem=None if failure is not None or item.session.shouldfail or item.session.shouldstop else nextitem)
-                item.ihook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
+                    item.ihook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)
             except BaseException as cleanup_failure:
                 if failure is None:
                     raise
@@ -188,7 +256,7 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
         try:
             if args.count("--version") + args.count("-V") == 1:
                 return int(pytest.main(args))
-            config = _prepareconfig(args, [TimerCalls()])
+            config = _prepareconfig(args, [TimerCalls()], prog="pytest.main()")
             try:
                 if config.option.help or config.option.version:
                     return int(config.hook.pytest_cmdline_main(config=config))
@@ -271,11 +339,18 @@ def main() -> None:
     _require(path_checks)
 
     def load_archive(archive: Path, /) -> tuple[str, dict[str, object]]:
-        with ZipFile(archive) as packed:
-            manifest_data = tomllib.loads(packed.read("blender_manifest.toml").decode("utf-8"))
-            vendored: dict[str, str] = tomllib.loads(packed.read("vendored-imports.toml").decode("utf-8")) if "vendored-imports.toml" in packed.namelist() else {}
-        extension_id = str(manifest_data["id"])
-        package = f"bl_ext.{repo_dir.name}.{extension_id}"
+        manifests = tuple(path for path in repo_dir.glob("*/blender_manifest.toml") if not path.parent.name.startswith("."))
+        if len(manifests) != 1:
+            raise RuntimeError(f"Expected one installed extension manifest in {repo_dir}, found {len(manifests)}")
+        (manifest,) = manifests
+        installed = manifest.parent.resolve()
+        with manifest.open("rb") as stream:
+            extension_id = tomllib.load(stream).get("id")
+        if installed.parent != repo_dir or extension_id != installed.name:
+            raise RuntimeError(f"Installed extension id {extension_id!r} does not match its repository directory {installed}")
+        vendored_file = installed / "vendored-imports.toml"
+        vendored = tomllib.loads(vendored_file.read_text(encoding="utf-8")) if vendored_file.is_file() else {}
+        package = f"bl_ext.{repository.module}.{extension_id}"
         _inject_site_paths(site_paths if parsed.test_dependencies else ())
         match bpy.context.preferences:
             case None:
@@ -285,7 +360,6 @@ def main() -> None:
             case _:
                 result = bpy.ops.preferences.addon_enable(module=package)
                 _require((("FINISHED" not in result, f"Failed to enable extension {package}: {result}"),))
-        installed = (repo_dir / extension_id).resolve()
         library_origins = {name: Path(import_module(f"{package}.{name}").__file__ or "").resolve() for name in vendored}
         mismatches = ((name, found, expected) for name, found in library_origins.items() if not (expected := installed / vendored[name]).is_relative_to(installed) or found != expected)
         match next(mismatches, None):
@@ -324,7 +398,7 @@ def main() -> None:
                 "benchmark",
                 f"--benchmark-storage={artifacts}",
                 "-p",
-                "rasm_bench",
+                "rasm.testing.bench",
                 "-p",
                 "no:randomly",
                 "-p",
@@ -390,11 +464,17 @@ def main() -> None:
                 code = completed.value
             except BaseException as failure:
                 code = pytest.ExitCode.INTERRUPTED if isinstance(failure, KeyboardInterrupt) else pytest.ExitCode.INTERNAL_ERROR
-                try:
-                    steps.close()
-                except BaseException as cleanup_failure:
-                    failure.add_note("".join(format_exception(cleanup_failure, chain=False)).rstrip())
-                print_exception(failure)
+                if inspect.getgeneratorstate(steps) == inspect.GEN_SUSPENDED:
+                    try:
+                        steps.throw(failure)
+                    except StopIteration as completed:
+                        code = completed.value
+                    except BaseException as cleanup_failure:
+                        if cleanup_failure is not failure:
+                            failure.add_note("".join(format_exception(cleanup_failure, chain=False)).rstrip())
+                        print_exception(failure)
+                else:
+                    print_exception(failure)
 
             try:
                 _record_verdict(code)

@@ -140,6 +140,13 @@ struct Caption {
     scene::Run run;
 };
 
+struct Planar_grid {
+    ON_Plane plane;
+    double spacing;
+};
+
+using Snap_grid = std::variant<ON_Line, Planar_grid>;
+
 struct Drag {
     Settings settings;
     scene::Drag_base base;
@@ -159,7 +166,7 @@ struct Drag {
     ON_3dPoint geared;
     ON_2dPoint screen{};
     std::optional<ON_2dVector> pull{};
-    std::optional<ON_Line> grid{};
+    std::optional<Snap_grid> grid{};
     std::uint32_t part;
     std::uint32_t primary;
     bool clamped{};

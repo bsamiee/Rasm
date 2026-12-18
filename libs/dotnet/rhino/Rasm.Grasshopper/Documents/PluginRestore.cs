@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+using Rhino;
 
 namespace Rasm.Grasshopper.Documents;
 
@@ -19,7 +20,16 @@ public static class Readiness {
             static deliver => (_, args) => deliver(args))
         .Choose(static _ => Some(PluginServer.LoadState));
 
-    public static IO<Unit> Reached(LoadState stage) => IO.lift(() => Conversions.Known(stage)).Bind(requested => PluginServer.LoadState >= requested ? unitIO : Await(requested));
+    public static IO<bool> Attainable(LoadState stage) => IO.lift(() => stage <= LoadState.Plugins || !RhinoApp.IsRunningHeadless);
+
+    public static IO<Unit> Reached(LoadState stage)
+        => from requested in IO.lift(() => Conversions.Known(stage))
+           from reached in PluginServer.LoadState >= requested
+               ? unitIO
+               : Attainable(requested).Bind(attainable => attainable
+                   ? Await(requested)
+                   : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, (requested, PluginServer.LoadState))))
+           select unit;
 
     private static IO<Unit> Await(LoadState requested)
         => (from signal in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
@@ -48,7 +58,10 @@ public static class PluginRestore {
     public static IO<PluginRequirements> Required(Document document, FileContents contents = FileContents.All)
         => IO.lift(() => PluginRequirements.FromDocument(document, contents.HasFlag(FileContents.SelectedObjects))).OnMainThread;
 
-    public static IO<(Seq<RestoreReport> Packages, int Objects)> Restore(
+    public static IO<PackageOffer> Offered(PluginRequirement requirement)
+        => Session.Waited(token => Task.Run(() => PackageRestore.Offer(requirement).WaitAsync(token), token));
+
+    public static IO<(Seq<Fin<RestoreReport>> Packages, int Objects)> Restore(
         Document document,
         Installation installation = Installation.Permanent,
         Option<IProgress<string>> log = default)
@@ -57,16 +70,34 @@ public static class PluginRestore {
            from restored in DocumentEdit.Exclusive(document, IO.lift(() => document.Methods.RestorePlaceholders()).OnMainThread)
            select (packages, restored);
 
-    public static IO<Seq<RestoreReport>> Restore(
+    public static IO<Seq<Fin<RestoreReport>>> Restore(
         PluginRequirements requirements,
         Installation installation = Installation.Permanent,
         Option<IProgress<string>> log = default)
         => from mode in IO.lift(() => Conversions.Known(installation))
-           from missing in IO.lift(() => toSeq(requirements.Missing).Traverse(static requirement =>
-               Fault.Unless(!requirement.Core, RhinoReason.Unavailable, (requirement.Id, requirement.Name, requirement.Version)).Map(_ => requirement)).As())
-           from reports in Calls.Each(missing.Map(requirement => Session.Waited(token => Task.Run(async () => {
-               PackageOffer offer = await PackageRestore.Offer(requirement).WaitAsync(token).ConfigureAwait(false);
-               return await PackageRestore.Restore(offer, mode is Installation.Fleeting, log.ValueUnsafe()).WaitAsync(token).ConfigureAwait(false);
-           }, token))))
+           from intact in IO.lift(() => Intact(requirements))
+           from reports in toSeq(requirements.Restorable).MapM(requirement => Restored(requirement, mode is Installation.Fleeting, log).Try().runFin.As()).As()
            select reports;
+
+    public static Fin<Seq<RestoreReport>> Settled(Seq<Fin<RestoreReport>> reports)
+        => reports.Choose(static report => report.Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error))) switch {
+            { IsEmpty: true } => reports.Choose(static report => report.ToOption()),
+            var failures => Error.Many(failures),
+        };
+
+    public static IO<Unit> Keep(Guid plugin)
+        => IO.lift(() => Fault.Unless(FleetingPlugins.Promote(plugin), RhinoReason.Missing, plugin)).OnMainThread;
+
+    private static Fin<Unit> Intact(PluginRequirements requirements)
+        => toSeq(requirements.Missing).Filter(static requirement => requirement.Core) switch {
+            { IsEmpty: true } => unit,
+            var damaged => Error.Many(damaged.Map<Error>(static requirement => Fault.Of(RhinoReason.Unavailable, (requirement.Id, requirement.Name, requirement.Version)))),
+        };
+
+    private static IO<RestoreReport> Restored(PluginRequirement requirement, bool fleeting, Option<IProgress<string>> log)
+        => from offer in Offered(requirement)
+           from available in IO.lift(() => Fault.Unless(offer.IsAvailable, RhinoReason.Unavailable, (requirement.Id, offer.PackageName, offer.Obstacle)))
+           from report in Session.Waited(token => Task.Run(() => PackageRestore.Restore(offer, fleeting, log.ValueUnsafe()).WaitAsync(token), token))
+           from restored in IO.lift(() => Fault.Unless(report.Success, RhinoReason.Unavailable, (requirement.Id, report.Outcome, report.Detail)).Map(_ => report))
+           select restored;
 }

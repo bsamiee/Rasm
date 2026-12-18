@@ -303,6 +303,7 @@ private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewM
 
     @Environment(\.motionPolicy) private var policy
     @Environment(\.renderActivity) private var activity
+    @Environment(\.windowObserver) private var windowObserver
     @State private var cooldown = MotionEffectSchedule()
     @State private var playback: MotionEffectPlayback?
 
@@ -310,13 +311,17 @@ private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewM
     let activation: Activation
 
     func body(content: Content) -> some View {
-        let effective = activity.isPaused ? .disabled : policy.effectivePolicy(for: effect.requiresSpatialMotion ? .cut : .fade)
+        let windowPaused = windowObserver.map { observer in !observer.isVisible || observer.isOccluded || observer.isMiniaturized } ?? false
+        let effectiveActivity = windowPaused ? RenderActivity.paused : activity
+        let effective = effectiveActivity.isPaused ? .disabled : policy.effectivePolicy(for: effect.requiresSpatialMotion ? .cut : .fade)
         let input = Input(activation: activation, kind: effect.kind, policy: effective)
         let current = input.canAnimate ? playback : nil
         let segment = current.map { playback in playback.segment(at: playback.cursor) }
         let boundary = segment?.boundary
-        TimelineView(.animation(minimumInterval: activity.frameInterval, paused: segment?.start == nil)) { _ in
-            let phase = current?.frame(at: .now, policy: policy, activity: activity) ?? MotionEffectPhase(progress: 0, isActive: input.isStatic, policy: policy, activity: activity)
+        TimelineView(.animation(minimumInterval: effectiveActivity.frameInterval, paused: segment?.start == nil || effectiveActivity.isPaused)) { _ in
+            let phase =
+                current?.frame(at: .now, policy: policy, activity: effectiveActivity)
+                ?? MotionEffectPhase(progress: 0, isActive: input.isStatic, policy: policy, activity: effectiveActivity)
             content.modifier(effect.makeModifier(phase: phase))
         }.onChange(of: input, initial: true, update).onDisappear {
             playback = nil
@@ -345,13 +350,13 @@ private struct MotionEffectHost<Effect: MotionEffect, Trigger: Equatable>: ViewM
             case (.condition(_, let period), .conditional): (period, period, .zero, nil, .zero)
             }
         let now = ContinuousClock.now
-        switch (input.canAnimate, input.activation) {
-        case (false, _): playback = nil
-        case (true, _) where timing.duration <= .zero || (timing.repetitions ?? 1) <= 0: playback = nil
-        case (true, .change) where input.activation == previous.activation: break
-        case (true, _) where cooldown.acceptTrigger(at: now, cooldown: timing.cooldown):
+        let activeActivation = input.canAnimate && timing.duration > .zero && (timing.repetitions ?? 1) > 0 ? Optional(input.activation) : nil
+        switch activeActivation {
+        case nil: playback = nil
+        case .change? where input.activation == previous.activation: break
+        case .some where cooldown.acceptTrigger(at: now, cooldown: timing.cooldown):
             playback = MotionEffectPlayback(start: now.advanced(by: max(.zero, timing.delay)), duration: timing.duration, interval: timing.interval, repetitions: timing.repetitions, cursor: now)
-        case (true, _): break
+        case .some: break
         }
     }
 }

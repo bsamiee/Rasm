@@ -65,7 +65,7 @@ public struct StepProgress<Steps: RandomAccessCollection, StepContent: View>: Vi
     @Environment(\.theme) private var theme
     @Environment(\.stepProgressMetrics) private var metrics
     @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
 

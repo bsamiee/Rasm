@@ -118,8 +118,9 @@ internal closed record OutputExport {
                 from extent in IO.lift(PixelExtent.Validated(shown.Pixels.Width, shown.Pixels.Height))
                 from coordinates in Coordinates(view, stack, extent, window)
                 from metadata in OutputTarget.Metadata(doc, Some(shown))
+                let mapped = metadata with { Fields = metadata.Fields.Add(nameof(StMap), "R=U G=V B=valid A=valid; pixel centers; lower-left UV origin") }
                 from written in new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Rgba)], OutputDepth.Float32, ExrCompression.Zip, Multipart: false)
-                    .Write(metadata, stream)
+                    .Write(mapped, stream)
                 select written,
             Reference { Choice: var choice } =>
                 from extent in Framed(doc)
@@ -157,7 +158,8 @@ internal closed record OutputExport {
            let cropped = new Rectangle(left, top, output.Width, output.Height)
            let lensView = new Projection.Rectilinear(grid, projection.Window, projection.Distortion)
            let identity = new CoordinateMap.Planar(Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp))
-           let map = lenses.Fold((CoordinateMap)identity, (prior, lens) => new CoordinateMap.Composed(lens.State.Map(lensView), prior))
+           let maps = lenses.Map(lens => lens.State.Map(lensView)).Strict()
+           let map = maps.Head.Map(first => maps.Tail.Fold(first, static (prior, lens) => new CoordinateMap.Composed(prior, lens))).IfNone(identity)
            let pass = (PixelPass)new PixelPass.Generated(grid, new ProceduralField.STMap(map, grid))
            let local = output == grid ? pass : new PixelPass.Point(new PixelPass.Filtered(pass, new ImageFilter.Crop(cropped)), new ColorTransform.Affine(
                Matrix4x4.CreateScale((float)grid.Width / output.Width, (float)grid.Height / output.Height, 1f)

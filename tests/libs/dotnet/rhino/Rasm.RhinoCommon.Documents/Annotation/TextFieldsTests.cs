@@ -17,15 +17,16 @@ public sealed class TextFieldsTests(Fixtures fixtures) {
     // --- [EVALUATION_ORDER]
 
     [Fact]
-    public Task LiteralRunsKeepTheirPositionsAmongEvaluatedFields() {
-        const string Revision = "rev \"A\"";
+    public Task LiteralRunsKeepTheirPositionsAmongPresentAndMissingFields() {
+        const string Revision = "rév \"A\"";
         const string Number = "sheet-Number";
         string literal = $"%<{nameof(TextFields.DocumentText)}(\"{Number}\")>%";
-        (FieldRun Run, string Value)[] fields = [
+        (FieldRun Run, Option<string> Value)[] fields = [
             (literal, literal),
             (FieldFormulas.Field(nameof(TextFields.DocumentText), Revision), "Issued"),
             (" / ", " / "),
             (FieldFormulas.Field(nameof(TextFields.DocumentText), Number), "A2"),
+            (FieldFormulas.Field(nameof(TextFields.DocumentText), "unassigned"), None),
         ];
 
         return Gen.Shuffle(fields).SampleAsync(async order => {
@@ -33,7 +34,7 @@ public sealed class TextFieldsTests(Fixtures fixtures) {
                 IO.lift(() => (doc.Strings.SetString(Revision, "Issued"), doc.Strings.SetString(Number, "A2")))
                     .Bind(_ => FieldFormulas.Parse(doc, toSeq(order).Map(static row => row.Run)))));
 
-            Assert.Equal(toSeq(order).Map(static row => Some(row.Value)), values);
+            Assert.Equal(toSeq(order).Map(static row => row.Value), values);
         });
     }
 

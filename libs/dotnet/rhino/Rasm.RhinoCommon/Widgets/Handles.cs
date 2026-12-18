@@ -4,11 +4,9 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Input.Gumballs;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
-using Rasm.UI;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
@@ -42,21 +40,17 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
 
     public Handle<TState, T> Ahead(int samples, Func<TState, Widget> show)
         => this with {
-            Samples = state => new Widget {
-                Samples = [((Member.Key, state, samples, show), () => Preview(Member.Across(state, samples), show,
-                Member.Domain(state) is Domain<T>.Measured measured ? measured.Scale.High.Refusal : None))],
-            },
+            Samples = state => Widget.Deferred((Member.Key, state, samples, show), IO.lift(() => Preview(Member.Across(state, samples), show,
+                Member.Domain(state) is Domain<T>.Measured measured ? measured.Scale.High.Refusal : None))),
         };
 
     public Handle<TState, T> Ahead(Seq<T> samples, Func<TState, Widget> show)
         => this with {
-            Samples = state => new Widget {
-                Samples = [((Member.Key, state, samples, show), () => {
+            Samples = state => Widget.Deferred((Member.Key, state, samples, show), IO.lift(() => {
                 Domain<T> domain = Member.Domain(state);
                 Seq<(T At, Option<Error> Refusal)> steps = samples.Map(domain.Nearest).Strict();
                 return Preview(steps.Choose(step => Member.Written(state, step.At).ToOption()), show, steps.Last.Bind(static step => step.Refusal));
-            })],
-            },
+            })),
         };
 
     private static Widget Preview(Seq<TState> samples, Func<TState, Widget> show, Option<Error> refusal)
@@ -166,14 +160,19 @@ public sealed record Handle(WidgetPart Grip) {
         return (from moved in drawn.Placed(ScalarScope.Still)
                 from back in moved.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Declined, moved)
                 let at = back * Center(shape)
-                let held = shape.Duplicate()
-                from placed in Fault.Unless(held.Transform(Transform.Translation(Point3d.Origin - at) * back), RhinoReason.Declined, shape.ObjectType)
+                from held in Interned.Of((Shape: shape, Placed: Transform.Translation(Point3d.Origin - at) * back), static key => Moved(key.Shape, key.Placed))
+                    .ToFin(Fault.Of(RhinoReason.Declined, shape.ObjectType))
                 select this with {
                     Grip = drawn with {
                         Frame = new PartFrame.Model(new Plane(at, Vector3d.XAxis, Vector3d.YAxis)),
                         Primitives = [shape is Point ? new Primitive.Path(ScalarPoint.Origin) : new Primitive.Geometry(held)],
                     },
                 }).IfFail(this);
+    }
+
+    private static Option<GeometryBase> Moved(GeometryBase shape, Transform placed) {
+        GeometryBase held = shape.Duplicate();
+        return held.Transform(placed) ? Some(held) : None;
     }
 
     private static Point3d Center(GeometryBase shape)
@@ -452,7 +451,7 @@ public static class Handles {
     public static Handle Reach(Bound distance, Bound heading, Plane plane, double share = 1d)
         => Of(new Drag(new Motion.Rotate(heading, plane) { Ruled = false }, new Motion.Translate(distance, plane, Axes.X).Times(share)) {
             SnapCurves = Seq(plane.XAxis, plane.YAxis)
-                .Map(axis => new SnapCurve(new Rail(new LineCurve(plane.Origin, plane.Origin + axis), 0d, 1d)) { Extent = CurveExtent.Infinite }),
+                .Map(axis => new SnapCurve(new Rail(new Primitive.Path(plane.Origin, plane.Origin + axis), 0d, 1d)) { Extent = CurveExtent.Infinite }),
         });
 
     public static Seq<Handle> Paired(KeyModifiers pairing, Seq<Handle> alone, Seq<Handle> paired)
@@ -483,11 +482,11 @@ public static class Handles {
 
     private static Fin<Widget> Laid(RhinoViewport viewport, double dpi, SolvedTheme theme, Point3d at, (Readout Text, WidgetStyle Style) resting, Vector2d extent, Vector2d padding,
         Vector2d clearance, WidgetStyle style, StateEdit dismiss, Bound<int> scroll, Seq<StripRow> rows) {
-        (double Width, double Height) room = (viewport.Size.Width / dpi, viewport.Size.Height / dpi);
-        double width = double.Min(extent.X, room.Width - 2d * padding.X);
+        Vector2d room = new Vector2d(viewport.Size.Width, viewport.Size.Height) / dpi;
+        double width = double.Min(extent.X, room.X - 2d * padding.X);
         double inside = width - 2d * padding.X;
         Point2d origin = viewport.WorldToClient(at);
-        return rows.IsEmpty || !origin.IsValid || !double.IsFinite(dpi) || dpi <= 0d || inside <= 0d || room.Height <= extent.Y + 4d * padding.Y
+        return rows.IsEmpty || !origin.IsValid || !double.IsFinite(dpi) || dpi <= 0d || inside <= 0d || room.Y <= extent.Y + 4d * padding.Y
             ? Widget.Empty
             : Fault.Unless(rows.ForAll(static row => double.IsFinite(row.Height) && row.Height > 0d && double.IsFinite(row.Gap) && row.Gap >= 0d
                     && row.Tiles.ForAll(static tile => double.IsFinite(tile.Width) && tile.Width > 0d)),
@@ -497,7 +496,7 @@ public static class Handles {
         Widget Placed((double X, double Y) anchor) {
             Seq<StripLine> lines =
                 rows.Bind(row => Wrapped(row, inside).Map((line, index) =>
-                    new StripLine(row.Height, row.Gap, index == 0 ? row.Divider : None, line))).Strict();
+                    new StripLine(row.Height, row.Gap, index is 0 ? row.Divider : None, line))).Strict();
             return lines.IsEmpty ? Widget.Empty : Drawn(lines, anchor);
         }
 
@@ -505,14 +504,14 @@ public static class Handles {
             Seq<double> offsets = lines.Scan(0d, static (top, line) => top + line.Height + line.Gap).Strict();
             double full = offsets[^1] - lines[^1].Gap;
             double frame = extent.Y + 2d * padding.Y;
-            double highest = room.Height - 2d * padding.Y;
+            double highest = room.Y - 2d * padding.Y;
             double desired = double.Min(full + frame, highest);
             double minimum = frame + lines.Max(static line => line.Height);
             double above = double.Clamp(anchor.Y - clearance.Y - padding.Y, 0d, highest);
-            double below = double.Clamp(room.Height - anchor.Y - clearance.X - padding.Y, 0d, highest);
+            double below = double.Clamp(room.Y - anchor.Y - clearance.X - padding.Y, 0d, highest);
             double right = anchor.X + clearance.X;
             double left = anchor.X - clearance.X - width;
-            bool fitsRight = room.Width >= right + width + padding.X;
+            bool fitsRight = room.X >= right + width + padding.X;
             bool beside = fitsRight || left >= padding.X;
             (double start, double top, double height) = (above >= desired, beside, below >= desired, above >= below) switch {
                 (true, _, _, _) => (anchor.X - width / 2d, anchor.Y - clearance.Y - desired, desired),
@@ -522,8 +521,8 @@ public static class Handles {
                 (false, false, false, false) when below >= minimum => (anchor.X - width / 2d, anchor.Y + clearance.X, below),
                 _ => (anchor.X - width / 2d, padding.Y, desired),
             };
-            double clippedLeft = double.Clamp(start, padding.X, room.Width - width - padding.X);
-            double clippedTop = double.Clamp(top, padding.Y, room.Height - height - padding.Y);
+            double clippedLeft = double.Clamp(start, padding.X, room.X - width - padding.X);
+            double clippedTop = double.Clamp(top, padding.Y, room.Y - height - padding.Y);
             double body = height - frame;
             double excess = double.Max(0d, full - body);
             Seq<double> pages = offsets.Map(offset => double.Min(offset, excess)).Distinct().Strict();
@@ -554,22 +553,22 @@ public static class Handles {
             double footer = corner.Y - height + padding.Y + extent.Y / 2d;
             double toggle = last is 0 ? 0d : double.Min(extent.Y, inside / 4d);
             Widget pagesWidget = last is 0 ? Widget.Empty :
-                Page(-1, "↑", "Previous rows", corner.X + padding.X + toggle / 2d)
-                + Page(1, "↓", "Next rows", corner.X + width - padding.X - toggle / 2d);
+                Page(-1, "↑", LocalText.Of("Previous rows").Local, corner.X + padding.X + toggle / 2d)
+                + Page(1, "↓", LocalText.Of("Next rows").Local, corner.X + width - padding.X - toggle / 2d);
             return shown.IsEmpty ? Widget.Empty : new Widget((background with { Style = background.Style.Combine(style), Scroll = wheel, Rank = int.MaxValue }).Cons(dividers)) {
                 Menus = [(viewport.Id, new System.Drawing.RectangleF((float)(clippedLeft * dpi), (float)(clippedTop * dpi), (float)(width * dpi), (float)(height * dpi)), dismiss)],
             } + Monoid.combine(choices.Map(static tile => (Widget)tile.Placed + tile.Choice.Preview(
                 new Scalar.StateWeight(tile.Placed.Grip, WidgetStyleState.Hover, WidgetStyleState.Focused, WidgetStyleState.Pressed)).While(tile.Active)))
                 + pagesWidget + Caption(choices, resting, theme, inside - 2d * toggle, at, new Vector2d(center.X, footer));
 
-            Widget Page(int direction, string label, string help, double x) {
+            Widget Page(int direction, Readout label, Readout help, double x) {
                 int current = int.Clamp(scroll.Value.IfNone(0), 0, last);
                 int next = current + direction;
                 bool enabled = next >= 0 && next <= last;
                 StripTile button = new(toggle, label) {
                     Key = new Key.Ordinal(direction < 0 ? 0u : 1u).Under(scroll.Key),
                     Input = enabled ? new PartInput.Press(new StateEdit((_, _) => scroll.Write(EditPhase.Commit, next))) : new PartInput.Passive(),
-                    Help = Readout.Of(help),
+                    Help = help,
                     Style = enabled ? resting.Style : resting.Style with { Opacity = Some<Scalar>(0.45d) },
                 };
                 return Tile(at, new Vector2d(x, footer), new Vector2d(toggle, extent.Y), button, theme.Host.Format, wheel);

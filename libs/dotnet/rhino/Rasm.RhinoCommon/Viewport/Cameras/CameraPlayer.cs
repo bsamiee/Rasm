@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -10,7 +11,7 @@ namespace Rasm.RhinoCommon.Viewport.Cameras;
 public enum CameraLoop { Once, Repeat, PingPong }
 
 public sealed record CameraPlaybackOptions(double FramesPerSecond) {
-    public TimeProvider Clock { get; init; } = TimeProvider.System;
+    public required TimeProvider Clock { get; init; }
 
     public CameraLoop Loop { get; init; }
 
@@ -44,11 +45,11 @@ public static class CameraPlayer {
             let focus = FocalBlur.Of(info)
             from dynamicView in use(() => new RhinoViewDynamicChange(row.View))
             from current in IO.lift(() => Ref((Index: -1, Counter: row.Viewport.ChangeCounter)))
-            let interval = TimeSpan.FromSeconds(1d / playback.FramesPerSecond)
             from started in IO.lift(playback.Clock.GetTimestamp)
+            let elapsed = IO.lift(() => playback.Clock.GetElapsedTime(started).TotalSeconds * playback.FramesPerSecond)
             let tick = (from previous in atomicIO(() => current.Value)
-                        from now in IO.lift(() => playback.Clock.GetElapsedTime(started))
-                        let step = long.CreateSaturating(now.TotalSeconds * playback.FramesPerSecond) + (double)playback.StartFrame
+                        from now in elapsed
+                        let step = double.Floor(now) + playback.StartFrame
                         let index = Index(step, track.Count, playback.Loop)
                         let active = Owns(doc, row, serial, id, previous.Counter)
                             && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && doc.Views.ActiveView?.ActiveViewportID == id
@@ -59,29 +60,25 @@ public static class CameraPlayer {
                             from redraw in IO.lift(row.View.Redraw)
                             from notified in presented?.Invoke(index) ?? unitIO
                             select unit).As()
-                        select active && (playback.Loop != CameraLoop.Once || step < track.Count)).Uninterrupted
+                        select active && (playback.Loop is not CameraLoop.Once || step < track.Count)).Uninterrupted
+            let wait = elapsed.Bind(now => Session.Waited(token =>
+                Task.Delay(TimeSpan.FromSeconds((double.Floor(now) + 1d - now) / playback.FramesPerSecond), playback.Clock, token).ToUnit()))
             let restore = from previous in atomicIO(() => current.Value)
                           from restored in when(previous.Index >= 0 && Owns(doc, row, serial, id, previous.Counter),
                               IO.lift(() => Applied(doc, row, opening, record: false).Map(_ => { focus.Write(info); return unit; }))
                                   >> IO.lift(row.View.Redraw)).As()
                           select unit
             from ended in tick.OnMainThread.Bind(next => when(next,
-                (Wait(playback.Clock, interval) >> tick.OnMainThread).RepeatUntil(static live => !live).Map(unit)).As())
+                (wait >> tick.OnMainThread).RepeatUntil(static live => !live).Map(unit)).As())
                 .Ensuring(restore.OnMainThread)
             select unit).Bracket();
-
-    internal static IO<Unit> Wait(TimeProvider clock, TimeSpan interval)
-        => Session.Waited(async token => {
-            await Task.Delay(interval, clock, token).ConfigureAwait(false);
-            return unit;
-        });
 
     private static int Index(double step, int count, CameraLoop loop)
         => (count, loop) switch {
             (1, _) => 0,
-            (_, CameraLoop.Repeat) => (int)(step % count),
-            (_, CameraLoop.PingPong) => count - 1 - (int)double.Abs(step % (2d * (count - 1)) - (count - 1)),
-            _ => int.Min(int.CreateSaturating(step), count - 1),
+            (_, CameraLoop.Repeat) => int.CreateTruncating(step % count),
+            (_, CameraLoop.PingPong) => count - 1 - int.CreateTruncating(double.Abs(step % (2d * (count - 1)) - (count - 1))),
+            (_, CameraLoop.Once) => int.Min(int.CreateSaturating(step), count - 1),
         };
 
     private static bool Owns(RhinoDoc doc, ViewportRef row, uint serial, Guid id, uint counter)

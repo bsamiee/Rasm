@@ -50,7 +50,13 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
            from sections in IO.lift(Listed<HostView.ContentSection>)
            from fallback in iff(panels.Exists(static panel => panel.Presentation.Icon.IsNone),
                IO.lift(static () => Session.Assembly.Map(IconResource.PlugIn)), IO.pure(Option<IconResource>.None)).As()
-           from registered in Register(panels, (panel, plugIn) => RegisterPanel(panel, plugIn, panel.Presentation.Icon | fallback))
+           from registered in Register(panels, (panel, plugIn) => (panel.Presentation.Icon | fallback).Match(
+               Some: art => art switch {
+                   IconResource.Embedded embedded => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, embedded.Assembly, embedded.Id, panel.PanelKind)),
+                   IconResource.Host => Icons.DrawingIcon(art, IconSlot.PanelTab)
+                       .Bind(drawn => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, drawn, panel.PanelKind))),
+               },
+               None: () => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, (System.Drawing.Icon?)null, panel.PanelKind))))
            from embedded in when(!sections.IsEmpty,
                HostEvent.Of<AddCustomUISectionsEventArgs>(static h => AddCustomUISections.OnAddCustomUISections += h, static h => AddCustomUISections.OnAddCustomUISections -= h)
                    .Within(args => IO.lift(() => sections.Iter(section => args.ExpandableContentUI.AddSection(new DefinedContentSection(section)))))).As()
@@ -62,15 +68,6 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
                    .Choose(args => parseGuid(args.UserData).Bind(byId.Find))
                    .Within(static panel => panel.Show(Panels.FloatPanelMode.Show), Delivery.Posted)).As()
            select unit;
-
-    private static IO<Unit> RegisterPanel(HostView.Panel panel, Rhino.PlugIns.PlugIn plugIn, Option<IconResource> icon)
-        => icon.Match(
-            Some: art => art switch {
-                IconResource.Embedded embedded => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, embedded.Assembly, embedded.Id, panel.PanelKind)),
-                IconResource.Host => Icons.DrawingIcon(art, IconSlot.PanelTab)
-                    .Bind(drawn => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, drawn, panel.PanelKind))),
-            },
-            None: () => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, (System.Drawing.Icon?)null, panel.PanelKind)));
 
     // --- [REGISTRATION]
 

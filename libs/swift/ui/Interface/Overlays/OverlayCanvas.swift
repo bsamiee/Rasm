@@ -168,7 +168,7 @@ public struct OverlayCanvasClip: Sendable {
         }
         self.window = window
         focusTracker = window.map(FocusModalityTracker.for)
-        self.windowState = window.map { target in WindowObserver.existing(for: target)?.state ?? WindowState(window: target) } ?? .detached
+        self.windowState = window.map { target in WindowObserver.existing(for: target)?.currentState ?? WindowState(window: target) } ?? .detached
         refreshActivity()
         claim()
     }
@@ -217,11 +217,15 @@ public struct OverlayCanvasClip: Sendable {
                 }
             } ?? .inactive
         let changed = mode != nextMode || activity != nextActivity
-        mode = nextMode
-        activity = nextActivity
-        switch (controller, mountID) {
-        case (let controller?, let id?) where changed: controller.setActive(nextMode != .inactive, clickThrough: nextMode == .displayOnly, mountID: id, activity: nextActivity)
-        default: break
+        switch changed ? Optional((nextMode, nextActivity)) : nil {
+        case let updated?:
+            mode = updated.0
+            activity = updated.1
+            switch (controller, mountID) {
+            case (let controller?, let id?): controller.setActive(updated.0 != .inactive, clickThrough: updated.0 == .displayOnly, mountID: id, activity: updated.1)
+            default: break
+            }
+        case nil: break
         }
     }
 }

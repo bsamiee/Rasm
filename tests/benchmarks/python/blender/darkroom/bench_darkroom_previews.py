@@ -22,6 +22,7 @@ _TILES = (pytest.param(4, id="tiles=4"), pytest.param(16, id="tiles=16"))
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("sampler")
 @pytest.mark.parametrize("tiles", _TILES)
 def test_preview_tiles(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, tiles: int) -> None:
     """Measures one batch of single-effect tiles through the catalog's tile renderer, each tile matching its untimed first render."""

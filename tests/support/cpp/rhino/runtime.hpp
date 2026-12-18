@@ -82,17 +82,18 @@ inline auto with_document(benchmark::State& state, std::invocable<CRhinoDoc&, st
         return;
     }
     const test::Headless_document opened;
-    if (!opened.ownership) {
+    const auto serial = opened.serial();
+    if (serial == CRhinoDoc::NullRuntimeSerialNumber) {
         state.SkipWithError("CRhinoDoc::CreateDocument returned no document runtime serial");
         return;
     }
-    const auto serial = opened.ownership.get();
-    if (!opened.ready()) {
-        state.SkipWithError(opened.document == nullptr ? std::format("CRhinoDoc::FromRuntimeSerialNumber could not find document {}", serial)
-                                                     : std::format("Rhino created document {} without headless mode", serial));
+    auto* const document = opened.document();
+    if (document == nullptr || !document->IsHeadless()) {
+        state.SkipWithError(document == nullptr ? std::format("CRhinoDoc::FromRuntimeSerialNumber could not find document {}", serial)
+                                               : std::format("Rhino created document {} without headless mode", serial));
         return;
     }
-    std::invoke(std::move(work), *opened.document, auto{serial});
+    std::invoke(std::move(work), *document, auto{serial});
 }
 
 }

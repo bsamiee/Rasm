@@ -29,7 +29,7 @@ internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
         Ports = static ports => ports.With<WidgetState>(
             static (WidgetRead read) => read.State,
             static port => port with {
-                Placement = new Placement.Viewport(new ViewportWidget<WidgetState>(new WidgetDefinition<WidgetState>(static _ => Widget.Empty), TimeProvider.System)),
+                Placement = new Placement.Viewport(new ViewportWidget<WidgetState>(new WidgetDefinition<WidgetState>(static _ => Widget.Empty) { Clock = TimeProvider.System }, TimeProvider.System)),
             }),
     };
 }

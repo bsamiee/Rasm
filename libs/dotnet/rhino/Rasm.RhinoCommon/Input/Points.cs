@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
+using Rhino.Collections;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Input;
@@ -200,8 +201,8 @@ public sealed record WindowPick(Either<System.Drawing.Point, System.Drawing.Rect
 public sealed record TransformPick(PointPick Pick, Option<Transform> Moved);
 
 public sealed record MouseEvent(MouseEventKind Kind, MouseCallbackEventArgs Args) {
-    internal Option<(RhinoView View, Guid Viewport, System.Drawing.Point Client)> Sample { get; }
-        = Optional(Args.View).Map(view => (view, view.ActiveViewportID, Args.ViewportPoint));
+    internal Option<(RhinoView View, Guid Viewport, System.Drawing.Point Client)> Sample
+        => Optional(Args.View).Map(view => (view, view.ActiveViewportID, Args.ViewportPoint));
 }
 
 public sealed record PointRequest : Request<PointPick> {
@@ -280,12 +281,15 @@ public sealed record PointRequest : Request<PointPick> {
         => from rendered in atomIO(Option<PointMove>.None)
            from shown in new WidgetDefinition<Atom<Option<PointMove>>>(state => state.Value.Value.Filter(static move => move.At.IsValid).Map(preview).IfNone(Widget.Empty))
                .Show(new WidgetSource<Atom<Option<PointMove>>>.State(StateSource.Held(hovered), new WidgetHost.Drawn(doc)))
-           let draw = (DisplayPipeline pipeline, Option<PointMove> sample) =>
-               from last in rendered.ValueIO
-               from refreshed in when(sample != last, shown.Refreshed.Bind(_ => rendered.SwapIO(_ => sample)).Map(static _ => unit)).As()
-               from painted in shown.Draw(pipeline)
-               select unit
-           select modelPass ? PointHandler.PostDraw((args, sample) => draw(args.Display, sample)) : PointHandler.DynamicDraw((args, sample) => draw(args.Display, sample));
+           select modelPass
+               ? PointHandler.PostDraw((args, sample) => Painted(rendered, shown, args.Display, sample))
+               : PointHandler.DynamicDraw((args, sample) => Painted(rendered, shown, args.Display, sample));
+
+    private static IO<Unit> Painted(Atom<Option<PointMove>> rendered, ShownWidget shown, DisplayPipeline pipeline, Option<PointMove> sample)
+        => from last in rendered.ValueIO
+           from refreshed in when(sample != last, shown.Refreshed.Bind(_ => rendered.SwapIO(_ => sample)).Map(static _ => unit)).As()
+           from painted in shown.Draw(pipeline)
+           select unit;
 }
 
 public sealed record WindowRequest(WindowShape Shape) : Request<WindowPick> {
@@ -310,17 +314,23 @@ public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> 
     public PointRequest Point { get; init; } = new();
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TransformPick, IO<T>> answered)
-        => IO.env.Bind(scope => Objects.Filled.Bind(listed => Point.Asked(doc, asked, hovered => new TransformGetter(doc, Point.Guide, Transform, hovered),
-                (getter, release) => IO.lift(() => getter.AddTransformObjects(listed)).Bind(_ => release
-                    ? Scopes.Changed(() => getter.ObjectList.DisplayFeedbackEnabled, enabled => getter.ObjectList.DisplayFeedbackEnabled = enabled, value: true)
-                        .Bind(_ => IO.lift(() => getter.Get(onMouseUp: true))).Bracket()
-                    : IO.lift(getter.GetXform)),
-                (getter, hovered) => new Route<T>(GetResult.Point, Point.Picked(getter, doc, hovered, scope)
-                    .Bind(pick => IO.lift(() => Optional(getter.View()).Match(
-                            Some: view => Some(Transform(view.ActiveViewport, pick)).Filter(static moved => moved.IsValid),
-                            None: () => Conversions.Present(getter.HaveTransform && getter.Transform.IsValid, getter.Transform)))
-                        .Bind(moved => answered(new TransformPick(pick, moved)))), needsSamples: true)))
+        => IO.env.Bind(scope => Objects.Filled.Bind(listed => Point.Asked<TransformGetter, T>(doc, asked,
+                (Atom<Option<PointMove>> hovered) => new TransformGetter(doc, Point.Guide, Transform, hovered),
+                (TransformGetter getter, bool release) => Got(getter, listed, release),
+                (TransformGetter getter, Atom<Option<PointMove>> hovered) => new Route<T>(GetResult.Point, Picked(getter, doc, hovered, scope).Bind(answered)),
+                needsSamples: true))
             .Bracket());
+
+    private static IO<GetResult> Got(TransformGetter getter, TransformObjectList listed, bool release)
+        => IO.lift(() => getter.AddTransformObjects(listed)).Bind(_ => release
+            ? Scopes.Changed(() => getter.ObjectList.DisplayFeedbackEnabled, enabled => getter.ObjectList.DisplayFeedbackEnabled = enabled, value: true)
+                .Bind(_ => IO.lift(() => getter.Get(onMouseUp: true))).Bracket()
+            : IO.lift(getter.GetXform));
+
+    private IO<TransformPick> Picked(TransformGetter getter, RhinoDoc doc, Atom<Option<PointMove>> hovered, EnvIO scope)
+        => Point.Picked(getter, doc, hovered, scope).Map(pick => new TransformPick(pick, Optional(getter.View()).Match(
+            Some: view => Some(Transform(view.ActiveViewport, pick)).Filter(static moved => moved.IsValid),
+            None: () => Conversions.Present(getter.HaveTransform && getter.Transform.IsValid, getter.Transform))));
 }
 
 public sealed record PointHandler {
@@ -422,8 +432,10 @@ internal sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Pointer {
-    private static MouseHook? s_hook;
-    private static Action<MouseEvent>? s_listeners;
+    private static readonly Atom<Seq<Action<MouseEvent>>> s_listeners = Atom(Seq<Action<MouseEvent>>());
+
+    private static readonly MouseHook s_hook = new(static mouse => s_listeners.Value.Iter(listener =>
+        ignore(Try.lift(() => listener(mouse)).Run().IfFail(static error => Session.Failed(error, nameof(Events))))));
 
     public static DocumentEvent<MouseEvent> Events { get; } = new(
         nameof(Events),
@@ -431,24 +443,13 @@ public static class Pointer {
         static raised => raised.Sample.Bind(static point => Conversions.Serial(point.View.Document)));
 
     private static Action<MouseEvent> Listen(Action<MouseEvent> deliver) {
-        s_hook ??= new MouseHook(static mouse => {
-            foreach (Action<MouseEvent> listener in Delegate.EnumerateInvocationList(s_listeners)) {
-                ignore(Try.lift(() => listener(mouse)).Run().IfFail(static error => Session.Failed(error, nameof(Events))));
-            }
-        }) { Enabled = true };
-        s_listeners += deliver;
-        return deliver;
+        Action<MouseEvent> held = deliver.Invoke;
+        return Hooked(s_listeners.Swap(listeners => listeners.Add(held))).Return(held);
     }
 
-    private static Unit Unlisten(Action<MouseEvent> deliver) {
-        s_listeners -= deliver;
-        if (s_listeners is null && s_hook is { } last) {
-            s_hook = null;
-            last.Enabled = false;
-        }
+    private static Unit Unlisten(Action<MouseEvent> held) => Hooked(s_listeners.Swap(listeners => listeners.Filter(listener => !ReferenceEquals(listener, held))));
 
-        return unit;
-    }
+    private static Unit Hooked(Seq<Action<MouseEvent>> listeners) => ignore(s_hook.Enabled = !listeners.IsEmpty);
 
     public static IO<Point2d> Location => IO.lift(static () => MouseCursor.Location).OnMainThread;
 

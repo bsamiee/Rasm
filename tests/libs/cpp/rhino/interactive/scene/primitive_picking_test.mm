@@ -3,7 +3,9 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -32,18 +34,38 @@ auto screen_of(const CRhinoViewport& viewport, const ON_3dPoint& target) -> ON_2
     return ON_2dPoint{screen * target};
 }
 
-auto picked(const test::Placed_primitive& placed, Primitive_cache built, const ON_3dPoint& target) -> std::optional<Hit> {
+auto picked(const test::Placed_primitive& placed, Primitive_cache built, const ON_3dPoint& target, test::Evaluated_list options = {}) -> std::optional<Hit> {
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
-    const auto list = test::evaluated_list(viewport, pickbox_radius, std::array{placed});
+    options.built.push_back(std::move(built));
+    const auto list = test::evaluated_list(viewport, pickbox_radius, std::array{placed}, std::move(options));
     REQUIRE(list.has_value());
-    (*list)->evaluations.front().built.front() = std::move(built);
     return pick(**list, viewport, screen_of(viewport, target), {}, Clock::time_point{});
 }
 
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("A refused top view leaves the native camera and pixel port intact", "[rhino][picking]") {
+    constexpr auto invalid = std::numeric_limits<double>::quiet_NaN();
+    const auto [scale, eye, front, back] = GENERATE_COPY(table<double, double, double, double>({
+        {top.pixels_per_unit, invalid, top.depth[0], top.depth[1]},
+        {0.0, top.eye, top.depth[0], top.depth[1]},
+        {top.pixels_per_unit, top.eye, top.depth[1] + 1.0, top.depth[1]},
+        {top.pixels_per_unit, 3.0, 1.0, std::nextafter(1.0, 2.0)}
+    }));
+    CAPTURE(scale, eye, front, back);
+    ON::Begin();
+    CRhinoViewport viewport;
+    REQUIRE(top.bind(viewport));
+    const ON_Viewport before = viewport.VP();
+    const test::Top_view replacement{.port = {360, 90}, .pixels_per_unit = scale, .eye = eye, .depth = {front, back}};
+    CHECK_FALSE(replacement.bind(viewport));
+    CHECK(viewport.VP().ViewProjectionContentHash() == before.ViewProjectionContentHash());
+    CHECK(viewport.VP().ScreenPortWidth() == before.ScreenPortWidth());
+    CHECK(viewport.VP().ScreenPortHeight() == before.ScreenPortHeight());
+}
 
 TEST_CASE("A ruler is picked only on the copy that draws it while a path is picked on every copy", "[rhino][picking]") {
     const auto [ruler, along, expected] = GENERATE(table<bool, double, bool>({{true, 0.5, true}, {true, 5.5, false}, {false, 5.5, true}}));
@@ -55,8 +77,13 @@ TEST_CASE("A ruler is picked only on the copy that draws it while a path is pick
     REQUIRE(stroke.curve->GetNurbForm(*stroke.nurbs) != 0);
     stroke.bounds = stroke.curve->BoundingBox();
     built.bounds = stroke.bounds;
+    const auto domain = stroke.curve->Domain();
+    const auto rail = rhino_rail{.from = {.constant = domain.Min()}, .to = {.constant = domain.Max()}, .degree = stroke.curve->Degree()};
     const Primitive primitive{.shape = ruler ? decltype(Primitive::shape){rhino_ruler{}} : decltype(Primitive::shape){rhino_path{}}};
-    const auto hit = picked({.primitive = primitive, .copies = 2U, .offset = ON_3dVector{5.0, 0.0, 0.0}}, std::move(built), ON_3dPoint{along, 0.0, 0.0});
+    const auto hit = picked({.primitive = primitive, .copies = 2U, .offset = ON_3dVector{5.0, 0.0, 0.0}},
+        std::move(built),
+        ON_3dPoint{along, 0.0, 0.0},
+        ruler ? test::Evaluated_list{.rails = {rail}} : test::Evaluated_list{});
     CHECK(hit.has_value() == expected);
 }
 
@@ -99,28 +126,22 @@ TEST_CASE("Pointer distance takes precedence over camera depth when grips overla
     CHECK_THAT(hit->depth, Catch::Matchers::WithinAbs(top.eye - origins[winner].z, 1.0e-8));
 }
 
-TEST_CASE("A hidden or disabled grip yields the hit to the one behind it", "[rhino][picking]") {
-    const auto disabled = GENERATE(false, true);
-    CAPTURE(disabled);
+TEST_CASE("A hidden or disabled grip yields the hit to the one behind it unless the entire list is hidden", "[rhino][picking]") {
+    const auto [disabled, presence, expected] = GENERATE(table<bool, rhino_presence_flags, std::optional<std::uint32_t>>(
+        {{false, rhino_presence_flags_none, 1U}, {true, rhino_presence_flags_none, 1U}, {true, rhino_presence_flags_hidden, std::nullopt}}));
+    CAPTURE(disabled, presence);
     ON::Begin();
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
-    const auto built =
-        test::evaluated_list(viewport, pickbox_radius, std::array{test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}}, test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 2.0}}});
+    const std::array grips{
+        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}, .visible = disabled, .flags = disabled ? rhino_part_flags_disabled : rhino_part_flags_none},
+        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 2.0}}
+    };
+    const auto built = test::evaluated_list(viewport, pickbox_radius, grips, {.presence = presence});
     REQUIRE(built.has_value());
-    List& list = **built;
-    Rows disabled_rows = *list.rows;
-    disabled_rows.parts.front().flags = disabled ? rhino_part_flags_disabled : rhino_part_flags_none;
-    list.rows = std::make_shared<const Rows>(std::move(disabled_rows));
-    list.evaluations.front().placements.front().visible = disabled;
     const ON_2dPoint above = screen_of(viewport, ON_3dPoint::Origin);
-    const auto after = pick(list, viewport, above, {}, Clock::time_point{});
-    REQUIRE(after.has_value());
-    CHECK(after->part == 1U);
-    Rows hidden_rows = *list.rows;
-    hidden_rows.presence = rhino_presence_flags_hidden;
-    list.rows = std::make_shared<const Rows>(std::move(hidden_rows));
-    CHECK(pick(list, viewport, above, {}, Clock::time_point{}) == std::nullopt);
+    const auto part = pick(**built, viewport, above, {}, Clock::time_point{}).transform([](const Hit& hit) static { return hit.part; });
+    CHECK(part == expected);
 }
 
 TEST_CASE("Picking a repeated grip applies its rotation before the translation", "[rhino][picking]") {

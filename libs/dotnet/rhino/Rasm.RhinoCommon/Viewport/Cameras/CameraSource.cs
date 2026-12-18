@@ -141,7 +141,7 @@ public closed record CameraFit {
                 select camera,
             Photograph { Pairs: var pairs } when pairs.Count < 6 || pairs.Exists(static pair => !pair.World.IsValid) =>
                 IO.fail<ViewportInfo>(Fault.Of(RhinoReason.Invalid, pairs)),
-            Photograph { Pairs: var pairs } when row.View.ActiveViewportID != row.Viewport.Id =>
+            Photograph when row.View.ActiveViewportID != row.Viewport.Id =>
                 IO.fail<ViewportInfo>(Fault.Of(RhinoReason.Unsupported, row.Viewport.Id)),
             Photograph { Pairs: var pairs } => Matched(row.View, pairs),
         };

@@ -3,7 +3,6 @@ using Rasm.UI.Editing.Values;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
-using Wacton.Unicolour;
 
 namespace Rasm.UI.Media;
 
@@ -32,7 +31,7 @@ public closed record Material {
     // --- [CASES]
 
     public sealed record Solid(ColorValue Color) : Material {
-        internal override Option<SKShader> Shader(PaintTarget target) => target.Resolve(Color).Map(static color => SKShader.CreateColor(color, SkiaColors.Srgb));
+        internal override Option<SKShader> Shader(PaintTarget target) => target.Resolve(Color).Map(SkiaColors.SolidShader);
     }
 
     public sealed record Gradient(ColorRamp Ramp, GradientShape Shape) : Material {
@@ -40,13 +39,13 @@ public closed record Material {
         public Matrix3x2 UnitTransform { get; init; } = Matrix3x2.Identity;
 
         internal override Option<SKShader> Shader(PaintTarget target)
-            => Ramp.Dense(target.Resolve, ColourSpace.Rgb).Filter(static dense => !dense.IsEmpty).Map(dense => {
+            => Ramp.Dense(target.Resolve, target.Boundary).Filter(static dense => !dense.IsEmpty).Map(dense => {
                 SKRect frame = target.Frame;
                 SKMatrix unit = SKMatrix.CreateScaleTranslation(frame.Width, frame.Height, frame.Left, frame.Top);
                 SKMatrix local = UnitTransform.IsIdentity
                     ? SKMatrix.Identity
                     : unit.Invert().PostConcat(((SKMatrix44)new Matrix4x4(UnitTransform)).Matrix).PostConcat(unit);
-                return Shape.Shader(frame, [.. dense.Map(static stop => stop.Color)], [.. dense.Map(static stop => (float)stop.At)], Tile, local);
+                return Shape.Shader(frame, [.. dense.Map(static stop => stop.Color)], target.Boundary.Destination, [.. dense.Map(static stop => (float)stop.At)], Tile, local);
             });
     }
 
@@ -72,7 +71,7 @@ public closed record Material {
     public sealed record Hatch(ColorValue Color, float Angle, float Spacing, float Width) : Material {
         internal SKPaint Lined(SKColorF color, Option<SKBlender> blend) {
             using SKPathEffect lines = SKPathEffect.Create2DLine(Width, SKMatrix.CreateScale(Spacing, Spacing).PostConcat(SKMatrix.CreateRotationDegrees(Angle)));
-            return new SKPaint { IsAntialias = true, ColorF = color, PathEffect = lines, Blender = blend.ValueUnsafe() };
+            return SkiaColors.Tagged(new SKPaint { IsAntialias = true, PathEffect = lines, Blender = blend.ValueUnsafe() }, color);
         }
 
         internal override Option<SKShader> Shader(PaintTarget target)
@@ -110,7 +109,10 @@ public closed record Material {
                 Some: region => ImageFit.Mapping(region, origin).PostConcat(Placed(frame, origin, Transform)),
                 None: () => Placed(frame, Source.Info.Rect, Transform));
             SKShaderTileMode vertical = Vertical.IfNone(Tile);
-            return Optional(RawSamples ? Source.ToRawShader(Tile, vertical, Sampling, matrix) : Source.ToShader(Tile, vertical, Sampling, matrix));
+            SKSamplingOptions effective = !Source.IsTextureBacked && Sampling.Mipmap is not SKMipmapMode.None
+                ? new SKSamplingOptions(Sampling.Filter, SKMipmapMode.None)
+                : Sampling;
+            return Optional(RawSamples ? Source.ToRawShader(Tile, vertical, effective, matrix) : Source.ToShader(Tile, vertical, effective, matrix));
         }
     }
 
@@ -129,7 +131,7 @@ public closed record GradientShape {
 
     // --- [SHADER]
 
-    internal abstract SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local);
+    internal abstract SKShader Shader(SKRect frame, SKColorF[] colors, SKColorSpace space, float[] positions, SKShaderTileMode tile, SKMatrix local);
 
     private static SKPoint Point(SKRect frame, UnitPoint at) => new(frame.Left + frame.Width * (float)at.X, frame.Top + frame.Height * (float)at.Y);
 
@@ -138,34 +140,34 @@ public closed record GradientShape {
     // --- [CASES]
 
     public sealed record Linear(float Angle) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local) {
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, SKColorSpace space, float[] positions, SKShaderTileMode tile, SKMatrix local) {
             SKMatrix turn = SKMatrix.CreateRotationDegrees(Angle);
-            return SKShader.CreateLinearGradient(new SKPoint(-0.5f, 0f), new SKPoint(0.5f, 0f), colors, SkiaColors.Srgb, positions, tile,
+            return SKShader.CreateLinearGradient(new SKPoint(-0.5f, 0f), new SKPoint(0.5f, 0f), colors, space, positions, tile,
                 SKMatrix.CreateScale(turn.MapRect(frame).Width, 1f).PostConcat(turn).PostConcat(SKMatrix.CreateTranslation(frame.MidX, frame.MidY)).PostConcat(local));
         }
     }
 
     public sealed record Axial(UnitLine Axis) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local)
-            => SKShader.CreateLinearGradient(Point(frame, Axis.From), Point(frame, Axis.To), colors, SkiaColors.Srgb, positions, tile, local);
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, SKColorSpace space, float[] positions, SKShaderTileMode tile, SKMatrix local)
+            => SKShader.CreateLinearGradient(Point(frame, Axis.From), Point(frame, Axis.To), colors, space, positions, tile, local);
     }
 
     public sealed record Radial(UnitPoint Center) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local)
-            => SKShader.CreateRadialGradient(Point(frame, Center), Reach(frame, Center), colors, SkiaColors.Srgb, positions, tile, local);
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, SKColorSpace space, float[] positions, SKShaderTileMode tile, SKMatrix local)
+            => SKShader.CreateRadialGradient(Point(frame, Center), Reach(frame, Center), colors, space, positions, tile, local);
     }
 
     public sealed record Sweep(UnitPoint Center, float Start) : GradientShape {
         public float Span { get; init; } = 360f;
 
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local)
-            => SKShader.CreateSweepGradient(Point(frame, Center), colors, SkiaColors.Srgb, positions, tile, Start, Start + Span, local);
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, SKColorSpace space, float[] positions, SKShaderTileMode tile, SKMatrix local)
+            => SKShader.CreateSweepGradient(Point(frame, Center), colors, space, positions, tile, Start, Start + Span, local);
     }
 
     public sealed record Conical(UnitPoint From, Fraction FromRadius, UnitPoint To, Fraction ToRadius) : GradientShape {
-        internal override SKShader Shader(SKRect frame, SKColorF[] colors, float[] positions, SKShaderTileMode tile, SKMatrix local)
+        internal override SKShader Shader(SKRect frame, SKColorF[] colors, SKColorSpace space, float[] positions, SKShaderTileMode tile, SKMatrix local)
             => SKShader.CreateTwoPointConicalGradient(Point(frame, From), (float)FromRadius * Reach(frame, From), Point(frame, To), (float)ToRadius * Reach(frame, To),
-                colors, SkiaColors.Srgb, positions, tile, local);
+                colors, space, positions, tile, local);
     }
 }
 
@@ -175,6 +177,7 @@ internal sealed record PaintTarget(SKRect Frame, Func<ColorValue, Option<SKColor
     internal Corners Corners { get; init; } = Corners.Square;
     internal float Clock { get; init; }
     internal Option<SKPoint> Pointer { get; init; }
+    internal ColorBoundary Boundary { get; init; } = ColorBoundary.Srgb;
 }
 
 internal readonly record struct PaintInputs(bool Timed, bool Pointing, Seq<Icon> Arts) {
@@ -190,6 +193,9 @@ internal sealed partial class Uniform {
     public static readonly Uniform Clock = new("time", static target => target.Clock);
     public static readonly Uniform Radii = new("corners", static target => target.Corners.Radii);
     public static readonly Uniform Pointer = new("pointer", static target => target.Pointer.Map(at => at - target.Frame.Location).IfNone(s_away));
+    public static readonly Uniform Luma = new("luma", static target => new SKPoint3(target.Boundary.Luma.X, target.Boundary.Luma.Y, target.Boundary.Luma.Z));
+    public static readonly Uniform Primaries = new("primaries", static target => target.Boundary.Primaries);
+    public static readonly Uniform Headroom = new("headroom", static target => target.Boundary.Headroom);
 
     [UseDelegateFromConstructor]
     internal partial SKRuntimeEffectUniform Value(PaintTarget target);

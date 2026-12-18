@@ -365,6 +365,12 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
         };
     }
 
+    public Fin<TextureLease> Mapped(TextureShape shape)
+        => TexelBytes(shape.Format) switch {
+            0 => Fault.Of(ImagingReason.Unsupported, shape.Format),
+            var texel => Bounded(shape.Extent).Bind(extent => LeasedLinear(shape, extent.Width * texel)),
+        };
+
     private Fin<TextureLease> LeasedLinear(TextureShape shape, int rowBytes) {
         nuint alignment = device.GetMinimumLinearTextureAlignment(shape.Format);
         nuint stride = alignment > 0 ? ((nuint)rowBytes + alignment - 1) / alignment * alignment : 0;

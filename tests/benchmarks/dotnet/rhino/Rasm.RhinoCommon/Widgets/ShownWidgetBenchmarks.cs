@@ -32,15 +32,15 @@ public class ShownWidgetBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => ((_redraw, _verify), _scope) = RhinoBenchHost.OpenSession(
+        => ((_redraw, _verify), _scope) = RhinoBenchHost.OpenSession(Cancellation,
             DisplayBenchHarness.InDocument(document =>
                 from scene in IO.lift(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 128, BrepCount: 16, MeshResolution: 32)))
                 from ready in DisplayBenchHarness.InViewport(document, nameof(ShownWidgetBenchmarks), new Size(1_280, 720),
                     view => Prepared(document, view, scene.Bounds), DisplayModeDescription.ShadedId, Some(scene.Bounds))
-                select ready), cancellationToken: Cancellation);
+                select ready));
 
     [Benchmark]
-    public Unit RedrawToOverlay() => RhinoBenchHost.Run(DigestValidator.Required(_redraw), Cancellation);
+    public Unit RedrawToOverlay() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_redraw));
 
     [GlobalCleanup]
     public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
@@ -79,7 +79,7 @@ public class ShownWidgetBenchmarks {
                 scene.Min.Y + (index / columns + 0.5d) * cell.Y,
                 scene.Max.Z);
             return new WidgetDefinition<ControlBay>(state => Handles.Along(
-                    state.Of(static bay => bay.Span).Within(0d, 10d), new Ray3d(origin, Vector3d.ZAxis)))
+                    state.Of(static bay => bay.Span).Within(0d, 10d), new Ray3d(origin, Vector3d.ZAxis))) { Clock = TimeProvider.System }
                 .Show(new WidgetSource<ControlBay>.State(StateSource.Held(new ControlBay(1d + index % 5)), host));
         });
     }

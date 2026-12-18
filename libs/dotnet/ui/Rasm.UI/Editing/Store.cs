@@ -27,6 +27,7 @@ public sealed record Edit<T>(EditPhase Phase, Func<T, Fin<T>> Change) where T : 
 }
 
 public sealed record Snapshot<T>(Seq<T> Targets, Func<Property<T>, Edit<T>, IO<Unit>> Edited) where T : notnull {
+    internal Option<Seq<T>> Committed { get; init; }
     public Option<T> Default { get; init; }
     public HashMap<Key, Error> Refused { get; init; }
     public Option<Key> Hovered { get; init; }
@@ -370,6 +371,7 @@ public sealed class Store<T> : IDisposable where T : notnull {
 
     private IO<Snapshot<T>> Shown(Held held)
         => _source.Locked.Map(locked => new Snapshot<T>(held.Draft.Map(static draft => draft.Shown).IfNone(held.Source), Edited) {
+            Committed = held.Draft.Map(_ => held.Source),
             Refused = held.Refused,
             Held = held.Draft.Map(static draft => draft.Property.Key),
             Locked = locked,

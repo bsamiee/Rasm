@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics.Tracing;
 using System.Globalization;
 using System.Text.Json;
@@ -28,6 +29,9 @@ internal sealed record CaseReading {
         ImmutableSortedDictionary.Create<string, ImmutableArray<double>>(StringComparer.Ordinal);
 
     public ImmutableSortedDictionary<string, double> Host { get; init; } = ImmutableSortedDictionary.Create<string, double>(StringComparer.Ordinal);
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<long> Operations { get; init; }
 
     public CaseReading Total(string metric, double value) => this with { Totals = Totals.SetItem(metric, value) };
 
@@ -108,12 +112,15 @@ internal abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
 
         ImmutableArray<int> launches = [.. report.ExecuteResults
             .Select(static launch => launch.Measurements.Count(CaseReading.Measured)).Where(static count => count > 0)];
-        int expected = held.Measurements.Count(CaseReading.Measured);
+        IEnumerable<Measurement> measured = held.Measurements.Where(CaseReading.Measured);
+        int expected = measured.Count();
         string[] mismatches = [.. held.Reading.Series
             .Where(series => series.Value.Length != expected)
             .Select(static series => string.Create(CultureInfo.InvariantCulture, $"{series.Key}={series.Value.Length}"))];
         return (expected, mismatches.Length) switch {
             (0, _) => SampleEntry.Failed($"{id} produced a reading for a final launch with no actual workload iterations."),
+            (_, _) when !held.Reading.Operations.IsDefault && !held.Reading.Operations.SequenceEqual(measured.Select(static row => row.Operations))
+                => SampleEntry.Failed($"{id} recorded operation counts that differ from the final benchmark launch."),
             (_, 0) => new SampleEntry(held.Reading.Series, held.Reading.Host, launches.Length > 1 ? launches : default),
             _ => SampleEntry.Failed(string.Create(CultureInfo.InvariantCulture,
                 $"{id} reported {string.Join(", ", mismatches)} samples for {expected} actual workload iterations in the final launch.")),
@@ -132,23 +139,52 @@ file sealed class IterationSampleExporter(string source, Func<BenchmarkReport, O
             select (Name: FullNameProvider.GetBenchmarkName(report.BenchmarkCase), Sample: sample))
             .ToImmutableSortedDictionary(static row => row.Name, static row => row.Sample, StringComparer.Ordinal);
 
-        await when(!samples.IsEmpty, IO.liftAsync(async () => {
-            string path = Path.Combine(summary.ResultsDirectoryPath, $"{summary.Title}-samples-{source}.json");
-            string staging = $"{path}.{Guid.NewGuid():N}.tmp";
-            try {
-                await using (FileStream stream = new(staging, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Options = FileOptions.Asynchronous }))
-                    await JsonSerializer.SerializeAsync(stream, samples, ReadingJson.Default.SampleFile, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        string path = Path.Combine(summary.ResultsDirectoryPath, $"{summary.Title}-samples-{source}.json");
+        if (samples.IsEmpty) {
+            File.Delete(path);
+            return;
+        }
 
-                cancellationToken.ThrowIfCancellationRequested();
-                File.Move(staging, path, overwrite: true);
-            } finally {
-                File.Delete(staging);
-            }
+        string staging = Path.Combine(summary.ResultsDirectoryPath, $"{Guid.NewGuid():N}.tmp");
+        try {
+            await using (FileStream stream = new(staging, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Options = FileOptions.Asynchronous }))
+                await JsonSerializer.SerializeAsync(stream, samples, ReadingJson.Default.SampleFile, cancellationToken).ConfigureAwait(false);
 
-            toSeq(samples).Iter(entry => Optional(entry.Value.Error).Iter(error => logger.WriteLineError($"{entry.Key}: {error}")));
-            logger.WriteLineInfo($"  {path}");
-            return unit;
-        })).As().RunAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Move(staging, path, overwrite: true);
+        } finally {
+            File.Delete(staging);
+        }
+
+        toSeq(samples).Iter(entry => Optional(entry.Value.Error).Iter(error => logger.WriteLineError($"{entry.Key}: {error}")));
+        logger.WriteLineInfo($"  {path}");
+    }
+}
+
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class IterationEngineFactory : IEngineFactory {
+    public IEngine Create(EngineParameters engineParameters) => new IterationEngine(new EngineFactory().Create(engineParameters));
+}
+
+file sealed class IterationEngine(IEngine engine) : IEngine {
+    private static readonly AsyncLocal<IterationEngine?> Active = new();
+    private readonly List<IDisposable> _recorders = [];
+
+    internal static IterationEngine? Current => Active.Value;
+
+    internal void Track(IDisposable recorder) => _recorders.Add(recorder);
+
+    public async ValueTask<RunResults> RunAsync() {
+        IterationEngine? parent = Active.Value;
+        Active.Value = this;
+        try {
+            return await engine.RunAsync().ConfigureAwait(false);
+        } finally {
+            Active.Value = parent;
+            _recorders.ForEach(static recorder => recorder.Dispose());
+            _recorders.Clear();
+        }
     }
 }
 
@@ -212,11 +248,16 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
         cancellationToken.ThrowIfCancellationRequested();
         await _opened(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        EngineListener listener = new(Record);
+        IterationEngine? owner = IterationEngine.Current;
+        EngineListener listener = new(written => {
+            if (ReferenceEquals(owner, IterationEngine.Current))
+                Record(written);
+        });
         try {
             _ = listener.Available
                 ? listener.Listen()
                 : throw new InvalidOperationException($"{EngineEventSource.SourceName} is unavailable. The runtime must enable diagnostics.");
+            owner?.Track(this);
             _active = (listener, cancellationToken.Register(listener.Dispose));
         } catch {
             listener.Dispose();
@@ -230,11 +271,15 @@ internal sealed class IterationRecorder<TMark> : IDisposable {
 
         Dispose();
         cancellationToken.ThrowIfCancellationRequested();
-        _stopped = await _closed(_iterations.ThrowIfFail() switch {
+        Seq<(TMark Start, TMark Stop, long Operations)> windows = _iterations.ThrowIfFail() switch {
             { Open.IsSome: true } => throw new InvalidDataException("The actual stage ended with an unfinished iteration."),
             { Windows.IsEmpty: true } => throw new InvalidDataException("The actual stage emitted no iteration windows."),
-            { Windows: var windows } => windows,
-        }, cancellationToken).ConfigureAwait(false);
+            { Windows: var recorded } => recorded,
+        };
+        CaseReading reading = await _closed(windows, cancellationToken).ConfigureAwait(false);
+        _stopped = reading.Series.IsEmpty && reading.Host.IsEmpty
+            ? reading
+            : reading with { Operations = [.. windows.Map(static window => window.Operations)] };
     }
 
     private ValueTask CompleteAsync(CancellationToken cancellationToken) {

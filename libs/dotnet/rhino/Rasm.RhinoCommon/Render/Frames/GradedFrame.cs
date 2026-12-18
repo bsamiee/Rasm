@@ -77,6 +77,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private static readonly RenderChannel.Standard s_rgba = new(RenderWindow.StandardChannels.RGBA);
     private static readonly Unicolour s_matte = new(ColourSpace.Rgb, 1d, 1d, 1d);
 
+    public static Seq<RenderChannel> CaptureChannels { get; } = s_rgba.Cons(toSeq(GuideRole.Items).Map<RenderChannel>(static role => role.Channel)).Strict();
+    public static int KeptPixelBytes { get; } = CaptureChannels.Sum(static channel => channel.PixelBytes);
+
     private readonly StackRun _run;
     private readonly PassEncoder _encoder;
     private readonly TextureLease _rgba;
@@ -102,8 +105,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> owners, Option<Option<PixelFrame>> clean) {
         (_run, Camera, _window, Extent, _encoder, _light, _rgba, _textures, Stamp, _owners) =
             (run with { Camera = Some(camera) }, camera, window, light.Size, encoder, Atom(light), rgba, textures, stamp, owners);
-        _renderIds = toHashMap(toSeq(owners).Bind(static entry => entry.Value.Map(owner => (owner, entry.Key.Id))));
-        _identifiable = toHashSet(toSeq(owners).Filter(static entry => entry.Value.Count is 1).Map(static entry => entry.Key.Channel));
+        _renderIds = toHashMap(toSeq(owners.AsIterable()).Bind(static entry => entry.Value.Map(owner => (owner, entry.Key.Id))));
+        _identifiable = toHashSet(toSeq(owners.AsIterable()).Filter(static entry => entry.Value.Count is 1).Map(static entry => entry.Key.Channel));
         _guides = guides.Map(guide => (guide.Role, guide.Frame, Range: new Lazy<(float Least, float Most)>(() =>
             RangeOf(guide.Frame, Conversions.Present(guide.Role == GuideRole.Depth, camera.Window.Far))))).Strict();
         _planes = textures.ToFrozenDictionary(static row => row.Key, row => row.Value.Reading(encoder.Queue));
@@ -121,7 +124,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public Seq<RenderChannel> Channels => s_rgba.Cons(_guides.Map<RenderChannel>(static guide => guide.Role.Channel));
 
     public Seq<RenderOwnerId> CapturedOwnerIds
-        => toSeq(_owners).Map(static entry => new RenderOwnerId(entry.Key.Channel, entry.Key.Id, entry.Value));
+        => toSeq(_owners.AsIterable()).Map(static entry => new RenderOwnerId(entry.Key.Channel, entry.Key.Id, entry.Value));
 
     public bool CanIdentify(GuideRole role) => _identifiable.Contains(role.Channel.Channel) && _guides.Exists(guide => guide.Role == role);
 
@@ -161,7 +164,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            from subscribed in session.Events.Of<RenderWindowEvent.ChannelChanged>().WithHeadless().Subscribe(_ => ignore(changes.Post(unit).Run()))
            from worker in Scopes.Forked(changes.Source.ReduceIO(unit, (_, _) =>
                (Reread(session.Frame).Map(static _ => true)
-                   | @catch(static error => error.Only(RhinoReason.Unavailable, RhinoReason.Missing), static _ => IO.pure(false)))
+                   | @catch(static error => error.Only(RhinoReason.Unavailable, RhinoReason.Missing), static _ => IO.pure(value: false)))
                .Map(static live => live ? Reduced.Continue(unit) : Reduced.Done(unit))))
            from ready in changes.Post(unit)
            select unit;
@@ -208,14 +211,15 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             .Select(static matches => (matches.Key, toSeq(matches.Distinct()).Strict())));
     }
 
-    private static (float Least, float Most) RangeOf(PixelFrame frame, Option<double> far)
-        => Enumerable.Range(0, frame.Size.Width * frame.Size.Height)
-            .Aggregate((Least: float.PositiveInfinity, Most: float.NegativeInfinity), (range, pixel) => {
-                float sample = frame.View.Span[pixel / frame.Size.Width, pixel % frame.Size.Width].X;
-                return float.IsFinite(sample) && far.ForAll(clip => IsDepth(sample) && sample <= clip)
-                    ? (float.Min(range.Least, sample), float.Max(range.Most, sample))
-                    : range;
-            });
+    private static (float Least, float Most) RangeOf(PixelFrame frame, Option<double> far) {
+        (bool Clipped, float Far) limit = far.Map(static clip => (Clipped: true, Far: (float)clip)).IfNone((Clipped: false, Far: float.PositiveInfinity));
+        (float Least, float Most) range = (float.PositiveInfinity, float.NegativeInfinity);
+        foreach (Vector4 texel in MemoryMarshal.Cast<float, Vector4>(frame.Block))
+            range = float.IsFinite(texel.X) && (!limit.Clipped || (IsDepth(texel.X) && texel.X <= limit.Far))
+                ? (float.Min(range.Least, texel.X), float.Max(range.Most, texel.X))
+                : range;
+        return range;
+    }
 
     private IO<T> Serialized<T>(IO<T> work)
         => (from scope in IO.env
@@ -385,14 +389,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => Serialized(from bound in IO.lift(PixelExtent.Validated(longSide, longSide))
                       let size = Extent.Fitted(bound)
                       from held in IO.lift(() => Optional(_proxy).Filter(frame => frame._disposed is 0 && frame.Extent.Equals(size)))
-                      from result in held.Map(static held => IO.pure(held)).IfNone(() => Reduced(size).Map(next => {
+                      from result in held.Map(static held => IO.pure(held)).IfNone(() => Downsized(size).Map(next => {
                           Interlocked.Exchange(ref _proxy, next)?.Dispose();
                           return next;
                       }))
                       from readied in read(result)
                       select readied);
 
-    private IO<GradedFrame> Reduced(PixelExtent size)
+    private IO<GradedFrame> Downsized(PixelExtent size)
         => from raw in Resampled(size)
            from clean in Cleaned.Bind(found => found.Traverse(frame => Scaled(frame, size, Sampling.Lanczos)).As())
            from reduced in Made(_run, Camera, raw.Window, raw.Light, raw.Guides, Stamp, Some(_owners), Some(clean))
@@ -425,7 +429,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                stored.Fold(fields, static (entries, value) => entries.Add(nameof(DocumentStamp), value)),
                static (entries, value) => entries.Add(nameof(StackRun.PreviousCamera), value)),
                static (entries, value) => entries.Add(nameof(StackRun.Time), value)))
-           let planes = pixels.Guides.Map(static guide => new ExrLayer<PixelFrame>(Named(guide.Role.Channel), guide.Frame, ExrChannels.Rgba))
+           let planes = pixels.Guides.Map(static guide => new ExrLayer<PixelFrame>(Named(guide.Role.Channel), guide.Frame,
+               guide.Role.Channel.Channel switch {
+                   RenderWindow.StandardChannels.DistanceFromCamera => ExrChannels.Z,
+                   RenderWindow.StandardChannels.NormalXYZ => ExrChannels.Xyz,
+                   RenderWindow.StandardChannels.AlbedoRGB => ExrChannels.Rgb,
+                   RenderWindow.StandardChannels.ObjectIds or RenderWindow.StandardChannels.MaterialIds => ExrChannels.V,
+                   _ => ExrChannels.Rgba,
+               }))
            let file = new Imaging.Files.ImageFile.Exr(new ExrLayer<PixelFrame>(Named(s_rgba), pixels.Light, ExrChannels.Rgba).Cons(planes),
                OutputDepth.Float32, ExrCompression.Zip, Multipart: !planes.IsEmpty)
            from written in FilePublication.Write(layers, stream => file.Write(metadata, stream))

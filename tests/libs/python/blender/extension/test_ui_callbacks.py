@@ -65,19 +65,20 @@ def _observe(ui_pump: UiPump, value: int, notified: list[int], drawn: list[tuple
 
 
 @pytest.mark.blender_ui
-def test_callbacks_survive_file_reload(addon: ModuleType, ui_pump: UiPump, tmp_path: Path) -> Generator[float]:
+@pytest.mark.parametrize("saved_frame", (17, 31))
+def test_callbacks_survive_file_reload(addon: ModuleType, ui_pump: UiPump, tmp_path: Path, saved_frame: int) -> Generator[float]:
     """`Subscription`, `Timer`, and `Overlay` + `Signal` fire before and after `.blend` save and reopen."""
     notified, drawn, ticks, marker, signal, overlay, binding, timer = _callback_bundle()
     blend = tmp_path / "callback_reload.blend"
 
     with Registration(addon.__name__, (overlay, binding, timer)).opened() as enabled:
         settled(enabled)
-        yield from _observe(ui_pump, 17, notified, drawn, ticks, marker, signal)
+        yield from _observe(ui_pump, saved_frame, notified, drawn, ticks, marker, signal)
         assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-        _set_frame(19)
+        _set_frame(saved_frame + 2)
         assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
-        assert _frame() == 17
-        yield from _observe(ui_pump, 23, notified, drawn, ticks, marker, signal)
+        assert _frame() == saved_frame
+        yield from _observe(ui_pump, saved_frame + 6, notified, drawn, ticks, marker, signal)
 
 
 @pytest.mark.blender_ui

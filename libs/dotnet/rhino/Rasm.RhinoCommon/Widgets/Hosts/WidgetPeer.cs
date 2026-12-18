@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -105,7 +106,7 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private rhino_status Revalued(rhino_session* session, Definition fresh, Definition shown) {
         rhino_status valued = fresh.List.Revalue(session, _handle.Value, shown.List, !fresh.Keyframed && !shown.Keyframed && _pressed.Value.IsEmpty);
-        return valued is rhino_status.done ? Publish(fresh) : Recycled(fresh.List).Return(valued);
+        return valued is rhino_status.done ? Publish(fresh) : valued;
     }
 
     private rhino_status Defined(rhino_session* session, Definition fresh, DisplayList prior) {
@@ -113,14 +114,14 @@ internal sealed unsafe class WidgetPeer<TState>(
         Fin<rhino_status> status = Try.lift(() => fresh.List.Define(session, _handle.Value, prior)).Run();
         Unit settled = status.Exists(static held => held is rhino_status.done)
             ? Optional(replaced).Map(static held => held.List).Map(Recycled).IfNone(unit)
-            : ignore(Interlocked.CompareExchange(ref _pending, replaced, fresh)).Return(Recycled(fresh.List));
+            : ignore(Interlocked.CompareExchange(ref _pending, replaced, fresh));
         return settled.Return(status.ThrowIfFail());
     }
 
     internal override rhino_status Adopted(uint hovered)
         => Interlocked.Exchange(ref _pending, value: null) is { } adopted
-            ? Publish(adopted, source.Host is WidgetHost.Overlay ? None : Some(hovered))
-                .Return(ignore(MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(serialize(RetiredImages.OnMainThread), nameof(WidgetPeer))))).RunSafe()))
+            ? ignore(MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(serialize(RetiredImages.OnMainThread), nameof(WidgetPeer))))).RunSafe())
+                .Return(Publish(adopted, source.Host is WidgetHost.Overlay ? None : Some(hovered)))
             : rhino_status.done;
 
     private rhino_status Publish(Definition fresh, Option<uint> hovered = default) {
@@ -148,7 +149,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             from failed in IO.fail<T>(error)
             select failed).As();
 
-    public override void Dispose() => ignore((Interlocked.Exchange(ref _pending, value: null), _shown.Swap(static _ => None), _spare.Swap(static _ => None),
+    public override void Dispose() => ignore((Interlocked.Exchange(ref _pending, value: null), _shown.Swap(static _ => None), Interlocked.Exchange(ref _spare, value: null),
         _environment.Swap(static _ => None), _handle.Swap(static _ => default), pictures.Swap(static _ => [])));
 
     // --- [LOWERING]
@@ -172,8 +173,7 @@ internal sealed unsafe class WidgetPeer<TState>(
                .As()
            let lookup = toHashMap(handles.Map(static row => (row.Image, row.Handle)))
            let renewed = environment.Renewed(toHashMap(shadows.Map(shadow => (shadow.Key, lookup.Find(shadow.Image).IfNone(default(rhino_handle))))))
-           from list in IO.lift(() => _spare.Value.IfNone(static () => new DisplayList()))
-           from taken in _spare.SwapIO(static _ => None)
+           from list in IO.lift(() => Interlocked.Exchange(ref _spare, value: null) ?? new DisplayList())
            from lowered in IO.lift(list.Lowered(widget, presence, source.Host, Stated(held.State), renewed, document, source.Controls.Value,
                image => lookup.Find(image).IfNone(default(rhino_handle))))
            select new Definition(list, adopted, images, held.State.Transitions.Keyframed);

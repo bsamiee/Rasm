@@ -175,8 +175,8 @@ public struct CloudLayer: Equatable, Sendable {
             history: min(max(historyWeight, 0), 1), steps: UInt32(min(max(steps, 4), 64)), seed: seed, erosion: min(max(edgeErosion, 0), 1), jitter: jitter, profile: genus.profile)
         let side = min(128, max(48, (max(output.width, output.height) + 7) / 8))
         let slices = max(8, Int(record.steps) / 2)
-        let shading = try session.resources(of: CloudsRecord.self, for: (side, slices), in: graph) { () throws(RenderingError) in
-            try session.makeTexture(width: side, height: slices, pixelFormat: .rg16Float, label: "Effects.CloudLayer.Shading", depth: side)
+        let shading = try session.resources(of: CloudsRecord.self, for: (side, slices), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: side, height: slices, pixelFormat: .rg16Float, label: "Effects.CloudLayer.Shading", depth: side)
         }
         let parameters = Pass.Argument.value(record)
         let shade = EffectLibrary.pass("cloud_shading", textures: [shading], buffers: [parameters])
@@ -192,8 +192,8 @@ public struct CloudLayer: Equatable, Sendable {
         width: Int, height: Int, scale: Double, at time: Double, history: (any MTLTexture)?, historyWeight: Float, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
         let (width, height) = (max(1, Int(Double(width) * scale)), max(1, Int(Double(height) * scale)))
-        let layers = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
-            try (0..<2).map { layer throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.\(layer)") }
+        let layers = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+            try (0..<2).map { layer throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.\(layer)") }
         }
         let output = history.map { StorageIdentity.overlaps($0, layers[0]) } == true ? layers[1] : layers[0]
         try output.validateWrite(inputs: [history].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)

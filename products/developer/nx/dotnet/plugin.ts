@@ -11,7 +11,7 @@ import { Array, Cause, Config, Effect, Option, Record, Result, Schema, String, S
 const PROJECTS: readonly string[] = ['.csproj', '.fsproj', '.vbproj'];
 const REQUIRE_GRAPH = 'NX_DOTNET_REQUIRE_PROJECT_GRAPH';
 const TEST_ENVIRONMENT = ['TESTINGPLATFORM_EXITCODE_IGNORE', 'TESTINGPLATFORM_EXIT_PROCESS_ON_UNHANDLED_EXCEPTION', 'TESTINGPLATFORM_DEADLINE', 'TESTINGPLATFORM_DEADLINE_STOP_MARGIN', 'TESTINGPLATFORM_DEADLINE_DUMP_MARGIN'];
-const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
+const SAMPLE_ENVIRONMENT = ['CsCheck_Iter', 'CsCheck_Time', 'CsCheck_Replay', 'CsCheck_Threads', 'CsCheck_Seed', 'CsCheck_Sigma', 'CsCheck_Timeout', 'CsCheck_Ulps', 'CsCheck_WhereLimit', 'CsCheck_SingleLimit', 'CsCheck_AllocAll', 'CsCheck_WarmUp'];
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -238,13 +238,7 @@ const plugin = Plugin({
                                                                   dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
                                                                   cache: !hosted,
                                                                   parallelism: !hosted,
-                                                                  inputs: readInputs(
-                                                                      node.testInputs,
-                                                                      'default',
-                                                                      { dependentTasksOutputFiles: '**/*', transitive: true },
-                                                                      context.platformInput,
-                                                                      ...[...TEST_ENVIRONMENT, ...(locked.has('cscheck') ? SAMPLE_ENVIRONMENT : [])].map((env) => ({ env })),
-                                                                  ),
+                                                                  inputs: readInputs(node.testInputs, 'default', { dependentTasksOutputFiles: '**/*', transitive: true }, context.platformInput, ...[...TEST_ENVIRONMENT, ...(locked.has('cscheck') ? SAMPLE_ENVIRONMENT : [])].map((env) => ({ env }))),
                                                                   outputs: ['{options.resultsDirectory}'],
                                                                   metadata: { description: `Runs ${hosted ? `${node.testHost} host ` : ''}tests of ${node.name}` },
                                                               },

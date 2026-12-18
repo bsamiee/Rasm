@@ -35,7 +35,7 @@ TEST_CASE("A registered grip enabler remains usable after the owning state is de
     const test::Headless_document opened;
     REQUIRE(opened.ready());
     const ON_Line line{ON_3dPoint{1.0, 2.0, 3.0}, ON_3dPoint{4.0, 7.0, 11.0}};
-    CRhinoCurveObject* const object = opened.document->AddCurveObject(line);
+    CRhinoCurveObject* const object = opened.document()->AddCurveObject(line);
     REQUIRE(object != nullptr);
     REQUIRE(object->GripsOn() == 0);
     registered->TurnOnGrips(object);

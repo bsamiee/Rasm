@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
+using Rhino.Commands;
 using Rhino.Runtime;
 using Wacton.Unicolour;
 
@@ -58,6 +59,7 @@ public static class Appearance {
     private const string IToolbarSettings = "Rhino.UI.Internal.TabPanels.IToolbarSettings, Rhino.UI";
     private const string ToolbarButtonSettings = "Rhino.UI.Internal.TabPanels.ToolbarButtonSettings, Rhino.UI";
     private const string TabPanelDockSites = "Rhino.UI.Internal.TabPanels.TabPanelDockSites, Rhino.UI";
+    private const string PresentationStyleCallback = "Rhino.UI.Internal.DockBars.CommandLine.GetPresentationStyle";
 
     private static object ToolbarButtons => Buttons(Instance(owner: null));
 
@@ -117,11 +119,11 @@ public static class Appearance {
 
     public static Preference<bool> DarkMode { get; } =
         Preference.Of(
-            IO.lift(static () => HostUtils.RunningInDarkMode),
+            IO.lift(static () => HostUtils.RunningInDarkMode).OnMainThread,
             static dark => Calls.Accepted(() => dark switch {
                 true => AppearanceSettings.SetToDarkMode(),
                 false => AppearanceSettings.SetToLightMode(),
-            }),
+            }).OnMainThread,
             Some(AppSettings.Changed));
 
     // --- [CHROME]
@@ -168,10 +170,11 @@ public static class Appearance {
 
     public static Preference<CommandPromptLocation> PromptLocation { get; } =
         Preference.Of(
-            new NamedCallback("Rhino.UI.Internal.DockBars.CommandLine.GetPresentationStyle").Call(
-                Thinktecture.Empty.Action,
-                static args => args.TryGetInt("mode", out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held) ? Some(held) : None),
-            static location => CommandMode($"_Location=_{location.Name}"),
+            ReadPromptLocation(),
+            static location => from admitted in CommandMode($"_Location=_{location.Name}")
+                               from observed in ReadPromptLocation()
+                               from completed in IO.lift(Fault.Unless(observed == location, RhinoReason.Unfinished, (location, observed)))
+                               select unit,
             Some(SettingsNode.Application.Saved));
 
     private static readonly Preference<Option<CommandPromptStyle>> s_promptStyle =
@@ -179,17 +182,38 @@ public static class Appearance {
 
     public static Preference<CommandPromptStyle> PromptStyle { get; } =
         Preference.Of(
-            s_promptStyle.Read.Bind(static stored => stored.Match(
-                Some: static style => IO.lift(Conversions.Known(style)),
-                None: static () => PromptLocation.Read.Map(static location => location.Style))),
-            static style => IO.lift(Conversions.Known(style)).Bind(static known => CommandMode($"_Style=_{known}")),
+            ReadPromptStyle(),
+            static style => from known in IO.lift(Conversions.Known(style))
+                            from admitted in CommandMode($"_Style=_{known}")
+                            from observed in ReadPromptStyle()
+                            from completed in IO.lift(Fault.Unless(observed == known, RhinoReason.Unfinished, (known, observed)))
+                            select unit,
             Some(SettingsNode.Application.Saved));
 
     public static Preference<bool> AutocompleteCommands { get; } = Preference.Of(s_appearance, new Key.Named(nameof(AutocompleteCommands)), fallback: true);
 
     public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Of(s_appearance, new Key.Named(nameof(FuzzyAutocomplete)), fallback: true);
 
-    private static IO<Unit> CommandMode(string option) => Calls.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false)).OnMainThread;
+    private static IO<CommandPromptLocation> ReadPromptLocation()
+        => (from args in use(static () => new NamedParametersEventArgs())
+            from executed in IO.lift(() => Fault.Unless(HostUtils.ExecuteNamedCallback(PresentationStyleCallback, args), RhinoReason.Unsupported, PresentationStyleCallback))
+            from location in IO.lift(() => args.TryGetInt("mode", out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held)
+                ? (Fin<CommandPromptLocation>)held
+                : Fault.Of(RhinoReason.Missing, PresentationStyleCallback))
+            select location).Bracket().OnMainThread;
+
+    private static IO<CommandPromptStyle> ReadPromptStyle()
+        => s_promptStyle.Read.Bind(static stored => stored.Match(
+            Some: static style => IO.lift(Conversions.Known(style)),
+            None: static () => ReadPromptLocation().Map(static location => location.Style)));
+
+    private static IO<Unit> CommandMode(string option)
+        => (from eligible in IO.lift(static () => (
+                Fault.Unless(!RhinoApp.IsRunningHeadless, RhinoReason.Unsupported, nameof(CommandMode)),
+                Fault.Unless(!Command.InCommand() || Command.InScriptRunnerCommand(), RhinoReason.Unavailable, nameof(CommandMode)))
+                .Apply(static (_, _) => unit).As())
+            from admitted in Calls.Accepted(() => RhinoApp.RunScript($"-_CommandMode {option} _Enter", echo: false))
+            select unit).OnMainThread;
 
     // --- [GENERAL]
 
@@ -283,14 +307,17 @@ public static class Appearance {
 
     public static Preference<int> TabIconSize { get; } =
         Preference.Of(
-            Calls.Scoped(static () => Rhino.UI.Toolbar.TabSize.Height),
-            static size => Calls.Scoped(() => TabPanelIconSize(owner: null, size)),
+            Calls.Scoped(static () => Rhino.UI.Toolbar.TabSize.Height).OnMainThread,
+            static size => (IO.lift(() => Fault.Unless(size is >= IconMinimum and <= IconMaximum, RhinoReason.OutOfRange, size))
+                >> Calls.Scoped(() => TabPanelIconSize(owner: null, size))).OnMainThread,
             Some(SettingsNode.Application.Saved));
 
     public static Preference<int> ToolBarImageSize { get; } =
         Preference.Of(
-            Calls.Scoped(static () => Rhino.UI.Toolbar.BitmapSize.Height),
-            static size => Calls.Scoped(() => Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size)).Bind(static _ => Calls.Scoped(static () => RefreshIcons(owner: null))),
+            Calls.Scoped(static () => Rhino.UI.Toolbar.BitmapSize.Height).OnMainThread,
+            static size => (IO.lift(() => Fault.Unless(size is >= IconMinimum and <= IconMaximum, RhinoReason.OutOfRange, size))
+                >> Calls.Scoped(() => Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size))
+                >> Calls.Scoped(static () => RefreshIcons(owner: null))).OnMainThread,
             Some(SettingsNode.Application.Saved));
 
     public static Preference<int> ButtonPadding { get; } = Button(GetButtonPadding, SetButtonPadding, PaddingMinimum, PaddingMaximum);
@@ -303,35 +330,35 @@ public static class Appearance {
 
     private static Preference<int> Button(Func<object, int> read, Action<object, int> write, int minimum, int maximum)
         => Preference.Of(
-            Calls.Scoped(() => read(ToolbarButtons)),
-            size => IO.lift(() => Fault.Unless(size >= minimum && size <= maximum, RhinoReason.OutOfRange, size))
-                >> Calls.Scoped(() => write(ToolbarButtons, size)),
+            Calls.Scoped(() => read(ToolbarButtons)).OnMainThread,
+            size => (IO.lift(() => Fault.Unless(size >= minimum && size <= maximum, RhinoReason.OutOfRange, size))
+                >> Calls.Scoped(() => write(ToolbarButtons, size))).OnMainThread,
             Some(SettingsNode.Application.Saved));
 
     // --- [DENSITY]
 
     public static IO<IO<Unit>> IconSizes(int stripHeight, int glyph, int row)
-        => from valid in IO.lift(() => Fault.Unless(glyph is >= IconMinimum and <= IconMaximum && row >= glyph && int.IsEvenInteger(row - glyph),
-               RhinoReason.OutOfRange, (row, glyph)))
-           from inset in Calls.Scoped(static () => ItemPadding(owner: null).Height)
-           from sized in IO.lift(Fault.Unless(stripHeight > 2L * inset && inset >= 0, RhinoReason.OutOfRange, (stripHeight, inset)))
-           let tab = stripHeight - 2 * inset
-           from fits in IO.lift(() => Fault.Unless(tab is >= IconMinimum and <= IconMaximum, RhinoReason.OutOfRange, tab))
-           from restore in Preference.Swap(
-               ButtonPadding.Swap((row - glyph) / 2), ToolBarImageSize.Swap(glyph), TabIconSize.Swap(tab), PanelButtonSize.Swap(int.Min(tab, PanelIconMaximum)),
-               OSnapIconSize.Swap(Some(tab)), SelectionFilterIconSize.Swap(Some(tab)))
-           select restore;
+        => (from valid in IO.lift(() => Fault.Unless(glyph is >= IconMinimum and <= IconMaximum && row >= glyph && int.IsEvenInteger(row - glyph),
+                RhinoReason.OutOfRange, (row, glyph)))
+            from inset in Calls.Scoped(static () => ItemPadding(owner: null).Height)
+            from sized in IO.lift(Fault.Unless(stripHeight > 2L * inset && inset >= 0, RhinoReason.OutOfRange, (stripHeight, inset)))
+            let tab = stripHeight - 2 * inset
+            from fits in IO.lift(() => Fault.Unless(tab is >= IconMinimum and <= IconMaximum, RhinoReason.OutOfRange, tab))
+            from restore in Preference.Swap(
+                ButtonPadding.Swap((row - glyph) / 2), ToolBarImageSize.Swap(glyph), TabIconSize.Swap(tab), PanelButtonSize.Swap(int.Min(tab, PanelIconMaximum)),
+                OSnapIconSize.Swap(Some(tab)), SelectionFilterIconSize.Swap(Some(tab)))
+            select restore).OnMainThread;
 
     public static IO<int> HistoryBand(RhinoDoc doc, Option<int> promptRow, int stack)
-        => from settings in IO.lift(AppearanceSettings.GetCurrentState)
-           from pitch in (from font in use(() => new Font(settings.CommandPromptFontName, settings.CommandPromptFontSize / 10f)) select (int)font.LineHeight).Bracket()
-           from measured in IO.lift(Fault.Unless(pitch > 0, RhinoReason.OutOfRange, pitch))
-           from sites in Calls.Scoped(() => Conversions.Required(FromDocument(owner: null, doc))).Bind(static found => IO.lift(found))
-           from chrome in Calls.Scoped(() => ((Control)StatusBar(sites)).Height + ResizerWidth(owner: null))
-           let addend = promptRow.Match(Some: static at => at + 1L, None: static () => 0L)
-           let available = stack - chrome - addend
-           from fits in IO.lift(Fault.Unless(addend >= 0 && available >= 0, RhinoReason.OutOfRange, (stack, chrome, addend)))
-           select checked((int)(available / pitch * pitch + addend));
+        => (from settings in IO.lift(AppearanceSettings.GetCurrentState)
+            from pitch in (from font in use(() => new Font(settings.CommandPromptFontName, settings.CommandPromptFontSize / 10f)) select (int)font.LineHeight).Bracket()
+            from measured in IO.lift(Fault.Unless(pitch > 0, RhinoReason.OutOfRange, pitch))
+            from sites in Calls.Scoped(() => Conversions.Required(FromDocument(owner: null, doc))).Bind(static found => IO.lift(found))
+            from chrome in Calls.Scoped(() => ((Control)StatusBar(sites)).Height + ResizerWidth(owner: null))
+            let addend = promptRow.Match(Some: static at => at + 1L, None: static () => 0L)
+            let available = stack - chrome - addend
+            from fits in IO.lift(Fault.Unless(addend >= 0 && available >= 0, RhinoReason.OutOfRange, (stack, chrome, addend)))
+            select checked((int)(available / pitch * pitch + addend))).OnMainThread;
 
     // --- [INDICATORS]
 

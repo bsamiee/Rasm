@@ -186,8 +186,8 @@ public enum FieldSimulation: Sendable {
         case let coverage?:
             let width = source.width
             let height = source.height
-            let mask = try session.resources(of: Coverage.self, for: (width, height), in: graph) { () throws(RenderingError) in
-                try session.makeTexture(width: width, height: height, pixelFormat: .r16Float, label: "Simulation.Obstacles")
+            let mask = try session.resources(of: Coverage.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+                try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Simulation.Obstacles")
             }
             try coverage.encode(source: source, image: image, destination: mask, context: context, budget: .full, into: &graph)
             return mask
@@ -199,10 +199,10 @@ public enum FieldSimulation: Sendable {
     ) throws(RenderingError) -> PersistentField {
         let width = texture.width
         let height = texture.height
-        return try session.resources(of: identity, for: (width, height), in: graph) { () throws(RenderingError) in
+        return try session.resources(of: identity, for: (width, height), in: graph) { allocator throws(RenderingError) in
             let label = String(describing: identity)
-            let seeds = try session.seedArguments(MTLSize(width: width, height: height, depth: 1), label: label)
-            let textures = try formats.map { format throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: format, label: label) }
+            let seeds = try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: label)
+            let textures = try formats.map { format throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: format, label: label) }
             return PersistentField(seeds: seeds, textures: textures)
         }
     }

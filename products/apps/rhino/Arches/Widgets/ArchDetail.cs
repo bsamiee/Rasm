@@ -71,16 +71,17 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
 
     // --- [INSPECTION]
 
-    internal static Widget InViewport(WidgetState<ArchState> widget, Func<RhinoViewport, Widget> draw) {
+    internal static T InViewport<T>(WidgetState<ArchState> widget, Func<RhinoViewport, T> draw, T absent) where T : notnull {
         Option<Guid> pointed = widget.PointerViewport;
-        Option<RhinoViewport> active = Optional(widget.Document.Views.ActiveView).Map(static view => view.ActiveViewport);
+        using RhinoViewport? activePort = widget.Document.Views.ActiveView?.ActiveViewport;
+        Option<RhinoViewport> active = Optional(activePort);
         return pointed.Match(
             Some: id => active.Filter(viewport => viewport.Id == id)
-                .Match(draw, () => Viewports.With(widget.Document, new ViewportTarget.Id(id), row => IO.lift(() => draw(row.Viewport))).RunSafe().IfFail(Widget.Empty)),
-            None: () => active.Map(draw).IfNone(Widget.Empty));
+                .Match(draw, () => Viewports.With(widget.Document, new ViewportTarget.Id(id), row => IO.lift(() => draw(row.Viewport))).RunSafe().IfFail(absent)),
+            None: () => active.Map(draw).IfNone(absent));
     }
 
-    public static Widget Inspect(WidgetState<ArchState> widget) => InViewport(widget, viewport => new ArchDetail(widget.Value, viewport).In(widget));
+    public static Widget Inspect(WidgetState<ArchState> widget) => InViewport(widget, viewport => new ArchDetail(widget.Value, viewport).In(widget), Widget.Empty);
 
     private Widget In(WidgetState<ArchState> widget)
         => Short >= 188d && Viewport.GetWorldToScreenScale(State.Arch.Span.Frame.Origin, out double pixels) ? Chosen(widget, pixels) : Widget.Empty;
@@ -104,12 +105,14 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             _ when plotBed.IsSome => (from picked in plotBed
                                       from bay in State.Arch.Stood.At(picked.Bay)
                                       from section in bay.Section
-                                      from standing in Standing.Of(bay)
+                                      from result in Standing.Known(bay)
+                                      from standing in result.ToOption()
                                       from bed in standing.AtBed(picked.Bed)
                                       select ForceDetail(widget, bay, section, picked.Bay, standing, bed)).IfNone(Widget.Empty),
             (_, true) when Active(widget, ArchGuides.Tilt) => Moved(State.Placed, widget),
             _ when row && (widget.Held || widget.Inspecting || foreshortened) && State.Arch.Row.Rail.IsSome => RowPlan(widget, Cursor()),
-            _ when stone && (!foreshortened || sectioned) => State.Arch.Section.Map(section => Magnified(widget, section, Cursor(), foreshortened)).IfNone(Widget.Empty),
+            _ when stone && (!foreshortened || sectioned) => State.Arch.Section.Map(section => Magnified(widget, section, Cursor(), foreshortened)).IfNone(Widget.Empty)
+                + (sectioned ? Standing.Prepare(State.Arch) : Widget.Empty),
             (_, true) => Elevation(widget, Active(widget, ArchGuides.Span) ? StartsAt(Cursor()) ? State.Arch.Span.Start : State.Arch.Span.End : State.Arch.Top,
                 widget.Inspecting || row ? State.Bays : 1,
                 stone ? State.Arch.Section.Map(section => Selected(widget, section, Cursor())) : None),
@@ -464,10 +467,11 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             return [];
 
         DetailMark.Dimension depth = Measured(a, b, 14d, Readout.Of($"{label}  {Readout.Length(thickness)}"), active: selected.IsNone) with { CaptionAngle = 0d };
-        Fin<Standing> solution = selected.Match(static held => Fin.Succ(held.Solution), () => Standing.Solve(arch));
-        return solution.Match(
+        Option<Fin<Standing>> solution = selected.Map(static held => Fin.Succ(held.Solution)) | Standing.Known(arch);
+        return solution.Map(result => result.Match(
             Succ: Traced,
-            Fail: error => Seq<DetailMark>(new DetailMark.Label(new Point2d(0d, -margin), Standing.Unavailable(arch, error), ThrustDrawing.Ink(BedPressure.Departure), 10.5d)))
+            Fail: error => Seq<DetailMark>(new DetailMark.Label(new Point2d(0d, -margin), Standing.Unavailable(arch, error), ThrustDrawing.Ink(BedPressure.Departure), 10.5d))))
+            .IfNone(() => Seq<DetailMark>(Lettered(new Point2d(0d, -margin), "Calculating thrust", 10.5d)))
             .Add(depth);
 
         Seq<DetailMark> Traced(Standing standing) {
@@ -480,7 +484,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
                     new DetailMark.Path(path, ThrustDrawing.Ink(segment.Pressure), 2.25d) { Dash = dash });
             });
             Option<(double At, BedPressure Pressure, Option<JointThrust> Exact)> crossing = selected.Match(
-                Some: held => Some(((1d + held.Bed.Result.Eccentricity) / 2d, held.Bed.Pressure, Some(held.Bed.Result))),
+                Some: held => Some(((1d + held.Bed.Governing.Eccentricity) / 2d, held.Bed.Pressure, Some(held.Bed.Governing))),
                 None: () => Crossing(standing, bed));
             return Seq<DetailMark>(new DetailMark.Path((inside + outside.Rev()).Map(face), compression, 0.8d) {
                 Closed = true, Fill = Faded(compression, 0.16d), Dash = (2d, 3d), Hatch = (7d, 0.55d, Faded(compression, 0.42d)),
@@ -490,9 +494,13 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         Seq<DetailMark> Contact(double at, BedPressure pressure, Option<JointThrust> exact, double weight) {
             ColorBinding ink = ThrustDrawing.Ink(pressure);
             double clamped = double.IsFinite(at) ? double.Clamp(at, 0d, 1d) : 0.5d;
-            Point2d hit = face(bed.Intrados + bed.Span * clamped);
+            Point2d edge = face(bed.Intrados + bed.Span * clamped);
             double clearance = exact.Map(joint => joint.EdgeClearance * arch.Length).IfNone(() => double.Min(at, 1d - at) * thickness);
             Readout words = ThrustDrawing.ContactReadout(exact.Map(static joint => joint.Normal).IfNone(1d), clearance, 2d * at - 1d);
+            Point2d resultant = double.IsFinite(at) ? face(bed.Intrados + bed.Span * at) : edge;
+            bool showDeparture = pressure is BedPressure.Departure && resultant.IsValid && resultant.DistanceTo(Point2d.Origin) < 0.78d * radius
+                && resultant.DistanceTo(edge) >= 2d;
+            Point2d hit = showDeparture ? resultant : edge;
             Seq<DetailMark> marker = pressure switch {
                 BedPressure.Departure => [new DetailMark.Path([hit + new Vector2d(-3d, -3d), hit + new Vector2d(3d, 3d)], ink, 1.9d),
                     new DetailMark.Path([hit + new Vector2d(-3d, 3d), hit + new Vector2d(3d, -3d)], ink, 1.9d)],
@@ -500,7 +508,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
                 _ => [new DetailMark.Dot(hit, 4.35d, s_paper), new DetailMark.Dot(hit, 3.4d, ink), new DetailMark.Dot(hit, 1.9d, s_paper)],
             };
             Point2d note = new(0d, -margin);
-            return marker.Add(new DetailMark.Label(note, words, ink, 11d))
+            return (showDeparture ? marker.Cons(new DetailMark.Path([edge, hit], ink, 1.15d) { Dash = (2d, 2d) }) : marker)
+                .Add(new DetailMark.Label(note, words, ink, 11d))
                 + exact.Map(joint => (DetailMark)Lettered(new Point2d(0d, margin), Readout.Of($"Normal {Readout.Of(joint.Normal / weight, Scale.Percent.Notation)}   Shear {Readout.Of(joint.Shear / weight, Scale.Percent.Notation)}"), 10.5d)).ToSeq();
         }
     }
@@ -527,7 +536,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
     }
 
     private Widget ForceDetail(WidgetState<ArchState> widget, Arch bay, RingSection section, int bayIndex, Standing standing, Standing.Bed selected) {
-        Joint joint = selected.Result.Joint;
+        Joint joint = selected.Governing.Joint;
         int index = selected.Ordinal;
         Point3d anchor = bay.At(joint.Middle);
         return DetailProjection.Fit(bay.Facing, anchor, [bay.At(joint.Intrados), bay.At(joint.Extrados)], 0.47d * Radius).Map(fit => {

@@ -64,8 +64,8 @@ internal sealed class PictureCache : IDisposable {
         Atom(Option<(Option<Guid>, Guid, CameraView)>.None);
 
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
-    private readonly Atom<(Seq<Guid> Entries, Option<NodaTime.Instant> Updated, long Revision, HashMap<Guid, CameraView> Cameras)> _prints =
-        Atom((Seq<Guid>(), Option<NodaTime.Instant>.None, 0L, HashMap<Guid, CameraView>()));
+    private readonly Atom<(Seq<(Guid Entry, Option<long> Revision)> Entries, Option<NodaTime.Instant> Updated, HashMap<Guid, KeptCamera> Cameras)> _prints =
+        Atom((Seq<(Guid, Option<long>)>(), Option<NodaTime.Instant>.None, HashMap<Guid, KeptCamera>()));
     private readonly Ref<Option<Owned<(ComparisonPage Page, CancellationToken Token)>>> _active =
         Ref(Option<Owned<(ComparisonPage, CancellationToken)>>.None);
     private int _disposed;
@@ -100,12 +100,6 @@ internal sealed class PictureCache : IDisposable {
         => Used(key, () => render().Map(static made => new Rendered(made.Texture, Some(made.Reach))),
             picture => IO.lift(picture.Reach.ToFin(Fault.Of(RhinoReason.Missing, key))).Bind(reach => read(picture.Texture, reach)));
 
-    public IO<T> KeptProxy<T>(RhinoDoc doc, Guid entryId, int moment, Func<Option<GradedFrame>, IO<T>> read, DateTime? written = null)
-        => (written is { } known ? KeptFrames.AtWritten(entryId, moment, KeptSize.Picture, known) : KeptFrames.At(entryId, moment))
-            .Bind(found => found.Match(
-                Some: kept => KeptProxy(doc, kept, frame => read(Some(frame))),
-                None: () => read(None)));
-
     internal IO<T> KeptProxy<T>(RhinoDoc doc, KeptGeneration kept, Func<GradedFrame, IO<T>> read)
         => use(Lease(_kept, kept, () => KeptFrames.Find(doc, kept, KeptSize.Picture)
                 .Bind(frame => IO.lift(frame.ToFin(Fault.Of(DarkroomReason.Missing, kept))))))
@@ -128,12 +122,16 @@ internal sealed class PictureCache : IDisposable {
             ? IO.pure(room)
             : from prior in _prints.ValueIO
               let updated = room.Run.Work.Map(static work => work.UpdatedAt)
-              from prints in prior.Entries == room.Run.Kept && prior.Updated == updated && prior.Revision == room.Picture.Revision
+              let entries = room.Run.Kept.Map(static entry => (Entry: entry, Revision: KeptFrames.Revision(entry))).Strict()
+              from prints in prior.Entries == entries && prior.Updated == updated
                   ? IO.pure(prior.Cameras)
-                  : room.Run.Kept.MapM(static entry => KeptFrames.Metadata<CameraView>(entry, 0, KeptSize.Picture, nameof(CameraView))
-                          .Map(camera => camera.Map(view => (entry, view)))
-                          .IfFail(error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, CameraView)>.None)))
-                      .Bind(found => _prints.SwapIO(_ => (room.Run.Kept, updated, room.Picture.Revision, toHashMap(found.Choose(identity)))))
+                  : room.Run.Kept.MapM(static entry => (KeptFrames.At(entry, 0).Bind(found => found.Match(
+                          Some: kept => KeptFrames.Metadata(kept, KeptSize.Picture, static file => KeptFrames.Field<CameraView>(file, nameof(CameraView)))
+                              .Map(camera => camera.Flatten().Map(view => (entry, new KeptCamera(kept, view)))),
+                          None: () => IO.pure(Option<(Guid, KeptCamera)>.None)))
+                          | @catch(static error => !error.Is(Errors.Cancelled),
+                              static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<(Guid, KeptCamera)>.None))))
+                      .Bind(found => _prints.SwapIO(_ => (entries, updated, toHashMap(found.Somes()))))
                       .Map(static next => next.Cameras)
               select room with { Picture = room.Picture with { Prints = prints } });
 
@@ -353,17 +351,18 @@ internal static class RenderPicture {
         => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Backed(frame.Shown(channel, extent, output: Some(ColorEncoding.Srgb))));
 
     public static IO<Rasm.UI.Media.ImageSource> Entry(PictureCache cache, DarkroomState room, QueuedRender entry, Option<EffectChain> overrideStack, SKSizeI size,
-        bool allowKept = true)
+        bool allowKept = true, Option<KeptGeneration> print = default)
         => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            let moment = room.View.Entry.Filter(id => id == entry.Id).Map(_ => room.View.Moment).IfNone(0)
-           from saved in allowKept ? KeptFrames.At(entry.Id, moment) : IO.pure(Option<KeptGeneration>.None)
+           from saved in allowKept ? print.Map(static kept => IO.pure(Some(kept))).IfNone(() => KeptFrames.At(entry.Id, moment))
+               : IO.pure(Option<KeptGeneration>.None)
            from picture in saved.Match(
-               Some: kept => {
-                   EffectChain chain = overrideStack.IfNone(() => entry.Stack(room.Looks, room.Stack));
-                   return Backed(cache.GetOrRender(new PictureKey(entry.Id, kept.Generation, new PictureKind.Graded(chain), s_whole, extent) {
+               Some: kept => overrideStack.Match(
+                       Some: IO.pure,
+                       None: () => IO.lift(entry.Stack(room.Looks, room.Stack)))
+                   .Bind(chain => Backed(cache.GetOrRender(new PictureKey(entry.Id, kept.Generation, new PictureKind.Graded(chain), s_whole, extent) {
                        Moment = moment, Kept = Some(kept),
-                   }, () => cache.KeptProxy(room.Document, kept, proxy => Proxy(proxy, chain, None, extent))));
-               },
+                   }, () => cache.KeptProxy(room.Document, kept, proxy => Proxy(proxy, chain, None, extent))))),
                None: () => entry.Camera(room.Document, moment)
                    .Bind(camera => Backed(Model(cache, room, entry.Id, new PictureKind.ModelCapture(camera, DisplayModeDescription.WireframeId), extent))))
            select picture;

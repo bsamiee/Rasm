@@ -46,30 +46,33 @@ internal sealed class RhinoFaults(Func<string?> alertLog) {
             .Map(captured => toSeq(captured).Iter(write))
             .Ensuring(IO.lift(() => Check(phase)));
 
-    internal Unit Check(string phase)
-        => Drained() switch {
+    internal Unit Check(string phase, bool final = false)
+        => Drained(final) switch {
             { IsEmpty: true } => unit,
-            var raised => throw new AggregateException($"Rhino reported faults {phase}", raised),
+            var raised => throw new InvalidOperationException($"Rhino reported faults {phase}.", new AggregateException(raised)),
         };
 
-    private Seq<Exception> Drained() {
+    private Seq<Exception> Drained(bool final) {
         lock (_reader) {
-            Seq<Exception> alerts = UnreadLog is { } log ? ReadAlerts(log) : [];
+            Seq<Exception> alerts = Try.lift(() => UnreadLog is { } log ? ReadAlerts(log, final) : Seq<Exception>()).Run().Match(
+                Succ: static read => read,
+                Fail: static error => Seq<Exception>(new IOException("Could not read Rhino's alert log.", error.ToException())));
             return toSeq(ImmutableInterlocked.InterlockedExchange(ref _faults, [])) + alerts;
         }
     }
 
-    private Seq<Exception> ReadAlerts(FileInfo log) {
+    private Seq<Exception> ReadAlerts(FileInfo log, bool final) {
         using FileStream stream = log.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         byte[] records = GC.AllocateUninitializedArray<byte>(checked((int)(stream.Length - _seen)));
         stream.Position = _seen;
         stream.ReadExactly(records);
         int end = records.AsSpan().LastIndexOf((byte)'\n') + 1;
-        if (end == 0)
-            return [];
-
-        _seen += end;
-        return toSeq(Encoding.UTF8.GetString(records, 0, end).Split('\n', StringSplitOptions.RemoveEmptyEntries)).Map(static alert => (Exception)new InvalidOperationException(alert));
+        _seen += final ? records.Length : end;
+        Seq<Exception> complete = toSeq(Encoding.UTF8.GetString(records, 0, end).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            .Map(static alert => (Exception)new InvalidOperationException(alert));
+        return final && end < records.Length
+            ? complete.Add(new InvalidDataException($"Rhino's final alert record was incomplete. {Encoding.UTF8.GetString(records.AsSpan(end))}"))
+            : complete;
     }
 }
 
@@ -235,26 +238,24 @@ internal static partial class RhinoProcess {
                 return run.Join(CancellationToken.None);
 
             Fin<Option<IDisposable>> profile = Profiled();
-            try {
-                Fin<Unit> outcome = s_booted.Ended(profile.Bind(_ => Hosted(run.Task)));
-                _ = s_stopped.TrySetResult(outcome);
-                if (Booted && !s_shutdownRequested.Task.IsCompleted && !run.Task.IsCompleted)
-                    _ = outcome.MapFail(static error => Error.New(new InvalidOperationException(
-                        $"The Rhino {HostKind} host faulted before its run requested shutdown.", error.ToException()))).ThrowIfFail();
+            Fin<Unit> outcome = s_booted.Ended(profile.Bind(_ => Try.lift<Unit>(() => Hosted(run.Task)).Run()));
+            bool stranded = outcome.IsFail && Booted && !s_shutdownRequested.Task.IsCompleted && !run.Task.IsCompleted;
+            Fin<Unit> native = stranded ? outcome.MapFail(static error => Error.New(new InvalidOperationException(
+                $"The Rhino {HostKind} host faulted before its run requested shutdown.", error.ToException()))) : outcome;
+            _ = s_stopped.TrySetResult(native);
 
-                status = run.Join(CancellationToken.None);
-                if (status == 0 && outcome.IsFail) {
-                    Console.Error.WriteLine(outcome.Match<Exception?>(static _ => null, static error => error.ToException()));
-                    status = 1;
-                }
-                hosted = profile.IsSucc;
-            } finally {
-                try {
-                    Environment.CurrentDirectory = launchDirectory;
-                } finally {
-                    _ = profile.IfFail(Option<IDisposable>.None).Iter(static held => held.Dispose());
-                }
-            }
+            Fin<int> runner = stranded ? 1 : Try.lift(() => run.Join(CancellationToken.None)).Run();
+            Fin<Unit> directory = Try.lift(() => {
+                Environment.CurrentDirectory = launchDirectory;
+            }).Run();
+            Fin<Unit> disposed = Try.lift(() => profile.IfFail(Option<IDisposable>.None).Iter(static held => held.Dispose())).Run();
+            status = (runner, native, directory, disposed).Apply(static (code, _, _, _) => code).As().Match(
+                Succ: static code => code,
+                Fail: error => {
+                    Console.Error.WriteLine(error.ToException());
+                    return runner.IfFail(1) switch { 0 => 1, var code => code };
+                });
+            hosted = profile.IsSucc;
         }
 
         return hosted ? Ended(status) : status;
@@ -265,6 +266,7 @@ internal static partial class RhinoProcess {
         => Try.lift(static () => Optional(RhinoPlatform.Profile(HostKind))).Run();
 
     private static Fin<Unit> Hosted(Task<int> run) {
+        Fin<Unit> coreOutcome;
         HostUtils.OnExceptionReport += RhinoFaults.Current.Reported;
         try {
             Fin<RhinoCore> opened;
@@ -281,11 +283,13 @@ internal static partial class RhinoProcess {
                 core.Dispose();
                 return unit;
             }).Run(), Fail: static _ => unit);
-            Fin<Unit> faults = Try.lift(static () => RhinoFaults.Current.Check(Booted ? "during shutdown" : "during startup")).Run();
-            return (pumped, disposed, faults).Apply(static (_, _, _) => unit).As();
+            coreOutcome = (pumped, disposed).Apply(static (_, _) => unit).As();
         } finally {
             HostUtils.OnExceptionReport -= RhinoFaults.Current.Reported;
         }
+
+        Fin<Unit> faults = Try.lift(static () => RhinoFaults.Current.Check(Booted ? "during shutdown" : "during startup", final: true)).Run();
+        return (coreOutcome, faults).Apply(static (_, _) => unit).As();
     }
 
     private static int Ended(int status) {

@@ -30,7 +30,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             Assert.True(doc.Objects.Delete(id, quiet: true));
         })));
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from shown in new WidgetDefinition<Point3d>(static _ => new WidgetPart(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0))))
+            from shown in new WidgetDefinition<Point3d>(static _ => new WidgetPart(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0)))) { Clock = TimeProvider.System }
                 .Show(new WidgetSource<Point3d>.State(source, new WidgetHost.DocumentObject(doc, new ObjectName("Test widget", "Test widgets"))) {
                     Responses = new ObjectResponses<Point3d> {
                         Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, transform) => transform * point),
@@ -64,7 +64,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from shown in new WidgetDefinition<Unit>(_ => new Widget(new WidgetPart(new Primitive.Path(new Point3d(-10d, 0d, 0d), new Point3d(10d, 0d, 0d))) {
                 Role = WidgetRole.Line,
                 Style = new WidgetStyle { Stroke = Some<WidgetPaint>(marker), Width = Some<Scalar>(12d), Halo = None },
-            }) { Output = output })
+            }) { Output = output }) { Clock = TimeProvider.System }
                 .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
             from redrawn in IO.lift(view.Redraw)
             from settings in use(() => new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))
@@ -87,7 +87,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         IO<BoundingBox> measured = new WidgetDefinition<Unit>(static _ => new Widget(new WidgetPart(new Primitive.Sector(Plane.WorldXY, 2d, 0d, Math.PI) {
             Origin = Some<ScalarPoint>(new Point3d(5d, 0d, 0d)),
-        }))).Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) })).Bind(static shown => shown.Bounds);
+        }))) { Clock = TimeProvider.System }.Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) })).Bind(static shown => shown.Bounds);
         BoundingBox bounds = await RhinoHost.RunAsync(native ? RhinoHost.Native(measured) : RhinoHost.Bound(measured));
 
         RhinoHost.PointsClose(new Point3d(3d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
@@ -104,7 +104,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from shown in new WidgetDefinition<Unit>(_ => new WidgetPart(new Primitive.Geometry(box)) {
                 Frame = new PartFrame.Model(plane),
                 Motions = [new Motion.Scale(factor, Plane.WorldXY, Axes.XY)],
-            }).Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
+            }) { Clock = TimeProvider.System }.Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
             from measured in shown.Bounds
             select measured));
         RhinoHost.PointsClose(new Point3d(-1.6d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
@@ -113,9 +113,48 @@ public sealed class WidgetTests(Fixtures fixtures) {
 
     private static IO<(WidgetState<T> Initial, HostEvent<WidgetState<T>> Changed)> States<T>(RhinoDoc doc, StateSource<T> source) where T : notnull
         => from current in atomIO(Option<WidgetState<T>>.None)
-           from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty))
+           from shown in new WidgetDefinition<T>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty)) { Clock = TimeProvider.System }
                .Show(new WidgetSource<T>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))
            select (Assert.Single(current.Value.ToSeq()), HostEvent.Of(current).Choose(static state => state));
+
+    private sealed class SteppedClock(TimeSpan step) : TimeProvider {
+        private long _ticks;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => Interlocked.Add(ref _ticks, step.Ticks);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(90)]
+    public async Task TheDefinitionClockDrivesTransitionTimeInPlaceOfTheSystemClock(int seconds) {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        NodaTime.Duration step = NodaTime.Duration.FromSeconds(seconds);
+        Seq<NodaTime.Duration> times = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from seen in atomIO(Seq<NodaTime.Duration>())
+            from shown in new WidgetDefinition<Unit>(state => ignore(seen.Swap(held => held.Add(state.Transitions.Now))).Return(Widget.Empty)) {
+                Clock = new SteppedClock(step.ToTimeSpan()),
+            }.Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
+            select seen.Value));
+        Assert.NotEmpty(times);
+        Assert.All(times, now => Assert.True(now >= step && now.ToInt128Nanoseconds() % step.ToInt128Nanoseconds() == 0, $"{now} is no whole count of {step}"));
+    }
+
+    [Fact]
+    public async Task PlaybackTimeOverridesTheDefinitionClockAndKeyframesTransitions() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        NodaTime.Duration played = NodaTime.Duration.FromMilliseconds(250);
+        WidgetState<Unit> initial = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from current in atomIO(Option<WidgetState<Unit>>.None)
+            from shown in new WidgetDefinition<Unit>(state => ignore(current.Swap(_ => Some(state))).Return(Widget.Empty)) { Clock = new SteppedClock(TimeSpan.FromHours(1)) }
+                .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }) {
+                    Playback = IO.pure(Some(played)),
+                })
+            select Assert.Single(current.Value.ToSeq())));
+        Assert.Equal(played, initial.Transitions.Now);
+        Assert.True(initial.Transitions.Keyframed);
+    }
 
     [Fact(Timeout = 30_000)]
     public async Task HoldingAFieldOnOneItemDoesNotHoldItsSiblingWithTheSameValue() {

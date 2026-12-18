@@ -59,7 +59,7 @@ public class ObjectPlacementBenchmarks {
             PlacementRegime.Tidy => [new ObjectPlacement.Tidy()],
             PlacementRegime.Layered => [new ObjectPlacement.Layered()],
         };
-        _scope = RhinoBenchHost.OpenSession(
+        _scope = RhinoBenchHost.OpenSession(Cancellation,
             from document in Grasshopper2BenchPlugIn.Loaded >> GrasshopperHost.Inert
             let head = new ModularHost<AffineStage>()
             let tail = new ModularHost<SumStage>()
@@ -90,11 +90,11 @@ public class ObjectPlacementBenchmarks {
             (prepared, cancellation) => {
                 (_arrange, _initial, _edges) = prepared;
                 _expected = Digest(cancellation);
-            }, Cancellation).Scope;
+            }).Scope;
     }
 
     [Benchmark]
-    public Seq<(IDocumentObject Object, PointF Pivot)> Arranged() => RhinoBenchHost.Run(DigestValidator.Required(_arrange), Cancellation);
+    public Seq<(IDocumentObject Object, PointF Pivot)> Arranged() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_arrange));
 
     [GlobalCleanup]
     public void Verify()

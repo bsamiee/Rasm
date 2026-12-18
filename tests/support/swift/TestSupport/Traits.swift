@@ -8,29 +8,53 @@ package import Testing
 package struct TemporaryDirectory: TestTrait, SuiteTrait, TestScoping {
     @TaskLocal package static var current: URL?
 
-    private let root: URL
+    fileprivate let root: URL
 
     package var isRecursive: Bool { true }
 
-    fileprivate init(root: URL) { self.root = root }
-
-    package func provideScope(for _: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
+    package func provideScope(for test: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
+        try Task.checkCancellation()
         try await root.withTemporaryDirectory(
             failing: { (error: FileError) -> any Error in error },
             combine: { primary, cleanup in
-                Issue.record(cleanup)
+                Issue.record(cleanup, "Could not remove the test directory", sourceLocation: test.sourceLocation)
                 return primary
-            }, { folder in try await Self.$current.withValue(folder) { try await body() } })
+            }, { folder in
+                try Task.checkCancellation()
+                try await Self.$current.withValue(folder) { try await body() }
+            })
     }
 }
 
-package enum MetalDevice {
-    private static let devices = MTLCopyAllDevices()
+package final class MetalDevice: TestTrait, SuiteTrait, TestScoping {
+    @TaskLocal private static var selected: (any MTLDevice)?
 
-    package static var current: any MTLDevice { get throws { try supporting { _ in true } } }
+    private static let devices = MTLCopyAllDevices().filter { $0.supportsFamily(.metal4) }
+    private let capability: Comment?
+    private let supports: @Sendable (any MTLDevice) -> Bool
 
-    package static func supporting(_ requirement: (any MTLDevice) -> Bool, sourceLocation: SourceLocation = #_sourceLocation) throws -> any MTLDevice {
-        try #require(devices.first { $0.supportsFamily(.metal4) && requirement($0) }, "Requires a Metal 4 device meeting the test's capability", sourceLocation: sourceLocation)
+    fileprivate init(_ capability: Comment? = nil, supporting supports: @escaping @Sendable (any MTLDevice) -> Bool = { _ in true }) {
+        self.capability = capability
+        self.supports = supports
+    }
+
+    package var isRecursive: Bool { true }
+
+    package static var current: any MTLDevice {
+        get throws { try #require(selected, "Requires a scoped Metal device", sourceLocation: Test.current?.sourceLocation ?? #Testing::sourceLocation) }
+    }
+
+    package func scopeProvider(for test: Test, testCase: Test.Case?) -> MetalDevice? {
+        testCase != nil && test.traits.lazy.compactMap({ $0 as? MetalDevice }).first === self ? self : nil
+    }
+
+    package func provideScope(for test: Test, testCase _: Test.Case?, performing body: @concurrent @Sendable () async throws -> Void) async throws {
+        let requirements = test.traits.compactMap { $0 as? MetalDevice }
+        let compatible = Self.devices.first { device in requirements.allSatisfy { $0.supports(device) } }
+        let features = requirements.compactMap { $0.capability?.rawValue }
+        let reason: Comment = features.isEmpty ? "Requires a Metal 4 device" : "Requires a Metal 4 device supporting \(features.joined(separator: ", "))"
+        let device = try #require(compatible, reason, sourceLocation: test.sourceLocation)
+        try await Self.$selected.withValue(device) { try await body() }
     }
 }
 
@@ -46,6 +70,10 @@ extension Tag {
     @Tag package static var metal: Self
 }
 
-extension Trait where Self == Tag.List {
-    package static var metal4: Self { .tags(.metal) }
+extension Trait where Self == MetalDevice {
+    package static var metal4: Self { Self() }
+
+    package static func metal4(_ capability: Comment, supporting supports: @escaping @Sendable (any MTLDevice) -> Bool) -> Self {
+        Self(capability, supporting: supports)
+    }
 }

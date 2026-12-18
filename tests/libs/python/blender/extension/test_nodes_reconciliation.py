@@ -9,6 +9,7 @@ import pytest
 
 from rasm.blender.data import Identity, meshed, Ownership, Saved, Struct, written
 from rasm.blender.nodes import CurvePoints, End, Generated, Graph, INPUTS, Interface, InterfaceKeys, InterfacePanel, Link, made, MenuItem, MenuItems, Node, NodeGroup, owned, Ramp, Socket, Stop
+from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.records import content_hash
 from rasm.testing import settled
 
@@ -160,9 +161,14 @@ def test_multi_input_link_sort_order_reconciles_top_to_bottom(identity: Identity
 
     tree = settled(made(join_group(("a", "b", "c")), identity))
     assert link_order(tree) == ("a", "b", "c")
+    ordered = digest_node_tree(tree)
 
     settled(made(join_group(("c", "a", "b")), identity))
     assert link_order(tree) == ("c", "a", "b")
+    assert digest_node_tree(tree) != ordered
+
+    settled(made(join_group(("a", "b", "c")), identity))
+    assert digest_node_tree(tree) == ordered
 
 
 def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edits(identity: Identity) -> None:

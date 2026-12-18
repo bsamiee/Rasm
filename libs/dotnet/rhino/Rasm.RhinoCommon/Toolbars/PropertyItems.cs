@@ -1,6 +1,5 @@
 using System.Globalization;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing;
@@ -68,11 +67,24 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
 
     public Seq<Seq<CommandItem<Macro>>> Groups {
         get {
+            Presentation whole = Whole;
             Seq<Assignment<TState>> fixedSteps = LastByProperty(Fixed);
             Seq<Assignment<TState>> alternates = LastByProperty(Alternate);
             Seq<Assignment<TState>> shared = fixedSteps.Filter(step => step.Property.Key != Property.Key).Strict();
-            return Arrangement.Arranged(WithAlternate(Whole, fixedSteps, alternates, None),
-                Values.Map(value => (Grouped(value), WithAlternate(Presented(value), shared.Add(Property.To(value)), alternates, Some(value)))));
+            Seq<T> values = (Stops, StateShape.Of<T>()) switch {
+                ({ IsEmpty: false }, _) => Stops,
+                (_, StateShape.Choice { Items: var items }) => items.Choose(static item => Typed(item.Item)),
+                (_, StateShape.Cases { Instances: var instances }) => instances.Choose(Typed),
+                (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe) => Typed(item: true).ToSeq(),
+            };
+            return whole.Platforms.Within(Command.Presentation.Platforms).Match(
+                Some: scope => Arrangement.Arranged(WithAlternate(whole with { Platforms = scope }, fixedSteps, alternates, None),
+                    values.Choose(value => {
+                        Presentation item = Presented(value);
+                        return item.Platforms.Within(scope).Map(platform =>
+                            (Grouped(value), WithAlternate(item with { Platforms = platform }, shared.Add(Property.To(value)), alternates, Some(value))));
+                    })),
+                None: static () => Seq<Seq<CommandItem<Macro>>>());
         }
     }
 
@@ -99,46 +111,29 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
             : configured;
         HashSet<Key> replaced = toHashSet(alternates.Map(static assignment => assignment.Property.Key));
         Seq<Assignment<TState>> right = assigned.Filter(step => !replaced.Contains(step.Property.Key)) + alternates;
-        Presentation scoped = shown.Platforms.Within(Command.Presentation.Platforms)
-            .Map(platforms => shown with { Platforms = platforms })
-            .IfNone(shown);
-        CommandItem<Macro>.Run left = Run(scoped, assigned);
+        CommandItem<Macro>.Run left = Run(shown, assigned);
         return alternates.IsEmpty || assigned.Map(static value => value.Step) == right.Map(static value => value.Step)
             ? left
-            : left with { Alternate = Some(Run(scoped with { Help = AlternateHelp(scoped, alternates.Map(static assignment => assignment.Effect)) }, right)) };
+            : left with { Alternate = Some(Run(shown with { Help = AlternateHelp(shown, alternates.Map(static assignment => assignment.Effect)) }, right)) };
     }
 
     private static Seq<Assignment<TState>> LastByProperty(Seq<Assignment<TState>> assignments)
         => toSeq(assignments.Reverse().DistinctBy(static assignment => assignment.Property.Key).Reverse()).Strict();
-
-    private Seq<T> Values
-        => (Stops, StateShape.Of<T>()) switch {
-            ({ IsEmpty: false }, _) => Stops,
-            (_, StateShape.Choice { Items: var items }) => items.Choose(static item => Typed(item.Item)),
-            (_, StateShape.Cases { Instances: var instances }) => instances.Choose(Typed),
-            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe) => Typed(item: true).ToSeq(),
-        };
 
     private static Option<T> Typed(object? item) => item is T value ? Some(value) : None;
 
     private CommandItem<Macro>.Run Run(Presentation presented, Seq<Assignment<TState>> assigned)
         => new(presented, Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)))) {
             Enabled = Enabled,
-            Marked = MarkCondition(assigned),
+            Marked = assigned.IsEmpty
+                ? None
+                : DocumentMarks.Map(read => new Condition<Option<RhinoDoc>>(doc =>
+                        doc.Match(Some: open => read(open).Read.Map(state => assigned.ForAll(assignment => assignment.Holds(state))), None: static () => IO.pure(value: false))) {
+                        Changed = doc => doc.Match(Some: open => HostEvent.Of(read(open).State.Changed), None: static () => HostEvent.Empty<Unit>()),
+                        Menus = true,
+                    })
+                    | Marks.Map(marks => Condition.Over((Option<RhinoDoc> _) => marks, state => assigned.ForAll(assignment => assignment.Holds(state))) with { Menus = true }),
         };
-
-    private Option<Condition<Option<RhinoDoc>>> MarkCondition(Seq<Assignment<TState>> assigned) {
-        if (assigned.IsEmpty)
-            return None;
-        Option<Condition<Option<RhinoDoc>>> documentMark = DocumentMarks.Map(read => new Condition<Option<RhinoDoc>>(doc =>
-            doc.Match(Some: open => read(open).Read.Map(state => assigned.ForAll(assignment => assignment.Holds(state))), None: static () => IO.pure(value: false))) {
-                Changed = doc => doc.Match(Some: open => HostEvent.Of(read(open).State.Changed), None: static () => HostEvent.Empty<Unit>()),
-                Menus = true,
-            });
-        Option<Condition<Option<RhinoDoc>>> globalMark = Marks.Map(marks =>
-            Condition.Over((Option<RhinoDoc> _) => marks, state => assigned.ForAll(assignment => assignment.Holds(state))) with { Menus = true });
-        return documentMark | globalMark;
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

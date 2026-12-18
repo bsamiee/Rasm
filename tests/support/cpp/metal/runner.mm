@@ -60,11 +60,11 @@ constexpr std::array gpu_metrics{
     Metric{.name = "gpu_allocated_bytes", .budget = Budget::zero_tolerance, .sampling = Sampling::exact, .unit = Unit::bytes},
     Metric{.name = "gpu_passes", .budget = Budget::ceiling, .sampling = Sampling::exact},
     Metric{.name = "gpu_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
-    Metric{.name = "pipeline_binary_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
+    Metric{.name = "pipeline_archive_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
     Metric{.name = "threadgroup_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
-    Metric{.name = "tile_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
     Metric{.name = "render_imageblock_sample_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
-    Metric{.name = "resource_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
+    Metric{.name = "pipeline_allocated_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
+    Metric{.name = "residency_member_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
     Metric{.name = "residency_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
     Metric{.name = "residency_allocations", .sampling = Sampling::context},
     Metric{.name = "max_threads_per_threadgroup", .polarity = Polarity::higher, .sampling = Sampling::context},
@@ -185,16 +185,16 @@ private:
         state.counters["gpu_stall_ns"] = benchmark::Counter{totals.gpu_stall_ns / submissions_divisor};
         state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(gpu_allocated_bytes)};
         state.counters["gpu_passes"] = benchmark::Counter{static_cast<double>(offsets_[frames_.size()]) / static_cast<double>(frames_.size())};
-        state.counters["resource_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.resource_bytes + pipeline.allocated_bytes)};
+        state.counters["pipeline_allocated_bytes"] = benchmark::Counter{static_cast<double>(pipeline.allocated_bytes)};
+        state.counters["residency_member_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.resource_bytes)};
         state.counters["residency_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.residency_bytes)};
         state.counters["residency_allocations"] = benchmark::Counter{static_cast<double>(res_metrics.allocation_count)};
         state.counters["max_threads_per_threadgroup"] = benchmark::Counter{static_cast<double>(pipeline.max_threads_per_threadgroup)};
         state.counters["simd_width"] = benchmark::Counter{static_cast<double>(pipeline.simd_width)};
         state.counters["threadgroup_limit_ratio"] = benchmark::Counter{pipeline.threadgroup_limit_ratio};
         state.counters["threadgroup_bytes"] = benchmark::Counter{static_cast<double>(pipeline.threadgroup_bytes)};
-        state.counters["tile_bytes"] = benchmark::Counter{static_cast<double>(pipeline.tile_bytes)};
         state.counters["render_imageblock_sample_bytes"] = benchmark::Counter{static_cast<double>(pipeline.render_imageblock_sample_bytes)};
-        state.counters["pipeline_binary_bytes"] = benchmark::Counter{static_cast<double>(pipeline.binary_bytes)};
+        state.counters["pipeline_archive_bytes"] = benchmark::Counter{static_cast<double>(pipeline.archive_bytes)};
         std::ranges::for_each(totals.spans, [&, kind = workload_.mode == Commit_mode::pass_timestamps ? "pass" : "stage"](const auto& span) {
             const auto label = span.first | std::views::transform([](char ch) {
                 const auto byte = static_cast<unsigned char>(ch);

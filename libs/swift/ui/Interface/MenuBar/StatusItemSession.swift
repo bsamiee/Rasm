@@ -13,6 +13,8 @@ public enum StatusItemVisibility: Hashable, Sendable {
     case displacedByManager
     case blockedBySystem
     case hiddenNoProxy
+    case obscured
+    case unknown
 }
 
 package enum StatusItemPreferenceKeys: Sendable {
@@ -172,11 +174,8 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
         switch statusItem {
         case .some: break
         case nil:
-            let preserved = StatusItemPreferenceKeys.preservedValues(for: autosaveName, in: defaults)
-            let item = NSStatusBar.system.statusItem(withLength: 0)
+            let item = NSStatusBar.system.statusItem(withLength: targetLength)
             item.autosaveName = autosaveName
-            StatusItemPreferenceKeys.restore(preserved, into: defaults)
-            item.length = targetLength
 
             statusItem = item
             item.button?.setAccessibilityLabel(accessibilityLabel.map { String(localized: $0) })
@@ -209,7 +208,8 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
         presentationTask.take()?.cancel()
         statusWindowObservation = nil
         observedStatusWindow = nil
-        clickMonitor = nil
+        clickMonitor.take()?.cancel()
+        closingClickMonitor.take()?.cancel()
         trackingMenus.forEach { $0.cancelTracking() }
         observers.forEach(NotificationCenter.default.removeObserver)
         observers.removeAll()
@@ -258,9 +258,10 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
 
     public func visibilityState() -> StatusItemVisibility {
         statusItem.map { item in
-            StatusItemVisibilityProbe.probe(
-                isItemVisible: item.isVisible, isAllowedInMenuBar: defaults.object(forKey: StatusItemPreferenceKeys.visibleCCKey(autosaveName: autosaveName)) as? Bool ?? true,
-                itemFrame: itemFrame ?? .zero)
+            let statusWindow = unsafe item.button?.window
+            let occluded = statusWindow.map { window in !window.occlusionState.contains(.visible) } ?? false
+            return StatusItemVisibilityProbe.probeObserved(
+                isItemVisible: item.isVisible, itemFrame: itemFrame, isWindowOccluded: occluded, barHeight: item.statusBar?.thickness ?? NSStatusBar.system.thickness)
         } ?? .hiddenNoProxy
     }
 
@@ -327,9 +328,10 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
 
     private func panelPresentationChanged(_ showing: Bool) {
         setHighlight(showing)
+        closingClickMonitor.take()?.cancel()
         closingClickMonitor = showing ? .global(matching: .leftMouseDown) { [weak self] event in self?.closePanel(for: event) } : nil
-        switch (showing, panel?.overlays) {
-        case (false, let controller?):
+        switch showing ? nil : panel?.overlays {
+        case let controller?:
             statusItem?.expandedInterfaceSession?.cancel()
             switch controller.hostWindow {
             case let host where host == nil || host === panel?.panelWindow:
@@ -337,7 +339,7 @@ package struct DisplayMenuBarStrip: Equatable, Sendable {
                 controller.dismissAll(in: nil, animated: false)
             default: break
             }
-        default: break
+        case nil: break
         }
     }
 
@@ -493,6 +495,24 @@ package enum StatusItemVisibilityProbe: Sendable {
                 CGRect(dictionaryRepresentation: boundsMap as CFDictionary).map { bounds in StatusLayerWindowSnapshot(ownerPID: ownerPID, bounds: bounds, alpha: entry[alphaKey] as? Double ?? 1) }
             default: nil
             }
+        }
+    }
+
+    @MainActor public static func probeObserved(
+        isItemVisible: Bool, itemFrame: CGRect?, isWindowOccluded: Bool, barHeight: CGFloat = NSStatusBar.system.thickness
+    ) -> StatusItemVisibility {
+        let quartzBounds = itemFrame.flatMap { frame in frame.isEmpty ? nil : frame.flippedTopLeft(in: CGDisplayBounds(CGMainDisplayID())) }
+        return classifyObserved(isItemVisible: isItemVisible, itemBounds: quartzBounds, isWindowOccluded: isWindowOccluded, menuBarStrips: activeMenuBarStrips(barHeight: barHeight))
+    }
+
+    public static func classifyObserved(isItemVisible: Bool, itemBounds: CGRect?, isWindowOccluded: Bool, menuBarStrips: [DisplayMenuBarStrip]) -> StatusItemVisibility {
+        switch (isItemVisible, itemBounds) {
+        case (false, _): .hiddenNoProxy
+        case (true, nil): .unknown
+        case (true, let bounds?) where bounds.isEmpty: .unknown
+        case (true, let bounds?) where !menuBarStrips.contains { strip in strip.quartzRect.intersects(bounds) }: .displacedByManager
+        case (true, _) where isWindowOccluded: .obscured
+        case (true, _): .visible
         }
     }
 

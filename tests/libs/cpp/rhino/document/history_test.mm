@@ -20,15 +20,15 @@
 
 TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down to the requested floor and never below it", "[rhino][document]") {
     REQUIRE(ready());
-    const auto serial = ownership.get();
-    document->EnableUndoRecording(true);
+    const auto serial = this->serial();
+    document()->EnableUndoRecording(true);
     std::ranges::for_each(std::views::indices(3), [&](int index) {
-        const auto record = document->BeginUndoRecordEx(L"Add point");
+        const auto record = document()->BeginUndoRecordEx(L"Add point");
         REQUIRE(record != 0U);
-        REQUIRE(document->AddPointObject(ON_3dPoint{static_cast<double>(index), 0.0, 0.0}) != nullptr);
-        REQUIRE(document->EndUndoRecord(record));
+        REQUIRE(document()->AddPointObject(ON_3dPoint{static_cast<double>(index), 0.0, 0.0}) != nullptr);
+        REQUIRE(document()->EndUndoRecord(record));
     });
-    const auto before = document->UndoRecordCount();
+    const auto before = document()->UndoRecordCount();
     REQUIRE(before >= 3);
     constexpr auto widest = static_cast<std::uint32_t>(std::numeric_limits<int>::max());
     rhino_undo_result result{.remaining_bytes = 1U, .records_removed = 1, .reserved = 0U};
@@ -37,9 +37,9 @@ TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down t
         CAPTURE(floor);
         const auto remaining = kept.value_or(before);
         REQUIRE(rhino_undo_cull(serial, floor, 1U, &result) == rhino_status_done);
-        CHECK(document->UndoRecordCount() == remaining);
+        CHECK(document()->UndoRecordCount() == remaining);
         CHECK(result.records_removed == before - remaining);
-        CHECK(result.remaining_bytes == document->UndoRecordMemorySize());
+        CHECK(result.remaining_bytes == document()->UndoRecordMemorySize());
     }
     SECTION("A floor that would narrow to a negative number cannot discard any history") {
         const auto floor = GENERATE_COPY(widest + 1U, std::numeric_limits<std::uint32_t>::max());
@@ -47,7 +47,7 @@ TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget culls down t
         CHECK(rhino_undo_cull(serial, floor, 1U, &result) == rhino_status_out_of_range);
         CHECK(result.records_removed == 0);
         CHECK(result.remaining_bytes == 0U);
-        CHECK(document->UndoRecordCount() == before);
+        CHECK(document()->UndoRecordCount() == before);
     }
 }
 

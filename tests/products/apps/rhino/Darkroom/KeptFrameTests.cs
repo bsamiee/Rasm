@@ -50,7 +50,7 @@ public sealed class KeptFrameTests(Studio studio) {
             from index in KeptFrames.Index(remove.Id)
             from poses in toSeq(KeptSize.Items).MapM(size =>
                 from saved in KeptFrames.Find(doc, pinned, size)
-                from frame in use(IO.lift(saved.ToFin(Error.New($"Missing day {size}"))))
+                from frame in use(IO.lift(saved.ToFin(Error.New($"Missing pinned {size}"))))
                 select frame.Camera.Pose)
             select (remaining.Entries.Map(static entry => entry.Id), restored.Entries.Map(static entry => entry.Id),
                 index.Map(static image => image.Moment.To()), poses)).OnMainThread);
@@ -59,6 +59,43 @@ public sealed class KeptFrameTests(Studio studio) {
         Assert.Equal(Seq(keep.Id, remove.Id), restored);
         Assert.Equal(Seq(0, 1), moments);
         Assert.Equal(Seq(camera.Pose, camera.Pose), survivors);
+    }
+
+    [Fact]
+    public async Task KeptGuidePlanesPreserveScalarIdentifiersAndEveryVectorLane() {
+        QueuedRender entry = QueuedRender.Of(new RenderView.Active());
+        (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(entry);
+        Size size = camera.Pixels;
+        Rectangle area = new(System.Drawing.Point.Empty, size);
+        RenderChannel.Standard normal = new(RenderWindow.StandardChannels.NormalXYZ);
+        RenderChannel.Standard material = new(RenderWindow.StandardChannels.MaterialIds);
+        float[] vectors = [.. Enumerable.Range(0, size.Width * size.Height)
+            .SelectMany(static pixel => new[] { pixel / 16f, pixel / 32f, -pixel / 64f })];
+        float[] ids = [.. Enumerable.Range(0, size.Width * size.Height).Select(static pixel => (float)(pixel + 1))];
+        (Memory2D<float> Normal, Memory2D<float> Material) reopened = await RhinoHost.RunAsync((
+            from found in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Print)
+            from source in use(IO.lift(found.ToFin(Error.New("Missing source print"))))
+            from tile in RenderFrame.Create(doc, camera)
+            from channels in tile.Add(source.Channels)
+            from beauty in source.Read(RenderWindow.StandardChannels.RGBA)
+            from copied in tile.Write(RenderWindow.StandardChannels.RGBA, area, beauty)
+            from written in tile.Write(normal.Channel, area, new ReadOnlyMemory2D<float>(vectors, size.Height, size.Width * normal.Components.Count))
+            from identified in tile.Write(material.Channel, area, new ReadOnlyMemory2D<float>(ids, size.Height, size.Width))
+            from patched in use(source.Patched(tile, area, feather: 0))
+            from saved in KeptFrames.Save(entry.Id, SequenceNumber.MinValue, patched, int.Max(size.Width, size.Height))
+            from stored in KeptFrames.Find(doc, saved, KeptSize.Print)
+            from frame in use(IO.lift(stored.ToFin(Error.New("Missing patched print"))))
+            from normals in frame.Read(normal.Channel)
+            from materials in frame.Read(material.Channel)
+            select (Normal: normals, Material: materials)).OnMainThread);
+
+        Assert.All(Enumerable.Range(0, ids.Length), pixel => {
+            (int row, int column) = int.DivRem(pixel, size.Width);
+            Assert.Equal(new Vector4(vectors[pixel * 3], vectors[pixel * 3 + 1], vectors[pixel * 3 + 2], 1f),
+                new Vector4(reopened.Normal.Span.GetRowSpan(row).Slice(column * 4, 4)));
+            Assert.Equal(new Vector4(ids[pixel], ids[pixel], ids[pixel], 1f),
+                new Vector4(reopened.Material.Span.GetRowSpan(row).Slice(column * 4, 4)));
+        });
     }
 
     [Fact]

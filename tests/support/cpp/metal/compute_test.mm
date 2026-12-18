@@ -200,22 +200,41 @@ TEST_CASE("A draw blends its color into the cleared target through separate colo
     }
 }
 
-TEST_CASE("Specializations of one entry keep their own constants within one batch", "[gpu]") {
+TEST_CASE("Reordered function constants reuse a pipeline and changes to either slot alter GPU output", "[gpu]") {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
-        constexpr std::array addends{-41, 23};
+        constexpr NSUInteger addend_slot = 0U;
+        constexpr NSUInteger stride_slot = 3U;
+        constexpr Function_constant addend{.index = addend_slot, .value = -41};
+        constexpr Function_constant stride{.index = stride_slot, .value = -5};
+        const std::array constants{
+            std::vector{addend, stride},
+            std::vector{stride, addend},
+            std::vector{Function_constant{.index = addend_slot, .value = 23}, stride},
+            std::vector{addend, Function_constant{.index = stride_slot, .value = 0}},
+            std::vector{addend}
+        };
         constexpr NSUInteger width = 3U;
-        const auto output = checked(harness.buffer(addends.size() * width * sizeof(int)));
-        const auto steps = std::views::indices(addends.size()) | std::views::transform([&](std::size_t at) {
+        const auto output = checked(harness.upload(std::vector(constants.size() * width, std::numeric_limits<int>::min())));
+        const auto steps = std::views::indices(constants.size()) | std::views::transform([&](std::size_t at) {
             return Step{Dispatch{
                 .entry = "constant_probe",
                 .grid = MTLSizeMake(width, 1, 1),
                 .buffers = {{.index = 0U, .buffer = output, .offset = at * width * sizeof(int)}},
-                .constants = {{.index = 0U, .value = addends[at]}}
+                .constants = constants[at]
             }};
         }) | std::ranges::to<std::vector>();
-        const auto written = checked(harness.run(steps).and_then([&](const Commit_timing&) { return harness.read<int>(output); }));
-        CHECK_THAT(written, Catch::Matchers::RangeEquals(std::array{-41, -40, -39, 23, 24, 25}));
+
+        const auto commands = checked(harness.compile(steps));
+        const auto pipeline = [&](std::size_t at) { return std::get<Kernel>(commands.at(at)).pipeline; };
+        CHECK(pipeline(0U) == pipeline(1U));
+        CHECK(pipeline(0U) != pipeline(2U));
+        CHECK(pipeline(0U) != pipeline(3U));
+        CHECK(pipeline(3U) != pipeline(4U));
+
+        const auto resident = checked(harness.residency_scope(std::span{&commands, 1U}));
+        checked(checked(harness.commit(commands, resident)).wait());
+        CHECK_THAT(checked(harness.read<int>(output)), Catch::Matchers::RangeEquals(std::array{-41, -46, -51, -41, -46, -51, 23, 18, 13, -41, -41, -41, -41, -40, -39}));
     }
 }
 

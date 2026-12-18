@@ -69,9 +69,13 @@ endfunction()
 # --- [TESTS] ----------------------------------------------------------------------------
 
 function(test_consumer package)
-    cmake_parse_arguments(PARSE_ARGV 1 consumer "" "SYMBOLS" "")
+    cmake_parse_arguments(PARSE_ARGV 1 consumer "" "SYMBOLS" "HOST_DEPENDENCIES")
     if(consumer_UNPARSED_ARGUMENTS OR consumer_KEYWORDS_MISSING_VALUES OR NOT consumer_SYMBOLS)
-        message(FATAL_ERROR "Use test_consumer(package SYMBOLS prefix)")
+        message(FATAL_ERROR "Use test_consumer(package SYMBOLS prefix [HOST_DEPENDENCIES install_names...])")
+    endif()
+    set(host_dependencies "")
+    if(DEFINED consumer_HOST_DEPENDENCIES)
+        set(host_dependencies "${consumer_HOST_DEPENDENCIES}")
     endif()
 
     file(REAL_PATH "${CMAKE_PREFIX_PATH}" prefix)
@@ -215,6 +219,6 @@ function(test_consumer package)
         NAME exports
         COMMAND
             "${CMAKE_COMMAND}" "-Dlibrary=$<TARGET_FILE:${imported}>" "-Dprefix=${prefix}" "-Dexpected_exports=${expected_exports}" "-Dsymbols=${consumer_SYMBOLS}" "-Dcompiler=${CMAKE_C_COMPILER}"
-            "-Dsdk=${sdk}" "-Dsanitizers=${sanitizers}" "-Dapi=${api}" ${compile_context} -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
+            "-Dsdk=${sdk}" "-Dsanitizers=${sanitizers}" "-Dapi=${api}" "-Dhost_dependencies=${host_dependencies}" ${compile_context} -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/exports.cmake"
     )
 endfunction()

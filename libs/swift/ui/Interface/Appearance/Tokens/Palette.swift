@@ -2,6 +2,7 @@ internal import Algorithms
 package import AppKit
 public import Color
 private import Containers
+public import CoreFoundation
 public import SwiftUI
 private import Synchronization
 

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.Traversals;
@@ -142,7 +143,7 @@ public sealed class SceneFeed : ChangeQueue {
             from rows in toSeq(lightChanges).MapM(light => Copied(light, view))
             select new SceneBatch { Lights = new(rows, tryAdd: false) });
 
-    private IO<(Guid, SceneChange<(Rhino.Geometry.Light Light, Option<uint> MaterialId)>)> Copied(Rhino.Render.ChangeQueue.Light light, Option<ViewInfo> view)
+    private static IO<(Guid, SceneChange<(Rhino.Geometry.Light Light, Option<uint> MaterialId)>)> Copied(Rhino.Render.ChangeQueue.Light light, Option<ViewInfo> view)
         => light.ChangeType is Rhino.Render.ChangeQueue.Light.Event.Deleted
             ? IO.pure<(Guid, SceneChange<(Rhino.Geometry.Light, Option<uint>)>)>((light.Id, new SceneChange<(Rhino.Geometry.Light, Option<uint>)>.Deleted()))
             : from data in Calls.Of(() => light.Data)

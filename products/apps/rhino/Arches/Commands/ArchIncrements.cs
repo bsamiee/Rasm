@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
@@ -9,33 +10,35 @@ using Rhino;
 
 namespace Arches.Commands;
 
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
 internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = false) {
     private static readonly Atom<ArchIncrements> s_current = Atom(new ArchIncrements());
     private static readonly Notation.Spatial s_length = new();
     private static readonly int s_binaryPrecision = double.ILogB(1d / (double.BitIncrement(1d) - 1d));
 
     internal static ArchIncrements Current => s_current.Value;
+    internal static HostEvent<Unit> Changed { get; } = HostEvent.Of(s_current).Signal();
 
     private static IO<Preference<ArchIncrements>> Store => IO.lift(static () => SettingsNode.Current
         .Map(static node => Preference.Of(node, new Key.Named(nameof(ArchIncrements)), new ArchIncrements())));
 
-    internal static IO<Unit> Load => Store.Bind(static store => store.Read.Bind(Changed));
+    internal static IO<Unit> Load => Store.Bind(static store => store.Read.Bind(Applied));
 
-    private static IO<Unit> Changed(ArchIncrements next) => s_current.SwapIO(_ => next).Map(unit);
+    private static IO<Unit> Applied(ArchIncrements next) => s_current.SwapIO(_ => next).Map(unit);
 
-    internal Seq<Graduation> Lengths(ArchState state)
+    internal Seq<Graduation> Lengths(DocumentUnits units, double span)
         => PartsOfSpan
-            ? toSeq(Enumerable.Range(0, s_binaryPrecision + 1).Reverse()
-                .Select(power => new Graduation(double.ScaleB(state.Span, -power), s_length)))
-            : Graduation.Number(7 - (int)double.Floor(double.Log10(state.Span * state.Metres)), s_length)
-                .Map(tick => tick with { Step = tick.Step * state.Metre });
+            ? toSeq(Enumerable.Range(0, 1 + int.Clamp(double.ILogB(span / units.Tolerances.Absolute), 0, s_binaryPrecision)).Reverse()
+                .Select(power => new Graduation(double.ScaleB(span, -power), s_length)))
+            : Graduation.Linear(units);
 
     internal static CommandDefinition Definition { get; } = new(nameof(ArchIncrements), new CommandInput.Document(static run =>
         from store in Store
         from current in store.Read
         from next in (Prompt.Of("Arch increments", new ValueRequest<Unit>(new Domain<Unit>.Any()), _ => IO.pure(current)) with {
             Options = PromptOptions.Choose<ArchIncrements>([
-                ("Metres", static _ => IO.pure(new ArchIncrements())),
+                ("Units", static _ => IO.pure(new ArchIncrements())),
                 ("Span", static _ => IO.pure(new ArchIncrements(PartsOfSpan: true))),
                 ("Off", _ => IO.pure(current with { Enabled = false })),
                 ("Toggle", _ => IO.pure(current with { Enabled = !current.Enabled })),
@@ -44,10 +47,10 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
             Accepts = new() { Nothing = new NothingEntry<ArchIncrements>(None, IO.pure(current with { Enabled = !current.Enabled })) },
         }).Ask(run.Document)
         from saved in store.Write(next)
-        from changed in Changed(next)
+        from changed in Applied(next)
         from told in CommandRun.Tell((next.Enabled, next.PartsOfSpan) switch {
             (true, true) => "Arch increments in parts of the span",
-            (true, false) => "Arch increments in metres",
+            (true, false) => "Arch increments in document units",
             (false, _) => "Arch increments off",
         })
         select unit)) {
@@ -59,7 +62,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
     internal static CommandItem<Macro>.Run Item => Definition.Item with {
         Action = Macro.Of(Definition, new MacroStep.Enter()),
         Marked = new Condition<Option<RhinoDoc>>(static _ => IO.lift(static () => Current.Enabled)) {
-            Changed = static _ => HostEvent.Of(s_current).Signal(),
+            Changed = static _ => ArchIncrements.Changed,
         },
         Alternate = new CommandItem<Macro>.Run(Definition.Presentation with { Caption = "Change increment units" },
             Macro.Of(Definition, new MacroStep.Literal(new ScriptValue.Named("ChangeUnits")))),

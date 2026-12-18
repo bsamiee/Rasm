@@ -233,11 +233,11 @@ public enum LightingEffect: DrawnEffect {
             try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
             let (width, height) = (source.width, source.height)
             try RenderingError.require(width < Int(Int16.max) && height < Int(Int16.max), .parameters)
-            let (field, offsets, sites) = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
+            let (field, offsets, sites) = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
                 (
-                    try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Effects.LayerStyles.Field"),
-                    try session.device.buffer(of: SIMD2<UInt16>.self, count: width * height, label: "Effects.LayerStyles.Offsets"),
-                    try session.device.buffer(of: SIMD2<UInt16>.self, count: 2 * width * height, label: "Effects.LayerStyles.Sites")
+                    try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Effects.LayerStyles.Field"),
+                    try allocator.buffer(of: SIMD2<UInt16>.self, count: width * height, label: "Effects.LayerStyles.Offsets"),
+                    try allocator.buffer(of: SIMD2<UInt16>.self, count: 2 * width * height, label: "Effects.LayerStyles.Sites")
                 )
             }
             let edges = EdtRecord(width: UInt32(width), height: UInt32(height), alphaThreshold: 0.5, invertMask: 0)
@@ -427,8 +427,8 @@ public enum LightingEffect: DrawnEffect {
                 tint: context.resolveLinearSRGB(tint) * SIMD4(shares.x, shares.y, shares.z, 1), context: context, session: session, into: &graph
             ) { input, output, graph throws(RenderingError) in
                 let unique = Set([shares.x, shares.y, shares.z].filter { $0 > 0 }).sorted()
-                let additional = try session.resources(of: HalationRecord.self, for: (source.width, source.height, unique.count), in: graph) { () throws(RenderingError) in
-                    try unique.dropFirst().map { _ throws(RenderingError) in try session.makeTexture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Halation.Layer") }
+                let additional = try session.resources(of: HalationRecord.self, for: (source.width, source.height, unique.count), in: graph) { allocator throws(RenderingError) in
+                    try unique.dropFirst().map { _ throws(RenderingError) in try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Halation.Layer") }
                 }
                 let shortSide = CGFloat(min(source.width, source.height)) * context.pixelLength
                 let layers = try zip(unique, [output] + additional).map { share, target throws(RenderingError) in
@@ -446,8 +446,8 @@ public enum LightingEffect: DrawnEffect {
                         let total = weights.reduce(0, +)
                         let across = try ImageConvolution(size: SIMD2(Int32(2 * reach + 1), 1), weights: weights.map { Float($0 / total) })
                         let down = try across.transposed
-                        let intermediate = try session.resources(of: ImageConvolution.self, for: (input.width, input.height), in: graph) { () throws(RenderingError) in
-                            try session.makeTexture(width: input.width, height: input.height, pixelFormat: .rgba16Float, label: "Halation.Horizontal")
+                        let intermediate = try session.resources(of: ImageConvolution.self, for: (input.width, input.height), in: graph) { allocator throws(RenderingError) in
+                            try allocator.texture(width: input.width, height: input.height, pixelFormat: .rgba16Float, label: "Halation.Horizontal")
                         }
                         try graph.encode([across.pass(from: input, into: intermediate), down.pass(from: intermediate, into: target)])
                     default:
@@ -502,8 +502,8 @@ public enum LightingEffect: DrawnEffect {
     private static func extracted(
         _ source: any MTLTexture, mask: (any MTLTexture)?, selection: LightSourceRecord, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
-        let selected = try session.resources(of: LightSourceRecord.self, for: (source.width, source.height), in: graph) { () throws(RenderingError) in
-            try session.makeTexture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Source")
+        let selected = try session.resources(of: LightSourceRecord.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Source")
         }
         try selected.validateWrite(inputs: [source] + [mask].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         let frame = EffectFrameRecord(context, in: source.pixelFormat, size: MemoryLayout<LightSourceRecord>.size)
@@ -519,8 +519,8 @@ public enum LightingEffect: DrawnEffect {
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
         let selected = try Self.extracted(source, mask: mask, selection: selection, context: context, session: session, into: &graph)
-        let glow = try session.resources(of: LightJoinRecord.self, for: (source.width, source.height), in: graph) { () throws(RenderingError) in
-            try session.makeTexture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Spread")
+        let glow = try session.resources(of: LightJoinRecord.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Light.Spread")
         }
         let layers = try filtering(selected, glow, &graph)
         let join = LightJoinRecord(

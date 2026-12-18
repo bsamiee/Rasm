@@ -56,9 +56,7 @@ public sealed record FrustumWindow(double Left, double Right, double Bottom, dou
         double height = Blend(Height * from, end.Height * to) / 2d;
         return new(x - width, x + width, y - height, y + height, near, double.Lerp(Far, end.Far, share));
 
-        double Blend(double first, double last) => perspective
-            ? double.Exp(double.Lerp(double.Log(first), double.Log(last), share))
-            : double.Lerp(first, last, share);
+        double Blend(double first, double last) => double.Exp(double.Lerp(double.Log(first), double.Log(last), share));
     }
 
     internal double HorizontalRadius => double.Max(Right, -Left);
@@ -86,7 +84,7 @@ public sealed record FocalBlur(ViewInfoFocalBlurModes Mode, double Distance, dou
         = (Mode, Distance, Aperture, Jitter, Samples);
 
     internal FocalBlur Toward(FocalBlur end, double share)
-        => Mode == ViewInfoFocalBlurModes.Manual && end.Mode == Mode ? this with {
+        => (Mode, end.Mode) is (ViewInfoFocalBlurModes.Manual, ViewInfoFocalBlurModes.Manual) ? this with {
             Distance = double.Lerp(Distance, end.Distance, share),
             Aperture = double.Lerp(Aperture, end.Aperture, share),
             Jitter = double.Lerp(Jitter, end.Jitter, share),
@@ -147,15 +145,12 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
         && Near(Window.Near, other.Window.Near) && Near(Window.Far, other.Window.Far)
         && SameWindow(WindowAt(1d), other.WindowAt(1d));
 
-    public bool Matches(CameraView other, Tolerances tolerances) {
-        CameraView current = other.Unit == Unit ? other : other.In(Unit);
-        Fin<CameraView> sized = current.Pixels == Pixels ? current : current.Sized(Pixels);
-        return sized.ToOption().Exists(view => tolerances.Matches(Pose.Frame, view.Pose.Frame)
+    public bool Matches(CameraView other, Tolerances tolerances)
+        => other.Conformed(this).ToOption().Exists(view => tolerances.Matches(Pose.Frame, view.Pose.Frame)
             && Pose.Target.DistanceTo(view.Pose.Target) <= tolerances.Absolute
             && Pose.Lens.Paired(view.Pose.Lens, static (_, _) => true, static (_, _) => true,
                 (left, right) => left.Up.IsParallelTo(right.Up, tolerances.Angle) is 1).IfNone(noneValue: false)
             && Blur == view.Blur && MatchingWindow(view, tolerances));
-    }
 
     private bool MatchingWindow(CameraView other, Tolerances tolerances) {
         (Interval x, Interval y) = WindowAt(1d);
@@ -213,7 +208,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
         => from radius in FocalRadius.ToFin(Fault.Of(RhinoReason.Unsupported, Pose.Lens))
            let millimeters = focalLength.Millimeters.ToDouble()
            from positive in Fault.Unless(millimeters is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, focalLength)
-           let scale = (HalfFilmHeightMillimeters / millimeters) * (Window.Near / radius)
+           let scale = HalfFilmHeightMillimeters / millimeters * (Window.Near / radius)
            from framed in Reframed(Window.Scaled(scale))
            select framed;
 
@@ -221,7 +216,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
         => (Pose.Lens, Window.IsValid, Window.Near) switch {
             (CameraLens.Perspective, true, > 0d) => Window.Radius,
             (CameraLens.TwoPoint, true, > 0d) => Window.HorizontalRadius,
-            _ => None,
+            (CameraLens.Parallel, _, _) or (CameraLens.Perspective or CameraLens.TwoPoint, _, _) => None,
         };
 
     public Fin<CameraView> WithHorizontalFieldOfView(double radians)
@@ -246,22 +241,29 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
 
     private Fin<CameraView> Reframed(FrustumWindow window)
         => from framed in Fault.Unless(window.IsValid, RhinoReason.OutOfRange, window)
-           let lens = Pose.Lens switch {
-               CameraLens.Parallel parallel => parallel with { Extent = double.Min(window.Width, window.Height) / 2d },
-               CameraLens.Perspective perspective => perspective with { Radians = double.Atan2(window.Radius, window.Near) },
-               CameraLens.TwoPoint twoPoint => twoPoint with { Radians = double.Atan2(window.Radius, window.Near) },
-           }
+           let lens = Pose.Lens.Framing(window)
            from valid in lens.Valid
            select this with { Window = window, Pose = Pose with { Lens = lens } };
 
     public Fin<CameraView> Aimed(Point3d location, Point3d target)
         => Pose.Lens switch {
             CameraLens.TwoPoint { Up: var up } => Leveled(location, target, up),
-            _ => Pose.Aimed(location, target, Pose.Frame.YAxis).Map(pose => this with { Pose = pose }),
+            CameraLens.Parallel or CameraLens.Perspective => Pose.Aimed(location, target, Pose.Frame.YAxis).Map(pose => this with { Pose = pose }),
+        };
+
+    internal Fin<CameraView> Swung(Point3d location, Point3d target)
+        => Pose.Lens switch {
+            CameraLens.TwoPoint => Aimed(location, target),
+            CameraLens.Parallel or CameraLens.Perspective =>
+                from valid in Fault.Unless(location.IsValid && target.IsValid && !(target - location).IsTiny(), RhinoReason.Invalid, (location, target))
+                let turn = Transform.Rotation(Pose.Target - Pose.Frame.Origin, target - location, Point3d.Origin)
+                let frame = new Plane(location, turn * Pose.Frame.XAxis, turn * Pose.Frame.YAxis)
+                from framed in Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)
+                select this with { Pose = Pose with { Frame = frame, Target = target } },
         };
 
     public Func<double, Fin<CameraView>> Toward(CameraView destination) {
-        CameraView end = destination.Unit == Unit ? destination : destination.In(Unit);
+        CameraView end = destination.In(Unit);
         Func<double, Fin<CameraPose>> at = Pose.Toward(end.Pose);
         bool perspective = end.Pose.Lens is not CameraLens.Parallel;
         bool blend = perspective == (Pose.Lens is not CameraLens.Parallel);
@@ -298,13 +300,13 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
            let nextDepth = -aimed.Frame.DistanceTo(target)
            from depth in Fault.Unless(nextDepth > 0d, RhinoReason.Invalid, nextDepth)
            let previous = TargetDepth > 0d ? (Pose.Target - Pose.Frame.Origin) * Pose.Frame.YAxis / TargetDepth : 0d
-           let shift = Window.Near * ((direction * aimed.Frame.YAxis / nextDepth) - previous)
+           let shift = Window.Near * (direction * aimed.Frame.YAxis / nextDepth - previous)
            let window = Window with { Bottom = Window.Bottom + shift, Top = Window.Top + shift }
            from framed in Fault.Unless(window.IsValid, RhinoReason.Invalid, window)
            select this with { Pose = aimed with { Target = target }, Window = window };
 
     public Option<UnitRect> VisibleWindow(CameraView viewer, Tolerances tolerances) {
-        CameraView current = viewer.Unit == Unit ? viewer : viewer.In(Unit);
+        CameraView current = viewer.In(Unit);
         (Interval x, Interval y) = WindowAt(1d);
         (Interval across, Interval up) = current.WindowAt(1d);
         return (Pose == current.Pose || Pose.Matches(current.Pose, tolerances)) && x.IsIncreasing && y.IsIncreasing && across.IsIncreasing && up.IsIncreasing
@@ -350,18 +352,17 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
     // --- [CONVERSIONS]
 
     public CameraView In(LengthUnit unit) {
-        if (unit == Unit)
-            return this;
+        return unit == Unit ? this : Dilated(LengthUnit.Scale(Unit, in unit));
 
-        double scale = LengthUnit.Scale(Unit, in unit);
-        return new CameraView(
-            new CameraPose(Pose.Frame with { Origin = Pose.Frame.Origin * scale }, Pose.Target * scale, Pose.Lens switch {
-                CameraLens.Parallel parallel => parallel with { Extent = parallel.Extent * scale },
-                CameraLens.Perspective or CameraLens.TwoPoint => Pose.Lens,
-            }),
-            new FrustumWindow(Window.Left * scale, Window.Right * scale, Window.Bottom * scale, Window.Top * scale, Window.Near * scale, Window.Far * scale),
-            Pixels,
-            unit) { Blur = Blur.Map(blur => blur with { Distance = blur.Distance * scale }) };
+        CameraView Dilated(double scale)
+            => new(
+                new CameraPose(Pose.Frame with { Origin = Pose.Frame.Origin * scale }, Pose.Target * scale, Pose.Lens switch {
+                    CameraLens.Parallel parallel => parallel with { Extent = parallel.Extent * scale },
+                    CameraLens.Perspective or CameraLens.TwoPoint => Pose.Lens,
+                }),
+                new FrustumWindow(Window.Left * scale, Window.Right * scale, Window.Bottom * scale, Window.Top * scale, Window.Near * scale, Window.Far * scale),
+                Pixels,
+                unit) { Blur = Blur.Map(blur => blur with { Distance = blur.Distance * scale }) };
     }
 
     public Fin<CameraView> Sized(Size pixels)
@@ -369,9 +370,11 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
            from measured in Fault.Unless(Window.IsValid, RhinoReason.Invalid, Window)
            let aspect = (double)pixels.Width / pixels.Height
            let side = double.Min(Window.Width, Window.Height)
-           let window = Window.Sized(side * double.Max(1d, aspect), side * double.Max(1d, 1d / aspect))
+           let window = pixels == Pixels ? Window : Window.Sized(side * double.Max(1d, aspect), side * double.Max(1d, 1d / aspect))
            from framed in Fault.Unless(window.IsValid, RhinoReason.OutOfRange, window)
            select this with { Pixels = pixels, Window = window };
+
+    public Fin<CameraView> Conformed(CameraView format) => In(format.Unit).Sized(format.Pixels);
 
     public Fin<CameraView> Cropped(Rectangle area)
         => from valid in Fault.Unless(Viewports.ContainsPixels(area) && area.X >= 0 && area.Y >= 0
@@ -445,11 +448,8 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
         => CameraPose.Edit(viewport, Projected).Map(_ => Blur.Iter(blur => Focus(viewport, blur)));
 
     public IO<Seq<Guid>> Write(RhinoDoc doc, ViewportSet viewports, Redraw redraw)
-        => Viewports.EditResolved(doc, viewports, row => IO.lift(() => {
-            LengthUnit unit = Viewports.Units(doc, Some(row.Viewport));
-            return Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id)
-                .Bind(_ => (unit == Unit ? this : In(unit)).Write(row.Viewport));
-        }), redraw);
+        => Viewports.EditResolved(doc, viewports, row => IO.lift(() => Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id)
+            .Bind(_ => In(Viewports.Units(doc, Some(row.Viewport))).Write(row.Viewport))), redraw);
 
     public IO<T> Within<T>(RhinoDoc doc, ViewportTarget target, IO<T> body)
         => IO.env.Bind(scope => Viewports.With(doc, target, row => IO.lift(() => In(Viewports.Units(doc, Some(row.Viewport)))).OnMainThread

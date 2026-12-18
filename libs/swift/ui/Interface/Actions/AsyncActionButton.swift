@@ -138,6 +138,9 @@ public struct ActionTriggerID: Hashable, Sendable {
     }
 
     private var phase: Phase = .idle
+    @ObservationIgnored var triggerAction: (@MainActor () -> Bool)?
+
+    isolated deinit { cancel() }
 
     private var task: Task<Void, Never>? {
         switch phase {
@@ -357,10 +360,9 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
     private struct TriggerRegistration: Equatable {
         let id: ActionTriggerID?
         let center: ActionTriggerCenter?
-        let revision: UUID?
         let isEnabled: Bool
 
-        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.center === rhs.center && lhs.revision == rhs.revision && lhs.isEnabled == rhs.isEnabled }
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id && lhs.center === rhs.center && lhs.isEnabled == rhs.isEnabled }
     }
 
     private let role: ButtonRole?
@@ -370,7 +372,6 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
     private let action: @MainActor (ActionProgress) async throws(Failure) -> Void
     private let onFailure: (@MainActor (Failure) -> Void)?
     private let label: Label
-    private let revision: UUID?
 
     @Environment(\.actionTriggerCenter) private var triggerCenter
     @Environment(\.actionPresentation) private var presentation
@@ -388,7 +389,6 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
         self.action = action
         self.onFailure = onFailure
         self.label = label()
-        revision = triggerID.map { _ in UUID() }
     }
 
     public init(
@@ -404,7 +404,7 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
 
     public var body: some View {
         let state = runner.presentation
-        let registration = TriggerRegistration(id: triggerID, center: triggerCenter, revision: revision, isEnabled: isEnabled)
+        let registration = TriggerRegistration(id: triggerID, center: triggerCenter, isEnabled: isEnabled)
         let owner = ObjectIdentifier(runner)
         let progress: (running: Bool, fraction: Double?) =
             switch state.execution {
@@ -421,14 +421,15 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
             case (.running(nil), nil): Text("In progress", bundle: .module)
             case (.failed(let failure), _): Text(verbatim: failure.localizedDescription)
             }
-        let start: @MainActor () -> Bool = { [runner, isEnabled, concurrency, action, onFailure] in
-            runner.start(isEnabled: isEnabled, policy: concurrency, action: action) { outcome in
+        let start: @MainActor () -> Bool = { [weak runner, isEnabled, concurrency, action, onFailure] in
+            runner?.start(isEnabled: isEnabled, policy: concurrency, action: action) { outcome in
                 switch outcome {
                 case .some(.success), nil: break
                 case .some(.failure(let failure)): onFailure?(failure)
                 }
-            }
+            } ?? false
         }
+        runner.triggerAction = start
         return Button(role: role) {
             _ = start()
         } label: {
@@ -451,7 +452,7 @@ public struct AsyncActionButton<Label: View, Failure: Error & Sendable>: View {
             default: break
             }
             switch (current.id, current.center) {
-            case (let id?, let center?): center.register(id, owner: owner, action: start)
+            case (let id?, let center?): center.register(id, owner: owner) { [weak runner] in runner?.triggerAction?() ?? false }
             default: break
             }
         }.onDisappear {

@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using CommunityToolkit.HighPerformance;
@@ -23,7 +24,6 @@ using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
-using Rasm.UI.Interfaces;
 using Rhino;
 using SkiaSharp;
 using TinyEXR;
@@ -168,7 +168,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task InspectingAWrittenTiffUsesItsOwnCameraAndLayersAndASecondClickClosesIt() {
+    public async Task InspectingAWrittenTiffOffersTheSavedCameraAndTheWrittenLayers() {
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(shot);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
@@ -177,8 +177,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         (QueuedRender _, Fin<Seq<FilePath>> written) =
             Assert.Single(await RhinoHost.RunAsync(capture.Delivered(doc, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, [shot]).OnMainThread));
         FilePath file = Assert.Single(written.ThrowIfFail());
-        ImageFile.Document disk = await RhinoHost.RunAsync(ImageFile.Document.Read(file.To()));
-        (Point3d away, Point3d location, Seq<string> labels, Option<FilePath> inspecting, Option<FilePath> closed) = await RhinoHost.RunAsync((
+        (Point3d away, Point3d held, Point3d location, OutputProof.Read inspecting, Option<OutputProof> closed) = await RhinoHost.RunAsync((
             from changed in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Switch to JPEG",
                 queue => queue with { Output = capture with { Targets = [new OutputTarget.Jpeg()] } }))
             from viewport in Calls.Of(() => doc.Views.ActiveView).Map(static active => active.ActiveViewport)
@@ -188,20 +187,43 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from before in state.Read
             from inspected in FileRows.Inspect(Assert.Single(before), file)
             from during in state.Read
-            let opened = Assert.Single(during)
-            let sheets = Assert.Single(FileRows.Exploded.Rows.OfType<Items<DarkroomState, string>>(), row => row.Shown(opened))
-            let captions = Assert.Single(sheets.Member.Read(opened).ToSeq()).Strict()
+            let opened = Assert.IsType<OutputProof.Read>(Assert.Single(Assert.Single(during).View.OutputProof.ToSeq()))
+            let stillAway = viewport.CameraLocation
+            from restored in ViewRows.Stand(doc, Assert.Single(opened.Result.ThrowIfFail().Camera.ToSeq()))
             let landed = viewport.CameraLocation
-            from released in FileRows.Inspect(opened, file)
+            from released in FileRows.Close(change => DarkroomState.Write(doc, change))
             from after in state.Read
-            select (origin, landed, captions, opened.View.Inspecting, Assert.Single(after).View.Inspecting)).OnMainThread);
+            select (origin, stillAway, landed, opened, Assert.Single(after).View.OutputProof)).OnMainThread);
 
-        Assert.Equal(Some(file), inspecting);
+        Assert.Equal(file, inspecting.Path);
+        Assert.Equal(away, held);
         Assert.NotEqual(away, location);
         RhinoHost.PointsClose(camera.Pose.Frame.Origin, location, RhinoMath.SqrtEpsilon);
-        Assert.NotEmpty(disk.Layers);
-        Assert.Equal(disk.Layers.Map(static layer => layer.Name).Order(StringComparer.Ordinal), labels.Order(StringComparer.Ordinal));
+        Assert.NotEmpty(inspecting.Result.ThrowIfFail().Sheets.Skip(1));
+        string renderLayer = new LayerKey.Raw().Title(EffectChain.Empty, CultureInfo.InvariantCulture);
+        Assert.Contains(inspecting.Result.ThrowIfFail().Sheets, sheet => sheet.Label == renderLayer);
         Assert.True(closed.IsNone);
+    }
+
+    [Fact]
+    public async Task AnUnavailableLookLeavesTheRawFileAndOtherPrintsDeliverable() {
+        QueuedRender view = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Entry") };
+        QueuedRender other = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Court") };
+        (RhinoDoc doc, _) = await studio.PhotographAsync(view, other);
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        OutputCapture capture = new([new OutputTarget.Png(), new OutputTarget.Dng()],
+            new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()), new Stem.Literal(NamePart.Create("House")), Overwrite: false);
+        QueuedRender missing = view with { Look = Some(Guid.NewGuid()) };
+        (DeliveryPlan plan, Fin<DeliveryPlan> result, DeliveryReading report) = await RhinoHost.RunAsync((
+            from requested in DeliveryPlan.For(doc, capture, LookLibrary.Empty, None, EffectChain.Empty, [missing, other])
+            from sent in DeliveryReading.Publish(doc, requested).Try().runFin.As()
+            from reports in DeliveryReading.Of(doc).Read
+            select (requested, sent, Assert.Single(reports))).OnMainThread);
+
+        Expect.FailedReason(result, DarkroomReason.MissingLook);
+        PlannedFile refused = Assert.Single(plan.Files, file => file.Entry == Some(view.Id) && file.Target == Some(0));
+        Assert.Equal(refused.Destination, Assert.Single(toSeq(report.Refused.Keys)));
+        Assert.Equal(toHashSet(plan.Files.Filter(file => file != refused).Map(static file => file.Destination)), toHashSet(report.Written.Keys));
     }
 
     [Fact]

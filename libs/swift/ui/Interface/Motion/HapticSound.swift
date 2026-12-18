@@ -111,9 +111,18 @@ public actor SoundEffectPlayer {
         buffers = maximumCacheCount > 0 ? BoundedCache(capacity: maximumCacheCount) : nil
     }
 
+    isolated deinit { stopAll() }
+
     public func preload(_ source: SoundSource) throws(InterfaceError) { _ = try loadBuffer(for: source) }
 
-    public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0) async throws(InterfaceError) {
+    public func play(_ source: SoundSource, volume: Float = 1.0, pan: Float = 0.0, policy: MotionPolicy = .system) async throws(InterfaceError) {
+        switch policy {
+        case .disabled: ()
+        case .system, .reduced: try await performPlay(source, volume: volume, pan: pan)
+        }
+    }
+
+    private func performPlay(_ source: SoundSource, volume: Float, pan: Float) async throws(InterfaceError) {
         try InterfaceError.checkCancellation()
         let buffer = try loadBuffer(for: source)
         let index = try acquireVoice(for: buffer.format)
@@ -221,7 +230,16 @@ public actor SoundEffectPlayer {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension EnvironmentValues {
+    @Entry public var hapticGate: HapticGate<ContinuousClock>?
+    @Entry public var soundEffectPlayer = SoundEffectPlayer.shared
+}
+
 extension View {
+    public func hapticGate(_ gate: HapticGate<ContinuousClock>?) -> some View { environment(\.hapticGate, gate) }
+
+    public func soundEffectPlayer(_ player: SoundEffectPlayer) -> some View { environment(\.soundEffectPlayer, player) }
+
     public func motionSensoryFeedback<Trigger: Equatable>(_ feedback: SensoryFeedback, trigger: Trigger) -> some View { modifier(MotionSensoryFeedbackModifier(feedback: feedback, trigger: trigger)) }
 }
 

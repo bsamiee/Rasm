@@ -253,9 +253,9 @@ public enum MediaEffect: DrawnEffect {
             let code = { (length: Int) in UInt32(min(CGFloat(length), max(1, CGFloat(length) * context.pixelLength))) }
             let size = SIMD2(code(source.width), code(source.height))
             let encoded: DisplayEncoding = input.linear == .linearDisplayP3 ? .displayP3 : .srgb
-            let stages = try session.resources(of: JPEGParameters.self, for: (source.width, source.height, input != encoded, output != encoded), in: graph) { () throws(RenderingError) in
+            let stages = try session.resources(of: JPEGParameters.self, for: (source.width, source.height, input != encoded, output != encoded), in: graph) { allocator throws(RenderingError) in
                 try [input != encoded, output != encoded].map { needed throws(RenderingError) in
-                    needed ? try session.makeTexture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "JPEG.Codes") : nil
+                    needed ? try allocator.texture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "JPEG.Codes") : nil
                 }
             }
             let stored = stages[0] ?? source
@@ -281,10 +281,12 @@ public enum MediaEffect: DrawnEffect {
             case let image?: glyphs = image
             case nil: throw .init(.unmet(.requiredInput))
             }
-            let atlas = try session.resources(of: GlyphMosaicRecord.self, for: (glyphs.width, glyphs.height), in: graph) { () throws(RenderingError) -> any MTLTexture in
-                try RenderingError.bridging(as: RenderingError.Reason.renderFailed) {
+            let atlas = try session.resources(of: GlyphMosaicRecord.self, for: (glyphs.width, glyphs.height), in: graph) { allocator throws(RenderingError) -> any MTLTexture in
+                let texture = try RenderingError.bridging(as: RenderingError.Reason.renderFailed) {
                     try MTKTextureLoader(device: session.device).newTexture(cgImage: glyphs, options: [.SRGB: false, .textureUsage: MTLTextureUsage.shaderRead.rawValue])
                 }
+                allocator.track(texture)
+                return texture
             }
             let pitch = max(1, Float(size) * Float(min(source.width, source.height)) / 1080)
             let palette = [context.resolveColor(foreground, fallback: \.accent, opacity: foreground == nil ? 1 : min(max(opacity, 0), 1)), context.resolveColor(background, fallback: \.canvas)].map {

@@ -72,7 +72,7 @@ struct SurfaceSleepState: Equatable, Sendable {
     }
 
     func attach(to observer: WindowObserver) {
-        applyWindowState(observer.state)
+        applyWindowState(observer.currentState)
         observation = WindowObservation(observer) { [weak self] event, windowState in
             switch event {
             case .willClose: self?.setOccluded(true)
@@ -86,28 +86,37 @@ struct SurfaceSleepState: Equatable, Sendable {
         broadcast = Broadcast()
     }
 
-    func setThrottleHz(_ hz: Int?) { state.requestedThrottleHz = hz }
+    func setThrottleHz(_ hz: Int?) { updateState { $0.requestedThrottleHz = hz } }
 
-    func setOccluded(_ isOccluded: Bool) { state.isWindowOccluded = isOccluded }
+    func setOccluded(_ isOccluded: Bool) { updateState { $0.isWindowOccluded = isOccluded } }
 
-    func setSession(_ availability: LoginSession.Availability) { state.session = availability }
+    func setSession(_ availability: LoginSession.Availability) { updateState { $0.session = availability } }
 
-    func setSystemSleeping(_ isSleeping: Bool) { state.isSystemSleeping = isSleeping }
+    func setSystemSleeping(_ isSleeping: Bool) { updateState { $0.isSystemSleeping = isSleeping } }
 
     private func recordPowerFailure(_ error: HostError) { lastPowerError = error }
 
     private func applyWindowState(_ windowState: WindowState) {
+        updateState { next in
+            next.isWindowOccluded = windowState.isOccluded
+            next.isWindowMiniaturized = windowState.isMiniaturized
+        }
+    }
+
+    private func updateState(_ mutate: (inout SurfaceSleepState) -> Void) {
         var next = state
-        next.isWindowOccluded = windowState.isOccluded
-        next.isWindowMiniaturized = windowState.isMiniaturized
-        state = next
+        mutate(&next)
+        switch next == state ? nil as SurfaceSleepState? : next {
+        case let updated?: state = updated
+        case nil: break
+        }
     }
 
     private func applyPowerChange(_ change: SystemSleep.PowerChange) {
-        switch (Task.isCancelled, change.message) {
-        case (true, _), (false, .canSleep): break
-        case (false, .willSleep): setSystemSleeping(true)
-        case (false, .willNotSleep), (false, .willPowerOn), (false, .hasPoweredOn): setSystemSleeping(false)
+        switch Task.isCancelled ? nil as SystemSleep.PowerChange.Message? : change.message {
+        case nil, .canSleep?: break
+        case .willSleep?: setSystemSleeping(true)
+        case .willNotSleep?, .willPowerOn?, .hasPoweredOn?: setSystemSleeping(false)
         }
     }
 }

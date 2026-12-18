@@ -37,13 +37,13 @@ public class RenderFrameBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => ((_read, _verify), _scope) = RhinoBenchHost.OpenSession(
+        => ((_read, _verify), _scope) = RhinoBenchHost.OpenSession(Cancellation,
             DisplayBenchHarness.InDocument(document =>
                 DisplayBenchHarness.InViewport(document, nameof(RenderFrameBenchmarks), new Size(1_280, 720), view => Prepared(document, view),
-                    DisplayModeDescription.ShadedId)), cancellationToken: Cancellation);
+                    DisplayModeDescription.ShadedId)));
 
     [Benchmark]
-    public Memory2D<float> Read() => RhinoBenchHost.Run(DigestValidator.Required(_read), Cancellation);
+    public Memory2D<float> Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
 
     [GlobalCleanup]
     public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);

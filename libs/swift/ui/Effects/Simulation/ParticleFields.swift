@@ -63,12 +63,13 @@ public struct TrailAgents: Equatable, Sendable {
             1...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && width * height <= Int(UInt32.max)
                 && scalar.allSatisfy { value in value.isFinite && value >= 0 }, .parameters)
         let start = starts?.record(at: 0) ?? ScatterRecord()
-        let cache = try session.resources(of: State.self, for: (width, height, count, seed, Data(elements: [start])), in: graph) { () throws(RenderingError) in
+        let cache = try session.resources(of: State.self, for: (width, height, count, seed, Data(elements: [start])), in: graph) { allocator throws(RenderingError) in
             State(
-                agents: try device.buffer(of: SIMD4<Float>.self, count: count, label: "Trails.Agents"), deposits: try device.buffer(of: UInt32.self, count: width * height, label: "Trails.Deposits"),
-                trail: try session.makeTexture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History"),
-                next: try session.makeTexture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.Next"),
-                seeds: try session.seedArguments(MTLSize(width: count, height: 1, depth: 1), MTLSize(width: width, height: height, depth: 1), label: "Trails.Seeds"))
+                agents: try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Trails.Agents"),
+                deposits: try allocator.buffer(of: UInt32.self, count: width * height, label: "Trails.Deposits"),
+                trail: try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History"),
+                next: try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.Next"),
+                seeds: try allocator.seedArguments(MTLSize(width: count, height: 1, depth: 1), MTLSize(width: width, height: height, depth: 1), label: "Trails.Seeds"))
         }
         let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
         let extent = SIMD2(Float(width), Float(height))
@@ -151,11 +152,12 @@ public struct LiquidParticles: Equatable, Sendable {
         let gridEntries = width * height * 3
         try RenderingError.require(gridEntries <= Int(UInt32.max), .capacity(gridEntries, limit: Int(UInt32.max)))
         let shape = (destination.width, destination.height, cell, count, seed, spawn)
-        let cache = try session.resources(of: State.self, for: shape, in: graph) { () throws(RenderingError) in
+        let cache = try session.resources(of: State.self, for: shape, in: graph) { allocator throws(RenderingError) in
             State(
-                particles: try device.buffer(of: SIMD4<Float>.self, count: count, label: "Liquid.Particles"), masses: try device.buffer(of: Int32.self, count: gridEntries, label: "Liquid.Masses"),
-                grid: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Liquid.Grid"),
-                seeds: try session.seedArguments(MTLSize(width: count, height: 1, depth: 1), label: "Liquid.Seeds"))
+                particles: try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Liquid.Particles"),
+                masses: try allocator.buffer(of: Int32.self, count: gridEntries, label: "Liquid.Masses"),
+                grid: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Liquid.Grid"),
+                seeds: try allocator.seedArguments(MTLSize(width: count, height: 1, depth: 1), label: "Liquid.Seeds"))
         }
         let size = SIMD2(UInt32(width), UInt32(height))
         let scale = SIMD2(Float(cell), maximumSpeed * side)

@@ -45,7 +45,7 @@ public class ObjectEditsBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
+        => _scope = RhinoBenchHost.OpenSession(Cancellation, RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
             _document = document;
             (_layerA, _layerB, _edited, _untouched) = RhinoBenchHost.OnMainThread(() => {
                 int first = document.Layers.Add("BatchA", Color.SteelBlue);
@@ -86,29 +86,37 @@ public class ObjectEditsBenchmarks {
                         new Redraw.Silent())),
             };
             _toBackward = false;
-            _ = Commit();
-            Cleanup();
-            _ = Commit();
-            Cleanup();
-        }, Cancellation).Scope;
+            _ = Commit(cancellation);
+            ValidateAndPurge(cancellation);
+            _ = Commit(cancellation);
+            ValidateAndPurge(cancellation);
+        }).Scope;
 
     [Benchmark]
-    public Committed<Seq<Guid>> Commit() {
+    public Committed<Seq<Guid>> Commit() => Commit(Cancellation);
+
+    private Committed<Seq<Guid>> Commit(CancellationToken cancellation) {
         IO<Committed<Seq<Guid>>> step = _toBackward ? DigestValidator.Required(_backward) : DigestValidator.Required(_forward);
+        Committed<Seq<Guid>> committed = RhinoBenchHost.Run(step, cancellation);
         _toBackward = !_toBackward;
-        return _last = RhinoBenchHost.Run(step);
+        return _last = committed;
     }
 
     [IterationCleanup]
     public void Cleanup() {
+        if (!Cancellation.IsCancellationRequested)
+            ValidateAndPurge(Cancellation);
+    }
+
+    private void ValidateAndPurge(CancellationToken cancellation) {
         RhinoDoc document = DigestValidator.Required(_document);
         Committed<Seq<Guid>> committed = DigestValidator.Required(_last);
         Vector3d shift = _toBackward && Kind is ObjectCommitKind.TransformCurves ? Vector3d.YAxis : Vector3d.Zero;
         int layer = _toBackward && Kind is ObjectCommitKind.AssignLayers ? _layerB : _layerA;
         DigestValidator.Require(nameof(Commit), committed.Recording is Recording.Own && committed.Value == _ids
-            && RhinoBenchHost.OnMainThread(() => _edited.ForAll(row => Matches(row, shift, layer))
-                && _untouched.ForAll(row => Matches(row, Vector3d.Zero, _layerA))));
-        _ = RhinoBenchHost.Run(UndoRecords.Purge(document, new UndoPurge.Records { PurgeDeletedObjects = true }));
+            && RhinoBenchHost.Run(IO.lift(() => _edited.ForAll(row => Matches(row, shift, layer))
+                && _untouched.ForAll(row => Matches(row, Vector3d.Zero, _layerA))).OnMainThread, cancellation));
+        _ = RhinoBenchHost.Run(UndoRecords.Purge(document, new UndoPurge.Records { PurgeDeletedObjects = true }), cancellation);
 
         bool Matches((Guid Id, Line Baseline) row, Vector3d offset, int expectedLayer)
             => document.Objects.FindId(row.Id) is CurveObject curve

@@ -331,7 +331,7 @@ internal sealed unsafe class DisplayList {
     private static WidgetStyle Styled(WidgetPart part, WidgetStyleSheet sheet) {
         WidgetStyle own = part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Grip)).Head.Map(grip => part.Style.Combine(new WidgetStyle {
             Point = grip.Point,
-            PointRotation = Conversions.Present(grip.Rotation != 0d && double.IsFinite(grip.Rotation), (float)grip.Rotation),
+            PointRotation = Conversions.Present(grip.Rotation is not 0d && double.IsFinite(grip.Rotation), (float)grip.Rotation),
             Extent = grip.Radius.Map(static radius => (Scalar)(2d * radius)),
             Width = grip.Stroke.Map(static stroke => (Scalar)stroke),
         })).IfNone(part.Style);
@@ -717,7 +717,7 @@ internal sealed unsafe class DisplayList {
     private rhino_inset Framed(Primitive.Inset inset, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
         rhino_inset frame = new() {
             center = Lowered(inset.Center), zoom = Lowered(inset.Zoom), radius = Lowered(inset.Radius), places = Lowered(inset.Places),
-            anchor = Lowered(inset.Anchor.ToSeq(), point => Lowered(point)),
+            anchor = Lowered(inset.Anchor.ToSeq(), Lowered),
             clip = inset.Clip.Map(outline => 1u + Crossed(outline)).IfNone(0u),
             filter = inset.Filter.Match(Some: filter => filter switch {
                 SKFilterMode.Nearest => rhino_inset_filter.nearest,
@@ -726,7 +726,7 @@ internal sealed unsafe class DisplayList {
         };
         return inset switch {
             Primitive.Inset.Model model when model.Viewport.Exists(static id => id == Guid.Empty) || model.Mode.Exists(static id => id == Guid.Empty)
-                || model.CameraPlane.Exists(static plane => !plane.IsValid) || model.CameraPlane.IsSome && model.Fit.IsSome
+                || model.CameraPlane.Exists(static plane => !plane.IsValid) || (model.CameraPlane.IsSome && model.Fit.IsSome)
                 || model.Section.Exists(static plane => !plane.IsValid) || model.Sections.Exists(static plane => !plane.IsValid) || model.Objects.Exists(static id => id == Guid.Empty)
                 || model.Layers.Exists(static layer => layer.Mode.Exists(static id => id == Guid.Empty) || layer.Objects.Exists(static id => id == Guid.Empty))
                 || !model.PreviewGeometry.ForAll(IsInsetGeometry) || !model.Layers.ForAll(static layer => layer.PreviewGeometry.ForAll(IsInsetGeometry))
@@ -845,7 +845,7 @@ internal sealed unsafe class DisplayList {
     private (rhino_style Shown, rhino_style Alternate) Style(WidgetStyle style, StyleEnvironment environment) {
         WidgetStyle idle = style with { States = [] };
         (rhino_paint preview, rhino_paint alternatePreview) = Paint(style.Preview, idle: None, environment, environment.Floor(4.5d), opaque: false);
-        (rhino_state_style Shown, rhino_state_style Alternate) resting = Surface(idle, idle, marked: false, environment);
+        (rhino_state_style Shown, rhino_state_style Alternate) resting = Stated(idle, idle, marked: false, environment);
         rhino_style lowered = new() {
             preview = preview,
             shadow = (from cast in style.Shadow
@@ -883,7 +883,7 @@ internal sealed unsafe class DisplayList {
             Marked: environment.Choices.Contains(DisplayChoice.WithoutColor) && row.State is rhino_style_state.hover
                 or rhino_style_state.pressed or rhino_style_state.selected) switch {
                     ( { IsNone: true }, false) => resting,
-                    var (own, marked) => Surface(idle, own.Map(idle.Combine).IfNone(idle), marked, environment),
+                    var (own, marked) => Stated(idle, own.Map(idle.Combine).IfNone(idle), marked, environment),
                 });
         ImmutableArray.CreateRange(states, static state => state.Shown).AsSpan().CopyTo(lowered.states);
         ImmutableArray.CreateRange(states, static state => state.Alternate).AsSpan().CopyTo(alternate.states);
@@ -899,7 +899,7 @@ internal sealed unsafe class DisplayList {
             type = gradient.Type,
         };
 
-    private (rhino_state_style Shown, rhino_state_style Alternate) Surface(WidgetStyle idle, WidgetStyle state, bool marked, StyleEnvironment environment) {
+    private (rhino_state_style Shown, rhino_state_style Alternate) Stated(WidgetStyle idle, WidgetStyle state, bool marked, StyleEnvironment environment) {
         (rhino_paint fill, rhino_paint alternateFill) = Paint(state.Fill, idle.Fill, environment, environment.Floor(4.5d), environment.Solid && state.Ink.IsSome);
         (rhino_paint stroke, rhino_paint alternateStroke) = Paint(state.Stroke, idle.Stroke, environment, environment.Floor(4.5d), opaque: false);
         (rhino_paint ink, rhino_paint alternateInk) = Paint(state.Ink, idle.Ink, environment, environment.Floor(7d), opaque: false);
@@ -974,13 +974,13 @@ internal sealed unsafe class DisplayList {
     // --- [CROSSING]
 
     public bool Shaped(DisplayList other)
-        => Pool.Equal(in _header, in other._header)
-        && _laid.Count == other._laid.Count
-        && _laid.Zip(other._laid).All(static pair => pair.First.Part.SharesTarget(pair.Second.Part))
+        => _laid.Count == other._laid.Count
         && _crossings.Count == other._crossings.Count
+        && Pool.Equal(in _header, in other._header)
+        && Shapes.Zip(other.Shapes).All(static pair => pair.First.Same(pair.Second))
         && _crossings.Zip(other._crossings).All(static pair => ReferenceEquals(pair.First.Key, pair.Second.Key)
             && pair.First.Value.Crc.IsSome && pair.First.Value.Crc == pair.Second.Value.Crc)
-        && Shapes.Zip(other.Shapes).All(static pair => pair.First.Same(pair.Second));
+        && _laid.Zip(other._laid).All(static pair => pair.First.Part.SharesTarget(pair.Second.Part));
 
     public rhino_status Add(rhino_session* session, rhino_display_callbacks callbacks, rhino_handle* list) {
         rhino_display_list rows = Headed(None);
@@ -1086,7 +1086,7 @@ internal sealed unsafe class DisplayList {
         _placed.Clear();
         _fonted.Clear();
         _faults.Clear();
-        (_header, Transition) = (default, default);
+        (_header, Transition, Targets, _controls, _culture) = (default, default, default, default, CultureInfo.InvariantCulture);
         return this;
     }
 }

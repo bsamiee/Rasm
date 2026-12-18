@@ -72,6 +72,8 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
 
     public sealed record OffSurface(Surface Surface, OffsetReach Reach) : CurveOffset {
         public bool Tangent { get; init; }
+
+        public Option<int> MaxRefinements { get; init; }
     }
 
     public sealed record Ribbon(Vector3d Normal, OffsetReach Reach) : CurveOffset {
@@ -148,23 +150,27 @@ public closed record CurveOffset : IOperation<Curve, OffsetCurves> {
                 IO.lift(() => OffsetReach.Heights(tolerances, curve, varying.Item1, varying.Item2)).Bind(heights => Variable(surface, heights)),
             OffSurface { Reach: ValueTuple<Law, Spacing>, Tangent: true } =>
                 IO.fail<OffsetCurves>(Fault.Of(RhinoReason.Unsupported, this)),
-            OffSurface { Surface: var surface, Reach: ValueTuple<Law, Spacing> varying } =>
-                (from heights in IO.lift(() => OffsetReach.Heights(tolerances, curve, varying.Item1, varying.Item2))
+            OffSurface { Surface: var surface, Reach: ValueTuple<Law, Spacing> varying, MaxRefinements: var maxRefinements } =>
+                (from limit in IO.lift(Fault.Unless(maxRefinements.ForAll(static value => value > 0), RhinoReason.OutOfRange, maxRefinements).Map(_ => (uint)maxRefinements.IfNone(0)))
+                 from heights in IO.lift(() => OffsetReach.Heights(tolerances, curve, varying.Item1, varying.Item2))
                  from path in curve.Nurbs
                  from stations in IO.lift(Calls.Each(heights, (row, index) =>
                      (curve is NurbsCurve ? row.Parameter
                          : Fault.Unless(curve.GetNurbsFormParameterFromCurveParameter(row.Parameter, out double t), RhinoReason.Declined, row.Parameter, index).Map(_ => t))
                      .Map(parameter => new rhino_height { parameter = parameter, distance = row.Height })))
-                 from offset in IO.lift(() => Native.Geometry<Curve>(this, made => {
+                 from token in cancelToken
+                 from offset in IO.lift(() => Native.Cancelable(cancellation => Native.Geometry<Curve>(this, made => {
                      rhino_height[] rows = [.. stations];
                      fixed (rhino_height* first = rows) {
-                         rhino_curve_edit edit = new() {
-                             kind = rhino_curve_edit_kind.offset_normal,
-                             data = new() { offset = new() { surface = (void*)Interop.NativeGeometryConstPointer(surface), heights = first, height_count = (nuint)rows.Length, tolerance = tolerance } },
+                         rhino_curve_offset request = new() {
+                             surface = (void*)Interop.NativeGeometryConstPointer(surface),
+                             heights = first,
+                             height_count = (nuint)rows.Length,
+                             tolerance = tolerance,
                          };
-                         return ModelingNative.rhino_curve_edit_apply((void*)Interop.NativeGeometryConstPointer(path), &edit, (void**)made);
+                         return ModelingNative.rhino_curve_offset_normal((void*)Interop.NativeGeometryConstPointer(path), &request, limit, cancellation, (void**)made);
                      }
-                 }, surface, path))
+                 }, surface, path), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error))
                  select new OffsetCurves(offset)).Bracket(),
             OffSurface { Reach: double distance } off => Raised(off, distance),
             OffSurface { Surface: var surface, Reach: Point3d point } off =>

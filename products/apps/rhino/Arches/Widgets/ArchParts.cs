@@ -113,7 +113,7 @@ internal static class ArchParts {
 
     private static readonly Handle<ArchState> s_crown = Part(ArchGuides.Rise, static (rise, arch, state) => {
         (Ray3d ray, double factor) = ArchGuides.CrownRay(arch);
-        Handle crown = (Handles.Along(rise, ray, factor) with { Appearance = new HandlePaint.Directed(Axes.Z) }).Gripped(grip => grip with {
+        Handle crown = Handles.Along(rise, ray, factor).Gripped(grip => grip with {
             Rank = 0,
             Style = s_primary.Combine(grip.Style) with { PickboxRadius = 12d },
             Click = state.Value.Draft.IsNone ? Some(ArchMenu.Toggle(state)) : None,
@@ -138,7 +138,7 @@ internal static class ArchParts {
         Handle placed = arch.Wall.IsSome || arch.Row.Rail.IsSome
             ? Handles.Along(state.Of(span), wallRay, share)
             : Handles.Reach(state.Of(span), state.Of(heading), plan, share);
-        return (placed with { Appearance = new HandlePaint.Directed(Axes.X) }).Gripped(grip => grip with {
+        return placed.Gripped(grip => grip with {
             Rank = 0,
             Style = s_primary.Combine(grip.Style) with { PickboxRadius = 14d },
             Scroll = state.Value.Draft.IsSome && state.Value.Type.Lobes.IsSome ? Some<Bound>(state.Of(ArchGuides.Lobes)) : None,
@@ -147,10 +147,11 @@ internal static class ArchParts {
 
     private static readonly Handle<ArchState> s_springingLine = Part(ArchGuides.Stilt, static (stilt, arch, _) => {
         (Ray3d ray, Line bar) = ArchGuides.StiltGuide(arch);
+        Point3d middle = bar.PointAt(0.5d);
         return [
             Handles.Along(stilt, ray).Gripped(grip => grip with {
-                Rank = 5, Role = WidgetRole.Edge, Frame = new PartFrame.Model(Plane.WorldXY), Motions = [],
-                Primitives = [new Primitive.Path(bar.From, bar.To)],
+                Rank = 5, Role = WidgetRole.Edge, Frame = new PartFrame.Model(Plane.WorldXY with { Origin = middle }), Motions = [],
+                Primitives = [new Primitive.Path(Point3d.Origin + (bar.From - middle), Point3d.Origin + (bar.To - middle))],
                 Style = grip.Style with { PickboxRadius = 7d, Reveal = WidgetReveal.Near(18d) },
                 Shown = Some(Fits(grip, arch, 0.88d, 44d)),
             }),
@@ -166,7 +167,7 @@ internal static class ArchParts {
     };
 
     private static Handle Turned(Bound<double> tilt, Arch arch, Plane turning, double radius, double side) {
-        Handle handle = (Handles.Of(new Motion.Rotate(tilt, turning)) with { Appearance = new HandlePaint.Directed(Axes.X) }).Gripped(grip => grip with {
+        Handle handle = Handles.Of(new Motion.Rotate(tilt, turning)).Gripped(grip => grip with {
             Frame = new PartFrame.Model(turning with { Origin = turning.PointAt(radius, 0d) }),
             Primitives = [new Primitive.Sector(Plane.WorldXY with { Origin = new Point3d(-radius, 0d, 0d) }, radius,
                 double.Min(side * 18d, side * 42d) / radius * new Scalar.PointAt(grip), double.Max(side * 18d, side * 42d) / radius * new Scalar.PointAt(grip)) {
@@ -183,11 +184,13 @@ internal static class ArchParts {
     // --- [RING]
 
     private static readonly Handle<ArchState> s_ring = Part(ArchGuides.Ring, static (ring, arch, state) => {
-        (Seq<Point3d> bedding, Seq<Point3d> outline, Plane outward) = ArchGuides.RingGuide(arch);
+        (Rail bedding, Seq<Point3d> outline, Plane outward) = ArchGuides.RingGuide(arch);
         static Primitive.Path Path(Seq<Point3d> points) => new(points.Map(static at => (ScalarPoint)at).Strict());
         Primitive.Path silhouette = Path(outline);
+        Point3d gripOrigin = outline[outline.Count / 3];
+        Primitive.Path edge = Path(outline.Map(at => Point3d.Origin + (at - gripOrigin)));
         Option<RingSection> section = arch.Section;
-        Motion.Outward pull = new(ring, new Rail(Path(bedding), 0d, 1d), outward);
+        Motion.Outward pull = new(ring, bedding, outward);
         Handle handle = section.Filter(static held => held.Aim.IsNone && held.Ring.Taper is not 1d).Map(held => {
             WidgetPart Station(Rail rail) => new() { Motions = [pull with { Rail = rail, Spans = [(0d, 0d)], FollowsTangent = true }] };
             (WidgetPart inside, WidgetPart outside) = (Station(pull.Rail), Station(new Rail(silhouette, 0d, 1d)));
@@ -197,7 +200,7 @@ internal static class ArchParts {
         }).IfNone(() => Handles.Of(pull));
         return [
             handle.Gripped(grip => grip with {
-                Rank = 6, Role = WidgetRole.Edge, Frame = new PartFrame.Model(Plane.WorldXY), Motions = [], Primitives = [silhouette],
+                Rank = 6, Role = WidgetRole.Edge, Frame = new PartFrame.Model(Plane.WorldXY with { Origin = gripOrigin }), Motions = [], Primitives = [edge],
                 Style = grip.Style with { PickboxRadius = section.IsSome ? 7d : 8d, Reveal = WidgetReveal.Near(18d) },
                 Scroll = Counted(state), Tooltip = section.IsSome ? "Drag to size the ring · Scroll for stones · N types count" : "Pull outward to add stones",
                 Readout = grip.Readout.Map(readout => section.IsSome
@@ -219,10 +222,11 @@ internal static class ArchParts {
 
     private static readonly Handle<ArchState> s_slope = RingPart(ArchGuides.Slope, static (slope, arch, section, _) => {
         (Plane plane, Point3d end) = ArchGuides.SlopeGuide(arch, section);
-        using Point point = new(end);
         return [
-            (Handles.Of(new Motion.Rotate(slope, plane)).Drawn(point) with { Appearance = new HandlePaint.Directed(Axes.X) })
-                .Gripped(static grip => grip with { Rank = 1, Style = Square(120d, 12d) }),
+            Handles.Of(new Motion.Rotate(slope, plane)).Gripped(grip => grip with {
+                Frame = new PartFrame.Model(Plane.WorldXY with { Origin = end }), Motions = [],
+                Rank = 1, Style = Square(120d, 12d),
+            }),
         ];
     }) with {
         Offered = static state => state.Arch.Ring.IsSome && state.Type.Focus.IsSome,
@@ -233,7 +237,7 @@ internal static class ArchParts {
 
     private static readonly Handle<ArchState> s_depth = RingPart(ArchGuides.Depth, static (depth, arch, section, _) =>
         Handles.InSight(ArchGuides.DepthGuides(arch, section).Map(guide =>
-            (Handles.Along(depth, guide.Ray, guide.Scale).Arrowed(new Plane(guide.Corner, arch.Inward)) with { Appearance = new HandlePaint.Directed(Axes.Y) })
+            Handles.Along(depth, guide.Ray, guide.Scale).Arrowed(new Plane(guide.Corner, arch.Inward))
                 .Gripped(static grip => grip with { Rank = 2, Style = grip.Style with { PickboxRadius = 13d, Reveal = WidgetReveal.Near(130d) } })))) with {
         Matched = Matches(static (_, other) => Caught(other.Span.Start, other.Deep(other.Ring.Map(static ring => ring.Depth).IfNone(0d)) * other.Span.Start, 3d)),
         Follows = static state => state.Depth < 0d ? "on the other side" : new Readout(),
@@ -243,10 +247,11 @@ internal static class ArchParts {
         (Property<ArchState, double> jamb, Property<ArchState, double> paired) = ArchGuides.Jamb(member, opposite);
         return RingPart(jamb, (value, arch, _, state) => {
             (Plane plane, Point3d back) = ArchGuides.JambGuide(arch, foot(arch.Span), side, state.Value.Depth, jamb.Read(state.Value).IfNone(0d));
-            using Point point = new(back);
             Handle Grip(Bound<double> target)
-                => (Handles.Of(new Motion.Rotate(target, plane)).Drawn(point) with { Appearance = new HandlePaint.Directed(Axes.X) })
-                    .Gripped(static grip => grip with { Rank = 4, Style = Square(100d, 11d) });
+                => Handles.Of(new Motion.Rotate(target, plane)).Gripped(grip => grip with {
+                    Frame = new PartFrame.Model(Plane.WorldXY with { Origin = back }), Motions = [],
+                    Rank = 4, Style = Square(100d, 11d),
+                });
             return Handles.Paired(KeyModifiers.Primary, [Grip(value)], [Grip(state.Of(paired))]);
         }) with {
             Explanation = static state => GuideDrawing.Plan(state.Arch),
@@ -297,14 +302,17 @@ internal static class ArchParts {
                 Follows = "of a stone",
             })).Strict();
 
-    private static Handle BedGrip(Bound value, Rail rail, Line bed, int rank, double thickness)
-        => Handles.Of(new Motion.Along(value, rail)).Gripped(grip => grip with {
-            Role = WidgetRole.Edge, Frame = new PartFrame.Model(Plane.WorldXY), Motions = [],
-            Primitives = [new Primitive.Path(bed.From, bed.To)],
+    private static Handle BedGrip(Bound value, Rail rail, Line bed, int rank, double thickness) {
+        Point3d middle = bed.PointAt(0.5d);
+        Vector3d half = bed.Direction / 2d;
+        return Handles.Of(new Motion.Along(value, rail)).Gripped(grip => grip with {
+            Role = WidgetRole.Edge, Frame = new PartFrame.Model(Plane.WorldXY with { Origin = middle }), Motions = [],
+            Primitives = [new Primitive.Path(Point3d.Origin - half, Point3d.Origin + half)],
             Rank = rank,
             Style = grip.Style with { PickboxRadius = 6d, Reveal = WidgetReveal.Near(15d) },
             Shown = Some(thickness >= 9d * new Scalar.PointAt(grip)),
         });
+    }
 
     private static readonly Handle<ArchState> s_stones = RingPart(ArchGuides.Thrust, static (_, arch, section, state) => {
         Seq<(Seq<System.Numerics.Complex> Inner, Seq<System.Numerics.Complex> Outer)> outlines = section.StoneOutlines;
@@ -382,16 +390,19 @@ internal static class ArchParts {
 
     private static readonly Handle<ArchState> s_row = Part(ArchGuides.Bays, static (bays, arch, _) => {
         (Ray3d ray, double pitch) = ArchGuides.RowGuide(arch);
-        return [
-            (Handles.Along(bays, ray, pitch).Arrowed(new Plane(ray.Position, ray.Direction), 20d) with { Appearance = new HandlePaint.Directed(Axes.X) })
-                .Gripped(static grip => grip with { Rank = 3, Style = grip.Style with { PickboxRadius = 15d, Reveal = WidgetReveal.Near(95d) } }),
-        ];
+        Option<Handle> row = arch.Row.Rail.IsNone ? Some(Handles.Along(bays, ray, pitch).Arrowed(new Plane(ray.Position, ray.Direction), 20d))
+            : ArchGuides.RowTracks(arch).Bays.Map(curve => Handles.Of(new Motion.Along(bays, curve) { FollowsTangent = true })
+                .Arrowed(new Plane(Point3d.Origin, Vector3d.XAxis), 20d));
+        return row.ToSeq().Map(static handle => (handle with { Appearance = new HandlePaint.Paint(GuideDrawing.Ink) })
+            .Gripped(static grip => grip with { Rank = 3, Style = grip.Style with { PickboxRadius = 15d, Reveal = WidgetReveal.Near(95d) } }));
     }) with { Follows = static state => state.Bays > 1 ? Readout.Of($"pier {Readout.Length(state.Pier)}") : new Readout() };
 
-    private static readonly Handle<ArchState> s_between = Part(ArchGuides.Pier, static (pier, arch, _) => [
-        (Handles.Along(pier, ArchGuides.PierRay(arch)) with { Appearance = new HandlePaint.Directed(Axes.X) })
-            .Gripped(static grip => grip with { Rank = 2, Style = grip.Style with { PickboxRadius = 12d, Reveal = WidgetReveal.Near(90d) } }),
-    ]) with { Offered = static state => state.Bays > 1, Follows = static state => string.Create(CultureInfo.CurrentCulture, $"{state.Bays} bays") };
+    private static readonly Handle<ArchState> s_between = Part(ArchGuides.Pier, static (pier, arch, _) =>
+        (arch.Row.Rail.IsNone ? Some(Handles.Along(pier, ArchGuides.PierRay(arch)))
+            : ArchGuides.RowTracks(arch).Pier.Map(curve => Handles.Of(new Motion.Along(pier, curve))))
+        .ToSeq().Map(static handle => (handle with { Appearance = new HandlePaint.Paint(GuideDrawing.Ink) })
+            .Gripped(static grip => grip with { Rank = 2, Style = grip.Style with { PickboxRadius = 12d, Reveal = WidgetReveal.Near(90d) } })))
+        with { Offered = static state => state.Bays > 1, Follows = static state => string.Create(CultureInfo.CurrentCulture, $"{state.Bays} bays") };
 
     // --- [WIDGET]
 
@@ -454,7 +465,20 @@ internal static class ArchParts {
             + new Widget(draft.Picks.Map(static at => new WidgetPart(new Primitive.Path(at)) {
                 Role = WidgetRole.Handle,
                 Style = Square(0d, 0d) with { Extent = Some<Scalar>(6.4), Width = Some<Scalar>(1.4), Reveal = WidgetReveal.Always },
-            }).Strict());
+            }).Strict())
+            + SettingOutWitnesses(arch, draft);
+
+    private static Widget SettingOutWitnesses(Arch arch, ArchDraft draft) {
+        Plane face = arch.Facing;
+        Point3d foot = face.Origin;
+        double half = arch.Length / 2d;
+        WidgetStyle style = s_old with { Opacity = Some<Scalar>(0.67d) };
+        WidgetPart Trace(params Seq<ScalarPoint> through) => new(new Primitive.Path(through)) { Style = style, Role = WidgetRole.Trace };
+        return (draft.Picks.Count > 1
+            ? (Widget)Trace(foot, arch.Top) + Trace(face.PointAt(-0.7d * arch.Length, arch.Shape.Profile.Rise * arch.Length),
+                face.PointAt(0.7d * arch.Length, arch.Shape.Profile.Rise * arch.Length)) : Widget.Empty)
+            + (draft.Centered ? (Widget)Trace(face.PointAt(-half, 0d), foot, face.PointAt(half, 0d)) : Widget.Empty);
+    }
 
     internal static Widget Preview(Arch arch) => Preview(arch, s_live, s_beds, s_rear);
 
@@ -502,8 +526,8 @@ internal static class ArchParts {
         ((WidgetRole.Caught, Option<uint>.None), new WidgetStyle { Ink = Some<WidgetPaint>(GuideDrawing.Active), Stroke = Some<WidgetPaint>(GuideDrawing.Active) })));
 
     private static WidgetDefinition<ArchState> Over(params Seq<Handle<ArchState>> handles) {
-        WidgetDefinition<ArchState> parts = new(handles);
-        return new WidgetDefinition<ArchState>(state => {
+        WidgetDefinition<ArchState> parts = new(handles) { Clock = TimeProvider.System };
+        return parts with { Of = state => {
             Widget outline = state.Value.Draft.Map(held => Drafted(state.Value.Arch, held)).IfNone(() => state.Held
                 ? Contour(state.Value.Placed, s_old) + Monoid.combine(state.Targets.Map(static held => Preview(held.Arch)))
                 : Widget.Empty);
@@ -512,8 +536,9 @@ internal static class ArchParts {
             return state.Value.Relatives.IsSome && !state.Held && !menu.Parts.IsEmpty
                 ? menu + (state.Value.Thrust ? Pressure(state) : Widget.Empty)
                 : outline + parts.Of(state).Styled(s_figures) + menu + Pressure(state)
+                    + (state.Value.Draft.IsNone ? Monoid.combine(state.Targets.Map(Standing.PreparePlaces)) : Widget.Empty)
                     + (state.Inspecting || state.Held || state.Hovered.IsSome ? ArchDetail.Inspect(state) : Widget.Empty);
-        });
+        } };
     }
 
     public static WidgetDefinition<ArchState> Definition { get; } = Over(All) with {

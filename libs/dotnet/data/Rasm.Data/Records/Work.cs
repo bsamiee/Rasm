@@ -56,7 +56,7 @@ public sealed record WorkItem<TData, TCheckpoint>(WorkId Id, string Partition, W
     Option<Instant> HeartbeatAt, int Attempts, int MaxAttempts, int Priority, Instant VisibleAt, Instant UpdatedAt, Option<string> Detail);
 
 public sealed record WorkFilter(Option<WorkId> Id = default, Option<WorkStatus> Status = default, Option<NodaTime.Duration> StaleAfter = default, Option<WorkId> After = default,
-    Option<int> Limit = default);
+    Option<int> Limit = default, Option<Instant> UpdatedSince = default);
 
 public sealed record Dedupe(string Key, Option<NodaTime.Duration> For = default);
 

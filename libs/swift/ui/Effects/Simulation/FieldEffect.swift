@@ -245,8 +245,8 @@ public enum FieldEffect: DrawnEffect {
             let exposure = draw(in: context.size(of: destination), context: context, budget: budget)
             let light: (any MTLTexture)? =
                 if noise.distortion == 0, cycles > 0, colors.count <= 3, width * 2 == destination.width, height * 2 == destination.height, Double(min(width, height)) >= 16 * cycles {
-                    try session.resources(of: NoiseFieldRecord.self, for: (width, height), in: graph) { () throws(RenderingError) in
-                        try session.makeTexture(width: width, height: height, pixelFormat: .r16Float, label: "Effects.Noise")
+                    try session.resources(of: NoiseFieldRecord.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+                        try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Effects.Noise")
                     }
                 } else { nil }
             try light.map { samples throws(RenderingError) in
@@ -266,8 +266,8 @@ public enum FieldEffect: DrawnEffect {
             let height = max(1, destination.height / 4)
             let map: (any MTLTexture)? =
                 if varies, stars.picture == nil {
-                    try session.resources(of: StarfieldRecord.self, for: (width, height), in: graph) { () throws(RenderingError) in
-                        try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.StarfieldCoverage")
+                    try session.resources(of: StarfieldRecord.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+                        try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.StarfieldCoverage")
                     }
                 } else { nil }
             try map.map { baked throws(RenderingError) in
@@ -294,10 +294,10 @@ public enum FieldEffect: DrawnEffect {
         case .reactionDiffusion(let spots, _, _, _, _, _, _, _, _, _) where [.rg16Float, .rg32Float, .rgba16Float, .rgba32Float].contains(pixelFormat):
             try RenderingError.require(spots.picture == nil, .requiredInput)
             let shape = (width, height, pixelFormat, Data(elements: [spots.record(at: 0)]))
-            let field = try session.resources(of: Self.self, for: shape, in: graph) { () throws(RenderingError) in
-                let current = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
-                let next = try session.makeTexture(width: width, height: height, pixelFormat: pixelFormat, label: label)
-                return (current: current, next: next, seeds: try session.seedArguments(MTLSize(width: width, height: height, depth: 1), label: label))
+            let field = try session.resources(of: Self.self, for: shape, in: graph) { allocator throws(RenderingError) in
+                let current = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: label)
+                let next = try allocator.texture(width: width, height: height, pixelFormat: pixelFormat, label: label)
+                return (current: current, next: next, seeds: try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: label))
             }
             let initialize = EffectLibrary.seed("field_reaction_diffusion_seed", arguments: field.seeds, textures: [field.current], buffers: [.value(spots.record(at: context.time))])
             let simulate = EffectLibrary.pass("field_reaction_diffusion", textures: [field.next, field.current], buffers: [.value(try reactionUniforms(context: context, budget: budget))])
@@ -421,8 +421,8 @@ extension FieldEffect {
             let active = settings.path.length > 0 && settings.path.thickness > 0 && settings.radiance > 0
             let field: (any MTLTexture)? =
                 active
-                ? try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
-                    try session.makeTexture(width: width, height: height, pixelFormat: .rg32Float, label: "Effects.Bolt")
+                ? try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+                    try allocator.texture(width: width, height: height, pixelFormat: .rg32Float, label: "Effects.Bolt")
                 } : nil
             let bolt: [Pass] =
                 try field.map { texture throws(RenderingError) in

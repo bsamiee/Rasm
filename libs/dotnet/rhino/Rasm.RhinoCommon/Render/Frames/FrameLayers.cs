@@ -73,7 +73,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
         return from supported in Fault.Unless(channels.ForAll(given => given.ForAll(channel => channel is RenderChannel.Standard row && Auxiliary(row))),
                    RhinoReason.Unsupported, channels)
                let asked = channels.Match(
-                   Some: given => toSeq(given.OfType<RenderChannel.Standard>()),
+                   Some: static given => given.Choose(static channel => channel is RenderChannel.Standard row ? Some(row) : None),
                    None: () => RenderChannel.Standards.Filter(row => Auxiliary(row) && frame.Holds(row))
                        .Filter(row => frame.Requested.Exists(id => id == row.Id) || row.Wireframe || GuideRole.Items.Any(role => role.Channel == row)))
                let read = (Position ? asked.Add(depth) : asked).Distinct().Strict()
@@ -95,23 +95,24 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     private Fin<(Seq<ExrLayer<PixelPass>> Planes, Seq<ExrLayer<PixelPass>> Mattes)> Planes(
         RenderChannel.Standard standard, PixelFrame frame, float meters,
-        Seq<(ushort Id, Option<string> Name, Vector3 Color)> owners, Option<Camera> view, Option<Camera> registration)
-        => from plane in Fin.Succ(toSeq(GuideRole.Items).Find(role => role.Channel == standard)
-               .Map(role => role.Measured(PixelPass.Of(frame), frame.Size, Some(meters)))
-               .IfNone(() => PixelPass.Of(frame)))
-           let channel = standard.Channel
-           let named = channel switch {
-               RenderWindow.StandardChannels.DistanceFromCamera => Seq(Naming.Depth(plane),
-                   new ExrLayer<PixelPass>("InverseDepth", new PixelPass.Positional(plane, new PositionalOperation.Reciprocal()), ExrChannels.Z)),
-               RenderWindow.StandardChannels.NormalXYZ => Seq(Naming.Normals("Normal", plane, view)),
-               RenderWindow.StandardChannels.AlbedoRGB => Seq(new ExrLayer<PixelPass>("DiffCol", plane, ExrChannels.Rgb)),
-               RenderWindow.StandardChannels.MaterialIds => Seq(new ExrLayer<PixelPass>("IndexMA", plane, ExrChannels.V)),
-               RenderWindow.StandardChannels.ObjectIds => Seq(new ExrLayer<PixelPass>("IndexOB", plane, ExrChannels.V)),
-               var auxiliary => Seq(new ExrLayer<PixelPass>(auxiliary.ToString(), plane, standard.Wireframe ? ExrChannels.Rgba : ExrChannels.V)),
-           }
-           let position = registration.Filter(_ => channel is RenderWindow.StandardChannels.DistanceFromCamera).Map(camera => Naming.Position(plane, camera)).ToSeq()
-           from mattes in Matted(channel, plane, owners)
-           select (named + position, mattes);
+        Seq<(ushort Id, Option<string> Name, Vector3 Color)> owners, Option<Camera> view, Option<Camera> registration) {
+        PixelPass plane = toSeq(GuideRole.Items).Find(role => role.Channel == standard)
+            .Map(role => role.Measured(PixelPass.Of(frame), frame.Size, Some(meters)))
+            .IfNone(() => PixelPass.Of(frame));
+        RenderWindow.StandardChannels channel = standard.Channel;
+        Seq<ExrLayer<PixelPass>> named = channel switch {
+            RenderWindow.StandardChannels.DistanceFromCamera => Seq(Naming.Depth(plane),
+                new ExrLayer<PixelPass>("InverseDepth", new PixelPass.Positional(plane, new PositionalOperation.Reciprocal()), ExrChannels.Z)),
+            RenderWindow.StandardChannels.NormalXYZ => Seq(Naming.Normals("Normal", plane, view)),
+            RenderWindow.StandardChannels.AlbedoRGB => Seq(new ExrLayer<PixelPass>("DiffCol", plane, ExrChannels.Rgb)),
+            RenderWindow.StandardChannels.MaterialIds => Seq(new ExrLayer<PixelPass>("IndexMA", plane, ExrChannels.V)),
+            RenderWindow.StandardChannels.ObjectIds => Seq(new ExrLayer<PixelPass>("IndexOB", plane, ExrChannels.V)),
+            var auxiliary => Seq(new ExrLayer<PixelPass>(auxiliary.ToString(), plane, standard.Wireframe ? ExrChannels.Rgba : ExrChannels.V)),
+        };
+        Seq<ExrLayer<PixelPass>> position = registration.Filter(_ => channel is RenderWindow.StandardChannels.DistanceFromCamera)
+            .Map(camera => Naming.Position(plane, camera)).ToSeq();
+        return Matted(channel, plane, owners).Map(mattes => (named + position, mattes));
+    }
 
     private Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> Captured(GradedFrame frame, RenderWindow.StandardChannels channel)
         => frame.CapturedOwnerIds.Filter(owner => owner.Channel == channel).Bind(owner => owner.Owners

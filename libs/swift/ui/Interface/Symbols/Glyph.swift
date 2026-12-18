@@ -114,6 +114,7 @@ public struct Glyph: View {
     private let size: CGFloat?
     @Environment(\.font) private var font
     @Environment(\.glyphMetrics) private var metrics
+    @Environment(\.fileIconCache) private var fileIconCache
     @State private var resolvedFile: (source: SymbolSource, icon: SymbolSource)?
 
     public init(_ source: SymbolSource, size: CGFloat? = nil, accessibilityLabel: Text? = nil) {
@@ -146,17 +147,13 @@ public struct Glyph: View {
         case .image(let image): renderedImage(image)
         case .drawing(let drawing): Canvas { context, canvasSize in draw(drawing, in: canvasSize, context: &context) }
         case .file(_, _, let state), .contentType(_, _, let state):
-            switch icon {
-            case let alternate?: Self(alternate, size: resolvedSize)
-            case nil:
-                let name =
-                    switch state {
-                    case .collapsed: "folder"
-                    case .expanded: "folder.fill"
-                    case nil: "doc"
-                    }
-                Image(systemName: name).font(symbolFont).accessibilityHidden(true)
-            }
+            let name =
+                switch state {
+                case .collapsed: "folder"
+                case .expanded: "folder.fill"
+                case nil: "doc"
+                }
+            Image(systemName: name).font(symbolFont).accessibilityHidden(true)
         }
     }
 
@@ -170,15 +167,15 @@ public struct Glyph: View {
     }
 
     private func resolveFileIcon() async {
-        let icon: SymbolSource? =
-            switch source {
-            case .file(let url, let rules, let state): await FileIconCache.shared.icon(for: url, folderState: state, rules: rules)
-            case .contentType(let type, let rules, let state): await FileIconCache.shared.icon(for: type, folderState: state, rules: rules)
+        let requested = source
+        let resolved: SymbolSource? =
+            switch requested {
+            case .file, .contentType: await fileIconCache.resolveSymbol(requested)
             case .system, .resource, .image, .drawing: nil
             }
-        switch (icon, Task.isCancelled) {
-        case (let resolved?, false): resolvedFile = (source, resolved)
-        default: break
+        switch Task.isCancelled || source != requested ? nil : resolved {
+        case let icon?: resolvedFile = (requested, icon)
+        case nil: break
         }
     }
 

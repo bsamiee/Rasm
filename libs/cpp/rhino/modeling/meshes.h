@@ -51,7 +51,8 @@ typedef enum rhino_mesh_boolean_fact_kind : uint32_t {
     rhino_mesh_boolean_fact_kind_open_result,
     rhino_mesh_boolean_fact_kind_failed_pair,
     rhino_mesh_boolean_fact_kind_unchanged,
-    rhino_mesh_boolean_fact_kind_contributor
+    rhino_mesh_boolean_fact_kind_contributor,
+    rhino_mesh_boolean_fact_kind_declined
 } rhino_mesh_boolean_fact_kind;
 
 // --- [FIELDS]
@@ -136,6 +137,24 @@ typedef struct rhino_mesh_boolean_fact {
     uint32_t reserved;
 } rhino_mesh_boolean_fact;
 
+// --- [FIELDS]
+
+typedef struct rhino_mesh_topology {
+    int32_t topology_vertices;
+    int32_t topology_edges;
+    int32_t faces;
+    int32_t naked_edges;
+    int32_t non_manifold_edges;
+    int32_t non_manifold_vertices;
+    int32_t isolated_vertices;
+    int32_t components;
+    int32_t euler_characteristic;
+    int32_t invalid_samples;
+    double total_angle_defect;
+    bool has_total_angle_defect;
+    uint8_t reserved[7];
+} rhino_mesh_topology;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [EDITS]
@@ -151,6 +170,8 @@ typedef struct rhino_mesh_boolean_fact {
 // --- [FIELDS]
 
 [[gnu::nothrow]] rhino_status rhino_mesh_field_read(const void* mesh, rhino_mesh_field field, void* vertex_values, double* total_angle_defect);
+
+[[gnu::nothrow]] rhino_status rhino_mesh_field_read_diagnosed(const void* mesh, rhino_mesh_field field, void* vertex_values, rhino_mesh_topology* topology);
 
 [[gnu::nothrow]] rhino_status rhino_mesh_laplacian_read(const void* mesh, const double* input, size_t count, void* vertex_values);
 

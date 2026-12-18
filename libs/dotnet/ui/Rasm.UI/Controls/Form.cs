@@ -357,7 +357,7 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
         };
         View control = Locked(bound, drawn switch {
             Bar<T> bar => bar with {
-                Behind = bar.Behind + Patches(field, bar.Value.Domain, bar.Value.Value, field.Member.Written),
+                Behind = bar.Behind + Patches(field, bar.Value.Domain, field.Member.Read, field.Member.Written),
                 SharedColumns = Labels,
             },
             _ => drawn,
@@ -434,10 +434,10 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
             (_, var form) => Shaped(field, bound, face, form),
         };
 
-    private Seq<View> Patches<T>(Field<TState> field, Domain<T> domain, Option<T> current, Func<TState, T, Fin<TState>> write) where T : notnull
+    private Seq<View> Patches<T>(Field<TState> field, Domain<T> domain, Func<TState, Option<T>> read, Func<TState, T, Fin<TState>> write) where T : notnull
         => (from steps in field.Steps.Filter(static steps => steps.Count > 0)
-            from state in State.Targets.Head
-            let samples = domain.Spread(current, steps.Count, centered: true)
+            from state in State.Committed.IfNone(State.Targets).Head
+            let samples = domain.Spread(read(state), steps.Count, centered: true)
             where !samples.IsEmpty
             select new View.Flex(PhysicalAxis.Horizontal, samples.Map(sample => write(state, sample).Match(
                 Succ: trial => steps.Picture(trial).Map(picture => LivePicture.Pictured(picture, Pictures))
@@ -479,8 +479,9 @@ internal sealed record FormReader<TState>(Snapshot<TState> State) : FieldReader<
                        WritePair(owner, flipped ? pair.Low : pair.High, flipped ? pair.High : pair.Low))
                    select (View)new Bar<(double Low, double High)>(focused with { Domain = new Domain<(double, double)>.Measured(scale) }) {
                        Primary = Some(flipped ? 0 : 1),
-                       Behind = Reader.Patches(Field, domain, Some(current), (state, sample) => member.Written(Owner, sample)
-                           .Bind(trial => Field.Member.Written(state, trial))),
+                       Behind = Reader.Patches(Field, domain, state => Field.Member.Read(state).Bind(member.Get),
+                           (state, sample) => Field.Member.Read(state).ToFin(Fault.Of(UIReason.Missing, Field.Member.Key))
+                               .Bind(owner => member.Written(owner, sample)).Bind(trial => Field.Member.Written(state, trial))),
                    };
 
             Option<(double Low, double High)> ReadPair(T owner)

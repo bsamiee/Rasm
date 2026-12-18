@@ -9,6 +9,7 @@
 #include <bit>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
@@ -154,11 +155,20 @@ struct Sequence_morph final : Batched_morph {
         : morphs{std::move(parts)} {}
 
     auto MorphPoint(ON_3dPoint point) const -> ON_3dPoint override {
-        return std::ranges::fold_left(morphs, point, [](ON_3dPoint current, const auto& morph) { return morph->MorphPoint(current); });
+        return std::ranges::fold_left(morphs, point, [](ON_3dPoint current, const auto& morph) { return current.IsValid() ? morph->MorphPoint(current) : ON_3dPoint::UnsetPoint; });
     }
 
     auto morph_all(std::span<rhino_point> points) const -> void override {
-        std::ranges::for_each(morphs, [points](const auto& morph) { morph_points(*morph, points); });
+        std::vector<std::uint8_t> failed(points.size(), 0U);
+        std::ranges::for_each(morphs, [&](const auto& morph) {
+            morph_points(*morph, points);
+            std::ranges::for_each(std::views::indices(points.size()), [&](std::size_t at) {
+                if (failed[at] != 0U || !std::bit_cast<ON_3dPoint>(points[at]).IsValid()) {
+                    failed[at] = 1U;
+                    points[at] = std::bit_cast<rhino_point>(ON_3dPoint::UnsetPoint);
+                }
+            });
+        });
     }
 
     auto IsIdentity(const ON_BoundingBox& box) const -> bool override {
@@ -171,6 +181,36 @@ struct Sequence_morph final : Batched_morph {
 // --- [CHECKS]
 
 auto valid_point(const rhino_point& point) -> bool { return std::bit_cast<ON_3dPoint>(point).IsValid(); }
+
+auto orthonormal_plane(const ON_3dPoint& origin, const ON_3dVector& dx, const ON_3dVector& dy) -> std::optional<ON_Plane> {
+    const ON_3dVector normal = ON_CrossProduct(dx, dy);
+    const bool spans = origin.IsValid() && dx.IsValid() && dy.IsValid() && !dx.IsTiny() && !dy.IsTiny() && normal.IsValid() && !normal.IsTiny()
+                       && normal.Length() > ON_ZERO_TOLERANCE * dx.Length() * dy.Length();
+    ON_Plane reconstructed;
+    return spans && reconstructed.CreateFromFrame(origin, dx, dy) && reconstructed.IsValid() ? std::optional{reconstructed} : std::nullopt;
+}
+
+auto morph_plane(const ON_SpaceMorph& morph, const ON_Plane& source, double tolerance) -> std::expected<ON_Plane, values::Rhino_error> {
+    ON_3dPoint origin;
+    ON_3dVector dr;
+    ON_3dVector ds;
+    ON_3dVector dt;
+    if (morph.Ev1Der(source.origin, origin, dr, ds, dt)) {
+        const ON_3dVector dx = source.xaxis.x * dr + source.xaxis.y * ds + source.xaxis.z * dt;
+        const ON_3dVector dy = source.yaxis.x * dr + source.yaxis.y * ds + source.yaxis.z * dt;
+        return values::present(orthonormal_plane(origin, dx, dy), values::Rhino_error::declined);
+    }
+    origin = morph.MorphPoint(source.origin);
+    const auto sampled = orthonormal_plane(origin, morph.MorphVector(source.origin, source.xaxis), morph.MorphVector(source.origin, source.yaxis));
+    if (sampled) {
+        return *sampled;
+    }
+    const double step = std::max(tolerance, 1.0e-4);
+    const ON_3dPoint tip_x = morph.MorphPoint(source.origin + step * source.xaxis);
+    const ON_3dPoint tip_y = morph.MorphPoint(source.origin + step * source.yaxis);
+    const auto local = tip_x.IsValid() && tip_y.IsValid() ? orthonormal_plane(origin, tip_x - origin, tip_y - origin) : std::nullopt;
+    return values::present(local, values::Rhino_error::declined);
+}
 
 // --- [DEFINITIONS]
 
@@ -346,9 +386,8 @@ auto morph_subjects(const ON_SpaceMorph& source, rhino_morph_settings settings, 
                     const Configured morph{source, settings};
                     return values::each(std::views::indices(planes.size()), [&](std::size_t at) {
                         return values::plane_of(planes[at])
-                            .and_then([&](ON_Plane plane) {
-                                return values::require(plane.Morph(morph) && plane.IsValid(), values::Rhino_error::declined).transform([&] { planes[at] = values::plane_record(plane); });
-                            })
+                            .and_then([&](const ON_Plane& plane) { return morph_plane(morph, plane, settings.tolerance); })
+                            .transform([&](const ON_Plane& reconstructed) { planes[at] = values::plane_record(reconstructed); })
                             .transform_error(refusal_at(at));
                     });
                 });

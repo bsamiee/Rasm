@@ -75,6 +75,8 @@ Rasm/
 └── README.md
 ```
 
+Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└──`) with one aligned `#` comment column.
+
 ## [02]-[PRINCIPLES]
 
 - Each fact sits once in the file its tool reads, and every other use derives it

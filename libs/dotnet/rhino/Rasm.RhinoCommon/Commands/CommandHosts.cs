@@ -12,6 +12,7 @@ using Rhino.Commands;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 using Rhino.PlugIns;
+using Rhino.Runtime;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Commands;
@@ -38,7 +39,7 @@ public sealed record CommandNotice(
     string EnglishName,
     string LocalName,
     Option<string> HelpUrl,
-    string PlugInName,
+    Option<string> PlugInName,
     bool Hidden,
     Option<Result> Result,
     Seq<Guid> Stack);
@@ -87,7 +88,7 @@ public static class ActiveCommands {
     public static IO<Option<CommandOutcome>> Last { get; } =
         IO.lift(static () => Conversions.Present(Command.LastCommandId).Map(static id => new CommandOutcome(id, Command.LastCommandResult))).OnMainThread;
 
-    public static IO<string> Prompt { get; } = IO.lift(static () => RhinoApp.CommandPrompt ?? string.Empty).OnMainThread;
+    public static IO<string> Prompt { get; } = IO.lift(static () => RhinoApp.CommandPrompt).OnMainThread;
 
     public static Condition<Option<RhinoDoc>> IsCurrent(CommandDefinition command)
         => new(document => IO.lift(() => (
@@ -113,13 +114,33 @@ public static class ActiveCommands {
     public static HostEvent<PromptState> Prompted { get; } =
         HostEvent.Of<CommandPromptChangedEventArgs>(static handler => RhinoApp.CommandPromptChanged += handler, static handler => RhinoApp.CommandPromptChanged -= handler)
             .Choose(static args => {
-                Seq<PromptOption> entries = Conversions.Rows(args.Options).Map(ReadPromptOption).Strict();
-                return Some(new PromptState(
-                    args.Prompt ?? string.Empty,
-                    args.PromptDefault ?? string.Empty,
-                    entries.Map(static entry => entry.Name).Strict()) {
-                    Entries = entries,
-                });
+                Seq<PromptOption> entries = Conversions.Rows(args.Options).Map(static option => {
+                    CommandLineOptionType kind = option.OptionType;
+                    LocalizeStringPair name = new(option.EnglishName, option.LocalName);
+                    PromptOptionValue value = kind switch {
+                        CommandLineOptionType.Simple => new PromptOptionValue.Simple(Conversions.Present(option.StringOptionValue)),
+                        CommandLineOptionType.Number => new PromptOptionValue.Number(Conversions.Present(option.CurrentNumericValue)),
+                        CommandLineOptionType.Toggle => fun(() => {
+                            option.ToggleValues(english: true, out string englishOff, out string englishOn);
+                            option.ToggleValues(english: false, out string localOff, out string localOn);
+                            return (PromptOptionValue)new PromptOptionValue.Toggle(
+                                new LocalizeStringPair(englishOff, localOff),
+                                new LocalizeStringPair(englishOn, localOn),
+                                Optional(option.CurrentToggleValue));
+                        })(),
+                        CommandLineOptionType.Color => new PromptOptionValue.Color(Conversions.Present(option.StringOptionValue)),
+                        CommandLineOptionType.List => fun(() => {
+                            Seq<string> english = Conversions.Rows(option.ListOptions(english: true));
+                            Seq<string> local = Conversions.Rows(option.ListOptions(english: false));
+                            return (PromptOptionValue)new PromptOptionValue.List(
+                                english.Map((word, index) => new LocalizeStringPair(word, local.At(index).IfNone(word))).Strict(),
+                                Conversions.Present(option.CurrentListOptionIndex));
+                        })(),
+                        CommandLineOptionType.Hidden => new PromptOptionValue.Hidden(Conversions.Present(option.StringOptionValue)),
+                    };
+                    return new PromptOption(option.Index, kind, name, value);
+                }).Strict();
+                return Some(new PromptState(args.Prompt, args.PromptDefault, entries.Map(static entry => entry.Name).Strict()) { Entries = entries });
             });
 
     public static IO<Seq<MostRecentCommandDescription>> Recent { get; } =
@@ -127,7 +148,7 @@ public static class ActiveCommands {
 
     public static IO<Seq<RecentCommand>> RecentCommands { get; } =
         IO.lift(static () => Conversions.Rows(Command.GetMostRecentCommands())
-            .Map(static entry => new RecentCommand(entry.DisplayString ?? string.Empty, entry.Macro ?? string.Empty))
+            .Map(static entry => new RecentCommand(entry.DisplayString, entry.Macro))
             .Strict()).OnMainThread;
 
     public static IO<Seq<string>> Names(bool english, bool loadedOnly)
@@ -152,27 +173,23 @@ public static class ActiveCommands {
                        select live)
                    from scope in IO.env
                    from answer in atomIO(Option<Fin<Unit>>.None)
-                   from invoked in IO.lift(() => RunProxyGuarded(open, scope, body, answer))
-                   from outcome in IO.lift(() => answer.Value.Match(
-                       Some: static result => result,
-                       None: () => Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber)))
+                   from invoked in IO.lift(Fin<Unit> () => {
+                       try {
+                           Command.RunProxyCommand((_, _, _) => {
+                               Fin<Unit> outcome = Session.Run(body.Scoped(Some(scope)));
+                               ignore(answer.Swap(_ => Some(outcome)));
+                               return outcome.ToResult().IfFail(Result.Failure);
+                           }, open, data: null);
+                           return unit;
+                       } catch (ApplicationException raised) {
+                           return Fault.Of(RhinoReason.Unavailable, open.RuntimeSerialNumber, inner: Error.New(raised));
+                       }
+                   })
+                   from outcome in IO.lift(() => answer.Value.IfNone(() => Fault.Of(RhinoReason.Unfinished, open.RuntimeSerialNumber)))
                    select outcome).OnMainThread
             select ran).Bracket();
 
-    private static Fin<Unit> RunProxyGuarded(RhinoDoc open, EnvIO scope, IO<Unit> body, Atom<Option<Fin<Unit>>> answer) {
-        try {
-            Command.RunProxyCommand((_, _, _) => {
-                Fin<Unit> outcome = Session.Run(body.Scoped(Some(scope)));
-                ignore(answer.Swap(_ => Some(outcome)));
-                return outcome.ToResult().IfFail(Result.Failure);
-            }, open, data: null);
-            return unit;
-        } catch (ApplicationException raised) {
-            return Fault.Of(RhinoReason.Unavailable, open.RuntimeSerialNumber, inner: Error.New(raised));
-        }
-    }
-
-    internal static Seq<Guid> ReadStack() => Conversions.Rows(Command.GetCommandStack()).Strict();
+    private static Seq<Guid> ReadStack() => Conversions.Rows(Command.GetCommandStack()).Strict();
 
     private static CommandIdentity ReadIdentity(Guid id)
         => new(
@@ -187,44 +204,13 @@ public static class ActiveCommands {
             phase,
             args.CommandId,
             args.DocumentRuntimeSerialNumber,
-            args.CommandEnglishName ?? string.Empty,
-            args.CommandLocalName ?? string.Empty,
+            args.CommandEnglishName,
+            args.CommandLocalName,
             Conversions.Present(args.CommandHelpURL),
-            args.CommandPluginName ?? string.Empty,
+            Conversions.Present(args.CommandPluginName),
             args.CommandIsHiddenFromUser,
             phase is CommandPhase.Ended ? Some(args.CommandResult) : None,
             ReadStack());
-
-    private static PromptOption ReadPromptOption(CommandLineOption option) {
-        CommandLineOptionType kind = option.OptionType;
-        LocalizeStringPair name = new(option.EnglishName ?? string.Empty, option.LocalName ?? string.Empty);
-        PromptOptionValue value = kind switch {
-            CommandLineOptionType.Simple => new PromptOptionValue.Simple(Conversions.Present(option.StringOptionValue)),
-            CommandLineOptionType.Number => new PromptOptionValue.Number(Conversions.Present(option.CurrentNumericValue)),
-            CommandLineOptionType.Toggle => ReadToggle(option),
-            CommandLineOptionType.Color => new PromptOptionValue.Color(Conversions.Present(option.StringOptionValue)),
-            CommandLineOptionType.List => ReadList(option),
-            CommandLineOptionType.Hidden => new PromptOptionValue.Hidden(Conversions.Present(option.StringOptionValue)),
-            _ => new PromptOptionValue.Simple(Conversions.Present(option.StringOptionValue)),
-        };
-        return new(option.Index, kind, name, value);
-    }
-
-    private static PromptOptionValue.Toggle ReadToggle(CommandLineOption option) {
-        option.ToggleValues(english: true, out string englishOff, out string englishOn);
-        option.ToggleValues(english: false, out string localOff, out string localOn);
-        return new(
-            new LocalizeStringPair(englishOff ?? string.Empty, localOff ?? string.Empty),
-            new LocalizeStringPair(englishOn ?? string.Empty, localOn ?? string.Empty),
-            Optional(option.CurrentToggleValue));
-    }
-
-    private static PromptOptionValue.List ReadList(CommandLineOption option) {
-        Seq<string> english = Conversions.Rows(option.ListOptions(english: true));
-        Seq<string> local = Conversions.Rows(option.ListOptions(english: false));
-        Seq<LocalizeStringPair> items = english.Map((word, index) => new LocalizeStringPair(word, local.At(index).IfNone(word))).Strict();
-        return new(items, Conversions.Present(option.CurrentListOptionIndex));
-    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -251,12 +237,18 @@ public abstract class DocumentHost(CommandDefinition definition) : Command {
         => Body.Run(this, doc, mode, Body.Definition.Input is CommandInput.Document input ? Some(input.Body) : None);
 }
 
-public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
-    private sealed record PendingSelection(uint DocumentSerial, uint ObjectSerial, Option<Seq<ComponentIndex>> Subobjects);
+public abstract class SelectionHost : SelCommand {
+    private sealed record PendingSelection(Option<uint> DocumentSerial, uint ObjectSerial, Option<Seq<ComponentIndex>> Subobjects);
 
-    private readonly Atom<HashMap<long, PendingSelection>> _pending = Atom(HashMap<long, PendingSelection>());
+    private readonly Atom<(HashMap<Option<long>, PendingSelection> Entries, Option<PendingSelection> Popped)> _pending =
+        Atom((HashMap<Option<long>, PendingSelection>(), Option<PendingSelection>.None));
 
-    internal CommandBody Body { get; } = new(definition);
+    protected SelectionHost(CommandDefinition definition) {
+        Body = new(definition);
+        ignore(SelectionFrames.EnsureAttached());
+    }
+
+    internal CommandBody Body { get; }
 
     public sealed override Guid Id => Body.Id(this, GetType().Assembly, () => base.Id);
 
@@ -274,22 +266,22 @@ public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
     protected sealed override bool ReplayHistory(ReplayHistoryData replayData) => Body.Replay(replayData, base.ReplayHistory);
 
     protected sealed override Result RunCommand(RhinoDoc doc, RunMode mode) {
-        long frame = SelectionFrames.Current;
+        Option<long> frame = SelectionFrames.Current;
         try {
-            ignore(_pending.Swap(held => held.Remove(frame)));
+            ignore(_pending.Swap(held => (held.Entries.Remove(frame), None)));
             return Body.Definition.Input is CommandInput.Selection ? base.RunCommand(doc, mode) : Body.Run(this, doc, mode, None);
         } finally {
-            ignore(_pending.Swap(held => held.Remove(frame)));
+            ignore(_pending.Swap(held => (held.Entries.Remove(frame), None)));
         }
     }
 
     protected sealed override bool SelFilter(RhinoObject rhObj) {
-        long frame = SelectionFrames.Current;
-        uint docSerial = rhObj.Document?.RuntimeSerialNumber ?? 0u;
+        Option<long> frame = SelectionFrames.Current;
+        Option<uint> docSerial = Conversions.Serial(rhObj.Document);
         uint objectSerial = rhObj.RuntimeSerialNumber;
-        ignore(_pending.Swap(held => Pruned(held, frame)));
-        SelectionAnswer answer = Answered(rhObj);
-        return answer switch {
+        HashSet<long> live = SelectionFrames.Live;
+        ignore(_pending.Swap(held => (held.Entries.Filter((key, _) => key != frame && key.Exists(live.Contains)), None)));
+        return Answered(rhObj) switch {
             SelectionAnswer.Whole => true,
             SelectionAnswer.Subobjects { Indices: var indices } => Store(frame, new PendingSelection(
                 docSerial, objectSerial, Some(indices.ToSeq().Filter(static index => !index.IsUnset()).Strict()))),
@@ -298,10 +290,12 @@ public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
     }
 
     protected sealed override bool SelSubObjectFilter(RhinoObject rhObj, List<ComponentIndex> indicesToSelect) {
-        long frame = SelectionFrames.Current;
-        uint docSerial = rhObj.Document?.RuntimeSerialNumber ?? 0u;
+        Option<long> frame = SelectionFrames.Current;
+        Option<uint> docSerial = Conversions.Serial(rhObj.Document);
         uint objectSerial = rhObj.RuntimeSerialNumber;
-        Option<PendingSelection> matched = Pop(frame, docSerial, objectSerial);
+        Option<PendingSelection> matched = _pending.Swap(held => (
+            held.Entries.Remove(frame),
+            held.Entries.Find(frame).Filter(entry => entry.DocumentSerial == docSerial && entry.ObjectSerial == objectSerial))).Popped;
         Seq<ComponentIndex> chosen = matched.Match(
             Some: static pending => pending.Subobjects.IfNone([]),
             None: () => Answered(rhObj) switch {
@@ -313,23 +307,9 @@ public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
         return true;
     }
 
-    private bool Store(long frame, PendingSelection pending) {
-        ignore(_pending.Swap(held => held.AddOrUpdate(frame, pending)));
+    private bool Store(Option<long> frame, PendingSelection pending) {
+        ignore(_pending.Swap(held => (held.Entries.AddOrUpdate(frame, pending), None)));
         return false;
-    }
-
-    private Option<PendingSelection> Pop(long frame, uint docSerial, uint objectSerial) {
-        Option<PendingSelection> found = None;
-        ignore(_pending.Swap(held => {
-            found = held.Find(frame).Filter(entry => entry.DocumentSerial == docSerial && entry.ObjectSerial == objectSerial);
-            return held.Remove(frame);
-        }));
-        return found;
-    }
-
-    private static HashMap<long, PendingSelection> Pruned(HashMap<long, PendingSelection> held, long current) {
-        HashSet<long> live = SelectionFrames.Live;
-        return held.Filter((key, _) => key != current && live.Contains(key));
     }
 
     private SelectionAnswer Answered(RhinoObject rhObj)
@@ -363,9 +343,10 @@ public abstract class TransformationHost(CommandDefinition definition) : Transfo
         => (from list in use(static () => new TransformObjectList())
             from selected in IO.lift(() => {
                 string prompt = LocalText.Of(input.Prompt).Local;
-                return (input.Filter is ObjectType.AnyObject ? SelectObjects(prompt, list) : SelectObjects(prompt, input.Filter, list)).ToFin(input.Prompt);
+                return (input.Filter is ObjectType.AnyObject ? SelectObjects(prompt, list) : SelectObjects(prompt, input.Filter, list))
+                    .ToFin(input.Prompt)
+                    .Bind(_ => Fault.Unless(list.Count > 0, RhinoReason.Nothing, input.Prompt));
             })
-            from nonEmpty in IO.lift(() => Fault.Unless(list.Count > 0, RhinoReason.Nothing, input.Prompt))
             from moved in input.Body(run, list)
             from applied in IO.lift(() => Fault.Unless(moved.Xform.IsValid, RhinoReason.Invalid, moved.Xform))
                 >> IO.lift(() => {
@@ -384,30 +365,28 @@ internal sealed class TransformationCommand(CommandDefinition definition) : Tran
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal static class HostRegistration {
-    internal static bool Register(PlugIn owner, Command command) => RegisterCommand(owner, command);
-
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = nameof(RegisterCommand))]
-    private static extern bool RegisterCommand(PlugIn plugIn, Command command);
+    internal static extern bool RegisterCommand(PlugIn plugIn, Command command);
 }
 
 internal static class SelectionFrames {
     private static readonly Atom<Seq<long>> s_stack = Atom(Seq<long>());
-    private static readonly Atom<int> s_attached = Atom(0);
-    private static long s_next;
+    private static readonly Atom<(bool Attached, bool First)> s_attached = Atom((false, false));
+    private static readonly Atom<long> s_next = Atom(0L);
 
-    internal static long Current => s_stack.Value.Head.IfNone(0L);
+    internal static Option<long> Current => s_stack.Value.Head;
 
     internal static HashSet<long> Live => toHashSet(s_stack.Value);
 
     internal static Unit EnsureAttached() {
-        if (s_attached.Swap(static held => held == 0 ? 1 : held) == 1) return unit;
+        if (!HostUtils.RunningInRhino || !s_attached.Swap(static held => held.Attached ? (true, false) : (true, true)).First) return unit;
         Command.BeginCommand += OnBegin;
         Command.EndCommand += OnEnd;
         return unit;
     }
 
     private static void OnBegin(object? sender, CommandEventArgs args) {
-        long token = Interlocked.Increment(ref s_next);
+        long token = s_next.Swap(static held => held + 1);
         ignore(s_stack.Swap(stack => token.Cons(stack)));
     }
 
@@ -420,7 +399,11 @@ internal sealed class CommandBody(CommandDefinition definition) {
 
     public CommandDefinition Definition { get; } = definition;
 
-    public Unit Bind(PlugIn owner) => ignore(_owner.Swap(_ => Some(owner)));
+    public Fin<Guid> Bind(PlugIn owner, Command command) {
+        ignore(_owner.Swap(_ => Some(owner)));
+        Guid id = command.Id;
+        return Fault.Unless(id != Guid.Empty, RhinoReason.Invalid, (Definition.EnglishName, id)).Map(_ => id);
+    }
 
     public string LocalName(Command command)
         => (Optional(command.PlugIn).Map(static plugIn => plugIn.GetType().Assembly)
@@ -438,22 +421,20 @@ internal sealed class CommandBody(CommandDefinition definition) {
         => Definition.HelpUrl.Bind(resolve => resolve(request).Bind(Conversions.Present)).IfNone(() => HelpUrl);
 
     public Guid Id(Command command, Assembly assembly, Func<Guid> inherited)
-        => (Definition.Id.Bind(Conversions.Present).Map(Fin.Succ)
+        => (Definition.Id.Bind(Conversions.Present)
                 || (Optional(command.PlugIn).Bind(static plugIn => Conversions.Present(plugIn.Id))
                     || _owner.Value.Bind(static plugIn => Conversions.Present(plugIn.Id))
                     || Session.Product.ToOption()
                     || Conversions.Identified(assembly).ToOption())
-                    .Map(Definition.ResolveId))
-            .Match(Some: static fin => fin.IfFail(_ => Guid.Empty), None: inherited) is var resolved && resolved != Guid.Empty
-                ? resolved
-                : inherited();
+                    .Bind(owner => Definition.ResolveId(owner).ToOption()))
+            .IfNone(inherited);
 
     public Unit Help()
-        => ignore(Session.Run(Definition.Help.Map(static topic => topic.Show)
-            || Definition.HelpUrl
-                .Bind(static resolve => resolve(new HelpRequest(Localization.CurrentLanguageId, EmbeddedBrowser: false, SearchLocalHelp: true)).Bind(Conversions.Present))
-                .Map(static url => Calls.Accepted(() => RhinoHelp.Show(url)).OnMainThread)
-            || Some(IO.lift(() => _owner.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(PlugIn))) | Session.PlugIn)
+        => ignore(Session.Run((Definition.Help.Map(static topic => topic.Show)
+                || Definition.HelpUrl
+                    .Bind(static resolve => resolve(new HelpRequest(Localization.CurrentLanguageId, EmbeddedBrowser: false, SearchLocalHelp: true)).Bind(Conversions.Present))
+                    .Map(static url => Calls.Accepted(() => RhinoHelp.Show(url)).OnMainThread))
+            .IfNone(() => IO.lift(() => _owner.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(PlugIn))) | Session.PlugIn)
                 .Bind(static host => Calls.Accepted(() => host.DisplayHelp(windowHandle: 0)))), Definition.EnglishName));
 
     public bool Replay(ReplayHistoryData data, Func<ReplayHistoryData, bool> inherited)

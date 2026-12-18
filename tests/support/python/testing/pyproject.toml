@@ -30,7 +30,9 @@ ocio      = ["opencolorio; python_version == '3.13'"]                           
 telemetry = ["opentelemetry-api", "opentelemetry-test-utils", "structlog"]                                               # Context, provider state and logging isolation
 
 [project.entry-points.pytest11]
-rasm_testing   = "rasm.testing.plugin"
+rasm_testing = "rasm.testing.plugin"
+
+[project.entry-points."pytest11.optional"]
 rasm_hosting   = "rasm.testing.hosting"
 rasm_telemetry = "rasm.testing.telemetry"
 rasm_bench     = "rasm.testing.bench"

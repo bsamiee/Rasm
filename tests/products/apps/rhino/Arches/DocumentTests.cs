@@ -75,6 +75,32 @@ public sealed class DocumentTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task ALineArcadeKeepsItsOwnerAndEachRemainingBayWhenThePierChanges() {
+        Arch row = Springings.Semicircle.Rowed(new ArchRow(3) { Pier = Some(2d) }).ThrowIfFail();
+        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from id in Arch.Definition.Add(doc, row)
+            let owner = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(id))
+            let originals = Arch.Definition.ObjectIds(owner).ToFrozenSet()
+            from initial in IO.lift(() => {
+                Assert.Equal(3, originals.Count);
+                Assert.Equal(row, Arch.Definition.State(owner).ThrowIfFail());
+                Assert.All(originals, bay => Assert.IsAssignableFrom<Curve>(doc.Objects.FindId(bay)?.Geometry));
+            })
+            from edited in Arch.Definition.Edit(doc, owner, state => state.Rowed(state.Row with { Pier = Some(4d) }))
+            from checkedRow in IO.lift(() => {
+                RhinoObject current = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(id));
+                Seq<Guid> bays = Arch.Definition.ObjectIds(current);
+                Assert.True(originals.SetEquals(bays));
+                Assert.Equal(4d, Arch.Definition.State(current).ThrowIfFail().Pier);
+                BoundingBox[] bounds = bays.Select(bay => Assert.IsAssignableFrom<Curve>(doc.Objects.FindId(bay)?.Geometry).GetBoundingBox(accurate: true))
+                    .OrderBy(static box => box.Min.X).ToArray();
+                Assert.Equal(4d, bounds[1].Min.X - bounds[0].Max.X, doc.ModelAbsoluteTolerance);
+                Assert.Equal(4d, bounds[2].Min.X - bounds[1].Max.X, doc.ModelAbsoluteTolerance);
+            })
+            select checkedRow));
+    }
+
+    [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task PullingASpringingOfCoincidentCopiesMovesOnlyTheObjectTouched() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);

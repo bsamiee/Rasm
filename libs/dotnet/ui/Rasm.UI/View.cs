@@ -191,6 +191,8 @@ public sealed record ImageRules {
     public Factor Density { get; init; } = Factor.Unit;
     public ImageRendering Rendering { get; init; } = ImageRendering.Auto;
     public Option<ColorRamp> Scale { get; init; }
+    public Option<SKRect> Source { get; init; }
+    public Option<SKSize> Footprint { get; init; }
 }
 
 public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {

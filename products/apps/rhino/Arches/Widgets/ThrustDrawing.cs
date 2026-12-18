@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using Rhino.Display;
@@ -66,6 +67,9 @@ internal static class ThrustDrawing {
     private static readonly ICache<(Standing Standing, Arch Arch, int Bay, Option<Guid> Owner), Widget> s_sections =
         new ConcurrentLruBuilder<(Standing, Arch, int, Option<Guid>), Widget>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
+    private static readonly ICache<(Standing Standing, double Span, int Bay, bool Row, SolvedTheme Theme), (Seq<Readout> Captions, double Width)> s_captions =
+        new ConcurrentLruBuilder<(Standing, double, int, bool, SolvedTheme), (Seq<Readout>, double)>().WithCapacity(64).WithAtomicGetOrAdd().Build();
+
     internal static Option<(int Bay, int Bed)> SelectedBed(Option<Key> hovered, Guid owner) => hovered.Bind(key => key switch {
         Key.Path { Segments: [.., var scope, var target, Key.Ordinal { Index: <= int.MaxValue and var bay }, Key.Ordinal { Index: <= int.MaxValue and var bed }] }
             when scope == s_joint && target == Owner(owner) => Some(((int)bay, (int)bed)),
@@ -84,8 +88,8 @@ internal static class ThrustDrawing {
         BedPressure.Central => "Compression in the middle third",
         BedPressure.Eccentric => "Compression outside the middle third",
         BedPressure.Edge => "Resultant near a bed edge",
-        BedPressure.Departure when standing.Line.Joints.Exists(static joint => joint.Normal < 0d) => "Trial needs tension across a bed",
-        BedPressure.Departure when standing.Line.Joints.Exists(static joint => joint.Normal == 0d) => "Trial has no compression across a bed",
+        BedPressure.Departure when standing.Beds.Exists(static bed => bed.Governing.Normal < 0d) => "Trial needs tension across a bed",
+        BedPressure.Departure when standing.Beds.Exists(static bed => bed.Governing.Normal == 0d) => "Trial has no compression across a bed",
         BedPressure.Departure => "Trial crosses outside a bed",
     };
 
@@ -112,7 +116,7 @@ internal static class ThrustDrawing {
     }
 
     private static Readout Caption(Standing.Bed bed, Standing standing, Arch arch, int bay, bool row, QuantityFormat format) {
-        JointThrust joint = bed.Result;
+        JointThrust joint = bed.Governing;
         string name = bed.Name(format.Culture);
         string address = row ? string.Create(format.Culture, $"Bay {bay + 1} · {name}") : name;
         Readout magnitude = Readout.Of(Complex.Abs(joint.Force) / standing.Weight, Scale.Percent.Notation);
@@ -120,38 +124,47 @@ internal static class ThrustDrawing {
     }
 
     private static Readout Summary(Standing standing, QuantityFormat format, Arch bay, bool row, Option<Standing> previous = default) {
+        string factor = standing.SafetyFactor is double.PositiveInfinity ? "∞" : standing.SafetyFactor.ToString("0.00", format.Culture);
+        string friction = standing.Line.RequiredFriction.ToString("0.00", format.Culture);
+        string scope = string.Join(" · ", Seq("Fixed abutments", standing.Mortared ? "Weightless mortar" : "Dry beds")
+            + (Standing.HasOutOfPlaneGravity(bay) ? Seq("Projected gravity") : []));
         string status = Status(standing);
-        if (!standing.Stands)
-            return $"Failed planar trial\n{status}";
-
         string force = Push(standing, format);
-        string scope = Standing.HasOutOfPlaneGravity(bay) ? $"{Basis(standing, row)} · In-plane load" : Basis(standing, row);
-        return previous.Filter(old => old.Stands && double.IsFinite(old.Push) && Push(old, format) != force)
-            .Map<Readout>(old => $"{force} of {scope}\nWas {Percent(old.Push, format)} · {status}")
-            .IfNone(() => $"{force} of {scope}\n{status}");
+        string chosen = previous.Filter(old => old.Stands && double.IsFinite(old.Push) && Push(old, format) != force)
+            .Map(old => $"{force} · Was {Percent(old.Push, format)}").IfNone(force);
+        string range = standing.PushRange.Map(bounds => bounds.Greatest.Match(
+            Some: high => $"{Percent(bounds.Least, format)}–{Percent(high, format)}",
+            None: () => $"{Percent(bounds.Least, format)} and up")).IfNone(string.Empty);
+        return standing.Stands
+            ? $"Geometric factor {factor} · {status}\n{chosen} · Ring range {range} of {Basis(standing, row)}\n{scope} · Required friction {friction}"
+            : $"No compression line fits the ring\nGeometric factor {factor} · {status}\n{scope}";
     }
 
     internal static Widget Unavailable(Arch arch, Error error) => Notice(arch, Standing.Unavailable(arch, error), s_departure);
 
-    internal static Widget Preview(Arch arch) => Monoid.combine(arch.Stood.Map((bay, index) => Standing.Solve(bay).Match(
-        Succ: held => Section(held, bay, index, None, None)
-            + (held.Stands ? Widget.Empty : Notice(bay, Status(held), s_departure)),
-        Fail: error => Unavailable(bay, error))));
+    internal static Widget Preview(Arch arch) => Monoid.combine(arch.Stood.Map((bay, index) => Request(bay, held =>
+        Section(held, bay, index, None, None) + (held.Stands ? Widget.Empty : Notice(bay, Status(held), s_departure)))));
+
+    private static Widget Request(Arch bay, Func<Standing, Widget> draw)
+        => Standing.Known(bay).Match(
+            Some: result => result.Match(Succ: draw, Fail: error => Unavailable(bay, error)),
+            None: () => Standing.Prepare(bay) + Notice(bay, "Calculating thrust", s_ink));
 
     internal static Widget Draw(ArchState arch, WidgetState<ArchState> state, bool chart, bool comparing) {
         Seq<Arch> bays = arch.Arch.Stood;
         Seq<Arch> before = comparing && arch.Arch != arch.Placed ? arch.Placed.Stood : [];
         Option<(int Bay, int Bed)> picked = SelectedBed(state.Hovered, arch.Owner);
-        int selectedBay = picked.Map(static held => held.Bay).Filter(index => index < bays.Count).IfNone(0);
         bool primary = arch.Owner == state.Value.Owner;
-        Option<int> selectedBed = picked.Map(static held => held.Bed) | (primary ? ArchParts.HoveredBed(state) : None);
-        return Monoid.combine(bays.Map((bay, index) => Standing.Solve(bay).Match(
-            Succ: held => DrawBay(bay, index, held),
-            Fail: error => Unavailable(bay, error))));
+        Option<int> edited = primary ? ArchParts.HoveredBed(state) : None;
+        Option<int> selectedBed = picked.Map(static held => held.Bed) | edited;
+        int selectedBay = picked.Map(static held => held.Bay).Filter(index => index < bays.Count)
+            .IfNone(() => chart && primary && bays.Count > 1 && edited.IsNone ? NearestBay(state, bays) : 0);
+        return Monoid.combine(bays.Map((bay, index) => Request(bay, held => DrawBay(bay, index, held))))
+            + Monoid.combine(before.Map(Standing.Prepare));
 
         Widget DrawBay(Arch bay, int index, Standing standing) {
             Option<Arch> oldBay = before.At(index);
-            Option<Standing> previous = oldBay.Bind(Standing.Of).Filter(static held => held.Stands);
+            Option<Standing> previous = oldBay.Bind(Standing.Known).Bind(static result => result.ToOption()).Filter(static held => held.Stands);
             Widget past = (from old in oldBay from result in previous select Stroke(Path(old, result.Line.Polygon.Vertices), s_section with {
                 Stroke = Some<WidgetPaint>(s_ink), Width = Some<Scalar>(1d), Dash = (3d, 4d), Opacity = Some<Scalar>(0.48d), HaloWidth = 0d,
             })).Map(static part => (Widget)part).IfNone(Widget.Empty);
@@ -161,12 +174,22 @@ internal static class ThrustDrawing {
             Widget swept = phase.Filter(_ => arch.Relatives.IsNone && !state.Held).Map(at => Arrived(standing, bay, (float)at)).IfNone(Widget.Empty);
             Widget graphics = index == selectedBay ? state.Theme.Map(theme => {
                 Readout summary = Summary(standing, theme.Host.Format, bay, bays.Count > 1, previous);
-                return chart && primary ? Diagram(standing, bay, arch.Owner, index, bays.Count > 1, state, theme, summary) : Notice(bay, summary, Ink(standing.Limiting));
+                return chart && primary ? Diagram(standing, bay, arch.Owner, index, bays.Count > 1, selectedBed, state, theme, summary)
+                    : Notice(bay, summary, Ink(standing.Limiting));
             }).IfNone(() => Notice(bay, Status(standing), Ink(standing.Limiting)))
                 : standing.Stands ? Widget.Empty : Notice(bay, Status(standing), s_departure);
             return past + line + swept + graphics;
         }
     }
+
+    private static int NearestBay(WidgetState<ArchState> state, Seq<Arch> bays)
+        => ArchDetail.InViewport(state, viewport => state.PointerIn(viewport.Id).Map(pointer => bays
+            .Map((bay, index) => (Index: index, At: viewport.WorldToClient(bay.Top)))
+            .Filter(static bay => bay.At.IsValid)
+            .Fold((Index: 0, Distance: double.PositiveInfinity), (nearest, bay) => {
+                double distance = bay.At.DistanceTo(pointer);
+                return distance < nearest.Distance ? (bay.Index, distance) : nearest;
+            }).Index).IfNone(0), 0);
 
     private static Widget Section(Standing standing, Arch arch, int bay, Option<int> current, Option<Guid> owner)
         => s_sections.GetOrAdd((standing, arch, bay, owner), static key => DrawSection(key.Standing, key.Arch, key.Bay, key.Owner))
@@ -194,9 +217,8 @@ internal static class ThrustDrawing {
         }));
         Seq<WidgetPart> marks = standing.Beds.Choose(bed => {
             bool visible = bed.IsBearing || bed.Pressure is BedPressure.Edge or BedPressure.Departure;
-            return visible || owner.IsSome ? Some(new WidgetPart(new Primitive.Path(arch.At(Contact(bed.Result)))) {
+            return visible || owner.IsSome ? Some(new WidgetPart(new Primitive.Path(arch.At(Contact(bed.Governing)))) {
                 Role = WidgetRole.Modified,
-                Rank = 12,
                 HoverInstance = owner.Map(target => BedKey(target, bay, bed.Ordinal)),
                 Style = MarkerStyle(bed.Pressure, bed.IsBearing, 0d, s_section) with {
                     Opacity = Some<Scalar>(visible ? 1d : 0.72d), Extent = Some<Scalar>(visible ? 5.4d : 2.6d),
@@ -230,13 +252,13 @@ internal static class ThrustDrawing {
     };
 
     private static Widget Witness(Arch arch, Standing.Bed current, Scalar strength) {
-        Joint bed = current.Result.Joint;
+        Joint bed = current.Governing.Joint;
         double third = (double)ThrustBand.MiddleThird;
         return Stroke(new Primitive.Path(arch.At(bed.Intrados), arch.At(bed.Extrados)), s_section with {
             Stroke = Some<WidgetPaint>(s_ink), Width = Some<Scalar>(1d), Opacity = Some(0.55d + 0.45d * strength),
         }) + Stroke(new Primitive.Path(arch.At(bed.At(-third)), arch.At(bed.At(third))), s_section with {
             Width = Some<Scalar>(2.7d), Opacity = Some(0.60d + 0.40d * strength), HaloWidth = 0d,
-        }) + Marker(arch.At(Contact(current.Result)), current.Pressure, current.IsBearing, strength, s_section);
+        }) + Marker(arch.At(Contact(current.Governing)), current.Pressure, current.IsBearing, strength, s_section);
     }
 
     private static Widget Arrived(Standing standing, Arch bay, double phase) {
@@ -245,14 +267,14 @@ internal static class ThrustDrawing {
             return Swept(standing, bay, phase);
 
         return toSeq(standing.Beds.Filter(static bed => bed.Pressure is BedPressure.Departure)
-            .OrderBy(static bed => (bed.Result.Normal > 0d, bed.Result.Normal <= 0d ? bed.Result.Normal : bed.Result.EdgeClearance)))
-            .Head.Map(bed => (Widget)Marker(bay.At(Contact(bed.Result)), bed.Pressure, bed.IsBearing, 0.64d * strength, s_section with {
+            .OrderBy(static bed => (bed.Governing.Normal > 0d, bed.Governing.Normal <= 0d ? bed.Governing.Normal : bed.Governing.EdgeClearance)))
+            .Head.Map(bed => (Widget)Marker(bay.At(Contact(bed.Governing)), bed.Pressure, bed.IsBearing, 0.64d * strength, s_section with {
                 Opacity = Some<Scalar>(0.56d * strength), OccludedOpacity = 0.60d,
             })).IfNone(Widget.Empty);
     }
 
     private static Widget Swept(Standing standing, Arch bay, double phase) {
-        ColorBinding sheen = s_compression.With(new ColorModifier.Mix(s_ink, 0.5d));
+        ColorBinding sheen = Ink(standing.Limiting).With(new ColorModifier.Mix(s_ink, 0.5d));
         return new(standing.Sweep(phase, 0.095d).Map(path => Stroke(Path(bay, path), s_section with {
             Stroke = Some<WidgetPaint>(sheen), Width = Some<Scalar>(2.7d), HaloWidth = 0d, Opacity = Some<Scalar>(0.58d * double.SinPi(phase)),
         })));
@@ -265,7 +287,8 @@ internal static class ThrustDrawing {
         Style = new WidgetStyle { Ink = Some<WidgetPaint>(ink), Reveal = WidgetReveal.Always },
     };
 
-    private static Widget Diagram(Standing standing, Arch arch, Guid owner, int bay, bool row, WidgetState<ArchState> state, SolvedTheme theme, Readout summary) {
+    private static Widget Diagram(Standing standing, Arch arch, Guid owner, int bay, bool row, Option<int> inspected,
+        WidgetState<ArchState> state, SolvedTheme theme, Readout summary) {
         Seq<Standing.Bed> beds = standing.Beds;
         Seq<Complex> forces = beds.Map(bed => bed.Result.Force / standing.Weight).Strict();
         double lowX = double.Min(0d, forces.Min(static value => value.Real));
@@ -291,15 +314,24 @@ internal static class ThrustDrawing {
         double plotHeight = vertical * yScale;
         double dataHeight = double.Max(plotHeight, 2d * font);
         double height = dataHeight + 5d * font + 4d * gap;
-        Readout heading = scaled ? Readout.Of($"Thrust polygon  ·  {Readout.Of(xScale / yScale, new Notation.Number(2))}:1 X:Y") : "Thrust polygon";
-        Seq<Readout> captions = beds.Map(bed => Caption(bed, standing, arch, bay, row, theme.Host.Format)).Strict();
-        Option<int> inspected = SelectedBed(state.Hovered, owner).Filter(key => key.Bay == bay).Map(static key => key.Bed) | ArchParts.HoveredBed(state).Filter(_ => bay == 0);
+        double axisRatio = double.Max(xScale, yScale) / double.Min(xScale, yScale);
+        string axis = xScale > yScale ? "X" : "Y";
+        Readout heading = scaled && double.IsFinite(axisRatio)
+            ? Readout.Of($"Thrust polygon  ·  {axis} expanded {Readout.Of(axisRatio, new Notation.Number(2))}×")
+            : "Thrust polygon";
         WidgetStyle text = new() { FontSize = Some<Scalar>(font), Weight = Font.FontWeight.Normal, Fill = WidgetStyleSheet.Tint(s_paper, 0d) };
-        double width = double.Max(plotWidth, captions.Cons(summary).Cons(heading).SelectMany(words => words.Written(theme.Host.Format, ScalarScope.Still).Split('\n'))
-            .Max(line => state.Width(line, font, text))) + 4d * gap;
+        (Seq<Readout> captions, double captionWidth) = s_captions.GetOrAdd((standing, arch.Length, bay, row, theme), _ => {
+            Seq<Readout> words = beds.Map(bed => Caption(bed, standing, arch, bay, row, theme.Host.Format)).Strict();
+            return (words, words.Max(readout => Width(readout, text)));
+        });
+        WidgetStyle title = text with { Weight = Font.FontWeight.Semibold };
+        double width = double.Max(double.Max(plotWidth, captionWidth), double.Max(Width(summary, text), Width(heading, title))) + 4d * gap;
         return ArchDetail.InViewport(state, viewport =>
-            (GraphAnchor(viewport, arch, width, height, gap).Map(Plot).IfNone(() => Notice(arch, summary, Ink(standing.Limiting))).In(viewport))
-            + Bearings(standing, arch, scale));
+            GraphAnchor(viewport, arch, width, height, gap, row).Map(Plot).IfNone(() => Notice(arch, summary, Ink(standing.Limiting))).In(viewport),
+            Notice(arch, summary, Ink(standing.Limiting))) + Bearings(standing, arch, scale);
+
+        double Width(Readout words, WidgetStyle style) => words.Written(theme.Host.Format, ScalarScope.Still).Split('\n')
+            .Max(line => state.Width(line, font, style));
 
         Widget Plot(Point3d origin) {
             PartFrame frame = new PartFrame.Facing(origin);
@@ -320,7 +352,7 @@ internal static class ThrustDrawing {
                         Opacity = Some<Scalar>(quiet), Dash = Broken(pressure),
                     }),
                     Marker(point, pressure, bearing, lit, s_chart) with {
-                        HoverInstance = Some(BedKey(owner, bay, bed.Ordinal)), Rank = 0, Tooltip = "Hold D for bed detail",
+                        HoverInstance = Some(BedKey(owner, bay, bed.Ordinal)), Tooltip = "Hold D for bed detail",
                     });
             });
             WidgetPart plate = Handles.Plate(origin, Vector2d.Zero, new Vector2d(width, height)) with {
@@ -342,7 +374,7 @@ internal static class ThrustDrawing {
             Readout caption = inspected.Bind(captions.At).IfNone(summary);
             return new Widget(Seq(plate, baseline, hub) + (marks + Seq(trace,
                 Words(caption, -height / 2d + 1.25d * font + gap, text),
-                Words(heading, height / 2d - gap - 0.6d * font, text with { Weight = Font.FontWeight.Semibold })))
+                Words(heading, height / 2d - gap - 0.6d * font, title)))
                 .Map(part => part with { Frame = frame }));
         }
     }
@@ -350,7 +382,7 @@ internal static class ThrustDrawing {
     private static WidgetPart Words(Readout words, double y, WidgetStyle style)
         => new(new Primitive.Label(words, new ScalarPoint(0d, y, 0d)) { Priority = 42 }) { Role = WidgetRole.Content, Style = style };
 
-    private static Option<Point3d> GraphAnchor(RhinoViewport viewport, Arch arch, double width, double height, double breathingRoom) {
+    private static Option<Point3d> GraphAnchor(RhinoViewport viewport, Arch arch, double width, double height, double breathingRoom, bool row) {
         double dpi = viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
         Point2d Project(Point3d at) => viewport.WorldToClient(at) / dpi;
         Seq<Point2d> contour = arch.Contour.Map(Project).Strict();
@@ -370,10 +402,11 @@ internal static class ThrustDrawing {
             && at.X < double.Lerp(edge.First.X, edge.Second.X, (at.Y - edge.First.Y) / (edge.Second.Y - edge.First.Y))));
         bool Fits(Point2d at) => at.X >= w && at.X <= viewport.Size.Width / dpi - w && at.Y >= h + 24d && at.Y <= viewport.Size.Height / dpi - h;
         Point2d opening = Project(arch.At(new Complex(0d, 0.4d * arch.Shape.Profile.Rise)));
-        Seq<Point2d> sites = Seq(opening).Filter(at => Seq(new Point2d(-w, -h), new Point2d(w, -h), new Point2d(w, h), new Point2d(-w, h))
-            .ForAll(corner => Inside(at + new Vector2d(corner.X, corner.Y))))
-            + Seq(new Point2d(right + w, double.Lerp(top, bottom, 0.55d)), new Point2d(left - w, double.Lerp(top, bottom, 0.55d)),
-                new Point2d(crown.X, top - h - 27d), new Point2d(crown.X, bottom + h));
+        Seq<Point2d> center = Seq(opening).Filter(at => Seq(new Point2d(-w, -h), new Point2d(w, -h), new Point2d(w, h), new Point2d(-w, h))
+            .ForAll(corner => Inside(at + new Vector2d(corner.X, corner.Y))));
+        Seq<Point2d> ends = Seq(new Point2d(right + w, double.Lerp(top, bottom, 0.55d)), new Point2d(left - w, double.Lerp(top, bottom, 0.55d)));
+        Seq<Point2d> levels = Seq(new Point2d(crown.X, top - h - 27d), new Point2d(crown.X, bottom + h));
+        Seq<Point2d> sites = center + (row ? levels + ends : ends + levels);
         Rhino.Geometry.Plane depth = new(arch.Top, viewport.CameraDirection);
         return sites.Filter(Fits).Choose(at => viewport.GetFrustumLine(at.X * dpi, at.Y * dpi, out Line sight)
             && Rhino.Geometry.Intersect.Intersection.LinePlane(sight, depth, out double station) && station is >= 0d and <= 1d
@@ -386,7 +419,7 @@ internal static class ThrustDrawing {
 
         Rhino.Geometry.Plane face = arch.Facing;
         return new(Seq((Bed: standing.Beds[0], Sign: -1d), (Bed: standing.Beds[^1], Sign: 1d)).Choose(bearing => {
-            JointThrust joint = bearing.Bed.Result;
+            JointThrust joint = bearing.Bed.Governing;
             Complex force = bearing.Sign * joint.Force / standing.Weight;
             return Complex.Abs(force) > 0d ? Some(Arrow(joint, force, bearing.Bed.Pressure)) : None;
         }));

@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
@@ -40,42 +41,55 @@ internal sealed partial class LookPlace {
 internal closed record Look(Guid Id, string Name, LookPlace Place) {
     internal sealed record Stack(Guid Id, string Name, LookPlace Place, EffectChain Effects) : Look(Id, Name, Place) {
         internal bool Matches(EffectChain stack)
-            => Effects.Effects.Select(static effect => effect.Id).SequenceEqual(stack.Effects.Select(static effect => effect.Id))
+            => Effects == stack || Effects.Effects.Select(static effect => effect.Id).SequenceEqual(stack.Effects.Select(static effect => effect.Id))
                 && On(stack).ToOption().Exists(applied => JsonElement.DeepEquals(
                     JsonSerializer.SerializeToElement(applied, EffectCatalog.Standard.Info), JsonSerializer.SerializeToElement(stack, EffectCatalog.Standard.Info)));
     }
 
     internal sealed record Single(Guid Id, string Name, LookPlace Place, Effect Effect) : Look(Id, Name, Place);
 
-    public Seq<string> ReferencedFiles() => Entries.Bind(Files).Distinct();
+    public string DisplayName(CultureInfo culture)
+        => this is Stack && Place == LookPlace.Included ? DarkroomWords.Write(culture, $"Look.Stock.{Name}") : Name;
 
-    public Fin<EffectChain> On(EffectChain stack, Seq<string> missing = default) {
+    public Option<string> Description(CultureInfo culture)
+        => Conversions.Present(this is Stack && Place == LookPlace.Included, Name)
+            .Map(name => DarkroomWords.Write(culture, $"Look.Stock.{name}.Description"));
+
+    public EffectNeeds Needs
+        => this switch {
+            Stack stack => stack.Effects.Needs,
+            Single single => single.Effect.Needs,
+        };
+
+    internal Fin<Unit> Readable => this switch {
+        Stack stack => stack.Effects.Unread.Find(static effect => effect.On && effect.Mix is not 0f)
+            .Traverse(static effect => Fin.Fail<Unit>(effect.Reason)).As().Map(unit),
+        Single => unit,
+    };
+
+    public Fin<EffectChain> On(EffectChain stack) {
         Option<Option<DisplayDevice>> device = Optional(stack.Effects.OfType<Effect<ImageFormation>>().FirstOrDefault()).Map(static effect => effect.State.Device);
         return this switch {
-            Stack saved => EffectChain.Validated(saved.Effects.Effects.Map(effect => Prepared(effect, device, missing)), saved.Effects.Unread),
-            Single { Effect: var effect } => stack.Effects.Find(held => held.Kind.StateType == effect.Kind.StateType).Match(
-                Some: held => stack.Applied(new EffectEdit.Replace(Prepared(effect.Replacing(held), device, missing))),
-                None: () => stack.Applied(new EffectEdit.Insert(Prepared(effect, device, missing)))),
+            Stack saved => Readable.Bind(_ => saved.Effects.Effects.OfType<Effect<ImageFormation>>().Any(formation =>
+                    device.Exists(host => host != formation.State.Device))
+                ? EffectChain.Validated(saved.Effects.Effects.Map(effect => Prepared(effect, device)), saved.Effects.Unread)
+                : saved.Effects),
+            Single { Effect: var effect } => stack.Effects.Find(held => held.Kind == effect.Kind).Match(
+                Some: held => stack.Applied(new EffectEdit.Replace(Prepared(effect.Replacing(held), device))),
+                None: () => stack.Applied(new EffectEdit.Insert(Prepared(effect, device)))),
         };
     }
 
-    private Seq<Effect> Entries
-        => this switch {
-            Stack stack => stack.Effects.Effects,
-            Single single => [single.Effect],
-        };
-
-    private static Seq<string> Files(Effect effect) => effect.Needs.Luts + effect.Needs.Images;
-
-    private static Effect Prepared(Effect effect, Option<Option<DisplayDevice>> device, Seq<string> missing)
+    internal static Effect Prepared(Effect effect, Option<Option<DisplayDevice>> device)
         => effect switch {
             Effect<ImageFormation> formation => formation with { State = formation.State with { Device = device.IfNone(formation.State.Device) } },
-            _ => Files(effect).Exists(path => missing.Exists(file => string.Equals(file, path, StringComparison.Ordinal))) ? effect with { On = false } : effect,
+            _ => effect,
         };
 }
 
 internal closed record LookEdit {
     internal sealed record Saved(Look Look) : LookEdit;
+    internal sealed record Updated(Guid Look, EffectChain Effects) : LookEdit;
     internal sealed record Renamed(Guid Look, string Name) : LookEdit;
     internal sealed record Moved(Guid Look, LookPlace Place) : LookEdit;
     internal sealed record Deleted(Guid Look) : LookEdit;
@@ -84,24 +98,50 @@ internal closed record LookEdit {
 // --- [LIBRARY] -------------------------------------------------------------------------
 
 internal sealed record LookLibrary {
-    private LookLibrary(Seq<Look> looks, bool hasStudioFolder) => (Looks, HasStudioFolder) = (looks, hasStudioFolder);
+    private readonly HashMap<Guid, Look> _byId;
+
+    private LookLibrary(Seq<Look> looks, bool hasStudioFolder) => (Looks, HasStudioFolder, Stacks, _byId) =
+        (looks, hasStudioFolder, looks.Choose(static look => look is Look.Stack stack ? Some(stack) : None).Strict(),
+            toHashMap(looks.Map(static look => (look.Id, look))));
 
     public static LookLibrary Empty { get; } = new([], hasStudioFolder: false);
     public Seq<Look> Looks { get; }
     public bool HasStudioFolder { get; }
-    public Seq<Look.Stack> Stacks => toSeq(Looks.OfType<Look.Stack>());
+    public Seq<Look.Stack> Stacks { get; }
     public Seq<LookPlace> SavePlaces => HasStudioFolder ? [LookPlace.Document, LookPlace.Library, LookPlace.Studio] : [LookPlace.Document, LookPlace.Library];
 
-    public Seq<Look.Single> Fitting(EffectKind kind) => toSeq(Looks.OfType<Look.Single>()).Filter(look => look.Effect.Kind.StateType == kind.StateType);
+    public Seq<Look.Single> Fitting(EffectKind kind) => Looks.Choose(look => look is Look.Single single && single.Effect.Kind == kind ? Some(single) : None);
 
-    public Option<Look> Find(Guid id) => Looks.Find(look => look.Id == id);
+    public Option<Look> Find(Guid id) => _byId.Find(id);
+
+    public Option<Look.Stack> FindStack(Guid id) => Find(id).Bind(static look => look is Look.Stack stack ? Some(stack) : None);
 
     public Option<Look.Stack> Matching(EffectChain stack) => Stacks.Find(look => look.Matches(stack));
 
-    public EffectChain Resolve(Option<Guid> viewLook, EffectChain docStack) => viewLook.Bind(Find).Bind(look => look.On(docStack).ToOption()).IfNone(docStack);
+    public Fin<EffectChain> Resolve(Option<Guid> viewLook, EffectChain docStack)
+        => viewLook.Match(
+            Some: id => FindStack(id).ToFin(Fault.Of(DarkroomReason.MissingLook, id)).Bind(look => look.On(docStack)),
+            None: () => Fin.Succ(docStack));
 
-    public static Seq<string> MissingFiles(RhinoDoc doc, Look look)
-        => look.ReferencedFiles().Filter(path => string.IsNullOrEmpty(Utilities.FindFile(doc, path, unpackFromBitmapTableIfNecessary: true))).Strict();
+    public IO<EffectChain> Resolve(RhinoDoc doc, Option<Guid> viewLook, EffectChain docStack)
+        => viewLook.Match(
+            Some: id => IO.lift(FindStack(id).ToFin(Fault.Of(DarkroomReason.MissingLook, id))).Bind(look => Ready(doc, look) >> IO.lift(look.On(docStack))),
+            None: () => IO.pure(docStack));
+
+    public static IO<Unit> Ready(RhinoDoc doc, Look look)
+        => IO.lift(look.Readable) >> Assets(doc, look.Needs);
+
+    private static IO<Unit> Assets(RhinoDoc doc, EffectNeeds needs)
+        => (needs.Images.IsEmpty, needs.Luts.IsEmpty) switch {
+            (true, true) => unitIO,
+            _ => new StackRun(Some(doc), EffectChain.Empty).Files.Check(needs),
+        };
+
+    public static Fin<EffectChain> ForFrame(Look.Stack look, EffectChain current, GradedFrame frame)
+        => from graded in look.On(current)
+           let absent = graded.Needs.Guides.Filter(guide => !frame.Channels.Exists(channel => channel == guide.Channel)).Strict()
+           from supported in Fault.Unless(absent.IsEmpty, DarkroomReason.LookChannels, absent)
+           select graded;
 
     public static Fin<LookLibrary> Validated(Seq<Look> looks, bool hasStudioFolder)
         => from included in looks.Filter(static look => !look.Place.Writable || StandardLooks.All.Exists(stock => stock.Id == look.Id)).Traverse(static look =>
@@ -121,6 +161,10 @@ internal sealed record LookLibrary {
             LookEdit.Saved { Look: var look } =>
                 from allowed in Fault.Unless(look.Place.Writable && !StandardLooks.All.Exists(stock => stock.Id == look.Id), DarkroomReason.Included, look.Id)
                 select looks.Filter(held => held.Id != look.Id).Add(look),
+            LookEdit.Updated { Look: var id, Effects: var effects } => looks.Find(look => look.Id == id).ToFin(Fault.Of(DarkroomReason.MissingLook, id))
+                .Bind(found => found is Look.Stack target
+                    ? Edited(looks, id, _ => Some(target with { Effects = effects }))
+                    : Fault.Of(DarkroomReason.MissingLook, id)),
             LookEdit.Renamed { Look: var id, Name: var name } => Edited(looks, id, held => Some(held with { Name = name })),
             LookEdit.Moved { Look: var id, Place: var place } => Edited(looks, id, held => Some(held with { Place = place })),
             LookEdit.Deleted { Look: var id } => Edited(looks, id, static _ => None),
@@ -152,6 +196,9 @@ internal sealed record LookLibrary {
                ? s_chain.Decode(encoded).Map<Look>(chain => new Look.Stack(id, Path.GetFileNameWithoutExtension(path.To()), LookPlace.Document, chain))
                : s_file.Decode(encoded).Bind(stored => (stored with { Id = id }).Placed(LookPlace.Document)))
            select look;
+
+    internal static IO<Unit> Export(FilePath path, Look look)
+        => IO.lift(StoredLook.From(look)).Bind(stored => FilePublication.Write(path, stored, s_file, FileWriteMode.CreateNew));
 
     private static readonly Atom<long> s_edited = Atom(0L);
     private static readonly Channel<Unit> s_gate = Channel.CreateBounded<Unit>(1);
@@ -197,15 +244,23 @@ internal sealed record LookLibrary {
                 select unit, echo: true).Map(unit) >> s_edited.SwapIO(static ticks => ticks + 1).Map(unit));
 
     public static IO<Unit> Apply(RhinoDoc doc, Look look, string commitName)
-        => from missing in IO.lift(() => MissingFiles(doc, look)).OnMainThread
-           from applied in DarkroomSnapshot.Of(doc).Write(new Commit<DarkroomSnapshot>(commitName, before => look.On(before.Stack, missing)
-               .Map(stack => new DarkroomSnapshot(stack, look is Look.Stack ? Some(look.Id) : before.ActiveLook))))
-           from warned in IO.lift(() => missing.Iter(static path => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture,
-               "Notice.Look.MissingFile", ("file", Path.GetFileName(path)))))).OnMainThread
-           select unit;
+        => Ready(doc, look) >> DarkroomSnapshot.Of(doc).Write(new Commit<DarkroomSnapshot>(commitName, before => look.On(before.Stack)
+            .Map(stack => new DarkroomSnapshot(stack, look is Look.Stack ? Some(look.Id) : before.ActiveLook))));
+
+    public static IO<Unit> Apply(RhinoDoc doc, Look.Single look, Guid target, string commitName)
+        => Ready(doc, look) >> StackEffect.Of<DarkroomEffect>(doc).Write(new Commit<EffectChain>(commitName, stack =>
+            from held in stack.Find(target).ToFin(Fault.Of(DarkroomReason.Missing, target))
+            from same in Fault.Unless(look.Effect.Kind == held.Kind, ImagingReason.Mismatch, held.Kind.Name)
+            let replacing = Look.Prepared(look.Effect.Replacing(held), held is Effect<ImageFormation> formation ? Some(formation.State.Device) : None)
+            from updated in stack.Applied(new EffectEdit.Replace(replacing))
+            select updated));
 
     public static IO<Unit> Edit(RhinoDoc doc, LookEdit edit, string commitName)
-        => Written(doc, new(commitName, library => library.Applied(edit)), edit is LookEdit.Saved { Look: Look.Stack stack } ? Some(stack) : None);
+        => Written(doc, new(commitName, library => library.Applied(edit)), edit switch {
+            LookEdit.Saved { Look: Look.Stack stack } => Some(stack.Id),
+            LookEdit.Updated { Look: var id } => Some(id),
+            _ => None,
+        });
 
     private static Source<Unit> Documents(RhinoDoc doc) => (EffectList.Changed(doc) + HostEvent.Of(s_edited).Signal()).Feed;
 
@@ -228,7 +283,7 @@ internal sealed record LookLibrary {
 
     // --- [EDITS]
 
-    private static IO<Unit> Written(RhinoDoc doc, Commit<LookLibrary> commit, Option<Look.Stack> kept = default)
+    private static IO<Unit> Written(RhinoDoc doc, Commit<LookLibrary> commit, Option<Guid> kept = default)
         => Serialized(
             from tiers in Tiers
             from documented in Documented(doc)
@@ -240,8 +295,9 @@ internal sealed record LookLibrary {
             let documents = next.Looks.Filter(static look => look.Place == LookPlace.Document)
             let documentedChange = documented != documents
             from prepared in IO.lift(documents.Traverse(StoredLook.From).As())
-            from active in kept.Traverse(look => DarkroomSnapshot.Read(doc)
-                .Map(snapshot => snapshot.ActiveLook != Some(look.Id) && look.Matches(snapshot.Stack) ? Some(look.Id) : None)).As()
+            from active in kept.Bind(next.Find).Bind(static look => look is Look.Stack stack ? Some(stack) : None)
+                .Traverse(look => DarkroomSnapshot.Read(doc)
+                    .Map(snapshot => snapshot.ActiveLook != Some(look.Id) && look.Matches(snapshot.Stack) ? Some(look.Id) : None)).As()
             let activate = active.Bind(static id => id)
             let tracked = documentedChange || activate.IsSome
             from published in rows.MapM(row => Publish(row.Tier, row.Files, next.Looks.Filter(look => changed.Contains(look.Id) && look.Place == row.Place)))

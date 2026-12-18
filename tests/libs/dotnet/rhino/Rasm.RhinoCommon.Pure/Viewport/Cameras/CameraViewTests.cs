@@ -70,6 +70,14 @@ public sealed class CameraViewTests {
     [InlineData(1, int.MaxValue)]
     public void BothMarginsMustFitAlongsideTheDataWindow(int width, int height) => Expect.FailedReason((s_view with { Pixels = new(width, height) }).Overscanned(0.25d), RhinoReason.OutOfRange);
 
+    [Fact]
+    public void SizingToTheCurrentPictureKeepsAStretchedWindowAndConformingIsIdempotent() {
+        CameraView stretched = s_view with { Pixels = new(10, 3) };
+        Assert.Equal(stretched, stretched.Sized(stretched.Pixels).ThrowIfFail());
+        Assert.Equal(stretched, stretched.Conformed(stretched).ThrowIfFail());
+        Assert.Equal(new FrustumWindow(-3.5d, 6.5d, -2d, 1d, 1d, 50d), s_view.Sized(stretched.Pixels).ThrowIfFail().Window);
+    }
+
     [Theory]
     [InlineData(0, 3)]
     [InlineData(5, -1)]

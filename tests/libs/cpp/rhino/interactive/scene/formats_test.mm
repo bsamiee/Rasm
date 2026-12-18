@@ -178,10 +178,10 @@ TEST_CASE_METHOD(test::Headless_document, "Fractional labels retain the denomina
             {ON::OBSOLETE_DistanceDisplayMode::FeetInches, ON::LengthUnitSystem::Feet, 1.0 / 8.0, 5.24, 5.25, L"5 1/4"},
             {ON::OBSOLETE_DistanceDisplayMode::FeetInches, ON::LengthUnitSystem::Millimeters, 1.0 / 8.0, 5.24, 5.25, L"5 1/4"}}));
     const double scale = mode == ON::OBSOLETE_DistanceDisplayMode::FeetInches ? ON::UnitScale(ON::LengthUnitSystem::Inches, model) : 1.0;
-    ON_3dmUnitsAndTolerances units{document->Properties().ModelUnitsAndTolerances()};
+    ON_3dmUnitsAndTolerances units{document()->Properties().ModelUnitsAndTolerances()};
     units.m_unit_system = model;
     units.SetDistanceDisplayMode(mode);
-    document->Properties().SetModelUnitsAndTolerances(units);
+    document()->Properties().SetModelUnitsAndTolerances(units);
     Rows rows{};
     rows.formats = {
         {.factor = 1.0,
@@ -196,10 +196,10 @@ TEST_CASE_METHOD(test::Headless_document, "Fractional labels retain the denomina
             .reserved = {}}
     };
     rows.strings = {{key_of({}), ON_wString{}}};
-    const ON_wString label = tick_writer_of(rows, {.step = step * scale, .marks = {}, .format = 0U, .reserved = 0U}, *document)({.value = value * scale, .index = 0.0});
+    const ON_wString label = tick_writer_of(rows, {.step = step * scale, .marks = {}, .format = 0U, .reserved = 0U}, *document())({.value = value * scale, .index = 0.0});
     CAPTURE(step, value, ON_String{label.Array()}.Array());
     CHECK(std::wstring_view{label}.contains(fraction));
-    const auto parsed = parse(rows, rows.formats.front(), label, *document);
+    const auto parsed = parse(rows, rows.formats.front(), label, *document());
     REQUIRE(parsed.has_value());
     CHECK_THAT(*parsed, Catch::Matchers::WithinAbs(rounded * scale, ON_ZERO_TOLERANCE));
 }

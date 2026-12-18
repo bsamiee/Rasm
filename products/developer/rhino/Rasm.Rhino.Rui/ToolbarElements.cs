@@ -49,24 +49,11 @@ internal static class ToolbarElements {
 
     private static Option<Clicks> Route(CommandItem<Macro> item, HostPlatforms platform)
         => from scope in item.Presentation.Platforms.Within(platform)
-           let left = item switch {
-               CommandItem<Macro>.Run run => Some(run),
-               CommandItem<Macro>.Choice choice => choice.Members.Find(run => run.Presentation.Platforms.Within(scope).IsSome),
-               CommandItem<Macro>.Menu menu => menu.Primary,
-               CommandItem<Macro>.Link link => link.Primary,
-           }
-           let primary = left.Filter(run => run.Presentation.Platforms.Within(scope).IsSome)
-           let explicitAlternate = item switch {
-               CommandItem<Macro>.Menu menu => menu.Alternate,
-               CommandItem<Macro>.Link link => link.Alternate,
-               CommandItem<Macro>.Run or CommandItem<Macro>.Choice => Option<CommandItem<Macro>.Run>.None,
-           }
-           let alternate = explicitAlternate.Filter(run => run.Presentation.Platforms.Within(scope).IsSome)
-               | primary.Bind(static run => run.Alternate).Filter(run => run.Presentation.Platforms.Within(scope).IsSome)
+           let presses = item.DirectPresses(scope)
            let linked = item is CommandItem<Macro>.Link
                || Flyout(item).Exists(flyout => flyout.Groups.Flatten().Exists(member => Route(member, scope).IsSome))
-           where linked || primary.IsSome || alternate.IsSome
-           select new Clicks(primary, alternate, linked);
+           where linked || presses.Primary.IsSome || presses.Alternate.IsSome
+           select new Clicks(presses.Primary, presses.Alternate, linked);
 
     internal static Seq<XAttribute> Platforms(HostPlatforms platforms) => platforms == HostPlatforms.All ? [] : [new XAttribute("platforms", platforms.Key)];
 

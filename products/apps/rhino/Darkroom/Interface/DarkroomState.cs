@@ -49,7 +49,8 @@ internal sealed record LookDraft(string Name, LookPlace Place) {
             Some: look => new LookDraft(toSeq(room.Stack.Effects.Choose(effect => look.Effects.Find(effect.Id).Filter(previous => previous != effect)
                     .Map(previous => Difference(effect, previous)))
                 .OrderByDescending(static item => item.Weight)).Head
-                .Map(item => DarkroomWords.Write(culture, "Look.Changed", ("look", look.Name), ("change", item.Change))).IfNone(look.Name),
+                .Map(item => DarkroomWords.Write(culture, "Look.Changed", ("look", look.DisplayName(culture)), ("change", item.Change)))
+                .IfNone(() => look.DisplayName(culture)),
                 look.Place.Writable ? look.Place : LookPlace.Document),
             None: () => new LookDraft(DarkroomWords.Write(culture, "Look.New"), LookPlace.Document));
     }
@@ -83,6 +84,8 @@ internal sealed record DarkroomView {
 
     internal Option<CameraPlayback> CameraPlayback { get; init; }
     public int Moment { get; init; }
+    internal HashMap<int, KeptGeneration> PinnedPrints { get; init; }
+    internal Option<EffectChain> PinnedGrade { get; init; }
     public Option<OutputProof> OutputProof { get; init; }
     public Option<Guid> DismissedStop { get; init; }
     public Option<RenderSize> Size { get; init; }
@@ -92,8 +95,8 @@ internal sealed record DarkroomView {
     internal Option<CompareSide.Model> ComparedModel => Held<PictureTool.Compare>()
         .Bind(static compare => compare.Against is CompareSide.Model model ? Some(model) : None);
 
-    internal EffectChain DisplayGrade(EffectChain stack, LookLibrary looks)
-        => Plain ? EffectChain.Empty : Proof.Map(preview => preview.Applied(stack, looks)).IfNone(stack);
+    internal EffectChain DisplayGrade(EffectChain stack)
+        => Plain ? EffectChain.Empty : Proof.Map(preview => preview.Applied(stack)).IfNone(stack);
 
     public Option<TTool> Held<TTool>() where TTool : PictureTool => Tool.Bind(static tool => tool is TTool held ? Some(held) : None);
 
@@ -111,14 +114,22 @@ internal sealed record DarkroomState(
     // --- [READINGS]
 
     public Option<Effect> LastOpen => View.Open.Rev().Choose(Stack.Find).Head;
-    public Option<Looks.Look.Stack> BaseLook => ActiveLook.Bind(id => Looks.Stacks.Find(look => look.Id == id)) || Looks.Matching(Stack);
+    public Option<Looks.Look.Stack> BaseLook => ActiveLook.Match(
+        Some: Looks.FindStack,
+        None: () => Looks.Matching(Stack));
     public bool LookChanged => BaseLook.Exists(look => !look.Matches(Stack));
+
+    public string LookHeading(CultureInfo culture)
+        => BaseLook.Map(look => look.DisplayName(culture)).IfNone(() => DarkroomWords.Write(culture, ActiveLook.IsSome
+            ? "Views.UnavailableLook" : Stack == EffectChain.Empty || Stack == EffectCatalog.Standard.Initial ? "Light.AsRendered" : "Strip.Edits"));
 
     public string OwnerName(Guid id) => DarkroomWords.OwnerName(Document, id).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
 
-    public EffectChain EffectiveStack => View.DisplayGrade(Stack, Looks);
+    public EffectChain EffectiveStack => View.DisplayGrade(Stack);
 
-    public EffectChain ViewStack => Chosen.Fold(Stack, (stack, entry) => entry.Stack(Looks, stack));
+    public Fin<EffectChain> ViewStack => Chosen.Match(
+        Some: entry => entry.Stack(Looks, Stack),
+        None: () => Fin.Succ(Stack));
 
     public Option<QueuedRender> Chosen => View.Entry.Bind(id => Queue.Entries.Find(entry => entry.Id == id));
 
@@ -162,8 +173,10 @@ internal sealed record DarkroomState(
 
     public Seq<QueuedRender> Proofs => Run.Work.IsSome ? Run.Entries : Prints;
 
-    public Seq<QueuedRender> Deliverable => (MorningWall ? MorningPrints : View.DeliveryRun.Match(
-        Some: batch => Run.Work.Exists(work => work.Id == batch) ? MorningPrints : [], None: () => Prints))
+    public bool UsesRunPrints => MorningWall || View.DeliveryRun.IsSome;
+
+    public Seq<QueuedRender> Deliverable => (UsesRunPrints
+        ? MorningWall || View.DeliveryRun == Run.Work.Map(static work => work.Id) ? MorningPrints : [] : Prints)
         .Filter(entry => !View.LeftOut.Contains(entry.Id));
 
     public DarkroomState ShutWall() => this with { View = View with { Wall = new WallState.Closed(Run.Work.Map(static item => item.Id) || View.Wall.Seen), Preview = None } };
@@ -187,10 +200,14 @@ internal sealed record DarkroomState(
         };
 
     public PictureKind Shown(SessionView session)
-        => StackFor(session) switch {
-            _ when View.Plain => new PictureKind.Plain(),
-            var stack when session.Hidden || View.CornerHeld || Walking => new PictureKind.Graded(stack),
-            var stack when session.Tool == DarkroomInterface.Views => Run.Findings.Found.Filter(static finding => finding.Asset.IsSome)
+        => View.Plain ? new PictureKind.Plain() : StackFor(session).Match(
+            Succ: stack => Shown(session, stack),
+            Fail: static _ => new PictureKind.Plain());
+
+    private PictureKind Shown(SessionView session, EffectChain stack)
+        => session switch {
+            _ when session.Hidden || View.CornerHeld || Walking => new PictureKind.Graded(stack),
+            _ when session.Tool == DarkroomInterface.Views => Run.Findings.Found.Filter(static finding => finding.Asset.IsSome)
                 .Bind(static finding => finding.Objects).Distinct().Strict() switch {
                 { IsEmpty: true } => new PictureKind.Graded(stack),
                     var missing => new PictureKind.Isolated(stack, new CoverageSource.Objects(missing), DimOutside: false, s_missing,
@@ -198,8 +215,8 @@ internal sealed record DarkroomState(
                             Geometry = HatchGeometry.Default with { Duty = Fraction.Clamped(0.2f), FilterWidth = 1f },
                         })),
                 },
-            var stack when session.Tool != DarkroomInterface.Picture => new PictureKind.Graded(stack),
-            var stack => View.Tool.Map<PictureKind>(tool => tool switch {
+            _ when session.Tool != DarkroomInterface.Picture => new PictureKind.Graded(stack),
+            _ => View.Tool.Map<PictureKind>(tool => tool switch {
                 PictureTool.Stops => new PictureKind.Stops(stack, s_outline),
                 PictureTool.Compare compare => CanCompare(compare.Against)
                     && (compare.By is not FrameKey.Distance || Picture.Frame.Exists(static frame => frame.DepthRange.IsSome))
@@ -222,7 +239,10 @@ internal sealed record DarkroomState(
             CompareSide.Channel channel => Picture.Frame.Exists(frame => frame.Channels.Exists(held => held == channel.Source)),
         };
 
-    public EffectChain StackFor(SessionView session) => View.Plain || session.Tool == DarkroomInterface.Picture ? EffectiveStack : ViewStack;
+    public Fin<EffectChain> StackFor(SessionView session)
+        => View.Plain || session.Tool == DarkroomInterface.Picture ? EffectiveStack
+            : View.PinnedGrade.Filter(_ => View.PinnedPrints.Find(View.Moment).Exists(print => View.Entry == Some(print.Entry)))
+                .Match(Some: Fin.Succ, None: () => ViewStack);
 
     // --- [EDITS]
 
@@ -249,7 +269,7 @@ internal sealed record DarkroomState(
             { Naming.IsSome: true } => Some(writeView(static view => view with { Naming = None })),
             { CameraPlayback.IsSome: true } => Some(CameraRows.Stop(Document)),
             { CameraFrame.IsSome: true } => Some(writeView(static view => view with { CameraFrame = None })),
-            { OutputProof.IsSome: true } when session.Tool == DarkroomInterface.Files => Some(FileRows.Close(Document, writeView)),
+            { OutputProof.IsSome: true } when session.Tool == DarkroomInterface.Files => Some(FileRows.Close(writeView)),
             { ViewportComparison.IsSome: true } => Some(writeView(static view => view with { ViewportComparison = None })),
             { Preview: var proof } when proof.Exists(static current => current is PicturePreview.Layer) => Some(writeView(static view => view with { Preview = None })),
             _ when View.Held<PictureTool.Layers>().Exists(static tool => tool.Channel.IsSome) => Some(writeView(static view => view with {
@@ -304,7 +324,7 @@ internal sealed record DarkroomState(
                 static (grade, library, queue, delivery, shown) => (Grade: grade, Looks: library, Queue: queue, Delivery: delivery, View: shown),
                 static parts => parts),
                 QueueRun.Reading.State(doc), static (parts, run) => (Parts: parts, Run: run), static held => held.Parts),
-            PictureReading.Of(doc, view, looks.Read),
+            PictureReading.Of(doc, view),
             (held, picture) => new DarkroomState(doc, held.Parts.Grade.Stack, held.Parts.Grade.ActiveLook, held.Parts.Looks,
                 held.Parts.Queue, held.Run, held.Parts.Delivery, picture, held.Parts.View),
             static room => (Parts: (new DarkroomSnapshot(room.Stack, room.ActiveLook), room.Looks, room.Queue, room.Delivery, room.View), room.Run));

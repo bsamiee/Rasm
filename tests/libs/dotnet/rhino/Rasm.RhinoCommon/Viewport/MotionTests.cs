@@ -133,6 +133,57 @@ public sealed class MotionTests(Fixtures fixtures) {
             Assert.Equal(t * double.Pi, traveled, s_close.Angle);
         });
 
+    [Fact]
+    public void SplineKeyframesCircleAFixedTargetWhileEveryFrameStaysAimedAtIt() {
+        Point3d target = new(3, -2, 1);
+        Seq<CameraKeyframe> keys = Seq(0d, 70d, 160d, 230d).Map(degrees => new CameraKeyframe(Keyed(target, RhinoMath.ToRadians(degrees)))).Strict();
+
+        Seq<CameraView> frames = CameraTrack.Through(keys, 31, CameraInterpolation.Spline).Bind(static track => track.Sample()).ThrowIfFail();
+
+        Assert.Equal(31, frames.Count);
+        frames.Iter(frame => {
+            RhinoHost.PointsClose(target, frame.Pose.Target, s_close.Absolute);
+            Assert.InRange(Vector3d.VectorAngle(frame.Pose.Frame.ZAxis, frame.Pose.Frame.Origin - frame.Pose.Target), 0d, s_close.Angle);
+        });
+        RhinoHost.PointsClose(keys[1].View.Pose.Frame.Origin, frames[10].Pose.Frame.Origin, s_close.Absolute);
+        RhinoHost.PointsClose(keys[2].View.Pose.Frame.Origin, frames[20].Pose.Frame.Origin, s_close.Absolute);
+    }
+
+    [Fact]
+    public void AStationPinsItsKeyToAFrameAndHoldWaitsOnTheDepartingKeyUntilThen() {
+        CameraKeyframe first = new(Keyed(Point3d.Origin, 0d)) { Departure = CameraPacing.Hold };
+        CameraKeyframe second = new(Keyed(Point3d.Origin, double.Pi / 2d)) { Station = Some(0.3d) };
+        CameraKeyframe third = new(Keyed(Point3d.Origin, double.Pi));
+
+        Seq<Point3d> eyes = CameraTrack.Through(Seq(first, second, third), 11).Bind(static track => track.Sample()).ThrowIfFail()
+            .Map(static frame => frame.Pose.Frame.Origin).Strict();
+
+        eyes.Take(3).Iter(eye => RhinoHost.PointsClose(first.View.Pose.Frame.Origin, eye, s_close.Absolute));
+        RhinoHost.PointsClose(second.View.Pose.Frame.Origin, eyes[3], s_close.Absolute);
+        RhinoHost.PointsClose(third.View.Pose.Frame.Origin, eyes[10], s_close.Absolute);
+    }
+
+    [Fact]
+    public void ParallelZoomScalesTheExtentGeometricallySoHalfwayIsTheMeanRatio() {
+        CameraView halfway = Plan(1d).Toward(Plan(16d))(0.5d).ThrowIfFail();
+
+        Assert.Equal(8d, halfway.Window.Width, precision: 9);
+        Assert.Equal(4d, Assert.IsType<CameraLens.Parallel>(halfway.Pose.Lens).Extent, precision: 9);
+
+        static CameraView Plan(double extent)
+            => new(new CameraPose(new Plane(new Point3d(0, 0, 10), Vector3d.XAxis, Vector3d.YAxis), Point3d.Origin, new CameraLens.Parallel(extent)),
+                new FrustumWindow(-extent, extent, -extent, extent, 1d, 100d), new System.Drawing.Size(200, 200), default);
+    }
+
+    private static CameraView Keyed(Point3d target, double angle) {
+        Vector3d away = new(double.Cos(angle), double.Sin(angle), 0d);
+        FrustumWindow window = new(-1d, 1d, -0.75d, 0.75d, 1d, 100d);
+        return new CameraView(
+            new CameraPose(new Plane(target + 10d * away, Vector3d.CrossProduct(Vector3d.ZAxis, away), Vector3d.ZAxis), target,
+                new CameraLens.Perspective(double.Atan2(window.Top, window.Near))),
+            window, new System.Drawing.Size(400, 300), default);
+    }
+
     private static CameraPose Shift(CameraPose pose, Vector3d offset) => pose with { Frame = pose.Frame with { Origin = pose.Frame.Origin + offset }, Target = pose.Target + offset };
 
     private static readonly Tolerances s_close = Tolerances.Validated(1e-6, 0.01, 1e-6).ThrowIfFail();

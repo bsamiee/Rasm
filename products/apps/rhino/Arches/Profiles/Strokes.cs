@@ -157,7 +157,10 @@ internal static class Strokes {
 
     public static Complex Foot { get; } = new(-0.5, 0d);
 
-    public static Complex Apex(Complex center, double radius) => new(0d, center.Imaginary + double.Sqrt(radius * radius - center.Real * center.Real));
+    public static Complex Apex(Complex center, double radius) {
+        double offset = double.Abs(center.Real);
+        return new(0d, center.Imaginary + double.Sqrt(radius - offset) * double.Sqrt(radius + offset));
+    }
 
     private static Complex Beyond(Complex center, Complex through, double radius) => center + (center - through) * (radius / Complex.Abs(center - through));
 
@@ -288,7 +291,9 @@ internal static class Strokes {
             share => {
                 double fromCrown = (1d - share) * length;
                 double sag = fromCrown * (fromCrown / (double.Hypot(hung, fromCrown) + hung));
-                Complex point = share is 0d ? Foot : new(-hung * double.Asinh(fromCrown / hung), rise - sag);
+                double ratio = fromCrown / hung;
+                double abscissa = double.IsFinite(ratio) ? double.Asinh(ratio) : double.Log(fromCrown) + double.Log(2d / hung);
+                Complex point = share is 0d ? Foot : new(-hung * abscissa, rise - sag);
                 return (point, new Complex(hung, fromCrown));
             },
             (conditions, frame, span) => new CurveFit.Catenary(frame.YAxis, new CatenaryShape.Through(frame.PointAt(0d, rise * span)))

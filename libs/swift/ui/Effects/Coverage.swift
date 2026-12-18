@@ -275,8 +275,8 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
         into graph: inout PassGraph
     ) throws(RenderingError) {
         let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
-        let picture = try session.resources(of: Self.self, for: (destination.width, destination.height, format), in: graph) { () throws(RenderingError) in
-            try session.makeTexture(width: destination.width, height: destination.height, pixelFormat: format, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
+        let picture = try session.resources(of: Self.self, for: (destination.width, destination.height, format), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: destination.width, height: destination.height, pixelFormat: format, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
         }
         let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
         _ =

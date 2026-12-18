@@ -33,6 +33,30 @@ public closed record ViewportTarget {
     public sealed record Serial(uint ViewSerial) : ViewportTarget;
 
     public static ViewportTarget Of(Option<Guid> viewport) => viewport.Map<ViewportTarget>(static id => new Id(id)).IfNone(static () => new Active());
+
+    internal Option<Guid> Identity(RhinoDoc doc)
+        => this switch {
+            Active => Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewportID),
+            Named { Name: var name } => Optional(doc.Views.Find(name, compareCase: false)).Map(static view => view.MainViewport.Id),
+            Id { ViewportId: var id } => doc.Objects.FindId(id) is DetailViewObject { DetailGeometry.Viewport.Id: var port } ? Some(port) : Conversions.Present(id),
+            Serial { ViewSerial: var serial } => Viewports.Served(doc, serial).Map(static view => view.MainViewport.Id),
+        };
+}
+
+public closed record ViewportFocus {
+    public abstract Guid View { get; init; }
+
+    public sealed record Model(Guid View) : ViewportFocus;
+
+    public sealed record Sheet(Guid View) : ViewportFocus;
+
+    public sealed record Detail(Guid View, Guid Object) : ViewportFocus;
+
+    public ViewportTarget Target
+        => new ViewportTarget.Id(this switch {
+            Detail { Object: var detail } => detail,
+            Model or Sheet => View,
+        });
 }
 
 public closed record ViewportSet {
@@ -154,11 +178,18 @@ public sealed class ViewportRef : IDisposable {
 
     internal Option<DetailViewObject> Pending { get; }
 
-    internal bool ProjectionLocked => Pending.Match(
-        Some: static detail => detail.DetailGeometry?.IsProjectionLocked == true,
-        None: () => Viewport.LockedProjection
-            || (View is RhinoPageView page && Viewport.ViewportType is ViewportType.DetailViewport
-                && page.Document.Objects.FindId(page.ActiveDetailId) is DetailViewObject { DetailGeometry.IsProjectionLocked: true }));
+    public ViewportFocus Focus
+        => View switch {
+            RhinoPageView page when Viewport.ViewportType is ViewportType.PageViewMainViewport => new ViewportFocus.Sheet(page.MainViewport.Id),
+            RhinoPageView page => new ViewportFocus.Detail(page.MainViewport.Id, Pending.Map(static detail => detail.Id).IfNone(page.ActiveDetailId)),
+            _ => new ViewportFocus.Model(View.MainViewport.Id),
+        };
+
+    internal bool ProjectionLocked
+        => Pending.Match(
+            Some: static detail => detail.DetailGeometry is { IsProjectionLocked: true },
+            None: () => Viewport.LockedProjection
+                || (Viewport.ViewportType is ViewportType.DetailViewport && View is RhinoPageView { ActiveDetail.DetailGeometry.IsProjectionLocked: true }));
 
     internal IO<Unit> Commit => Pending.Traverse(static detail => Calls.Accepted(detail.CommitViewportChanges)).As().Map(static _ => unit);
 
@@ -180,9 +211,13 @@ public static class Viewports {
         HostEvent.Of<PageViewSpaceChangeEventArgs>(static h => RhinoPageView.PageViewSpaceChange += h, static h => RhinoPageView.PageViewSpaceChange -= h)
             .Documented(static args => Conversions.Serial(args.PageView?.Document));
 
+    private static DocumentEvent<ViewEventArgs> Activated { get; } =
+        HostEvent.Of<ViewEventArgs>(static h => RhinoView.SetActive += h, static h => RhinoView.SetActive -= h)
+            .Documented(static args => Conversions.Serial(args.View.Document));
+
     public static HostEvent<Guid> Changed(RhinoDoc doc)
         => (HostEvent.Of<ViewEventArgs>(static h => RhinoView.Rename += h, static h => RhinoView.Rename -= h)
-                + HostEvent.Of<ViewEventArgs>(static h => RhinoView.SetActive += h, static h => RhinoView.SetActive -= h)
+                + Activated
                 + HostEvent.Of<ViewEventArgs>(static h => RhinoView.Modified += h, static h => RhinoView.Modified -= h))
             .Documented(static args => Conversions.Serial(args.View.Document)).In(doc).Choose(static args => Some(args.View.ActiveViewportID))
             + ProjectionChanged.In(doc).Choose(static args => Some(args.Viewport.Id))
@@ -216,12 +251,10 @@ public static class Viewports {
 
     internal static Seq<RhinoPageView> Pages(IEnumerable<RhinoPageView> pages) => toSeq(pages.OrderBy(static page => page.PageNumber)).Strict();
 
-    internal static IO<Unit> Activate(RhinoPageView page, Option<Guid> detail)
-        => IO.lift(() => Conversions.Present(page.ActiveDetailId)).Bind(current => current == detail
-            ? unitIO
-            : detail.Match(Some: id => Calls.Accepted(() => page.SetActiveDetail(id)), None: () => IO.lift(page.SetPageAsActive)));
-
     internal static Seq<RhinoView> Views(Seq<ViewportRef> rows) => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Strict();
+
+    internal static Option<RhinoView> Served(RhinoDoc doc, uint serial)
+        => Optional(RhinoView.FromRuntimeSerialNumber(serial)).Filter(view => Conversions.Serial(view.Document) == Some(doc.RuntimeSerialNumber));
 
     private static ViewportRef Main(RhinoView view) => new(view, view.MainViewport, None);
 
@@ -235,21 +268,48 @@ public static class Viewports {
         => target switch {
             ViewportTarget.Active => Optional(doc.Views.ActiveView).Map(static view => new ViewportRef(view, view.ActiveViewport, None)),
             ViewportTarget.Named { Name: var name } => Optional(doc.Views.Find(name, compareCase: false)).Map(Main),
-            ViewportTarget.Id { ViewportId: var id } => Found(doc, id),
-            ViewportTarget.Serial { ViewSerial: var serial } => Optional(RhinoView.FromRuntimeSerialNumber(serial))
-                .Filter(view => Conversions.Serial(view.Document) == Some(doc.RuntimeSerialNumber))
-                .Map(Main),
+            ViewportTarget.Id { ViewportId: var id } when id == Guid.Empty => None,
+            ViewportTarget.Id { ViewportId: var id } => Optional(doc.Views.Find(id)).Map(Main)
+                || (doc.Objects.FindId(id) switch {
+                    DetailViewObject { ParentPageView: { } page } detail => Some((Page: page, Detail: detail)),
+                    _ => toSeq(doc.Views.GetPageViews()).Choose(page => Conversions.Rows(page.GetDetailViews())
+                        .Find(detail => detail is { DetailGeometry.Viewport.Id: var port } && port == id)
+                        .Map(detail => (Page: page, Detail: detail))).Head,
+                }).Map(static hosted => Detailed(hosted.Page, hosted.Detail)),
+            ViewportTarget.Serial { ViewSerial: var serial } => Served(doc, serial).Map(Main),
         };
 
-    private static Option<ViewportRef> Found(RhinoDoc doc, Guid id) {
-        return id == Guid.Empty ? None : Optional(doc.Views.Find(id)).Map(Main)
-            || (doc.Objects.FindId(id) is DetailViewObject detail ? Optional(detail.ParentPageView).Map(page => Detailed(page, detail)) : None)
-            || (doc.Views.GetPageViews().Select(page => (Page: page, Detail: page.GetDetailViews()?.FirstOrDefault(candidate => candidate.DetailGeometry?.Viewport.Id == id)))
-                .FirstOrDefault(static row => row.Detail is not null) switch {
-                { Detail: { } candidate, Page: { } page } => Some(Detailed(page, candidate)),
-                    _ => Option<ViewportRef>.None,
-                });
-    }
+    // --- [FOCUS]
+
+    public static Preference<ViewportFocus> Focus(RhinoDoc doc)
+        => Preference.Shared(doc, typeof(ViewportFocus), Preference.Of(
+            IO.lift(() => Conversions.Required(doc.Views.ActiveView, subject: doc.RuntimeSerialNumber).Map(Focused)).OnMainThread,
+            focus => Refocus(doc, focus).OnMainThread,
+            Some(Activated.In(doc).Signal() + DetailChanged.In(doc).Signal())));
+
+    internal static IO<Unit> Activate(RhinoPageView page, Option<Guid> detail)
+        => IO.lift(() => Conversions.Present(page.ActiveDetailId)).Bind(current => unless(current == detail, detail.Match(
+            Some: id => Calls.Accepted(() => page.SetActiveDetail(id)),
+            None: () => IO.lift(page.SetPageAsActive).Bind(_ => IO.lift(Fault.Unless(page.PageIsActive, RhinoReason.Declined, page.RuntimeSerialNumber))))).As());
+
+    private static ViewportFocus Focused(RhinoView view)
+        => view switch {
+            RhinoPageView page => Conversions.Present(page.ActiveDetailId).Match<ViewportFocus>(
+                Some: detail => new ViewportFocus.Detail(page.MainViewport.Id, detail),
+                None: () => new ViewportFocus.Sheet(page.MainViewport.Id)),
+            _ => new ViewportFocus.Model(view.MainViewport.Id),
+        };
+
+    private static IO<Unit> Refocus(RhinoDoc doc, ViewportFocus focus)
+        => IO.lift(() => Conversions.Required(doc.Views.Find(focus.View), subject: focus)).Bind(view => (focus, view) switch {
+            (ViewportFocus.Model, RhinoPageView) or (ViewportFocus.Sheet or ViewportFocus.Detail, not RhinoPageView) => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, focus)),
+            (ViewportFocus.Model, _) => Shown(doc, view),
+            (ViewportFocus.Sheet, RhinoPageView page) => Shown(doc, page) >> Activate(page, None),
+            (ViewportFocus.Detail { Object: var detail }, RhinoPageView page) => Shown(doc, page) >> Activate(page, Some(detail)),
+        });
+
+    private static IO<Unit> Shown(RhinoDoc doc, RhinoView view)
+        => unless(Optional(doc.Views.ActiveView).Exists(active => active.RuntimeSerialNumber == view.RuntimeSerialNumber), IO.lift(() => { doc.Views.ActiveView = view; })).As();
 
     // --- [EDITS]
 
@@ -290,14 +350,7 @@ public static class Viewports {
         => Preference.Of(
             With(doc, target, row => read(row.Viewport)),
             value => Commits.Drawn(doc, new Redraw.AllViews(Deferred: true), With(doc, target, row => write(row.Viewport, value) >> row.Commit)),
-            Some(Changed(doc).Choose(id => target switch {
-                ViewportTarget.Id { ViewportId: var wanted } => Conversions.Present(wanted == id
-                    || doc.Objects.FindId(wanted) is DetailViewObject { DetailGeometry.Viewport.Id: var detail } && detail == id, unit),
-                ViewportTarget.Active or ViewportTarget.Named or ViewportTarget.Serial => Found(doc, target).Bind(row => {
-                    using (row)
-                        return Conversions.Present(row.Viewport.Id == id, unit);
-                }),
-            })));
+            Some(Changed(doc).Choose(id => Conversions.Present(target.Identity(doc) == Some(id), unit))));
 
     // --- [SCREENS]
 

@@ -136,8 +136,17 @@ public closed record Figure {
             from slot in Scopes.Acquired(IO.lift(static () => new SceneSlot()), static current => Synced(current, []))
             from synced in Synced(slot, shown.Value)
             from tracked in HostEvent.Of(shown).Within(figures => Synced(slot, figures).Scoped(Some(scope)))
-            select (Bounds: fun(() => slot.Current.Bounds), Draw: act((DisplayPipeline pipeline) =>
-                Reported(pipeline, refused, slot.Draw(pipeline)).IfFail(static error => Session.Failed(error, nameof(Drawn))))))
+            select (Bounds: fun(() => slot.Current.Bounds), Draw: act((DisplayPipeline pipeline) => {
+                RhinoViewport view = pipeline.Viewport;
+                (Guid viewport, Rectangle area) = (view.Id, view.Bounds);
+                Fin<Unit> drawn = slot.Draw(pipeline);
+                Fin<Unit> reported = drawn switch {
+                    Fin<Unit>.Succ => Fin.Succ(refused.Swap(known => known.Remove(viewport))).Map(static _ => unit),
+                    _ when refused.Value.Find(viewport) == Some(area) => unit,
+                    _ => Fin.Succ(refused.Swap(known => known.AddOrUpdate(viewport, area))).Bind(_ => drawn),
+                };
+                _ = reported.IfFail(static error => Session.Failed(error, nameof(Drawn)));
+            })))
             .Map(static owned => owned.Value);
 
     private sealed class RetainedImage(Owned<rhino_handle> owned) {
@@ -150,40 +159,25 @@ public closed record Figure {
             return this;
         }
 
-        public Option<IO<Unit>> Release()
-            => Interlocked.Decrement(ref _refs) == 0 ? Some(owned.Release) : None;
+        public Option<IO<Unit>> Release() => Interlocked.Decrement(ref _refs) == 0 ? Some(owned.Release) : None;
     }
 
-    private sealed class Scene {
-        public static Scene Empty { get; } = new(
-            BoundingBox.Empty,
-            static _ => unit,
-            ImmutableDictionary.Create<DisplayImage, RetainedImage>(ReferenceEqualityComparer.Instance),
-            [],
-            []);
-
+    private sealed class Scene(
+        BoundingBox bounds,
+        Func<DisplayPipeline, Fin<Unit>> draw,
+        ImmutableDictionary<DisplayImage, RetainedImage> images,
+        ImmutableArray<IDisposable> owned,
+        ImmutableArray<RetainedImage> retained) {
         private readonly Lock _gate = new();
-        private readonly ImmutableArray<IDisposable> _owned;
-        private readonly ImmutableArray<RetainedImage> _retained;
         private int _users = 1;
         private bool _retired;
 
-        public Scene(
-            BoundingBox bounds,
-            Func<DisplayPipeline, Fin<Unit>> draw,
-            ImmutableDictionary<DisplayImage, RetainedImage> images,
-            ImmutableArray<IDisposable> owned,
-            ImmutableArray<RetainedImage> retained) {
-            Bounds = bounds;
-            Draw = draw;
-            Images = images;
-            _owned = owned;
-            _retained = retained;
-        }
+        public static Scene CreateEmpty()
+            => new(BoundingBox.Empty, static _ => unit, ImmutableDictionary.Create<DisplayImage, RetainedImage>(ReferenceEqualityComparer.Instance), [], []);
 
-        public ImmutableDictionary<DisplayImage, RetainedImage> Images { get; }
-        public BoundingBox Bounds { get; }
-        public Func<DisplayPipeline, Fin<Unit>> Draw { get; }
+        public ImmutableDictionary<DisplayImage, RetainedImage> Images { get; } = images;
+        public BoundingBox Bounds { get; } = bounds;
+        public Func<DisplayPipeline, Fin<Unit>> Draw { get; } = draw;
 
         public bool TryEnter() {
             lock (_gate) {
@@ -220,14 +214,14 @@ public closed record Figure {
         }
 
         private Seq<IO<Unit>> DisposeOwned() {
-            foreach (IDisposable item in _owned)
+            foreach (IDisposable item in owned)
                 item.Dispose();
-            return toSeq(_retained).Choose(static image => image.Release()).Strict();
+            return toSeq(retained).Choose(static image => image.Release()).Strict();
         }
     }
 
     private sealed class SceneSlot {
-        private Scene _current = Scene.Empty;
+        private Scene _current = Scene.CreateEmpty();
 
         public Scene Current => Volatile.Read(ref _current);
 
@@ -239,7 +233,7 @@ public closed record Figure {
                 if (!active.TryEnter())
                     continue;
                 try {
-                    return Try.lift(() => active.Draw(pipeline)).Run();
+                    return Try.lift(Fin<Unit> () => active.Draw(pipeline)).Run();
                 } finally {
                     active.Exit();
                 }
@@ -263,34 +257,27 @@ public closed record Figure {
                 ImmutableDictionary<DisplayImage, RetainedImage> images = builder.ToImmutable();
                 ImmutableArray<RetainedImage> retained = [.. images.Values];
                 List<IDisposable> owned = [];
+                bool committed = false;
                 try {
                     Func<DisplayPipeline, Fin<Unit>> draw = Compiled(
                         figures,
                         image => images.TryGetValue(image, out RetainedImage? entry) ? entry.Handle : Fault.Of(RhinoReason.Unavailable, image.GetType()),
                         owned);
-                    return new Scene(Joined(figures), draw, images, [.. owned], retained);
-                } catch {
-                    foreach (IDisposable item in owned)
-                        item.Dispose();
-                    foreach (RetainedImage image in retained)
-                        image.Release().Iter(static release => ignore(Session.StartAsync(release.OnMainThread, nameof(Scene))));
-                    throw;
+                    Scene built = new(Joined(figures), draw, images, [.. owned], retained);
+                    committed = true;
+                    return built;
+                } finally {
+                    if (!committed) {
+                        foreach (IDisposable item in owned)
+                            item.Dispose();
+                        foreach (RetainedImage image in retained)
+                            image.Release().Iter(static release => ignore(Session.StartAsync(release.OnMainThread, nameof(Scene))));
+                    }
                 }
             })
             let prior = slot.Swap(next)
-            let releases = prior.Retire()
-            from released in Calls.Each(releases)
+            from released in Calls.Each(prior.Retire())
             select unit).OnMainThread.Uninterrupted;
-
-    private static Fin<Unit> Reported(DisplayPipeline pipeline, Atom<HashMap<Guid, Rectangle>> refused, Fin<Unit> drawn) {
-        RhinoViewport view = pipeline.Viewport;
-        (Guid viewport, Rectangle area) = (view.Id, view.Bounds);
-        return drawn switch {
-            Fin<Unit>.Succ => Fin.Succ(refused.Swap(known => known.Remove(viewport))).Map(static _ => unit),
-            _ when refused.Value.Find(viewport) == Some(area) => unit,
-            _ => Fin.Succ(refused.Swap(known => known.AddOrUpdate(viewport, area))).Bind(_ => drawn),
-        };
-    }
 
     private Seq<DisplayImage> Images
         => this switch {
@@ -302,11 +289,18 @@ public closed record Figure {
 
     // --- [DRAWING]
 
-    private static Func<DisplayPipeline, Fin<Unit>> Compiled(Seq<Figure> figures, Func<DisplayImage, Fin<rhino_handle>> handle, List<IDisposable> owned) {
+    private static Func<DisplayPipeline, Fin<Unit>> Compiled(Seq<Figure> figures, Func<DisplayImage, Fin<rhino_handle>> handle, ICollection<IDisposable> owned) {
         Func<DisplayPipeline, Fin<Unit>>[] draws = [.. figures.Map(figure => figure.Prepared(handle, owned))];
         return draws.Length is 0
             ? static _ => unit
             : pipeline => RunAll(draws, pipeline);
+    }
+
+    private static Func<DisplayPipeline, Fin<Unit>> CompilePieces(Seq<GeometryBase> geometry, Func<GeometryBase, Func<DisplayPipeline, Fin<Unit>>> compile) {
+        if (geometry.IsEmpty)
+            return static _ => unit;
+        Func<DisplayPipeline, Fin<Unit>>[] draws = [.. geometry.Map(compile)];
+        return pipeline => RunAll(draws, pipeline);
     }
 
     private static Fin<Unit> RunAll(Func<DisplayPipeline, Fin<Unit>>[] draws, DisplayPipeline pipeline) {
@@ -318,12 +312,183 @@ public closed record Figure {
         return unit;
     }
 
-    private Func<DisplayPipeline, Fin<Unit>> Prepared(Func<DisplayImage, Fin<rhino_handle>> handle, List<IDisposable> owned)
-        => this switch {
-            Shaded { Geometry: var geometry, Finish: var finish } => PrepareShaded(geometry, finish, owned),
-            Wires wires => PrepareWires(wires),
-            Points { At: var at, Mark: var mark, Overrides: var overrides } => PreparePoints(at, mark, overrides, owned),
-            Arrows arrows => PrepareArrows(arrows),
+    private Func<DisplayPipeline, Fin<Unit>> Prepared(Func<DisplayImage, Fin<rhino_handle>> handle, ICollection<IDisposable> owned) {
+        static Func<DisplayPipeline, Fin<Unit>> CompiledGradientHatch(Hatch hatch, ColorGradient gradient, Option<DisplayPen> boundary, Color background) {
+            ColorStop[] stops = gradient.GetColorStops();
+            Point3d start = gradient.StartPoint;
+            Point3d end = gradient.EndPoint;
+            bool linear = Linear(gradient);
+            float repeat = (float)gradient.Repeat;
+            return boundary.Match<Func<DisplayPipeline, Fin<Unit>>>(
+                Some: pen => pipeline => Drew(() => pipeline.DrawGradientHatch(hatch, stops, start, end, linear, repeat, pen, background)),
+                None: () => pipeline => Drew(() => pipeline.DrawGradientHatch(hatch, stops, start, end, linear, repeat, 0f, Color.Empty)));
+        }
+
+        static Func<DisplayPipeline, Fin<Unit>> CompiledGradientMesh(Mesh mesh, ColorGradient gradient) {
+            ColorStop[] stops = gradient.GetColorStops();
+            Point3d start = gradient.StartPoint;
+            Point3d end = gradient.EndPoint;
+            bool linear = Linear(gradient);
+            float repeat = (float)gradient.Repeat;
+            return pipeline => Drew(() => pipeline.DrawGradientMesh(mesh, stops, start, end, linear, repeat));
+        }
+
+        static Func<DisplayPipeline, Fin<Unit>> CompiledPanel(RectangleF area, Corners radius, Color fill, float border, Color edge) {
+            PointF center = new(area.X + area.Width / 2f, area.Y + area.Height / 2f);
+            return pipeline => Drew(() => pipeline.DrawRoundedRectangle(
+                center, area.Width, area.Height, radius.TopLeft, radius.TopRight, radius.BottomRight, radius.BottomLeft, edge, border, fill));
+        }
+
+        static Func<DisplayPipeline, Fin<Unit>> CompiledOutlined(RhinoObject found, (rhino_preview_kind Kind, rhino_preview_data Data) preview, Color color) {
+            rhino_object owner = new() { document = Conversions.Unset(Conversions.Serial(found.Document)), id = found.Id };
+            return pipeline => Previewed(pipeline, None, None, owner, color, preview);
+        }
+
+        static Func<DisplayPipeline, Fin<Unit>> ShadedPiece(GeometryBase piece, Finish finish, ICollection<IDisposable> resources)
+            => (piece, finish) switch {
+                (Mesh mesh, Finish.Material material) => material.Faces.Match<Func<DisplayPipeline, Fin<Unit>>>(
+                    Some: indices => indices.Traverse(index => Conversions.Within(index, mesh.Faces.Count)).As().Match<Func<DisplayPipeline, Fin<Unit>>>(
+                        Succ: _ => {
+                            int[] faces = [.. indices];
+                            return faces.Length is 0 ? static _ => unit : pipeline => Drew(() => pipeline.DrawMeshShaded(mesh, material.Value, faces));
+                        },
+                        Fail: error => _ => error),
+                    None: () => pipeline => Drew(() => pipeline.DrawMeshShaded(mesh, material.Value))),
+                (_, Finish.Material { Faces.IsSome: true }) => _ => Fault.Of(RhinoReason.Unsupported, piece.GetType()),
+                (Brep brep, Finish.Material { Value: var material }) => pipeline => Drew(() => pipeline.DrawBrepShaded(brep, material)),
+                (SubD subd, Finish.Material { Value: var material }) => pipeline => Drew(() => pipeline.DrawSubDShaded(subd, material)),
+                (Surface, Finish.Material { Value: var material }) => Optional(Brep.TryConvertBrep(piece)).Match<Func<DisplayPipeline, Fin<Unit>>>(
+                    Some: converted => {
+                        resources.Add(converted);
+                        return pipeline => Drew(() => pipeline.DrawBrepShaded(converted, material));
+                    },
+                    None: () => _ => Fault.Of(RhinoReason.Declined, piece.GetType())),
+                (Hatch hatch, Finish.Material { Value.Diffuse: var diffuse }) => pipeline => Drew(() => pipeline.DrawHatch(hatch, diffuse, diffuse)),
+                (Hatch hatch, Finish.Gradient { Value: var gradient } fill) => CompiledGradientHatch(hatch, gradient, fill.Boundary, fill.Background),
+                (Mesh mesh, Finish.Gradient { Value: var gradient }) => CompiledGradientMesh(mesh, gradient),
+                (Mesh mesh, Finish.Pattern { Value: var material }) => pipeline => Drew(() => pipeline.DrawMeshShaded(mesh, material)),
+                (Mesh mesh, Finish.Contours { Color: var color, Effect: var effect }) =>
+                    Fault.Unless(effect.UsedBandColorCount is >= 0 and <= SurfaceAnalysis.MaximumIsoBandColors, RhinoReason.OutOfRange, effect.UsedBandColorCount)
+                        .Match<Func<DisplayPipeline, Fin<Unit>>>(
+                            Succ: _ => pipeline => Drew(() => pipeline.DrawMeshShaded(mesh, color, effect)),
+                            Fail: error => _ => error),
+                (Mesh mesh, Finish.VertexColors) => pipeline => Drew(() => pipeline.DrawMeshFalseColors(mesh)),
+                (_, Finish.Material or Finish.Pattern or Finish.Contours or Finish.Gradient or Finish.VertexColors)
+                    => _ => Fault.Of(RhinoReason.Unsupported, (Geometry: piece.GetType(), Finish: finish.GetType())),
+            };
+
+        static Func<DisplayPipeline, Fin<Unit>> WirePiece(GeometryBase piece, Wires wires) {
+            DisplayPen pen = wires.Pen;
+            int meshThickness = (int)MathF.Round(pen.Thickness, MidpointRounding.ToEven);
+            return piece switch {
+                Curve curve => pipeline => Drew(() => pipeline.DrawCurve(curve, pen)),
+                Brep brep => pipeline => Drew(() => pipeline.DrawBrepWires(brep, pen.Color, wires.WireDensity)),
+                Extrusion extrusion => pipeline => Drew(() => pipeline.DrawExtrusionWires(extrusion, pen.Color, wires.WireDensity)),
+                ClippingPlaneSurface clipping => pipeline => Drew(() => pipeline.DrawClippingPlaneWires(clipping, pen.Color)),
+                Surface surface => pipeline => Drew(() => pipeline.DrawSurface(surface, pen.Color, wires.WireDensity)),
+                Mesh mesh => pipeline => Drew(() => pipeline.DrawMeshWires(mesh, pen.Color, meshThickness)),
+                SubD subd => wires.Interior.Match<Func<DisplayPipeline, Fin<Unit>>>(
+                    Some: pens => pipeline => Drew(() => pipeline.DrawSubDWires(subd, pen, pens.Smooth, pens.Crease, pens.Nonmanifold)),
+                    None: () => pipeline => Drew(() => pipeline.DrawSubDWires(subd, pen.Color, pen.Thickness))),
+                PointCloud cloud => pipeline => Drew(() => pipeline.DrawPointCloud(cloud, pen.Thickness, pen.Color)),
+                Hatch hatch => pipeline => Drew(() => pipeline.DrawHatch(hatch, pen.Color, pen, Color.Empty)),
+                Light light => pipeline => Drew(() => pipeline.DrawLight(light, pen.Color)),
+                Rhino.Geometry.Point point => pipeline => Drew(() => pipeline.DrawPoint(point.Location, pen.Color)),
+                _ => _ => Fault.Of(RhinoReason.Unsupported, piece.GetType()),
+            };
+        }
+
+        static Func<DisplayPipeline, Fin<Unit>> CompiledWires(Wires wires)
+            => wires.Geometry.IsEmpty
+                ? static _ => unit
+                : wires.Gradient.Match(
+                    Some: gradient => wires.Geometry
+                        .Traverse(static piece => piece switch {
+                            LineCurve line => Fin.Succ(line.Line),
+                            _ => Fault.Of(RhinoReason.Unsupported, piece.GetType()),
+                        })
+                        .As()
+                        .Match<Func<DisplayPipeline, Fin<Unit>>>(
+                            Succ: lines => {
+                                Line[] baked = [.. lines];
+                                ColorStop[] stops = gradient.GetColorStops();
+                                Point3d start = gradient.StartPoint;
+                                Point3d end = gradient.EndPoint;
+                                bool linear = Linear(gradient);
+                                float repeat = (float)gradient.Repeat;
+                                float thickness = wires.Pen.Thickness;
+                                return pipeline => Drew(() => pipeline.DrawGradientLines(baked, thickness, stops, start, end, linear, repeat));
+                            },
+                            Fail: error => _ => error),
+                    None: () => CompilePieces(wires.Geometry, piece => WirePiece(piece, wires)));
+
+        static Func<DisplayPipeline, Fin<Unit>> CompiledPoints(Seq<Point3d> at, DisplayPointAttributes mark, DisplayPointAttributes overrides, ICollection<IDisposable> resources) {
+            if (at.IsEmpty || DisplayPointSet.Create(at.Map(static point => new DisplayPoint(point))) is not { } set)
+                return static _ => unit;
+            resources.Add(set);
+            return pipeline => Drew(() => pipeline.DrawPoints(set, mark, overrides));
+        }
+
+        static Func<DisplayPipeline, Fin<Unit>> CompiledArrows(Arrows arrows) {
+            Line[] lines = [.. arrows.Along];
+            if (lines.Length is 0)
+                return static _ => unit;
+            (double pixels, double share) = arrows.Head.Sizes;
+            (Point3d Tip, Vector3d Direction, double WorldSize)[] heads = [.. arrows.Along.Map(line => (line.To, line.Direction, share * line.Length))];
+            DisplayPen pen = arrows.Pen;
+            Color color = pen.Color;
+            return pipeline => Drew(() => {
+                pipeline.DrawLines(lines, pen);
+                for (int index = 0; index < heads.Length; index++)
+                    pipeline.DrawArrowHead(heads[index].Tip, heads[index].Direction, color, pixels, heads[index].WorldSize);
+            });
+        }
+
+        static Func<DisplayPipeline, Fin<Unit>> CompiledSprites(Sprites sprites) {
+            if (sprites.Places.IsEmpty)
+                return static _ => unit;
+            DisplayBitmapDrawList list = new();
+            list.SetPoints(sprites.Places.Map(static place => place.At), sprites.Places.Map(static place => place.Tint));
+            return pipeline => Drew(() => pipeline.DrawSprites(sprites.Image, list, sprites.Size, sprites.Translation, sprites.InWorld));
+        }
+
+        static Func<DisplayPipeline, Fin<Unit>> CompiledAnalyzed(Analyzed analyzed, ICollection<IDisposable> resources)
+            => analyzed.Geometry.IsEmpty
+                ? static _ => unit
+                : analyzed.Analysis.Validate().Match<Func<DisplayPipeline, Fin<Unit>>>(
+                    Succ: _ => analyzed.Analysis switch {
+                        SurfaceAnalysis.EnvironmentMap { Settings: var settings } => CompilePieces(analyzed.Geometry, piece => piece switch {
+                            Brep brep => pipeline => Drew(() => pipeline.DrawEmapPreview(brep, analyzed.Color, settings)),
+                            Mesh mesh => pipeline => Drew(() => pipeline.DrawEmapPreview(mesh, analyzed.Color, settings)),
+                            _ => _ => Fault.Of(RhinoReason.Unsupported, piece.GetType()),
+                        }),
+                        SurfaceAnalysis.IsoContours { Effect: var effect } => CompilePieces(analyzed.Geometry, piece => piece switch {
+                            Mesh mesh => pipeline => Drew(() => pipeline.DrawMeshShaded(mesh, analyzed.Color, effect)),
+                            _ => AnalysisMeshOps.Tessellate(piece, analyzed.Meshing).Match<Func<DisplayPipeline, Fin<Unit>>>(
+                                Succ: meshes => {
+                                    foreach (Mesh mesh in meshes)
+                                        resources.Add(mesh);
+                                    return pipeline => Drew(() => {
+                                        for (int index = 0; index < meshes.Length; index++)
+                                            pipeline.DrawMeshShaded(meshes[index], analyzed.Color, effect);
+                                    });
+                                },
+                                Fail: error => _ => error),
+                        }),
+                        SurfaceAnalysis.Zebra or SurfaceAnalysis.Curvature or SurfaceAnalysis.DraftAngle => analyzed.Analysis.NativeRow.Match<Func<DisplayPipeline, Fin<Unit>>>(
+                            Some: preview => {
+                                Option<rhino_mesh_parameters> meshParams = analyzed.Meshing.Map(Native.Meshing);
+                                return CompilePieces(analyzed.Geometry, piece => pipeline => Previewed(pipeline, Some(piece), meshParams, default, analyzed.Color, preview));
+                            },
+                            None: () => _ => Fault.Of(RhinoReason.Unsupported, analyzed.Analysis.GetType())),
+                    },
+                    Fail: error => _ => error);
+
+        return this switch {
+            Shaded { Geometry: var geometry, Finish: var finish } => CompilePieces(geometry, piece => ShadedPiece(piece, finish, owned)),
+            Wires wires => CompiledWires(wires),
+            Points { At: var at, Mark: var mark, Overrides: var overrides } => CompiledPoints(at, mark, overrides, owned),
+            Arrows arrows => CompiledArrows(arrows),
             Annotation label => label.Parent.Match<Func<DisplayPipeline, Fin<Unit>>>(
                 Some: parent => pipeline => Drew(() => pipeline.DrawAnnotation(label.Text, parent, label.Color)),
                 None: () => pipeline => Drew(() => pipeline.DrawAnnotation(label.Text, label.Color))),
@@ -338,231 +503,35 @@ public closed record Figure {
             Words { At: TextSpot.Lying { Plane: var plane, Height: var height } } words => pipeline => Drew(() => pipeline.Draw3dText(
                 words.Text, words.Color, plane, height, words.Face, words.Style.Bold, words.Style.Italic, words.Align.Across, words.Align.Down)),
             Dot { Value: var dot, Fill: var fill, Text: var text, Border: var border } => pipeline => Drew(() => pipeline.DrawDot(dot, fill, text, border)),
-            Panel { Area: var area, Radius: var radius, Fill: var fill, Border: var border, Edge: var edge } => PreparePanel(area, radius, fill, border, edge),
+            Panel { Area: var area, Radius: var radius, Fill: var fill, Border: var border, Edge: var edge } => CompiledPanel(area, radius, fill, border, edge),
             Picture picture => handle(picture.Image).Match<Func<DisplayPipeline, Fin<Unit>>>(
                 Succ: drawing => pipeline => picture.Image.Draw(pipeline, drawing, picture.Destination(pipeline)),
                 Fail: error => _ => error),
-            Sprites sprites => PrepareSprites(sprites),
+            Sprites sprites => CompiledSprites(sprites),
             Object { Value: var found } => pipeline => Drew(() => pipeline.DrawObject(found)),
             Block { Value: var block, Material: var material } => material.Match<Func<DisplayPipeline, Fin<Unit>>>(
                 Some: shaded => pipeline => Drew(() => pipeline.DrawInstanceDefinitionShaded(block, shaded)),
                 None: () => pipeline => Drew(() => pipeline.DrawInstanceDefinition(block))),
-            Analyzed analyzed => PrepareAnalyzed(analyzed, owned),
-            Field field => PrepareField(field, owned),
-            Outlined { Subject: var found, Outline.Row: var preview, Color: var color } => PrepareOutlined(found, preview, color),
+            Analyzed analyzed => CompiledAnalyzed(analyzed, owned),
+            Field field => field.Cache.Match(
+                    Some: cache => cache.Acquire(field.Prepared, field.Palette),
+                    None: () => field.Prepared.Paint(field.Palette))
+                .Match<Func<DisplayPipeline, Fin<Unit>>>(
+                    Succ: lease => {
+                        owned.Add(lease);
+                        ImmutableArray<Mesh> meshes = lease.Meshes;
+                        return pipeline => Drew(() => {
+                            for (int index = 0; index < meshes.Length; index++)
+                                pipeline.DrawMeshFalseColors(meshes[index]);
+                        });
+                    },
+                    Fail: error => _ => error),
+            Outlined { Subject: var found, Outline.Row: var preview, Color: var color } => CompiledOutlined(found, preview, color),
             Directions { Value: var indicators } => pipeline => Drew(() => pipeline.DrawSurfaceDirectionIndicators(indicators)),
             Placed placed => DrawState.Within([new DrawState.Model(placed.Motion)], Compiled(placed.Figures, handle, owned)),
             Held held => DrawState.Within(held.States, Compiled(held.Figures, handle, owned)),
             Custom { Draw: var draw } => pipeline => Drew(() => draw(pipeline)),
         };
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareShaded(Seq<GeometryBase> geometry, Finish finish, List<IDisposable> owned) {
-        if (geometry.IsEmpty)
-            return static _ => unit;
-        Func<DisplayPipeline, Fin<Unit>>[] draws = [.. geometry.Map(piece => PrepareShadedPiece(piece, finish, owned))];
-        return pipeline => RunAll(draws, pipeline);
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareShadedPiece(GeometryBase geometry, Finish finish, List<IDisposable> owned)
-        => (geometry, finish) switch {
-            (Mesh mesh, Finish.Material material) => material.Faces.Match<Func<DisplayPipeline, Fin<Unit>>>(
-                Some: indices => indices.Traverse(index => Conversions.Within(index, mesh.Faces.Count)).As().Match<Func<DisplayPipeline, Fin<Unit>>>(
-                    Succ: _ => {
-                        int[] faces = [.. indices];
-                        return faces.Length is 0 ? static _ => unit : pipeline => Drew(() => pipeline.DrawMeshShaded(mesh, material.Value, faces));
-                    },
-                    Fail: error => _ => error),
-                None: () => pipeline => Drew(() => pipeline.DrawMeshShaded(mesh, material.Value))),
-            (_, Finish.Material { Faces.IsSome: true }) => _ => Fault.Of(RhinoReason.Unsupported, geometry.GetType()),
-            (Brep brep, Finish.Material { Value: var material }) => pipeline => Drew(() => pipeline.DrawBrepShaded(brep, material)),
-            (SubD subd, Finish.Material { Value: var material }) => pipeline => Drew(() => pipeline.DrawSubDShaded(subd, material)),
-            (Surface, Finish.Material { Value: var material }) => Optional(Brep.TryConvertBrep(geometry)).Match<Func<DisplayPipeline, Fin<Unit>>>(
-                Some: converted => {
-                    owned.Add(converted);
-                    return pipeline => Drew(() => pipeline.DrawBrepShaded(converted, material));
-                },
-                None: () => _ => Fault.Of(RhinoReason.Declined, geometry.GetType())),
-            (Hatch hatch, Finish.Material { Value.Diffuse: var diffuse }) => pipeline => Drew(() => pipeline.DrawHatch(hatch, diffuse, diffuse)),
-            (Hatch hatch, Finish.Gradient { Value: var gradient } fill) => PrepareGradientHatch(hatch, gradient, fill.Boundary, fill.Background),
-            (Mesh mesh, Finish.Gradient { Value: var gradient }) => PrepareGradientMesh(mesh, gradient),
-            (Mesh mesh, Finish.Pattern { Value: var material }) => pipeline => Drew(() => pipeline.DrawMeshShaded(mesh, material)),
-            (Mesh mesh, Finish.Contours { Color: var color, Effect: var effect }) =>
-                Fault.Unless(effect.UsedBandColorCount is >= 0 and <= SurfaceAnalysis.MaximumIsoBandColors, RhinoReason.OutOfRange, effect.UsedBandColorCount)
-                    .Match<Func<DisplayPipeline, Fin<Unit>>>(
-                        Succ: _ => pipeline => Drew(() => pipeline.DrawMeshShaded(mesh, color, effect)),
-                        Fail: error => _ => error),
-            (Mesh mesh, Finish.VertexColors) => pipeline => Drew(() => pipeline.DrawMeshFalseColors(mesh)),
-            (_, Finish.Material or Finish.Pattern or Finish.Contours or Finish.Gradient or Finish.VertexColors)
-                => _ => Fault.Of(RhinoReason.Unsupported, (Geometry: geometry.GetType(), Finish: finish.GetType())),
-        };
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareGradientHatch(Hatch hatch, ColorGradient gradient, Option<DisplayPen> boundary, Color background) {
-        ColorStop[] stops = gradient.GetColorStops();
-        Point3d start = gradient.StartPoint;
-        Point3d end = gradient.EndPoint;
-        bool linear = Linear(gradient);
-        float repeat = (float)gradient.Repeat;
-        return boundary.Match<Func<DisplayPipeline, Fin<Unit>>>(
-            Some: pen => pipeline => Drew(() => pipeline.DrawGradientHatch(hatch, stops, start, end, linear, repeat, pen, background)),
-            None: () => pipeline => Drew(() => pipeline.DrawGradientHatch(hatch, stops, start, end, linear, repeat, 0f, Color.Empty)));
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareGradientMesh(Mesh mesh, ColorGradient gradient) {
-        ColorStop[] stops = gradient.GetColorStops();
-        Point3d start = gradient.StartPoint;
-        Point3d end = gradient.EndPoint;
-        bool linear = Linear(gradient);
-        float repeat = (float)gradient.Repeat;
-        return pipeline => Drew(() => pipeline.DrawGradientMesh(mesh, stops, start, end, linear, repeat));
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareWires(Wires wires) {
-        if (wires.Geometry.IsEmpty)
-            return static _ => unit;
-        return wires.Gradient.Match(
-            Some: gradient => wires.Geometry
-                .Traverse(static piece => piece switch {
-                    LineCurve line => Fin.Succ(line.Line),
-                    _ => Fault.Of(RhinoReason.Unsupported, piece.GetType()),
-                })
-                .As()
-                .Match<Func<DisplayPipeline, Fin<Unit>>>(
-                    Succ: lines => {
-                        Line[] baked = [.. lines];
-                        ColorStop[] stops = gradient.GetColorStops();
-                        Point3d start = gradient.StartPoint;
-                        Point3d end = gradient.EndPoint;
-                        bool linear = Linear(gradient);
-                        float repeat = (float)gradient.Repeat;
-                        float thickness = wires.Pen.Thickness;
-                        return pipeline => Drew(() => pipeline.DrawGradientLines(baked, thickness, stops, start, end, linear, repeat));
-                    },
-                    Fail: error => _ => error),
-            None: () => {
-                Func<DisplayPipeline, Fin<Unit>>[] draws = [.. wires.Geometry.Map(piece => PrepareWirePiece(piece, wires))];
-                return pipeline => RunAll(draws, pipeline);
-            });
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareWirePiece(GeometryBase geometry, Wires wires) {
-        DisplayPen pen = wires.Pen;
-        int meshThickness = (int)MathF.Round(pen.Thickness, MidpointRounding.ToEven);
-        return geometry switch {
-            Curve curve => pipeline => Drew(() => pipeline.DrawCurve(curve, pen)),
-            Brep brep => pipeline => Drew(() => pipeline.DrawBrepWires(brep, pen.Color, wires.WireDensity)),
-            Extrusion extrusion => pipeline => Drew(() => pipeline.DrawExtrusionWires(extrusion, pen.Color, wires.WireDensity)),
-            ClippingPlaneSurface clipping => pipeline => Drew(() => pipeline.DrawClippingPlaneWires(clipping, pen.Color)),
-            Surface surface => pipeline => Drew(() => pipeline.DrawSurface(surface, pen.Color, wires.WireDensity)),
-            Mesh mesh => pipeline => Drew(() => pipeline.DrawMeshWires(mesh, pen.Color, meshThickness)),
-            SubD subd => wires.Interior.Match<Func<DisplayPipeline, Fin<Unit>>>(
-                Some: pens => pipeline => Drew(() => pipeline.DrawSubDWires(subd, pen, pens.Smooth, pens.Crease, pens.Nonmanifold)),
-                None: () => pipeline => Drew(() => pipeline.DrawSubDWires(subd, pen.Color, pen.Thickness))),
-            PointCloud cloud => pipeline => Drew(() => pipeline.DrawPointCloud(cloud, pen.Thickness, pen.Color)),
-            Hatch hatch => pipeline => Drew(() => pipeline.DrawHatch(hatch, pen.Color, pen, Color.Empty)),
-            Light light => pipeline => Drew(() => pipeline.DrawLight(light, pen.Color)),
-            Rhino.Geometry.Point point => pipeline => Drew(() => pipeline.DrawPoint(point.Location, pen.Color)),
-            _ => _ => Fault.Of(RhinoReason.Unsupported, geometry.GetType()),
-        };
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> PreparePoints(Seq<Point3d> at, DisplayPointAttributes mark, DisplayPointAttributes overrides, List<IDisposable> owned) {
-        if (at.IsEmpty)
-            return static _ => unit;
-        DisplayPointSet? set = DisplayPointSet.Create(at.Map(static point => new DisplayPoint(point)));
-        if (set is null)
-            return static _ => unit;
-        owned.Add(set);
-        return pipeline => Drew(() => pipeline.DrawPoints(set, mark, overrides));
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareArrows(Arrows arrows) {
-        Line[] lines = [.. arrows.Along];
-        if (lines.Length is 0)
-            return static _ => unit;
-        (double pixels, double share) = arrows.Head.Sizes;
-        (Point3d Tip, Vector3d Direction, double WorldSize)[] heads = [.. arrows.Along.Map(line => (line.To, line.Direction, share * line.Length))];
-        DisplayPen pen = arrows.Pen;
-        Color color = pen.Color;
-        return pipeline => Drew(() => {
-            pipeline.DrawLines(lines, pen);
-            for (int index = 0; index < heads.Length; index++)
-                pipeline.DrawArrowHead(heads[index].Tip, heads[index].Direction, color, pixels, heads[index].WorldSize);
-        });
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> PreparePanel(RectangleF area, Corners radius, Color fill, float border, Color edge) {
-        PointF center = new(area.X + area.Width / 2f, area.Y + area.Height / 2f);
-        return pipeline => Drew(() => pipeline.DrawRoundedRectangle(
-            center, area.Width, area.Height, radius.TopLeft, radius.TopRight, radius.BottomRight, radius.BottomLeft, edge, border, fill));
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareSprites(Sprites sprites) {
-        if (sprites.Places.IsEmpty)
-            return static _ => unit;
-        DisplayBitmapDrawList list = new();
-        list.SetPoints(sprites.Places.Map(static place => place.At), sprites.Places.Map(static place => place.Tint));
-        return pipeline => Drew(() => pipeline.DrawSprites(sprites.Image, list, sprites.Size, sprites.Translation, sprites.InWorld));
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareAnalyzed(Analyzed analyzed, List<IDisposable> owned) {
-        if (analyzed.Geometry.IsEmpty)
-            return static _ => unit;
-        Fin<Unit> valid = analyzed.Analysis.Validate();
-        if (valid.IsFail) {
-            Error error = (Error)valid;
-            return _ => error;
-        }
-        return analyzed.Analysis switch {
-            SurfaceAnalysis.EnvironmentMap { Settings: var settings } => CompilePieces(analyzed.Geometry, piece => piece switch {
-                Brep brep => pipeline => Drew(() => pipeline.DrawEmapPreview(brep, analyzed.Color, settings)),
-                Mesh mesh => pipeline => Drew(() => pipeline.DrawEmapPreview(mesh, analyzed.Color, settings)),
-                _ => _ => Fault.Of(RhinoReason.Unsupported, piece.GetType()),
-            }),
-            SurfaceAnalysis.IsoContours { Effect: var effect } => CompilePieces(analyzed.Geometry, piece => piece switch {
-                Mesh mesh => pipeline => Drew(() => pipeline.DrawMeshShaded(mesh, analyzed.Color, effect)),
-                _ => AnalysisMeshOps.Tessellate(piece, analyzed.Meshing).Match<Func<DisplayPipeline, Fin<Unit>>>(
-                    Succ: meshes => {
-                        foreach (Mesh mesh in meshes)
-                            owned.Add(mesh);
-                        return pipeline => Drew(() => {
-                            for (int index = 0; index < meshes.Length; index++)
-                                pipeline.DrawMeshShaded(meshes[index], analyzed.Color, effect);
-                        });
-                    },
-                    Fail: error => _ => error),
-            }),
-            _ => analyzed.Analysis.NativeRow.Match<Func<DisplayPipeline, Fin<Unit>>>(
-                Some: preview => {
-                    Option<rhino_mesh_parameters> meshParams = analyzed.Meshing.Map(Native.Meshing);
-                    return CompilePieces(analyzed.Geometry, piece => pipeline => Previewed(pipeline, Some(piece), meshParams, default, analyzed.Color, preview));
-                },
-                None: () => _ => Fault.Of(RhinoReason.Unsupported, analyzed.Analysis.GetType())),
-        };
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareField(Field field, List<IDisposable> owned)
-        => field.Cache.Match(
-                Some: cache => cache.Acquire(field.Prepared, field.Palette),
-                None: () => field.Prepared.Paint(field.Palette))
-            .Match<Func<DisplayPipeline, Fin<Unit>>>(
-                Succ: lease => {
-                    owned.Add(lease);
-                    ImmutableArray<Mesh> meshes = lease.Meshes;
-                    return pipeline => Drew(() => {
-                        for (int index = 0; index < meshes.Length; index++)
-                            pipeline.DrawMeshFalseColors(meshes[index]);
-                    });
-                },
-                Fail: error => _ => error);
-
-    private static Func<DisplayPipeline, Fin<Unit>> PrepareOutlined(RhinoObject found, (rhino_preview_kind Kind, rhino_preview_data Data) preview, Color color) {
-        rhino_object owner = new() { document = Conversions.Unset(Conversions.Serial(found.Document)), id = found.Id };
-        return pipeline => Previewed(pipeline, None, None, owner, color, preview);
-    }
-
-    private static Func<DisplayPipeline, Fin<Unit>> CompilePieces(Seq<GeometryBase> geometry, Func<GeometryBase, Func<DisplayPipeline, Fin<Unit>>> compile) {
-        Func<DisplayPipeline, Fin<Unit>>[] draws = [.. geometry.Map(compile)];
-        return pipeline => RunAll(draws, pipeline);
     }
 
     private static unsafe Fin<Unit> Previewed(

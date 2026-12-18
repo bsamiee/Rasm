@@ -53,10 +53,10 @@ internal static class QueueChecks {
             Viewed(job),
             Motion(job),
             .. target switch {
-                QueueTarget.Here => Seq<RenderCheck>(),
-                QueueTarget.JobFile { Folder: var folder } => [Linked(folder), Roomy(folder)],
+                QueueTarget.Here => Seq(Linked(None)),
+                QueueTarget.JobFile { Folder: var folder } => [Linked(Some(folder)), Roomy(folder)],
                 QueueTarget.OtherRhino { Folder: var folder, Quits: var quits } => [
-                    Linked(folder), Roomy(folder), .. Conversions.Present(quits, Untitled).ToSeq(),
+                    Linked(Some(folder)), Roomy(folder), .. Conversions.Present(quits, Untitled).ToSeq(),
                 ],
             },
             .. Conversions.Present(target is not QueueTarget.JobFile && requiredKeptBytes > 0, KeptSpace(settings, requiredKeptBytes)).ToSeq(),
@@ -172,10 +172,10 @@ internal static class QueueChecks {
             Remedy = Some(new Remedy(DarkroomWords.Write(LocalText.Culture, "Check.SaveTitled"), Saved)),
         }).Strict()).OnMainThread);
 
-    private static RenderCheck Linked(OutputFolder folder)
+    private static RenderCheck Linked(Option<OutputFolder> folder)
         => new(plan =>
             from links in Links.Closure(new LinkedModel.Opened(plan.Document.RuntimeSerialNumber))
-            from model in IO.lift(() => (Textures: Conversions.Rows(plan.Document.Materials)
+            from model in IO.lift(() => (Textures: folder.IsNone ? Seq<string>() : Conversions.Rows(plan.Document.Materials)
                 .Filter(static material => !material.IsDeleted && material.RenderMaterialInstanceId == Guid.Empty)
                 .Bind(static material => Conversions.Rows(material.GetTextures()))
                 .Choose(static texture => {
@@ -185,9 +185,9 @@ internal static class QueueChecks {
                 LinkedModel.Stored { Path: var path } => Some(path.To()),
                 LinkedModel.Opened or LinkedModel.Missing => None,
             })).Distinct()
-            select left.Map(path => new RenderFinding(CheckGrade.Caution, Fault.Of(DarkroomReason.Uncopied, path)) {
-                Remedy = Some(new Remedy(DarkroomWords.Write(LocalText.Culture, "Check.CopyBeside"), Copied(plan.Document, folder, path))),
-            }) + Conversions.Present(
+            select folder.ToSeq().Bind(destination => left.Map(path => new RenderFinding(CheckGrade.Caution, Fault.Of(DarkroomReason.Uncopied, path)) {
+                Remedy = Some(new Remedy(DarkroomWords.Write(LocalText.Culture, "Check.CopyBeside"), Copied(plan.Document, destination, path))),
+            })) + Conversions.Present(
                 links.Graph.EdgeCount > 0 && model.LinkedInstanceDefinitionUpdate is LinkedInstanceDefinitionUpdateStyle.Prompt,
                 new RenderFinding(CheckGrade.Refusal, Fault.Of(DarkroomReason.Unattended, LinkedInstanceDefinitionUpdateStyle.Prompt)) {
                     Remedy = Some(new Remedy(DarkroomWords.Write(LocalText.Culture, "Check.AutoUpdateBlocks"),

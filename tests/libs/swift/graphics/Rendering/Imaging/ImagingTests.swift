@@ -267,7 +267,7 @@ struct ImagingUnitTests {
         expectNoDifference(Set(outputs.map(\.lastPathComponent)), Set([pngURL, defaultURL, customURL, tiffURL].map(\.lastPathComponent)))
     }
 
-    @Test(.metal4) func presentsOnlyTheSideLeftOfTheHalfPlaneEdge() async throws {
+    @Test(.tags(.metal), .metal4) func presentsOnlyTheSideLeftOfTheHalfPlaneEdge() async throws {
         let device = try MetalDevice.current
         let renderer = try Renderer.shared(for: device)
         let source = try device.makeTexture(width: 4, height: 2, usage: .shaderRead) { _, _ in SIMD4<UInt8>(255, 0, 0, 255) }
@@ -278,7 +278,7 @@ struct ImagingUnitTests {
         expectNoDifference(try output.texel(3, 1), SIMD4<UInt8>(255, 0, 0, 255))
     }
 
-    @Test(.metal4) func evictsStaleTexturesAndRetainsPinnedEdits() throws {
+    @Test(.tags(.metal), .metal4) func evictsStaleTexturesAndRetainsPinnedEdits() throws {
         let device = try MetalDevice.current
         let texture = try device.makeTexture(width: 8, height: 8, usage: .shaderRead, storageMode: .private)
         let clock = ScheduledClock()
@@ -339,7 +339,7 @@ struct ImagingUnitTests {
         expectNoDifference(maxTTLCache.advanceFrame(), 0)
     }
 
-    @Test(.metal4) func invalidatedPreparationCompletesForBothWaitersWithoutPublishing() async throws {
+    @Test(.tags(.metal), .metal4) func invalidatedPreparationCompletesForBothWaitersWithoutPublishing() async throws {
         let device = try MetalDevice.current
         let texture = try device.makeTexture(width: 8, height: 8, usage: .shaderRead, storageMode: .private)
         let cache = RasterCache()

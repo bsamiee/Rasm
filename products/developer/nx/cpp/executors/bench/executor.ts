@@ -75,7 +75,7 @@ const runBench = executor(
                         : yield* invoke(at, `${label}.counted`, COUNTING_FLAGS, timed.environment).pipe(
                               Effect.filterOrFail(
                                   ({ counting }) => counting === 'true',
-                                  () => BenchmarkError.of({ _tag: 'Refused', detail: 'the counting process loaded no interposer, so it counts nothing', findings: Record.collect(timed.environment, (name, value) => `${name}=${value}`) }, suite),
+                                  () => BenchmarkError.of({ _tag: 'Refused', detail: 'the counting process requires active benchmark allocation hooks', findings: Record.collect(timed.environment, (name, value) => `${name}=${value}`) }, suite),
                               ),
                               Effect.map((ledger) => timed.beside(ledger)),
                           );

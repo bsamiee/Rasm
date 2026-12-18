@@ -58,17 +58,23 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTim
     public Option<NodaTime.Duration> Left(Guid entry) => Remaining.Find(entry);
 
     public static QueueEstimate Of(QueueJob job, QueueProgress progress, Instant now, bool sampled) {
-        Seq<(Guid Id, Seq<NodaTime.Duration> Times, int Count, int Done)> rows = job.Entries.Map((entry, index) => {
+        var rows = job.Entries.Map((entry, index) => {
             Option<TakeProgress> take = progress.Batch.Takes.At(index);
             Seq<Option<FrameTiming>> frames = take.Map(static held => held.Frames).IfNone([]);
-            return (entry.Id, Times: frames.Somes().Map(static timing => timing.Setup + timing.Render + timing.Save)
-                .Filter(static time => time > NodaTime.Duration.Zero).Strict(),
+            var samples = frames.Somes().Select(static timing => timing.Setup + timing.Render + timing.Save)
+                .Where(static time => time > NodaTime.Duration.Zero)
+                .Aggregate((Count: 0, Total: NodaTime.Duration.Zero, Sample: NodaTime.Duration.Zero), static (held, time) =>
+                    (held.Count + 1, held.Total + time, held.Count < 2 ? time : held.Sample));
+            return (entry.Id, Samples: samples,
                 Count: take.Exists(static held => held.SkippedAt.IsSome) ? frames.Count : entry.Frames, Done: frames.Count);
         }).Strict();
-        Option<NodaTime.Duration> mean = Mean(rows.Bind(static row => row.Times));
+        var measured = rows.Fold((Count: 0L, Total: NodaTime.Duration.Zero), static (all, row) =>
+            (all.Count + row.Samples.Count, all.Total + row.Samples.Total));
+        Option<NodaTime.Duration> mean = Mean(measured.Count, measured.Total);
         var timed = rows.Map(row => (row.Id, row.Count, row.Done,
-            Measured: row.Times.Fold(NodaTime.Duration.Zero, static (total, each) => total + each),
-            Rate: (sampled ? row.Times.At(1) || row.Times.Head : Mean(row.Times)) || mean)).Strict();
+            Measured: row.Samples.Total,
+            Rate: (sampled ? Conversions.Present(row.Samples.Count > 0, row.Samples.Sample)
+                : Mean(row.Samples.Count, row.Samples.Total)) || mean)).Strict();
         var pending = timed.Filter(static row => row.Count > row.Done).Strict();
         HashMap<Guid, NodaTime.Duration> remaining = toHashMap(pending.Choose(row => from each in row.Rate
             let elapsed = progress.FrameStarted.Filter(_ => progress.Rendering == Some(row.Id)).Map(at => now - at).IfNone(NodaTime.Duration.Zero)
@@ -91,11 +97,8 @@ internal sealed record QueueEstimate(long Completed, long Total, Option<(NodaTim
                 ("clock", DarkroomWords.FormatClock(prediction.Finish, zone, culture))),
             None: () => DarkroomWords.Write(culture, "Morning.Headline", ("done", Completed), ("total", Total)));
 
-    private static Option<NodaTime.Duration> Mean(Seq<NodaTime.Duration> times)
-        => times.IsEmpty switch {
-            true => None,
-            false => Some(NodaTime.Duration.FromNanoseconds(Enumerable.Average(times, static each => each.ToInt64Nanoseconds()))),
-        };
+    private static Option<NodaTime.Duration> Mean(long count, NodaTime.Duration total)
+        => count > 0L ? Some(total / count) : None;
 }
 
 internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work, bool Alive, Option<QueueEstimate> Estimate, RenderFindings Findings,
@@ -149,7 +152,9 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
     public Seq<QueuedRender> Entries => Work.Map(static item => item.Data.Entries).IfNone([]);
 
-    public bool HasKept(Guid entry) => Kept.Contains(entry) && TakeOf(entry).Exists(static take => !take.Frames.IsEmpty);
+    public bool HasKept(Guid entry) => Kept.Contains(entry) && TakeOf(entry).Exists(take => !take.Frames.IsEmpty
+        && Work.Bind(static work => work.Checkpoint).Bind(progress => progress.Generations.Find(entry))
+            .Exists(known => take.CompletedPositions.Exists(position => known.ContainsKey(position.To()))));
 
     public HashMap<Guid, HashMap<int, KeptGeneration>> Committed => Work.Bind(static item => item.Checkpoint.Map(progress => progress.Committed(item.Data.Entries))).IfNone([]);
 
@@ -157,7 +162,14 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
         => TakeOf(entry).Filter(take => take.CompletedPositions.Exists(position => position.To() == moment))
             .Bind(_ => Work.Bind(static item => item.Checkpoint).Bind(progress => progress.Generations.Find(entry)).Bind(frames => frames.Find(moment)));
 
-    public bool CanRetry(Guid entry) => Skipped(entry).IsSome && (Work.Exists(static item => item.Status is WorkStatus.Completed) || Retrying.IsSome);
+    public bool CanRetry(Guid entry)
+        => Work.Exists(item => item.Status switch {
+            WorkStatus.Leased => Skipped(entry).IsSome && Retrying.IsSome,
+            WorkStatus.Completed => Skipped(entry).IsSome || TakeOf(entry).Exists(static take => !take.Frames.IsEmpty) && !HasKept(entry),
+            WorkStatus.Cancelled or WorkStatus.DeadLettered => Takes.Find(entry).Exists(held => held.Take.Exists(take => take.Frames.Count < held.Entry.Frames)),
+            WorkStatus.Ready => false,
+            _ => false,
+        });
 
     // --- [ENTRIES]
 
@@ -189,11 +201,12 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
     public Option<string> Summary(DateTimeZone zone)
         => Work.Bind(item => (item.Status, item.Detail) switch {
-            (WorkStatus.Ready, { IsSome: true } detail) => detail.Map(reason => DarkroomWords.Write(LocalText.Culture, "Run.Retries",
+            (WorkStatus.Ready, { IsSome: true } detail) when item.VisibleAt > DarkroomPlugIn.Now => detail.Map(reason => DarkroomWords.Write(LocalText.Culture, "Run.Retries",
                 ("clock", DarkroomWords.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("reason", reason))),
             (WorkStatus.Ready, _) when item.VisibleAt <= DarkroomPlugIn.Now && OtherDocument.IsSome
                 => OtherDocument.Map(other => DarkroomWords.Write(LocalText.Culture, "Run.WaitingFor", ("doc", other.DocumentName))),
-            (WorkStatus.Ready, _) when item.VisibleAt <= DarkroomPlugIn.Now => Some(DarkroomWords.Write(LocalText.Culture, "Run.Queued")),
+            (WorkStatus.Ready, var detail) when item.VisibleAt <= DarkroomPlugIn.Now => detail.Map(reason =>
+                DarkroomWords.Write(LocalText.Culture, "Run.RetryAfter", ("reason", reason))) || Some(DarkroomWords.Write(LocalText.Culture, "Run.Queued")),
             (WorkStatus.Ready, _) => Some(DarkroomWords.Write(LocalText.Culture, "Run.Starts",
                 ("clock", DarkroomWords.FormatClock(item.VisibleAt, zone, LocalText.Culture)), ("priority", item.Priority))),
             (WorkStatus.DeadLettered, var detail) => Some(DarkroomWords.Write(LocalText.Culture, "Notice.Queue.Exhausted",
@@ -221,7 +234,7 @@ internal sealed record RunReading(Option<WorkItem<QueueJob, QueueProgress>> Work
 
 }
 
-internal sealed record OtherRunSummary(uint DocumentSerial, string DocumentName, QueuedRender ActiveView, long Completed, long Total, Option<Instant> Finish);
+internal sealed record OtherRunSummary(Option<uint> DocumentSerial, string DocumentName, QueuedRender ActiveView, long Completed, long Total, Option<Instant> Finish);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -248,9 +261,14 @@ internal static class KeptFrames {
     // --- [PUBLICATION]
 
     private static readonly FileExtension s_layers = FileExtension.Create(".exr");
-    private static readonly Atom<Option<KeptGeneration>> s_published = Atom(Option<KeptGeneration>.None);
+    private static readonly Atom<HashMap<Guid, long>> s_revisions = Atom(HashMap<Guid, long>());
 
-    internal static HostEvent<KeptGeneration> Changed { get; } = HostEvent.Of(s_published).Choose(identity);
+    private static event EventHandler<KeptGeneration>? Published;
+
+    internal static HostEvent<KeptGeneration> Changed { get; } =
+        HostEvent.Of<KeptGeneration>(static handler => Published += handler, static handler => Published -= handler);
+
+    internal static Option<long> Revision(Guid entry) => s_revisions.Value.Find(entry);
 
     public static IO<FolderPath> Folder => IO.lift(static () => Session.PlugIn.Bind(static plugin => FolderPath.From(Directory.CreateDirectory(Path.Join(plugin.SettingsDirectory, "Kept")).FullName)));
 
@@ -266,21 +284,24 @@ internal static class KeptFrames {
 
     private static IO<KeptGeneration> Staged(FolderPath folder, Guid entry, SequenceNumber number, GradedFrame frame, int side, Option<DocumentStamp> stamp)
         => IO.lift(() => FolderPath.From(Directory.CreateDirectory(Path.Join(folder.To(), $".{Guid.CreateVersion7():N}")).FullName))
-            .Using(staging =>
-                from full in frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Print.File, s_layers], int.Max(frame.Extent.Width, frame.Extent.Height), stamp)
-                from proxy in when(side < int.Max(frame.Extent.Width, frame.Extent.Height),
+            .Using(staging => {
+                int longSide = int.Max(frame.Extent.Width, frame.Extent.Height);
+                return from full in frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Print.File, s_layers], longSide, stamp)
+                from proxy in when(side < longSide,
                     frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Picture.File, s_layers], side, stamp)).As()
                 from kept in FilePublication.Serialized(folder, EntryName(entry), (from last in IO.lift(() =>
                         Rows(folder, entry, Some(number.To())).Select(static row => row.Generation).DefaultIfEmpty().Max())
                     from available in IO.lift(Fault.Unless(last < long.MaxValue, DataReason.Invalid, (entry, number, last)))
-                    let generation = long.Max(last + 1, DateTime.UtcNow.Ticks)
+                    let generation = long.Max(last + 1, DarkroomPlugIn.Clock.GetUtcNow().UtcTicks)
                     from target in IO.lift(FolderPath.From(Path.Combine(MomentFolder(folder, entry, number.To()), Suffix(generation))))
                     from parent in IO.lift(() => Directory.CreateDirectory(MomentFolder(folder, entry, number.To())))
                     from published in FilePublication.PublishDirectory(staging, target)
                     from reference in IO.lift(() => Reference(entry, number, generation, target))
-                    from notified in s_published.SwapIO(_ => Some(reference))
+                    from changed in s_revisions.SwapIO(revisions => revisions.AddOrUpdate(entry, revisions.Find(entry).IfNone(0L) + 1L))
+                    from notified in IO.lift(() => Published?.Invoke(null, reference))
                     select reference).Uninterrupted)
-                select kept,
+                select kept;
+            },
                 static staging => IO.lift(() => DeleteFolder(staging.To())));
 
     private static Unit DeleteFolder(string path) => Conversions.Present(Directory.Exists(path), path).Iter(static dir => Directory.Delete(dir, recursive: true));
@@ -322,6 +343,7 @@ internal static class KeptFrames {
         => suffix.Length is 19 && long.TryParse(suffix, NumberStyles.None, CultureInfo.InvariantCulture, out long generation) && generation > 0
             ? from number in SequenceNumber.From(index).ToOption()
               from located in FolderPath.From(directory).ToOption()
+              where File.Exists(located[KeptSize.Print.File, s_layers].To())
               select (number, generation, located)
             : None;
 
@@ -335,16 +357,17 @@ internal static class KeptFrames {
 
     // --- [READING]
 
-    internal static IO<(Option<KeptGeneration> Current, Option<KeptGeneration> Previous)> Pair(Guid entry, int moment)
+    internal static IO<(Option<KeptGeneration> Current, Option<KeptGeneration> Previous)> Pair(
+        Guid entry, int moment, Option<KeptGeneration> pin = default)
         => Scanned(folder => {
-            var pair = Rows(folder, entry, Some(moment)).Aggregate(
+            var pair = Rows(folder, entry, Some(moment)).Where(row => pin.ForAll(kept => row.Generation < kept.Generation)).Aggregate(
                 (Current: Option<(SequenceNumber Moment, long Generation, FolderPath Folder)>.None,
                     Previous: Option<(SequenceNumber Moment, long Generation, FolderPath Folder)>.None),
                 static (ranks, candidate) => ranks.Current.ForAll(current => candidate.Generation > current.Generation)
                     ? (Some(candidate), ranks.Current)
                     : ranks.Previous.ForAll(previous => candidate.Generation > previous.Generation) ? (ranks.Current, Some(candidate)) : ranks);
-            return (pair.Current.Map(row => Reference(entry, row.Moment, row.Generation, row.Folder)),
-                pair.Previous.Map(row => Reference(entry, row.Moment, row.Generation, row.Folder)));
+            return (pin || pair.Current.Map(row => Reference(entry, row.Moment, row.Generation, row.Folder)),
+                (pin.IsSome ? pair.Current : pair.Previous).Map(row => Reference(entry, row.Moment, row.Generation, row.Folder)));
         });
 
     internal static IO<Option<KeptGeneration>> At(Guid entry, int moment, KeptSlot? slot = default)
@@ -354,11 +377,6 @@ internal static class KeptFrames {
         => Scanned(folder => toSeq(Rows(folder, entry).GroupBy(static row => row.Moment)
             .OrderBy(static group => group.Key.To()).SelectMany(group => group.OrderByDescending(static row => row.Generation)
                 .Skip((slot ?? KeptSlot.Current).Index).Take(1).Select(row => Reference(entry, row.Moment, row.Generation, row.Folder)))).Strict());
-
-    internal static IO<Option<KeptGeneration>> AtWritten(Guid entry, int moment, KeptSize size, DateTime written)
-        => Scanned(folder => toSeq(Rows(folder, entry, Some(moment)))
-            .Find(row => File.GetLastWriteTimeUtc(PathOf(row.Folder, size).To()) == written)
-            .Map(row => Reference(entry, row.Moment, row.Generation, row.Folder)));
 
     private static IO<Option<FilePath>> Located(KeptGeneration kept, KeptSize size)
         => Scanned(folder => {
@@ -370,15 +388,14 @@ internal static class KeptFrames {
                 .Filter(static file => File.Exists(file.To()));
         });
 
-    private static IO<Option<FilePath>> Located(Guid entry, int moment, KeptSize size, KeptSlot? slot, Option<DateTime> written = default)
-        => written.Match(Some: at => AtWritten(entry, moment, size, at), None: () => At(entry, moment, slot))
-            .Bind(found => found.Traverse(kept => Located(kept, size)).As().Map(static file => file.Flatten()));
+    private static IO<Option<FilePath>> Located(Guid entry, int moment, KeptSize size, KeptSlot? slot = default)
+        => At(entry, moment, slot).Bind(found => found.Traverse(kept => Located(kept, size)).As().Map(static file => file.Flatten()));
 
     internal static IO<Option<GradedFrame>> Find(RhinoDoc doc, KeptGeneration kept, KeptSize size)
         => Read(doc, Located(kept, size));
 
-    public static IO<Option<GradedFrame>> Find(RhinoDoc doc, Guid entry, int moment, KeptSize size, KeptSlot? slot = default, Option<DateTime> written = default)
-        => Read(doc, Located(entry, moment, size, slot, written));
+    public static IO<Option<GradedFrame>> Find(RhinoDoc doc, Guid entry, int moment, KeptSize size, KeptSlot? slot = default)
+        => Read(doc, Located(entry, moment, size, slot));
 
     private static IO<Option<GradedFrame>> Read(RhinoDoc doc, IO<Option<FilePath>> located)
         => located.Bind(found => found.Traverse(path =>
@@ -386,27 +403,10 @@ internal static class KeptFrames {
             from frame in GradedFrame.Read(run with { Camera = None }, path)
             select frame).As());
 
-    public static IO<Option<DateTime>> Written(Guid entry, int moment, KeptSize size, KeptSlot? slot = default)
-        => Located(entry, moment, size, slot).Map(static found => found.Map(static path => File.GetLastWriteTimeUtc(path.To())));
-
-    public static IO<Option<DateTime>> ProxyOf(Guid entry, SequenceNumber moment, DateTime printed)
-        => Located(entry, moment.To(), KeptSize.Print, null, Some(printed)).Map(found => found.Bind(path =>
-            Optional(new FileInfo(PathOf(path.Folder, KeptSize.Picture).To())).Filter(static proxy => proxy.Exists)
-                .Map(static proxy => proxy.LastWriteTimeUtc)));
-
-    public static IO<Seq<(SequenceNumber Moment, DateTime At)>> Written(Guid entry, KeptSize size, KeptSlot? slot = default)
-        => Scanned(folder => toSeq(Rows(folder, entry)
-            .GroupBy(static row => row.Moment).OrderBy(static group => group.Key.To())
-            .SelectMany(group => group.OrderByDescending(static row => row.Generation).Skip((slot ?? KeptSlot.Current).Index).Take(1)
-                .Select(row => (row.Moment, At: File.GetLastWriteTimeUtc(PathOf(row.Folder, size).To()))))).Strict());
-
     public static IO<Option<DocumentStamp>> Stamp(Guid entry, int moment, KeptSize size) => Metadata<DocumentStamp>(entry, moment, size, nameof(DocumentStamp));
 
-    public static IO<Option<T>> Metadata<T>(Guid entry, int moment, KeptSize size, string key, Option<DateTime> written = default)
-        => Metadata(entry, moment, size, file => Field<T>(file, key), written).Map(static value => value.Flatten());
-
-    public static IO<Option<T>> Metadata<T>(Guid entry, int moment, KeptSize size, Func<FileMetadata, Fin<T>> read, Option<DateTime> written = default)
-        => Metadata(Located(entry, moment, size, KeptSlot.Current, written), read);
+    public static IO<Option<T>> Metadata<T>(Guid entry, int moment, KeptSize size, string key)
+        => Metadata(Located(entry, moment, size), file => Field<T>(file, key)).Map(static value => value.Flatten());
 
     internal static IO<Option<T>> Metadata<T>(KeptGeneration kept, KeptSize size, Func<FileMetadata, Fin<T>> read)
         => Metadata(Located(kept, size), read);
@@ -425,15 +425,16 @@ internal static class KeptFrames {
         => entries.IsEmpty ? IO.pure(Seq<Guid>()) : Scanned(folder => entries.Filter(entry => Rows(folder, entry).Any()).Strict());
 
     public static IO<Unit> Drop(Seq<Guid> entries) => entries.IsEmpty ? unitIO : Folder.Bind(folder => entries.Distinct().IterM(entry =>
-        FilePublication.Serialized(folder, EntryName(entry), IO.lift(() => DeleteFolder(EntryFolder(folder, entry))))));
+        FilePublication.Serialized(folder, EntryName(entry),
+            IO.lift(() => DeleteFolder(EntryFolder(folder, entry))) >> s_revisions.SwapIO(revisions => revisions.Remove(entry)).Map(unit))));
 
     // --- [PICTURES]
 
     public static IO<GradedFrame> Patch(Guid entry, int moment, GradedFrame prior, IRenderedFrame patch, Rectangle region, int side,
         Option<DocumentStamp> stamp = default, int feather = 32) => Scopes.Transfer(prior.Patched(patch, region, feather, stamp), next => Keep(entry, moment, next, side, stamp).Map(_ => next));
 
-    public static IO<Option<(string Filename, ReadOnlyMemory<byte> Picture)>> PhonePicture(RhinoDoc doc, QueuedRender entry, EffectChain stack, int moment = 0)
-        => Find(doc, entry.Id, moment, KeptSize.Picture).Bind(found => found.Traverse(frame =>
+    public static IO<Option<(string Filename, ReadOnlyMemory<byte> Picture)>> PhonePicture(RhinoDoc doc, KeptGeneration print, EffectChain stack)
+        => Find(doc, print, KeptSize.Picture).Bind(found => found.Traverse(frame =>
             (from kept in use(() => frame)
              from proxy in kept.Proxy(1280)
              from run in DarkroomEffect.Definition.Run(Some(doc), stack)
@@ -442,5 +443,5 @@ internal static class KeptFrames {
              from metadata in OutputTarget.Metadata(doc, Some(frame.Camera))
              from bytes in use(static () => new MemoryStream())
              from written in new ImageFile.Raster(pixels, Alpha: false, codec).Write(metadata, bytes)
-             select (Filename: $"{entry.Id:N}.jpg", Picture: new ReadOnlyMemory<byte>(bytes.ToArray()))).Bracket()).As());
+             select (Filename: $"{print.Entry:N}.jpg", Picture: new ReadOnlyMemory<byte>(bytes.ToArray()))).Bracket()).As());
 }

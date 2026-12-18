@@ -77,10 +77,12 @@ Each round starts one process for time and a second under `context.counting_envi
 | :-----: | :-------- | :------------------------------------------------------------------------------------------------------- |
 |  [01]   | Plain     | `instructions`, `cycles`, `energy_nj`, `branch_misses`, `cache_misses`, `wall_ns`, `cpu_ns`              |
 |  [02]   | Counting  | `alloc_count`, `alloc_bytes`, `live_bytes`, `peak_bytes`, `footprint_bytes`, `lock_contention`, `objc_*` |
-|  [03]   | GPU cases | `gpu_ns`, `encode_ns`, `cpu_wait_ns`, `gpu_stall_ns`, `gpu_allocated_bytes`, `tile_bytes`                |
-|  [04]   | Pipelines | `pipeline_binary_bytes`, `threadgroup_bytes`                                                             |
+|  [03]   | GPU cases | `gpu_ns`, `encode_ns`, `cpu_wait_ns`, `gpu_stall_ns`, `gpu_allocated_bytes`                              |
+|  [04]   | Pipelines | `pipeline_archive_bytes`, `threadgroup_bytes`, `render_imageblock_sample_bytes`                          |
 
 - `alloc_count`, `live_bytes`, and `gpu_allocated_bytes` tolerate no growth over the merge base
+- `pipeline_archive_bytes` sums standalone Metal archive file sizes for the distinct pipeline descriptors in one workload cycle
+- `pipeline_allocated_bytes` reports live pipeline objects and `residency_member_bytes` reports the sum of residency-set members. A pipeline can contribute to both
 - `instructions` count the case's thread alone, so work handed to a pool is missing from them
 - `instructions` are absent on virtual machines
 
@@ -90,8 +92,8 @@ Each case group names the production change that turns it red:
 - `handles/find/*`: `Slot_map::find` adding an indirection or check per lookup, or slots spanning more cache lines (`cpu_ns`)
 - `handles/{add,take_add,entries}`: `Slot_map` allocating per insert, leaving freed slots unused, or visiting free slots (`cpu_ns`, `alloc_count`)
 - `denoising/*`: denoiser staging a plane copy, adding an OIDN command buffer, or allocating per request (`gpu_ns`, `gpu_passes`)
-- `imaging/*`: kernel doing more work per pixel, spilling registers, or growing its pipeline (`gpu_ns`, `pipeline_binary_bytes`)
-- `vector/*`: tiled coverage binning more segments per tile, adding a pass, or enlarging tile memory (`gpu_ns`, `tile_bytes`)
+- `imaging/*`: kernel doing more work per pixel, spilling registers, or growing its pipeline archive (`gpu_ns`, `pipeline_archive_bytes`)
+- `vector/*`: tiled coverage binning more segments per tile, adding a pass, or enlarging threadgroup memory (`gpu_ns`, `threadgroup_bytes`)
 - `events/deliver_to`: Rhino event delivery copying, retaining, or allocating per selection change (`cpu_ns`, `alloc_count`, `objc_retain`)
 - `interactive/display_list_*`: display list edits revalidating, copying, or resolving rows the edit leaves alone (`cpu_ns`)
 - `interactive/resolve_candidates`: label declutter comparing candidates beyond its neighborhood, or allocating per resolve (`cpu_ns`, `alloc_count`)

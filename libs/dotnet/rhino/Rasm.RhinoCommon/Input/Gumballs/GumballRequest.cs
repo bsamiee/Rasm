@@ -279,7 +279,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                     new PickRequest(new PickRegion.At(args.WindowPoint)) {
                         PickGroupsEnabled = false,
                         SubObjectSelectionEnabled = false,
-                    }, context => IO.lift(() => ignore(conduit.PickGumball(context, args.Source))))).As()),
+                    }, context => IO.lift(() => conduit.PickResult.SetToDefault()).Bind(_ => IO.lift(() => ignore(conduit.PickGumball(context, args.Source)))))).As()),
                 PointHandler.MouseMove(args => when(conduit.PickResult.Mode is not GumballMode.None, IO.lift(() => {
                     conduit.CheckShiftAndControlKeys();
                     Conversions.Present(args.Viewport.ClientToWorld(args.WindowPoint))

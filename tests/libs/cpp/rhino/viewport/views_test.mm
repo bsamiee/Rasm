@@ -106,10 +106,10 @@ TEST_CASE_METHOD(test::Headless_document, "Every RDK entry refuses in a process 
     bool registered = true;
     CHECK(rhino_content_serializer_read(whole, &registered) == rhino_status_declined);
     CHECK_FALSE(registered);
-    CHECK(rhino_content_selection_read(ownership.get(), rhino_content_kind_material, rows) == rhino_status_declined);
-    const CRhinoObject* const placed = document->AddPointObject(ON_3dPoint::Origin);
+    CHECK(rhino_content_selection_read(serial(), rhino_content_kind_material, rows) == rhino_status_declined);
+    const CRhinoObject* const placed = document()->AddPointObject(ON_3dPoint::Origin);
     REQUIRE(placed != nullptr);
-    const rhino_bake_surface surface{.ancestors = nullptr, .material = nullptr, .ancestor_count = 0UZ, .document = ownership.get(), .object = placed->RuntimeSerialNumber()};
+    const rhino_bake_surface surface{.ancestors = nullptr, .material = nullptr, .ancestor_count = 0UZ, .document = serial(), .object = placed->RuntimeSerialNumber()};
     rhino_bake_need need{.needed = true, .double_sided = true};
     CHECK(rhino_texture_bake_need_read(&surface, 0U, rhino_uuid{}, &need) == rhino_status_declined);
     CHECK_FALSE(need.needed);

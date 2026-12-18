@@ -116,7 +116,14 @@ internal static class DarkroomModel {
                 PictureTool.Changes => Monoid.combine(toSeq(state.Picture.Changes.Objects.Keys).Map(id => Leader(state.Document, id,
                     state.OwnerName(id), s_white, None))),
             }).IfNone(() => state.LastOpen.Map(effect => effect.Read(new EffectHandles(room, frame))).IfNone(Widget.Empty) + Brackets(room, frame));
-        return view.Held<PictureTool.Strip>().Filter(_ => editing).Bind(strip => DarkroomStrip.Banded(room, frame, strip.Bands)).IfNone(composed);
+        Widget refusal = state.StackFor(session).Match<Widget>(
+            Succ: static _ => Widget.Empty,
+            Fail: error => new WidgetPart(new Primitive.Label(DarkroomWords.Refusal(error, RhinoQuantities.Of(state.Document), LocalText.Culture),
+                At(frame.Camera.Sheet, UnitPoint.Bottom)) { Places = LabelPlace.Near }) {
+                Role = WidgetRole.Label,
+                Style = new WidgetStyle { Ink = Some(s_white), Reveal = WidgetReveal.Always },
+            });
+        return view.Held<PictureTool.Strip>().Filter(_ => editing).Bind(strip => DarkroomStrip.Banded(room, frame, strip.Bands)).IfNone(composed + refusal);
     }
 
     private static Widget Levels(WidgetState<DarkroomState> room, Rectangle3d sheet) {
@@ -145,18 +152,18 @@ internal static class DarkroomModel {
 
     private static Widget Prints(DarkroomState state, PictureCache cache)
         => new(state.Queue.Entries.Filter(entry => entry.Id != state.Picture.SourceId && state.Run.Kept.Exists(id => id == entry.Id))
-            .Choose(entry => state.Picture.Prints.Find(entry.Id).Map(camera => {
-                EffectChain stack = entry.Stack(state.Looks, state.Stack);
-                bool behind = state.Picture.LiveCamera.Exists(live => camera.Sheet.Plane.DistanceTo(live.Pose.Frame.Origin) < 0d);
-                return new WidgetPart(new CameraPicture(camera, entry.Id, (camera, stack, state.Run.TakeOf(entry.Id)), size =>
-                    cache.KeptProxy(state.Document, entry.Id, 0, saved => IO.lift(saved.ToFin(Fault.Of(DarkroomReason.Missing, entry.Id)))
-                        .Bind(frame => RenderPicture.Shown(cache, state, frame, new PictureKind.Graded(stack))(size)))) {
+            .Choose(entry =>
+                from print in state.Picture.Prints.Find(entry.Id)
+                from stack in entry.Stack(state.Looks, state.Stack).ToOption()
+                let camera = print.Camera
+                let behind = state.Picture.LiveCamera.Exists(live => camera.Sheet.Plane.DistanceTo(live.Pose.Frame.Origin) < 0d)
+                select new WidgetPart(new CameraPicture(camera, entry.Id, (print, stack), size =>
+                    cache.KeptProxy(state.Document, print.Source, frame => RenderPicture.Shown(cache, state, frame, new PictureKind.Graded(stack))(size))) {
                     Projection = new PictureProjection.Standing(),
                     Opacity = behind ? 0.45f : 1f,
                 }) {
-                    Tooltip = entry.Label, Input = new PartInput.Press(new StateEdit((_, _) => ViewRows.Stand(state, entry))),
-                };
-            })));
+                    Tooltip = entry.Label, Input = new PartInput.Press(new StateEdit((_, _) => ViewRows.Stand(state, entry, Some(print.Source.Moment.To())))),
+                }));
 
     internal static Widget Surface(Rectangle3d sheet, StateEdit click, Option<Key> key = default)
         => new WidgetPart(new Primitive.Path(toSeq(sheet.ToPolyline()).Take(4).Map(static corner => (ScalarPoint)corner)) { Closed = true }) {

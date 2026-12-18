@@ -29,7 +29,7 @@ public class CageDefinitionBenchmarks {
         Transform frame = Transform.Translation(bounds.Min - Point3d.Origin) * Transform.Scale(Plane.WorldXY, extent.X, extent.Y, extent.Z);
         CageDirection direction = CageDirection.Validated(order: 4, pointCount: PointsPerAxis).ThrowIfFail();
         CageDefinition volume = CageDefinition.Validated(frame, direction, direction, direction).ThrowIfFail();
-        _scope = RhinoBenchHost.OpenSession(
+        _scope = RhinoBenchHost.OpenSession(Cancellation,
             RhinoBenchHost.Native >> new CageControl.Volume(volume).Create().Bind(static control => CageDefinition.Read(control)).Bracket(),
             (cage, cancellation) => {
                 int degree = direction.Order - 1;
@@ -51,11 +51,11 @@ public class CageDefinitionBenchmarks {
                         };
                     }));
                 _expected = DigestValidator.HashSpan(refined.Points.AsSpan());
-            }, Cancellation).Scope;
+            }).Scope;
     }
 
     [Benchmark]
-    public CageDefinition Refine() => RhinoBenchHost.Run(DigestValidator.Required(_refine));
+    public CageDefinition Refine() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_refine));
 
     [GlobalCleanup]
     public void Verify()

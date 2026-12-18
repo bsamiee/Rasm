@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Surfaces;
+using Rhino;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
@@ -34,18 +35,49 @@ public closed record CurvatureSubject {
                 .Map(uv => of.Surface.IsAtSingularity(uv.X, uv.Y, exact: false)
                     || (of.Surface is BrepFace face && face.IsPointOnFace(uv.X, uv.Y, conditions.Tolerances.Absolute) is PointFaceRelation.Exterior)
                     ? None
-                    : Optional(of.Surface.CurvatureAt(uv.X, uv.Y)))
+                    : Oriented(of.Surface.CurvatureAt(uv.X, uv.Y), of.Surface is BrepFace { OrientationIsReversed: true }))
                 .Strict()))),
-            OnSubD of => Calls.OnGeometry([of.SubD], IO.lift(() => of.At.Map(parameter => Optional(SurfaceCurvature.CreateFromSubD(of.SubD, parameter, of.Extraordinary))).Strict())),
+            OnSubD of => Calls.OnGeometry([of.SubD], IO.lift(() => of.At.Map(parameter => Checked(SurfaceCurvature.CreateFromSubD(of.SubD, parameter, of.Extraordinary))).Strict())),
             OnMesh of => Calls.OnGeometry([of.Mesh], IO.lift(() => of.Mesh.HasPrincipalCurvatures
-                ? Principal(of.Mesh)
+                ? Principal(of.Mesh, negate: false)
                 : Native.Available ? Computed(of.Mesh, of.Laplacian) : Approximated(of.Mesh))),
         };
 
-    private static Seq<Option<SurfaceCurvature>> Principal(Mesh mesh)
-        => toSeq(mesh.PrincipalCurvatures).Map(static curvature => {
-            using SurfaceCurvature? stored = curvature;
-            return stored is null ? None : Optional(SurfaceCurvature.CreateFromPrincipalCurvatures(-stored.Kappa(1), -stored.Kappa(0)));
+    private static Option<SurfaceCurvature> Checked(SurfaceCurvature? curvature) {
+        if (curvature is null) return None;
+        if (curvature.IsSet) return Some(curvature);
+        curvature.Dispose();
+        return None;
+    }
+
+    private static Option<SurfaceCurvature> Oriented(SurfaceCurvature? curvature, bool reversed) {
+        if (curvature is null) return None;
+        if (!curvature.IsSet) {
+            curvature.Dispose();
+            return None;
+        }
+        if (!reversed) return Some(curvature);
+        using SurfaceCurvature owned = curvature;
+        double k0 = owned.Kappa(0);
+        double k1 = owned.Kappa(1);
+        Vector3d normal = -owned.Normal;
+        Vector3d direction = owned.Direction(0);
+        return owned.Point.IsValid && owned.UVPoint.IsValid && normal.IsValid && !normal.IsTiny() && direction.IsValid && !direction.IsTiny()
+            && Plane.CreateFromFrame(owned.Point, direction, Vector3d.CrossProduct(normal, direction)) is { IsValid: true } frame
+            ? Optional(SurfaceCurvature.Create(-k0, -k1, owned.UVPoint, frame))
+            : Optional(SurfaceCurvature.CreateFromPrincipalCurvatures(-k1, -k0));
+    }
+
+    private static Seq<Option<SurfaceCurvature>> Principal(Mesh mesh, bool negate)
+        => toSeq(mesh.PrincipalCurvatures).Map(curvature => {
+            if (curvature is null) return Option<SurfaceCurvature>.None;
+            if (!curvature.IsSet) {
+                curvature.Dispose();
+                return None;
+            }
+            if (!negate) return Some(curvature);
+            using SurfaceCurvature stored = curvature;
+            return Optional(SurfaceCurvature.CreateFromPrincipalCurvatures(-stored.Kappa(1), -stored.Kappa(0)));
         }).Strict();
 
     private static Fin<Seq<Option<SurfaceCurvature>>> Approximated(Mesh mesh) {
@@ -55,9 +87,9 @@ public closed record CurvatureSubject {
                from mean in Values(CurvatureStyle.MeanCurvature)
                from complete in Fault.Unless(gaussian.Count == mesh.Vertices.Count && mean.Count == gaussian.Count, RhinoReason.Mismatched, (gaussian.Count, mean.Count))
                select gaussian.Zip(mean, static (k, h) =>
-                   from product in Conversions.Present(k)
-                   from average in Conversions.Present(h)
-                   from curvature in Optional(SurfaceCurvature.CreateFromGaussianAndMeanCurvatures(product, -average))
+                   from product in Conversions.Present(k).Filter(RhinoMath.IsValidDouble)
+                   from average in Conversions.Present(h).Filter(RhinoMath.IsValidDouble)
+                   from curvature in Checked(SurfaceCurvature.CreateFromGaussianAndMeanCurvatures(product, -average))
                    select curvature).Strict();
     }
 
@@ -68,7 +100,7 @@ public closed record CurvatureSubject {
             return ModelingNative.rhino_mesh_edit_apply((void*)Interop.NativeGeometryConstPointer(mesh), &edit, (void**)made);
         }, mesh).Map(static copy => {
             using Mesh computed = copy;
-            return Principal(computed);
+            return Principal(computed, negate: true);
         });
 }
 

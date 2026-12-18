@@ -25,27 +25,72 @@ internal import Testing
         return try #require(Bundle(url: bundleURL))
     }
 
-    @Test func scansMatchingCrashReportsEncodesThemAsJSONAndReportsCorruptFiles() throws {
-        let bundle = try makeFixtureBundle(named: "Probe", identifier: "com.rasm.probe")
+    @Test func scansOnlyReportsWithAnIdentifiableExecutable() throws {
+        let bundle = try makeFixtureBundle(named: "Probe", identifier: "com.example.probe")
         let executable = try #require(bundle.executablePath)
         let bundleID = try #require(bundle.bundleIdentifier)
         let reportsDirectory = folder.appending(component: "Reports", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: reportsDirectory, withIntermediateDirectories: true)
 
-        try CrashReportFixture(pid: 4242, executable: executable, bundleIdentifier: bundleID).write(to: reportsDirectory.appending(component: "Match.ips"))
-        try CrashReportFixture(pid: 9999, executable: "/Applications/Other.app/Contents/MacOS/Other").write(to: reportsDirectory.appending(component: "Other.ips"))
-        try CrashReportFixture.write(body: Data("not json".utf8), to: reportsDirectory.appending(component: "Corrupt.ips"))
+        let cutoff = Date.testEpoch
+        let visibleRoot = bundle.bundleURL.deletingLastPathComponent().deletingLastPathComponent()
+        let visiblePrefix = visibleRoot.path(percentEncoded: false)
+        let otherPrefix = visibleRoot.deletingLastPathComponent().appending(component: "DifferentInstallation").path(percentEncoded: false)
+        let suffix = "Probe.app/Contents/MacOS/Probe"
+        let redacted = "\(visiblePrefix)/*/\(suffix)"
+        let otherBundleID = "com.example.other"
+        let rows: [(name: String, pid: pid_t, path: String, identifier: String?, captured: String)] = [
+            ("Exact", 4242, executable, nil, "2025-01-01 00:00:01.0000 +0000"),
+            ("Redacted", 4243, redacted, bundleID, "2025-01-01 00:00:02.0000 +0000"),
+            ("ConflictingExact", 4244, executable, otherBundleID, "2025-01-01 00:00:03.0000 +0000"),
+            ("WrongBundle", 4245, redacted, otherBundleID, "2025-01-01 00:00:04.0000 +0000"),
+            ("MissingBundle", 4246, redacted, nil, "2025-01-01 00:00:05.0000 +0000"),
+            ("OtherExecutable", 4247, "\(visiblePrefix)/*/Probe.app/Contents/MacOS/Helper", bundleID, "2025-01-01 00:00:06.0000 +0000"),
+            ("MissingSuffix", 4248, "\(visiblePrefix)/*", bundleID, "2025-01-01 00:00:07.0000 +0000"),
+            ("OtherLocation", 4251, "\(otherPrefix)/*/\(suffix)", bundleID, "2025-01-01 00:00:10.0000 +0000")
+        ]
+        try rows.forEach { row in
+            try CrashReportFixture.write(
+                to: reportsDirectory.appending(component: "\(row.name).ips"), pid: row.pid, captured: row.captured, executable: row.path, bundleIdentifier: row.identifier,
+                modifiedAt: cutoff)
+        }
+        try [
+            (
+                "MetadataIdentity",
+                """
+                {"bug_type":"309","bundleID":"\(bundleID)"}
+                {"pid":4249,"captureTime":"2025-01-01 00:00:08.0000 +0000","procPath":"\(redacted)"}
+                """
+            ),
+            (
+                "ContradictoryIdentity",
+                """
+                {"bug_type":"309","bundleID":"\(otherBundleID)"}
+                {"pid":4250,"captureTime":"2025-01-01 00:00:09.0000 +0000","procPath":"\(redacted)","bundleInfo":{"CFBundleIdentifier":"\(bundleID)"}}
+                """
+            )
+        ].forEach { name, contents in
+            let file = reportsDirectory.appending(component: "\(name).ips")
+            try Data(contents.utf8).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: cutoff], ofItemAtPath: file.path(percentEncoded: false))
+        }
 
-        let scanAt = Date(timeIntervalSince1970: 1_796_079_400)
+        let scanAt = cutoff.addingTimeInterval(30)
         let monitor = CrashReportMonitor(directories: [reportsDirectory])
-        let scan = monitor.scan(since: Date(timeIntervalSince1970: 1_796_079_000), now: scanAt, bundle: bundle)
+        let scan = monitor.scan(since: cutoff, now: scanAt, bundle: bundle)
+        let initial = monitor.scan(since: nil, now: scanAt, bundle: bundle)
 
         expectNoDifference(scan.scannedAt, scanAt)
-        expectNoDifference(scan.reports.map(\.report.pid), [4242])
-        let encoded = try scan.reports[0].json.get()
+        #expect(initial.reports.isEmpty)
+        expectNoDifference(scan.reports.map(\.report.url.lastPathComponent), ["MetadataIdentity.ips", "Redacted.ips", "Exact.ips"])
+        let failure = try #require(scan.failures.first?.reason[case: \.at])
+        #expect(scan.failures.count == 1)
+        #expect(failure.0.lastPathComponent == "ContradictoryIdentity.ips")
+        #expect(failure.1.reason.is(\.decoding))
+        let encoded = try #require(scan.reports.first { $0.report.pid == 4243 }).json.get()
         let decoded = try JSONDecoder().decode([String: JSONValue].self, from: Data(encoded.utf8))
-        expectNoDifference(decoded["pid"], .integer(4242))
-        expectNoDifference(scan.failures.count, 1)
-        expectNoDifference(scan.failures.first?.reason[case: \.at]?.1.reason.is(\.decoding), true)
+        expectNoDifference(decoded["pid"], .integer(4243))
+        expectNoDifference(decoded["executable"], .string(redacted))
+        expectNoDifference(decoded["bundleIdentifier"], .string(bundleID))
     }
 }

@@ -333,13 +333,13 @@ public enum ParticleEffect: DrawnEffect {
         try RenderingError.require(UInt32(exactly: stops.count) != nil, .capacity(stops.count, limit: Int(UInt32.max)))
         let offsets = palette.map(\.count).reductions(0, +)
         let ranges = zip(offsets, palette).map { offset, values in SIMD2(UInt32(offset), UInt32(values.count)) }
-        let state = try session.resources(of: Self.self, for: (countValue, destination.width, destination.height, preset, seed, behavior.children), in: graph) { () throws(RenderingError) in
-            let current = try device.buffer(of: ParticleState.self, count: countValue, options: .storageModeShared, label: "Effects.ParticleState")
+        let state = try session.resources(of: Self.self, for: (countValue, destination.width, destination.height, preset, seed, behavior.children), in: graph) { allocator throws(RenderingError) in
+            let current = try allocator.buffer(of: ParticleState.self, count: countValue, options: .storageModeShared, label: "Effects.ParticleState")
             let initial = (0..<countValue).lazy.map { index in ParticleState(positionVelocity: .zero, life: 0, size: 0, active: 0, seed: seed &+ UInt32(index)) }
             let particles = unsafe current.contents().bindMemory(to: ParticleState.self, capacity: countValue)
             _ = unsafe UnsafeMutableBufferPointer(start: particles, count: countValue).initialize(from: initial)
-            let previous = try behavior.children > 0 ? device.buffer(of: ParticleState.self, count: countValue, label: "Effects.ParticlePrevious") : nil
-            let liveIndices = try device.buffer(of: UInt32.self, count: countValue, label: "Effects.ParticleLiveIndices")
+            let previous = try behavior.children > 0 ? allocator.buffer(of: ParticleState.self, count: countValue, label: "Effects.ParticlePrevious") : nil
+            let liveIndices = try allocator.buffer(of: UInt32.self, count: countValue, label: "Effects.ParticleLiveIndices")
             return (current: current, previous: previous, liveIndices: liveIndices)
         }
         let indirect = try graph.scratch.allocate(MTLDrawPrimitivesIndirectArguments(vertexCount: 4, instanceCount: 0, vertexStart: 0, baseInstance: 0))
@@ -393,10 +393,10 @@ public enum ParticleEffect: DrawnEffect {
         try RenderingError.require([radius, separation, flock.alignment, flock.cohesion].allSatisfy(\.isFinite), .parameters)
         let cellSize = max(radius, (extent.x * extent.y / Float(4 * count)).squareRoot(), 1)
         let size = SIMD2<UInt32>((extent / cellSize).rounded(.up))
-        let (points, neighbors) = try session.resources(of: Dynamics.Flocking.self, for: count, in: graph) { () throws(RenderingError) in
+        let (points, neighbors) = try session.resources(of: Dynamics.Flocking.self, for: count, in: graph) { allocator throws(RenderingError) in
             (
-                try session.device.buffer(of: SIMD2<Float>.self, count: count, label: "Effects.ParticlePoints"),
-                try session.device.buffer(of: SIMD4<Float>.self, count: count, label: "Effects.ParticleNeighbors")
+                try allocator.buffer(of: SIMD2<Float>.self, count: count, label: "Effects.ParticlePoints"),
+                try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Effects.ParticleNeighbors")
             )
         }
         let grid = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))

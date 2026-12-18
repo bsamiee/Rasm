@@ -28,14 +28,16 @@ public sealed record DraftingAids(ModelAidSettingsState Settings, ConstructionPl
 
     public static DraftingAids Current(RhinoViewport viewport) => new(ModelAidSettings.GetCurrentState(), viewport.GetConstructionPlane(), SmartTrackSettings.GetCurrentState());
 
-    public Option<Line> Lattice(Vector3d direction) {
-        bool Parallel(Plane plane) => direction.IsParallelTo(plane.XAxis) is not 0 || direction.IsParallelTo(plane.YAxis) is not 0
-            || direction.IsParallelTo(plane.ZAxis) is not 0;
-        bool construction = Parallel(Grid.Plane);
-        Point3d origin = construction ? Grid.Plane.Origin : Point3d.Origin;
-        return Settings.GridSnap && Grid.SnapSpacing is > 0d and < double.PositiveInfinity && (construction || Parallel(Plane.WorldXY)) && direction.Unitize()
-            ? Some(new Line(origin, origin + Grid.SnapSpacing * direction)) : None;
-    }
+    public Option<Line> Lattice(Vector3d direction)
+        => Settings.GridSnap && Grid.SnapSpacing is > 0d and < double.PositiveInfinity && direction.Length is > 0d and < double.PositiveInfinity
+            ? Seq(Grid.Plane, Plane.WorldXY)
+                .Find(plane => Seq(plane.XAxis, plane.YAxis, plane.ZAxis).Exists(axis => direction.IsParallelTo(axis) is not 0))
+                .Map(plane => new Line(plane.Origin, plane.Origin + Grid.SnapSpacing / direction.Length * direction))
+            : None;
+
+    public Option<(Plane Plane, double Spacing)> Lattice(Plane movement)
+        => Conversions.Present(Settings.GridSnap && Grid.SnapSpacing is > 0d and < double.PositiveInfinity
+            && movement.ZAxis.IsParallelTo(Grid.Plane.ZAxis) is not 0, (Grid.Plane, Grid.SnapSpacing));
 }
 
 public sealed record SnapReference(uint Document, Guid ObjectId, ComponentIndex Component) {

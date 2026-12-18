@@ -5,6 +5,8 @@ namespace Darkroom;
 [SmartEnum]
 internal sealed partial class DarkroomReason : IFaultReason {
     public static readonly DarkroomReason Missing = new("not found");
+    public static readonly DarkroomReason MissingLook = new("render look unavailable");
+    public static readonly DarkroomReason LookChannels = new("render channels unavailable");
     public static readonly DarkroomReason ColorDepth = new("file format has no such color depth");
     public static readonly DarkroomReason Included = new("included looks stay as published");
     public static readonly DarkroomReason NoStudioFolder = new("no studio looks folder is set");

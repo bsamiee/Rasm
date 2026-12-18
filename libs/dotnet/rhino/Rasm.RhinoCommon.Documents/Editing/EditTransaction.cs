@@ -7,21 +7,28 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 
 public sealed class EditTransaction {
     private readonly Stack<IO<Unit>> _restorations = new();
+    private readonly EnvIO _scope;
+    private bool _closed;
 
-    private EditTransaction() { }
+    private EditTransaction(EnvIO scope) => _scope = scope;
 
     public static IO<T> Run<T>(Func<EditTransaction, IO<T>> body)
         => IO.env.Bind(scope => {
-            EditTransaction edit = new();
-            return IO.liftVAsync(() => body(edit).RunAsync(scope)).Try().Run().As().Bind(result => result.Match(
-                Succ: IO.pure,
-                Fail: original => Calls.Each(toSeq(edit._restorations))
-                    .MapFail(restoration => Error.Many(Seq(original, restoration))) >> IO.fail<T>(original)));
-        }).Uninterrupted.OnMainThread;
+            EditTransaction edit = new(scope);
+            return (from outcome in IO.liftVAsync(() => body(edit).RunAsync(scope)).Try().Run().As()
+                    from closed in IO.lift(() => edit._closed = true)
+                    from result in outcome.Match(
+                        Succ: IO.pure,
+                        Fail: original => Calls.Each(toSeq(edit._restorations))
+                            .MapFail(restoration => Error.Many(Seq(original, restoration))) >> IO.fail<T>(original))
+                    select result).Uninterrupted;
+        }).Bracket().OnMainThread;
 
     public IO<T> Apply<T>(IO<T> write, Func<T, IO<Unit>> restore)
-        => write.Bind(written => IO.lift(() => {
-            _restorations.Push(restore(written));
-            return written;
-        })).Uninterrupted.OnMainThread;
+        => (from open in IO.lift(() => Fault.Unless(!_closed, RhinoReason.Unavailable, nameof(EditTransaction)))
+            from written in write
+            from registered in IO.lift(() => _restorations.Push(IO.lift(() => restore(written)).Flatten()))
+            select written).Uninterrupted.OnMainThread;
+
+    internal IO<T> Hold<T>(IO<T> acquire) where T : IDisposable => Scopes.Acquired(acquire).Scoped(Some(_scope));
 }

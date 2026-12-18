@@ -22,7 +22,9 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
         }
     }
 
-    private var hosts: [UUID: Mount] = [:]
+    private static let maximumDetachedHosts = 6
+
+    private var hosts: OrderedDictionary<UUID, Mount> = [:]
     private(set) var preferredFocus: UUID?
 
     func requestFocus(_ id: UUID, alreadySelected: Bool = false) {
@@ -36,18 +38,33 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
     func resolveFocus(_ id: UUID) { preferredFocus = preferredFocus == id ? nil : preferredFocus }
 
     func retain(_ ids: Set<UUID>) {
-        hosts = hosts.filter { id, _ in ids.contains(id) }
+        hosts.elements.forEach { id, mount in
+            switch ids.contains(id) ? nil as Mount? : mount {
+            case let retired?: retired.slot?.detach()
+            case nil: break
+            }
+        }
+        hosts.removeAll { id, _ in !ids.contains(id) }
         preferredFocus = preferredFocus.flatMap { ids.contains($0) ? $0 : nil }
     }
 
+    func pruneDetached(keeping active: Set<UUID>) {
+        let detached = hosts.elements.compactMap { id, mount in mount.slot == nil && !active.contains(id) ? id : nil }
+        let overflow = max(0, detached.count - Self.maximumDetachedHosts)
+        detached.prefix(overflow).forEach { id in hosts.removeValue(forKey: id) }
+    }
+
     func host(for id: UUID, content: ScopedHostedContent<Subview>) -> Mount {
-        switch hosts[id] {
-        case let existing?:
+        switch hosts.index(forKey: id) {
+        case let index?:
+            let existing = hosts.values[index]
+            hosts.moveSubrange(index...index, to: hosts.count)
             existing.view.rootView = content
             return existing
         case nil:
             let host = Mount(content: content)
             hosts[id] = host
+            pruneDetached(keeping: [id])
             return host
         }
     }
@@ -89,6 +106,7 @@ extension ContainerValues { @Entry fileprivate var workbenchTabID: UUID? }
     }
 
     fileprivate func detach() {
+        focusTask.take()?.cancel()
         switch host {
         case let host?:
             switch FocusRestoreStack.unwrapResponder((unsafe window)?.firstResponder) {
@@ -232,6 +250,7 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
     public var body: some View {
         let panes = layout.window.tree.leaves
         let tabs = layout.groups.values.flatMap(\.tabs)
+        let visibleTabIDs = Set(layout.window.tree.visiblePanes.compactMap { pane in layout.groups[pane]?.selected?.id })
         let selected = layout.window.activePane.flatMap { layout.groups[$0]?.selected?.id }
         let declared = ForEach(tabs) { tab in content(tab).environment(\.commandScopeDepth, tab.id == selected ? commandScopeDepth.map { $0 + 2 } : nil).containerValue(\.workbenchTabID, tab.id) }
         return Group(subviews: declared) { children in
@@ -241,7 +260,9 @@ public struct TabbedWorkbench<Pane: Hashable & Sendable, Document: Hashable & Se
             Workbench(state, panes: Array(OrderedSet(panes + layout.groups.keys))) { pane in groupView(pane, entries: entries) }.allowsSplit(permitsSplit).restoresLayout(restore).onChange(
                 of: pinned, initial: true
             ) { _, current in self.pinned = current }
-        }.observeWindow(onChange: { window.window = $0 }).onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in mounts.retain(ids) }.onChange(of: Set(layout.groups.keys)) { _, panes in
+        }.observeWindow(onChange: { window.window = $0 }).onChange(of: Set(tabs.map(\.id)), initial: true) { _, ids in mounts.retain(ids) }.onChange(of: visibleTabIDs, initial: true) {
+            _, visible in mounts.pruneDetached(keeping: visible)
+        }.onChange(of: Set(layout.groups.keys)) { _, panes in
             tabSplits = tabSplits.filter { pane, _ in panes.contains(pane) }
         }
     }

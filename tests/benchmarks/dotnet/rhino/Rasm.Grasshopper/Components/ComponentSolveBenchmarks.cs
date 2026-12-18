@@ -74,7 +74,7 @@ public class ComponentSolveBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(Grasshopper2BenchPlugIn.Loaded >> GrasshopperHost.Inert, (document, cancellation) => {
+        => _scope = RhinoBenchHost.OpenSession(Cancellation, Grasshopper2BenchPlugIn.Loaded >> GrasshopperHost.Inert, (document, cancellation) => {
             ImmutableArray<StructuralBay> primaryBays = new DeterministicLcg(419u).Generate(Items, static (rng, _) => {
                 (double span, DeterministicLcg next) = rng.NextRange(3d, 12d);
                 (double depth, DeterministicLcg afterDepth) = next.NextRange(0.3d, 1.2d);
@@ -106,7 +106,7 @@ public class ComponentSolveBenchmarks {
             _useAlternate = false;
             _ = ValidateRun(Solve(cancellation), cancellation);
             _ = ValidateRun(Solve(cancellation), cancellation);
-        }, Cancellation).Scope;
+        }).Scope;
 
     [Benchmark]
     public SolutionReport Solve() => Solve(DigestValidator.Required(_scope).Token);

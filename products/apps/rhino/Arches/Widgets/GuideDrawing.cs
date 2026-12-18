@@ -5,6 +5,7 @@ using Rasm.Geometry;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
+using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Wacton.Unicolour;
@@ -205,15 +206,29 @@ internal static class GuideDrawing {
 
     public static Widget Aimed(PointMove move, string prompt, bool facing) {
         Point3d at = facing ? move.At : move.Resolved;
+        Option<FaceHit> wall = move.Face.Filter(hit => facing && WallOpening.Walled(hit.Object, hit.Plane));
+        WidgetPart center = WidgetPart.Anchored(at);
+        Scalar unit = new Scalar.PointAt(center);
+        Plane plane = wall.Map(static hit => hit.Frame).IfNone(move.View.ConstructionPlane) with { Origin = at };
+        Widget axes = center + Trace(new Primitive.Path(ScalarPoint.On(plane, -32d * unit, 0d), ScalarPoint.On(plane, 32d * unit, 0d)), s_enclosing)
+            + Trace(new Primitive.Path(ScalarPoint.On(plane, 0d, -32d * unit), ScalarPoint.On(plane, 0d, 32d * unit)), s_enclosing);
+        Widget snap = move.Snap.Bind(held => held.At.Map(marker => (Held: held, At: marker))).Map(mark =>
+            (Widget)new WidgetPart(new Primitive.Path(mark.At)) {
+                Role = WidgetRole.Caught,
+                Style = s_ink with { Stroke = Some<WidgetPaint>(Active), Point = PointStyle.Circle, Extent = Some<Scalar>(7d) },
+            } + Label((mark.Held.Mode, mark.Held.ConstructionPoint) switch {
+                (OsnapModes.None, true) => "Construction point",
+                (OsnapModes.None, false) => "SmartTrack",
+                (var mode, _) => mode.ToString(),
+            }, mark.At, LabelPlace.Beside, Some<WidgetPaint>(Active))).IfNone(Widget.Empty);
         return (WidgetPart.Crosshair(at, 7d) with {
             Role = WidgetRole.Line,
             Style = new WidgetStyle { Width = Some<Scalar>(1.2d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always },
         })
             + new WidgetPart(new Primitive.Label(
-                move.Face.Filter(hit => facing && WallOpening.Walled(hit.Object, hit.Plane))
-                    .Map(static hit => Readout.Of($"On the wall, {Readout.Length(WallOpening.Thickness(hit.Object, hit.Frame))} thick")).IfNone(prompt),
+                wall.Map(static hit => Readout.Of($"On the wall, {Readout.Length(WallOpening.Thickness(hit.Object, hit.Frame))} thick")).IfNone(prompt),
                 at) {
                 Places = [new LabelPlace(new Vector2d(18d, -16d)) { Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Top }],
-            }) { Role = WidgetRole.Readout };
+            }) { Role = WidgetRole.Readout } + axes + snap;
     }
 }

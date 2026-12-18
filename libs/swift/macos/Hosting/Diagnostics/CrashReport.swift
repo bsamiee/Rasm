@@ -66,9 +66,13 @@ package struct CrashReport: Encodable, Hashable, Sendable {
     }
 
     private struct Header: Decodable {
-        enum CodingKeys: String, CodingKey { case bugType = "bug_type" }
+        enum CodingKeys: String, CodingKey {
+            case bugType = "bug_type"
+            case bundleID
+        }
 
         let bugType: String
+        let bundleID: String?
     }
 
     private struct Body: Decodable {
@@ -120,20 +124,8 @@ package struct CrashReport: Encodable, Hashable, Sendable {
     private static let analyticsReport = UTType("com.apple.ips")
     private static let decoder = JSONDecoder(dateDecodingStrategy: .custom { decoder in try Self.date(decoder.singleValueContainer().decode(String.self), at: decoder.codingPath) })
     private static let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isHiddenKey]
-    private static let dateTimes: [Date.ParseStrategy] = [
-        Date.ParseStrategy(
-            format: """
-                \(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \
-                \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits).\(secondFraction: .fractional(4)) \
-                \(timeZone: .iso8601(.short))
-                """, timeZone: .gmt),
-        Date.ParseStrategy(
-            format: """
-                \(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits) \
-                \(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits) \
-                \(timeZone: .iso8601(.short))
-                """, timeZone: .gmt)
-    ]
+    private static let dateTime = Date.ISO8601FormatStyle(dateTimeSeparator: .space)
+    private static let launchResolutionInMicroseconds: UInt64 = 100
 
     package let url: URL
     package let kind: Kind
@@ -173,18 +165,22 @@ extension CrashReport {
             let end = data.firstIndex(of: UInt8(ascii: "\n")) ?? data.endIndex
             let header = try DecodingError.converting(at: []) { try decoder.decode(Header.self, from: data[..<end]) }
             let payload = try DecodingError.converting(at: []) { try header.bugType == "309" ? decoder.decode(Body.self, from: data[end...].dropFirst()) : nil }
-            return payload.flatMap { body in
+            return try payload.flatMap { body throws(DecodingError) -> Self? in
+                guard (body.isSimulated ?? 0) == 0 else { return nil }
+                let bundleIdentifier = body.bundleInfo?[kCFBundleIdentifierKey as String]
+                guard header.bundleID == nil || bundleIdentifier == nil || header.bundleID == bundleIdentifier else {
+                    throw .dataCorrupted(.init(codingPath: [Header.CodingKeys.bundleID], debugDescription: "Conflicting bundle identifiers"))
+                }
                 let images = body.usedImages ?? []
-                return (body.isSimulated ?? 0) == 0
-                    ? Self(
-                        url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch, name: body.procName, executable: body.procPath, coalition: body.coalitionName,
-                        bundleIdentifier: body.bundleInfo?[kCFBundleIdentifierKey as String], event: nil, exception: body.exception, termination: body.termination,
-                        applicationSpecificInformation: body.asi, virtualMemoryRegionInfo: body.vmRegionInfo,
-                        faultingThread: body.threads?.firstNonNil(\.frames)?.map { frame in
-                            Frame(
-                                image: images.indices.contains(frame.imageIndex) ? images[frame.imageIndex].name : nil, imageOffset: frame.imageOffset, symbol: frame.symbol,
-                                symbolLocation: frame.symbolLocation)
-                        }) : nil
+                return Self(
+                    url: file, kind: .crash, date: body.captureTime, pid: body.pid, launched: body.procLaunch, name: body.procName, executable: body.procPath, coalition: body.coalitionName,
+                    bundleIdentifier: bundleIdentifier ?? header.bundleID, event: nil, exception: body.exception, termination: body.termination,
+                    applicationSpecificInformation: body.asi, virtualMemoryRegionInfo: body.vmRegionInfo,
+                    faultingThread: body.threads?.firstNonNil(\.frames)?.map { frame in
+                        Frame(
+                            image: images.indices.contains(frame.imageIndex) ? images[frame.imageIndex].name : nil, imageOffset: frame.imageOffset, symbol: frame.symbol,
+                            symbolLocation: frame.symbolLocation)
+                    })
             }
         case (_, let kind?) where kind != .crash:
             let lines = String(decoding: data.prefix(max(1, headerScanLimit)), as: UTF8.self).matches(of: /^([^:\n]+):[ \t]*(.*)$/.anchorsMatchLineEndings())
@@ -216,27 +212,37 @@ extension CrashReport {
     }
 
     private static func date(_ text: String, at path: [any CodingKey]) throws(DecodingError) -> Date {
-        let parsed: [Result<Date, any Error>] = dateTimes.map { strategy in Result { try strategy.parse(text) } }
-        return switch parsed.firstNonNil({ read in read[case: \.success] }) {
+        switch text.wholeMatch(of: dateTime)?.output {
         case let date?: date
-        case nil: throw .dataCorrupted(DecodingError.Context(codingPath: path, debugDescription: "", underlyingError: parsed.last?[case: \.failure]))
+        case nil: throw .dataCorrupted(.init(codingPath: path, debugDescription: "Invalid diagnostic timestamp"))
         }
     }
 
     // --- [MATCHING]
 
     package func isWritten(by process: ProcessInstance) -> Bool {
-        pid == process.pid && (launched.map { launched in launched.timeIntervalSince1970.rounded(.down) == TimeInterval(process.started / USEC_PER_SEC) } ?? true)
+        guard pid == process.pid, let time = UInt64(exactly: ((launched ?? date).timeIntervalSince1970 * TimeInterval(USEC_PER_SEC)).rounded()) else { return false }
+        return switch (launched, kind) {
+        case (.some, _): max(time, process.started) - min(time, process.started) < Self.launchResolutionInMicroseconds
+        case (nil, .crash): false
+        case (nil, _): time >= process.started
+        }
     }
 
     package func isWritten(by bundle: Bundle) -> Bool {
         switch (executable.map(FilePath.init(_:)), bundle.executablePath.map(FilePath.init(_:))) {
-        case (let reported?, let path?):
-            switch reported.components.firstIndex(of: "*") {
-            case let marker?: bundleIdentifier == bundle.bundleIdentifier && path.ends(with: FilePath(root: nil, reported.components[marker...].dropFirst()))
-            case nil: reported == path
-            }
-        case (_, _): false
+        case (let reported?, let path?) where reported.isAbsolute && path.isAbsolute:
+            let matchesIdentifier = bundleIdentifier == bundle.bundleIdentifier
+            let reportedComponents = reported.components
+            guard let marker = reportedComponents.firstIndex(of: "*") else { return reported == path && (bundleIdentifier == nil || matchesIdentifier) }
+            let prefix = reportedComponents[..<marker]
+            let suffix = reportedComponents[reportedComponents.index(after: marker)...]
+            let components = path.components
+            let anonymizesHome = prefix.starts(with: ["Users", "USER"]) && components.first == "Users"
+            let matchesPrefix = anonymizesHome ? components.dropFirst(2).starts(with: prefix.dropFirst(2)) : components.starts(with: prefix)
+            return bundleIdentifier != nil && matchesIdentifier && !suffix.isEmpty && components.count >= reportedComponents.count && matchesPrefix
+                && path.ends(with: FilePath(root: nil, suffix))
+        default: return false
         }
     }
 

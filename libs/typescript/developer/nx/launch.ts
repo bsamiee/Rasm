@@ -28,18 +28,15 @@ const PRIVATE =
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const freshSeed = (id: string) => SecureRandom.SecureRandom.use((random) => random.intBetween(0, 2 ** SEED_BITS, { halfOpen: true })).pipe(Effect.tap((value) => Console.log(`${id} seed ${value}`)));
+
 const taskSeed = Effect.fnUntraced(function* (id: string, context: ExecutorContext) {
     const graph = yield* Effect.fromNullishOr(context.taskGraph);
     const task = yield* Effect.fromOption(Record.get(graph.tasks, id), () => new Cause.NoSuchElementError(`Missing Nx task ${id}`));
-    const hash = yield* UndefinedOr.match(task.hash, {
-        onDefined: Effect.succeed,
-        onUndefined: () =>
-            Effect.promise(() => import('nx/src/hasher/create-task-hasher')).pipe(
-                Effect.flatMap(({ createTaskHasher }) => Effect.promise(() => createTaskHasher(context.projectGraph, context.nxJsonConfiguration).hashTask(task, graph, process.env, context.root))),
-                Effect.map(Struct.get('value')),
-            ),
+    return yield* UndefinedOr.match(task.hash, {
+        onDefined: (hash) => Effect.map(decodeHash(hashArray([hash])), (value) => Number(BigInt.asUintN(SEED_BITS, value))),
+        onUndefined: () => freshSeed(id),
     });
-    return Number(BigInt.asUintN(SEED_BITS, yield* decodeHash(hashArray([hash]))));
 });
 
 const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.Type)[], seeded: Record.ReadonlyRecord<string, string>) {
@@ -138,7 +135,7 @@ const Launch = {
                       onUndefined: () => Effect.map(spawner(channels, {}), (made) => ({ spawner: made, seed: undefined, flags: [], channels })),
                       onDefined: Effect.fnUntraced(function* ({ flags = [], environment }) {
                           const seed = yield* policy.fresh === true
-                              ? SecureRandom.SecureRandom.use((random) => random.intBetween(0, 2 ** SEED_BITS, { halfOpen: true })).pipe(Effect.tap((value) => Console.log(`${id} seed ${value}`)))
+                              ? freshSeed(id)
                               : UndefinedOr.match(override, { onUndefined: () => taskSeed(id, context), onDefined: decodeSeed });
                           const seeded = UndefinedOr.match(environment, { onUndefined: Record.empty<string, string>, onDefined: (name) => ({ [name]: String(seed) }) });
                           return { spawner: yield* spawner(channels, seeded), seed, flags: flags.map((flag) => `${flag}=${seed}`), channels };

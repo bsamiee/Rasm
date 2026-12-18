@@ -57,9 +57,9 @@ public static class AppSettings {
     public static Preference<Option<(string Macro, bool Instant)>> Alias(string name)
         => Of(
             IO.lift(() => Optional(CommandAliasList.FindAlias(name)).Map(static alias => (alias.Macro, alias.Instant))),
-            entry => entry.Match(
+            entry => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Invalid, name)).Bind(_ => entry.Match(
                 Some: row => IO.lift(() => CommandAliasList.Update([new CommandAlias(name, row.Macro, row.Instant)], replaceAll: false)),
-                None: () => Calls.Accepted(() => CommandAliasList.Delete(name))));
+                None: () => Calls.Accepted(() => CommandAliasList.Delete(name)))));
 
     public static Preference<NodaTime.Duration> InstantAliasDelay { get; } =
         Of(
@@ -127,17 +127,20 @@ public static class AppSettings {
     private static readonly Preference<double> s_ctrl = Setting(static () => ModelAidSettings.CtrlNudgeKeyStep, static value => ModelAidSettings.CtrlNudgeKeyStep = value);
     private static readonly Preference<double> s_shift = Setting(static () => ModelAidSettings.ShiftNudgeKeyStep, static value => ModelAidSettings.ShiftNudgeKeyStep = value);
 
-    public static Preference<(UnitsNet.Length Nudge, UnitsNet.Length Ctrl, UnitsNet.Length Shift)> NudgeSteps(RhinoDoc doc)
-        => Of(
+    public static Preference<(UnitsNet.Length Nudge, UnitsNet.Length Ctrl, UnitsNet.Length Shift)> NudgeSteps(RhinoDoc doc) {
+        uint serial = doc.RuntimeSerialNumber;
+        IO<UnitSystem> units = IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial).Map(static open => open.ModelUnits));
+        return Of(
+            from unitSystem in units
             from nudge in s_nudge.Read
             from ctrl in s_ctrl.Read
             from shift in s_shift.Read
-            let units = doc.ModelUnits
-            select (Nudge: Quantities.From(nudge, units), Ctrl: Quantities.From(ctrl, units), Shift: Quantities.From(shift, units)),
-            steps => IO.lift(() => doc.ModelUnits).Bind(units => Preference.Swap(
-                s_nudge.Swap(Quantities.As(steps.Nudge, units)),
-                s_ctrl.Swap(Quantities.As(steps.Ctrl, units)),
-                s_shift.Swap(Quantities.As(steps.Shift, units))).Map(unit)));
+            select (Nudge: Quantities.From(nudge, unitSystem), Ctrl: Quantities.From(ctrl, unitSystem), Shift: Quantities.From(shift, unitSystem)),
+            steps => units.Bind(unitSystem => Preference.Swap(
+                s_nudge.Swap(Quantities.As(steps.Nudge, unitSystem)),
+                s_ctrl.Swap(Quantities.As(steps.Ctrl, unitSystem)),
+                s_shift.Swap(Quantities.As(steps.Shift, unitSystem))).Map(unit)));
+    }
 
     // --- [HOSTS]
 

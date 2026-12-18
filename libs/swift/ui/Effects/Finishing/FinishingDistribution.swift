@@ -47,10 +47,11 @@ public struct FinishingColorMatch: ComputeEffect {
         let table: (String) throws(RenderingError) -> any MTLTexture = { label throws(RenderingError) in
             try session.makeTexture(width: side, height: side, pixelFormat: .rgba16Float, label: label, depth: side)
         }
-        let scratch = try session.resources(of: Self.self, for: (side, bins), in: graph) { () throws(RenderingError) in
+        let scratch = try session.resources(of: Self.self, for: (side, bins), in: graph) { allocator throws(RenderingError) in
             Scratch(
-                table: try table("Finishing.ColorMatchScratch"), curve: try session.makeTexture(width: bins, height: 1, pixelFormat: .r32Float, label: "Finishing.MatchQuantile"),
-                histogram: try session.device.buffer(of: SIMD2<UInt32>.self, count: bins, label: "Finishing.MatchHistogram"))
+                table: try allocator.texture(width: side, height: side, pixelFormat: .rgba16Float, label: "Finishing.ColorMatchScratch", depth: side),
+                curve: try allocator.texture(width: bins, height: 1, pixelFormat: .r32Float, label: "Finishing.MatchQuantile"),
+                histogram: try allocator.buffer(of: SIMD2<UInt32>.self, count: bins, label: "Finishing.MatchHistogram"))
         }
         let lattice = try table("Finishing.ColorMatch")
         try scratch.curve.validateWrite(inputs: [source, reference], device: graph.commandQueue.device, matchingSize: false)
@@ -119,12 +120,12 @@ public struct FinishingStipple: ComputeEffect, Equatable {
         let (width, height) = (source.width, source.height)
         let pixels = width * height
         try RenderingError.require(dotCount <= pixels, .capacity(dotCount, limit: pixels))
-        let storage = try session.resources(of: Self.self, for: (width, height, dotCount, seed), in: graph) { () throws(RenderingError) in
+        let storage = try session.resources(of: Self.self, for: (width, height, dotCount, seed), in: graph) { allocator throws(RenderingError) in
             Storage(
-                positions: try session.device.buffer(of: SIMD2<Float>.self, count: dotCount, label: "Finishing.StippleSeeds"),
-                arguments: try session.seedArguments(MTLSize(width: dotCount, height: 1, depth: 1), label: "Finishing.StippleArguments"),
-                cells: try session.device.buffer(of: UInt32.self, count: pixels, label: "Finishing.StippleIndex"),
-                sums: try session.device.buffer(of: UInt32.self, count: dotCount * 6, label: "Finishing.StippleSums"))
+                positions: try allocator.buffer(of: SIMD2<Float>.self, count: dotCount, label: "Finishing.StippleSeeds"),
+                arguments: try allocator.seedArguments(MTLSize(width: dotCount, height: 1, depth: 1), label: "Finishing.StippleArguments"),
+                cells: try allocator.buffer(of: UInt32.self, count: pixels, label: "Finishing.StippleIndex"),
+                sums: try allocator.buffer(of: UInt32.self, count: dotCount * 6, label: "Finishing.StippleSums"))
         }
         let (seedTarget, neighbors, field) = try EffectLibrary.jumpFlood(width: width, height: height, session: session, in: graph)
         let columns = min(width, max((dotCount + height - 1) / height, Int((Double(dotCount) * Double(width) / Double(height)).squareRoot().rounded(.up))))

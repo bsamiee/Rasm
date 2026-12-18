@@ -86,12 +86,10 @@ public closed record CageControl {
             Curves curves => [curves.Origin, curves.Target],
             Surfaces surfaces => [surfaces.Origin, surfaces.Target],
         };
-        return Calls.OnGeometry(guides, Scopes.Acquired(this is Curves { Origin: NurbsCurve origin, Target: NurbsCurve target } && localizers.IsEmpty
+        Seq<CageLocalizer> effective = this is Volume volume ? volume.Definition.Localizers + localizers : localizers;
+        return Calls.OnGeometry(guides, Scopes.Acquired(this is Curves { Origin: NurbsCurve origin, Target: NurbsCurve target } && effective.IsEmpty
             ? Calls.Of(() => new MorphControl(origin, target))
-            : IO.lift(() => Calls.Each(localizers, static (region, index) => Fault.Unless(
-                    region.SupportDistance >= 0d && region.FalloffDistance > 0d && RhinoMath.IsValidDouble(region.SupportDistance + region.FalloffDistance),
-                    RhinoReason.OutOfRange, region, index))
-                .Bind(_ => Shaped(localizers, guides)))));
+            : IO.lift(() => CageDefinition.ValidatedLocalizers(effective).Bind(validated => Shaped(validated, guides)))));
     }
 
     private unsafe Fin<MorphControl> Shaped(Seq<CageLocalizer> localizers, Seq<GeometryBase> guides) {
@@ -138,7 +136,11 @@ public sealed record CageDefinition {
 
     public bool Rational { get; }
 
-    private Seq<byte> Localizers { get; init; } = [];
+    public Seq<CageLocalizer> Localizers { get; private init; } = [];
+
+    public bool HasRetainedLocalizers => !RetainedLocalizers.IsEmpty;
+
+    private Seq<byte> RetainedLocalizers { get; init; } = [];
 
     public static Fin<CageDefinition> From(Box reference, BezierVolume volume) {
         static Fin<CageDirection> Bezier(int degree) => CageDirection.Validated(degree + 1, degree + 1);
@@ -178,18 +180,35 @@ public sealed record CageDefinition {
                 => Fault.Unless(!points.IsEmpty && !direction.Knots.IsEmpty, RhinoReason.Mismatched, ((CageAxis)index, nameof(CageDirection.Knots))))
                 .Map(static _ => unit);
 
-    public CageDefinition WithoutLocalizers() => this with { Localizers = [] };
+    internal static Fin<Seq<CageLocalizer>> ValidatedLocalizers(Seq<CageLocalizer> localizers)
+        => Calls.Each(localizers, static (region, index) => Fault.Unless(
+                region.SupportDistance >= 0d && region.FalloffDistance > 0d && RhinoMath.IsValidDouble(region.SupportDistance + region.FalloffDistance),
+                RhinoReason.OutOfRange, region, index).Map(_ => region));
+
+    public Fin<CageDefinition> WithLocalizers(Seq<CageLocalizer> localizers)
+        => ValidatedLocalizers(localizers).Map(validated => this with { Localizers = validated, RetainedLocalizers = [] });
+
+    public Fin<CageDefinition> WithAddedLocalizers(Seq<CageLocalizer> localizers)
+        => ValidatedLocalizers(localizers).Map(validated => this with { Localizers = Localizers + validated });
+
+    public CageDefinition WithoutLocalizers() => this with { Localizers = [], RetainedLocalizers = [] };
 
     // --- [GEOMETRY]
 
     public static unsafe IO<CageDefinition> Read(GeometryBase cage)
-        => Lattice(cage.ObjectType, (points, knots, localizers) => found =>
-            ModelingNative.rhino_cage_read((void*)Interop.NativeGeometryConstPointer(cage), found, (void*)points, (void*)knots, (void*)localizers), [cage]);
+        => Calls.OnGeometry([cage],
+            (from definition in Lattice(cage.ObjectType, (points, knots) => found =>
+                 ModelingNative.rhino_cage_read((void*)Interop.NativeGeometryConstPointer(cage), found, (void*)points, (void*)knots, localizers: null), [cage])
+             from retained in use(static () => new SimpleArrayByte())
+             from decoded in IO.lift(() => Native.Rows<rhino_localizer, Fin<CageLocalizer>>(cage.ObjectType, RaisedLocalizer, rows =>
+                 ModelingNative.rhino_cage_localizers_read((void*)Interop.NativeGeometryConstPointer(cage), *rows, (void*)retained.NonConstPointer()), cage, retained)
+                 .Bind(static rows => rows.Traverse(identity).As()))
+             select definition with { Localizers = decoded, RetainedLocalizers = toSeq(retained.ToArray()) }).Bracket());
 
     public unsafe IO<CageDefinition> Refine(CageAxis axis, double knot, int multiplicity = 1)
-        => Lattice(this, (points, knots, _) => found => Lower(definition =>
+        => Lattice(this, (points, knots) => found => Lower(definition =>
                 ModelingNative.rhino_cage_refine((rhino_cage_definition*)definition, (int)axis, knot, multiplicity, found, (void*)points, (void*)knots)), [])
-            .Map(refined => refined with { Localizers = Localizers });
+            .Map(refined => refined with { Localizers = Localizers, RetainedLocalizers = RetainedLocalizers });
 
     public unsafe IO<NurbsSurface> Section(CageAxis axis, double parameter)
         => IO.lift(() => Native.Geometry<NurbsSurface>(this, surface => Lower(definition =>
@@ -197,15 +216,22 @@ public sealed record CageDefinition {
 
     // --- [MARSHALING]
 
-    private static IO<CageDefinition> Lattice(object subject, Func<nint, nint, nint, NativeEntry<rhino_cage>> read, Seq<GeometryBase> held)
+    private static IO<CageDefinition> Lattice(object subject, Func<nint, nint, NativeEntry<rhino_cage>> read, Seq<GeometryBase> held)
         => Calls.OnGeometry(held,
             (from points in use(static () => new SimpleArrayDouble())
              from knots in use(static () => new SimpleArrayDouble())
-             from localizers in use(static () => new SimpleArrayByte())
              from dimensions in IO.lift(()
-                 => Native.Value(subject, read(points.NonConstPointer(), knots.NonConstPointer(), localizers.NonConstPointer()), held, points, knots, localizers))
+                 => Native.Value(subject, read(points.NonConstPointer(), knots.NonConstPointer()), held, points, knots))
              from raised in IO.lift(() => Raised(dimensions, points.ToArray(), knots.ToArray()))
-             select raised with { Localizers = toSeq(localizers.ToArray()) }).Bracket());
+             select raised).Bracket());
+
+    private static Fin<CageLocalizer> RaisedLocalizer(rhino_localizer lowered)
+        => Conversions.Known(lowered.kind).Bind(kind => (kind switch {
+            rhino_localizer_kind.sphere => Fin.Succ<LocalizerShape>(new LocalizerShape.Sphere(lowered.shape.center)),
+            rhino_localizer_kind.cylinder => Fin.Succ<LocalizerShape>(new LocalizerShape.Cylinder(lowered.shape.axis)),
+            rhino_localizer_kind.plane => Fin.Succ<LocalizerShape>(new LocalizerShape.HalfSpace(lowered.shape.plane.Origin, lowered.shape.plane.ZAxis)),
+            rhino_localizer_kind.control or rhino_localizer_kind.box or rhino_localizer_kind.convex => Fault.Of(RhinoReason.Unsupported, kind),
+        }).Map(shape => new CageLocalizer(shape, lowered.support_distance, lowered.falloff_distance)));
 
     private static Fin<CageDefinition> Raised(rhino_cage dimensions, double[] points, double[] knots) {
         int s = dimensions.order[0] + dimensions.cv_count[0] - 2;
@@ -227,7 +253,7 @@ public sealed record CageDefinition {
         ReadOnlySpan<double> knots = [.. R.Knots, .. S.Knots, .. T.Knots];
         fixed (double* first = coordinates)
         fixed (double* parameters = knots)
-        fixed (byte* archive = Localizers.AsSpan()) {
+        fixed (byte* archive = RetainedLocalizers.AsSpan()) {
             rhino_cage_definition definition = new() {
                 dimensions = dimensions,
                 homogeneous_points = first,
@@ -235,7 +261,7 @@ public sealed record CageDefinition {
                 knots = parameters,
                 knot_count = (nuint)knots.Length,
                 localizers = archive,
-                localizer_size = (nuint)Localizers.Count,
+                localizer_size = (nuint)RetainedLocalizers.Count,
             };
             return entry((nint)(&definition));
         }

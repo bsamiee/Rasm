@@ -100,11 +100,17 @@ public closed record Notice {
     private static IO<Unit> Trayed(Tray tray)
         => from indicator in Scopes.Acquired(IO.lift(() => new Eto.Forms.TrayIndicator { Title = tray.Presentation.Text }), static tray => IO.lift(tray.Dispose).OnMainThread)
            from themed in tray.Presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => indicator.Image = frames)).As()
-           from menu in new CommandMenu<IO<Unit>>(tray.Groups, static (_, action) => action).Create
-           from assigned in IO.lift(() => indicator.Menu = menu)
-           from activated in tray.Primary.Filter(static primary => primary.Presentation.Platforms.IsCurrent).Traverse(primary =>
+           let primary = tray.Primary.Filter(static run => run.Presentation.Platforms.IsCurrent)
+           let configured = new CommandMenu<IO<Unit>>(tray.Groups, static (_, action) => action)
+           let hasMenu = !configured.Entries.IsEmpty
+           let inMenu = hasMenu && OperatingSystem.IsMacOS()
+           let arranged = inMenu ? configured with { Groups = primary.Map<CommandItem<IO<Unit>>>(static run => run).ToSeq().Cons(tray.Groups) } : configured
+           from menu in Conversions.Present(hasMenu, arranged).Traverse(static menu => menu.Create).As()
+           from assigned in menu.Traverse(held => Scopes.Changed(() => indicator.Menu, next => indicator.Menu = next, held)).As()
+           from activated in primary.Filter(_ => !inMenu).Traverse(run =>
                HostEvent.Of<EventArgs>(h => indicator.Activated += h, h => indicator.Activated -= h)
-                   .Within(_ => primary.Read(Optional(RhinoDoc.ActiveDoc)).Bind(state => when(state.Enabled, primary.Action).As()), Delivery.Started)).As()
+                   .Within(_ => IO.lift(static () => Optional(RhinoDoc.ActiveDoc).Filter(static doc => !doc.IsClosing && !doc.IsHeadless))
+                       .Bind(doc => when(Condition.Applies(run.Enabled, doc), run.Action).As()).OnMainThread, Delivery.Started)).As()
            from shown in IO.lift(indicator.Show)
            select unit;
 }
@@ -112,14 +118,15 @@ public closed record Notice {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class Writers(IO<Unit> clear) {
-    private readonly Atom<Seq<(object Holder, IO<Unit> Write)>> _held = Atom(Seq<(object Holder, IO<Unit> Write)>());
+    private readonly Ref<Seq<(object Holder, IO<Unit> Write)>> _held = Ref(Seq<(object Holder, IO<Unit> Write)>());
 
     internal IO<Unit> Held(IO<Unit> write)
-        => Scopes.Acquired(IO.lift(static () => new object()).Bind(holder => _held.SwapIO(held => (holder, write).Cons(held)).Map(_ => holder)), holder =>
-                _held.SwapIO(held => held.Filter(other => !ReferenceEquals(other.Holder, holder)).Strict())
-                    .Bind(held => held.Head.Map(static top => top.Write).IfNone(clear))
+        => Scopes.Acquired(IO.lift(static () => new object()).Bind(holder => _held.Exchange(held => (holder, write).Cons(held)).Map(_ => holder)), holder =>
+                _held.Exchange(held => held.Filter(other => !ReferenceEquals(other.Holder, holder)).Strict())
+                    .Bind(prior => when(prior.Head.Exists(top => ReferenceEquals(top.Holder, holder)),
+                        IO.lift(() => _held.Value.Head.Map(static top => top.Write).IfNone(clear)).Flatten()).As())
                     .OnMainThread)
-            .Bind(_ => write);
+            .Bind(_ => write).BracketFail().OnMainThread;
 
     internal bool Leads(IO<Unit> write) => _held.Value.Head.Exists(top => ReferenceEquals(top.Write, write));
 }

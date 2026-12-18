@@ -16,7 +16,7 @@ Files of the Python workspace and the change each owns:
 |  [06]   | `.config/python/<distribution>/<import-path>`  | Tracked relative link from a projection root to one distribution's folder              |
 |  [07]   | `.gitattributes`                               | `symlink=dir` on every projection link                                                 |
 |  [08]   | `<extension>/blender_manifest.toml`            | Extension id, version, type, minimum Blender version, permissions, license             |
-|  [09]   | `tests/support/python/testing/`                | `rasm-testing`: `pytest11` plugin per extra, Hypothesis profiles                       |
+|  [09]   | `tests/support/python/testing/`                | `rasm-testing` fixture plugin, optional fixtures, Hypothesis profiles                   |
 |  [10]   | `tests/support/python/blender_host/`           | `rasm-blender-host`: in-Blender runner, host fixtures, probe extension                 |
 |  [11]   | `<script>.py`, `<script>.py.lock`              | PEP 723 script requirements and their lock                                             |
 |  [12]   | `products/developer/nx/python/`                | `@rasm/nx-python` plugin, `bench` executor, version actions                            |
@@ -145,7 +145,7 @@ Distribution rules:
 - Root `LICENSE` covers private members, which hold no `license`, `authors`, `readme`, `[project.urls]`, `LICENSE`, or `README.md`
 - Members without `[build-system]` are virtual (suites, benchmarks, extensions): uv installs their dependencies and never builds them
 - Dependency rows hold a comment naming what the package supplies
-- Entry points name modules by import name, and plugins register under `pytest11` or `refurb.plugins`
+- Entry points name modules by import name. Pytest discovers `pytest11` and Refurb discovers `refurb.plugins`
 - Stub distributions take the target name with suffix `-stubs`, and those of native modules run `pybind11-stubgen` in `hatch_build.py`
 
 Blender extension manifests:
@@ -272,11 +272,12 @@ Commands:
 
 Suites, support distributions, and Blender host runs:
 - Test projects are virtual members at `tests/<source path>` named `<subject>-tests`, with `test_*.py` at project root and no `__init__.py`
-- Shared fixtures sit in `tests/support/python/` distributions as `pytest11` plugins, and test modules import no other test module
+- Shared fixture plugins sit in `tests/support/python/` distributions, and test modules import no other test module
 - Leaf suites alone hold a `conftest.py`, and no ancestor `conftest.py` spans members of both roots
 - Support distributions sit at `tests/support/python/<name>/` under namespace `rasm`, mapped as libraries
 - Each root's `test` group installs `rasm-testing`, which holds heavy libraries in extras
-- `rasm.testing.plugin` loads the `rasm_<extra>` plugin of each installed extra, and suites name `rasm-testing[<extra>]` to receive it
+- Pytest discovers `rasm.testing.plugin` through `pytest11`. It loads compatible extras from `pytest11.optional`. Suites name `rasm-testing[<extra>]` to receive those fixtures
+- With autoload disabled, pass `-p rasm_testing` before using an extra's command-line options. A base plugin loaded after option parsing can supply fixtures only
 - `rasm.testing.plugin` layers profiles `default` and `thorough` on Hypothesis's own, and `--hypothesis-profile thorough` selects the wider one
 - `rasm-blender-pytest` installs the packed archive once in an isolated offline Blender profile and runs pytest inside it with `-p rasm_blender_host`
 - `test-host` keeps failure reports under `.artifacts/test/blender` and removes scratch after a pass. Set `artifactsPath` or `BLENDER_TEST_ARTIFACTS` to keep successful reports too

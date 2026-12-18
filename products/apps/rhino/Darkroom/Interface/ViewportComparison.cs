@@ -58,7 +58,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             from catalog in Listed(owner, active.Mode.Id, session.IsSome)
             select new ViewportComparison(owner, active.Target, active.ViewportId, active.Mode, catalog) { Session = session }).OnMainThread;
 
-    private static IO<(ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Mode)> CurrentOf(RhinoDoc doc, ViewportTarget target)
+    internal static IO<(ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Mode)> CurrentOf(RhinoDoc doc, ViewportTarget target)
         => Viewports.With(doc, target, row => use(Calls.Of(() => row.Viewport.DisplayMode))
             .Map(mode => (Target: target as ViewportTarget.Id ?? new ViewportTarget.Id(row.View is RhinoPageView { ActiveDetailId: var detail }
                     && detail != Guid.Empty ? detail : row.Viewport.Id), ViewportId: row.Viewport.Id, Mode: new ViewportStyleChoice(mode.Id, mode.LocalName, None)))

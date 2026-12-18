@@ -26,17 +26,21 @@ using Rasm.UI.Plotting;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using UnitsNet;
+using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record LevelsReading(
-    Samples PictureHistogram, Samples PlainHistogram,
-    Option<Fraction> NearWhite, Seq<(UnitPoint At, int Stops)> StopLabels,
+    AxisRange Stops, Samples PictureHistogram, Samples PlainHistogram,
+    Option<Fraction> Clipped, Seq<(UnitPoint At, int Stops)> StopLabels,
     Option<(ScopeKind Kind, Scope Specification, Seq<Figure.Field> Fields)> ScopePlot) {
-    public const int NearWhiteCode = byte.MaxValue - 2;
+    public static float DisplayWhite { get; } = -float.Log2(Metering.MiddleGray);
 }
+
+internal sealed record KeptCamera(KeptGeneration Source, CameraView Camera);
 
 internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Guid SourceId { get; init; }
@@ -44,14 +48,15 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Option<GradedFrame> Previous { get; init; }
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public Option<CameraView> LiveCamera { get; init; }
+    public Option<string> LiveCameraName { get; init; }
     public Option<Guid> LiveViewport { get; init; }
     public Option<DocumentStamp> SceneStamp { get; init; }
     internal (long Model, long Cameras) PlanRevision { get; init; }
     internal HashMap<Guid, long> PlanPorts { get; init; }
     public Option<Tolerances> Tolerance { get; init; }
-    public HashMap<Guid, CameraView> Prints { get; init; }
+    public HashMap<Guid, KeptCamera> Prints { get; init; }
     public Option<float> HighlightStops { get; init; }
-    public Samples PlainHistogram { get; init; } = new(ReadOnlyMemory<float>.Empty);
+    public Option<Angle> Accent { get; init; }
     public HashMap<Guid, MeasuredValue.Reach> Reaches { get; init; }
     public Option<LevelsReading> Levels { get; init; }
     public Option<ToneField.Grid> Tones { get; init; }
@@ -99,10 +104,10 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     private static readonly ConditionalWeakTable<RhinoDoc, StateReading<PictureReading>> s_readings = [];
 
-    public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view, IO<Seq<LookLibrary>> looks)
-        => s_readings.GetValue(doc, target => Reading(target, view, looks, PictureCache.Of(target)));
+    public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view)
+        => s_readings.GetValue(doc, target => Reading(target, view, PictureCache.Of(target)));
 
-    private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<DarkroomView> view, IO<Seq<LookLibrary>> looks, PictureCache cache) {
+    private static StateReading<PictureReading> Reading(RhinoDoc doc, StateSource<DarkroomView> view, PictureCache cache) {
         StateSource<EffectChain> stacks = StackEffect.Of<DarkroomEffect>(doc);
         StateReading<Option<(Guid Viewport, CameraView Camera)>> live = CameraSource.Live(doc, new ViewportTarget.Active());
         Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
@@ -158,10 +163,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         IO<PictureReading> read =
             from shown in view.Read.Map(static views => views.Head.IfNone(static () => new DarkroomView()))
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
-            from library in shown.Proof.Exists(static proof => proof is PicturePreview.Look) && !shown.Plain
-                ? looks.Map(static libraries => libraries.Head.IfNone(LookLibrary.Empty))
-                : IO.pure(LookLibrary.Empty)
-            let displayed = shown.ViewportComparison.IsSome ? stack : shown.DisplayGrade(stack, library)
+            let displayed = shown.ViewportComparison.IsSome ? stack : shown.DisplayGrade(stack)
             from held in atomicIO(() => slot.Value.Map(static owned => owned.Value))
             from local in QueueRun.Capture(doc).Bind(found => found.IsSome ? IO.pure(found) : RenderSession.Latest(new Renderer.Current(), Some(doc)))
             from session in local.Map(static found => IO.pure(Some(found))).IfNone(() =>
@@ -174,9 +176,14 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             let inProgress = state.Exists(static item => item.State.Status is RenderStatus.Rendering or RenderStatus.Paused)
                 || stopped.Exists(item => shown.DismissedStop != Some(item.Id) && held.Exists(opened => opened.Id == item.Id))
             let browsing = shown.Entry.Filter(_ => !inProgress)
-            from saved in browsing.Traverse(entry => RenderQueue.Contains(doc, entry).Bind(present => present
-                ? KeptFrames.Pair(entry, shown.Moment)
-                : IO.pure((Current: Option<KeptGeneration>.None, Previous: Option<KeptGeneration>.None)))).As()
+            from saved in browsing.Traverse(entry => {
+                var empty = IO.pure((Current: Option<KeptGeneration>.None, Previous: Option<KeptGeneration>.None));
+                return shown.PinnedPrints.Values.Take(1).Any(kept => kept.Entry == entry)
+                    ? shown.PinnedPrints.Find(shown.Moment).Match(
+                        Some: kept => KeptFrames.Pair(entry, shown.Moment, Some(kept)),
+                        None: () => empty)
+                    : RenderQueue.Contains(doc, entry).Bind(present => present ? KeptFrames.Pair(entry, shown.Moment) : empty);
+            }).As()
             from selected in saved.Match(
                 Some: pair => pair.Current.Match(
                     Some: kept => held.Filter(prior => prior.Kept == Some(kept))
@@ -206,11 +213,15 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from tolerances in Tolerances.Read(doc)
             from active in live.Read
             let result = picture.IfNone(static () => new PictureReading(None))
-            from sheets in IO.lift(() => result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>())).OnMainThread
+            from projection in IO.lift(() => (
+                Sheets: result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()),
+                Name: active.Bind(current => Optional(doc.Views.ActiveView).Filter(viewport => viewport.ActiveViewportID == current.Viewport)
+                    .Bind(static viewport => Optional(viewport.ActiveViewport.Name)).Filter(static name => !string.IsNullOrWhiteSpace(name))))).OnMainThread
             select result with {
-                Sheets = sheets,
+                Sheets = projection.Sheets,
                 Previous = previous,
                 LiveCamera = active.Map(static current => current.Camera),
+                LiveCameraName = projection.Name,
                 LiveViewport = active.Map(static current => current.Viewport),
                 SceneStamp = stamp,
                 PlanRevision = plan.Value,
@@ -222,7 +233,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             };
         return new StateReading<PictureReading>(
             IO.env.Bind(scope => IO.liftVAsync(() => cache.Reading.Writer.WriteAsync(unit, scope.Token).ToUnit())
-                .Bind(_ => read.Bracket().Scoped(Some(scope)).Ensuring(IO.lift(() => ignore(cache.Reading.Reader.TryRead(out _))))).Uninterrupted),
+                .Using(_ => read.Scoped(Some(scope)), _ => IO.lift(() => ignore(cache.Reading.Reader.TryRead(out _))))),
             Source.merge(view.Changed, stacks.Changed, cache.Changed, arrived.Source,
                 model.Feed, cameras.Feed, projections.Feed, KeptFrames.Changed.Signal().Feed, RenderQueue.Marks.Choose(serial =>
                     Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Feed,
@@ -271,7 +282,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                select requested.Bind(grade => current.Measured
                    .Filter(found => found.Grade == grade)
                    .Bind(static found => found.Levels))
-                   .Map(levels => picture with { Levels = Some(levels) }).IfNone(picture);
+                   .Map(levels => picture with { Levels = Some(levels) })
+                   .IfNone(() => requested.IsSome ? picture with { Levels = None } : picture);
 
         public IO<Unit> Measure(GradedFrame frame, IO<Unit> arrived)
             => _requests.Source.ReduceIO(unit, (_, _) =>
@@ -300,18 +312,31 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private static readonly ColorEncoding s_linearDisplay = new(ColorEncoding.Srgb.Gamut, new Transfer.Linear());
     private static readonly float s_labelHeadroom = ScopeKind.Stops.High;
 
-    private static IO<PictureReading> Plain(GradedFrame proxy, PictureReading picture)
-        => IO.lift(ScopeKind.Histogram.Scoped(picture.Working)).Bind(histogram => {
-            PixelPass.Frame input = new();
-            PixelPass.Measured levels = new(input, new Measurement.Percentiles(0.01f, ScopeKind.HighlightQuantile, Some(picture.Working)));
-            PixelPass.Measured bars = new(input, new Measurement.Scope(histogram));
-            return use(proxy.Run(EffectChain.Empty, proxy.Extent, [levels, bars]), static ran => ran.Picture.Dispose())
-                .Map(ran => picture with {
-                    HighlightStops = ran.Measured.Find(levels).Bind(static result => result is MeasuredValue.Levels { High: > 0f and < float.PositiveInfinity } sample
-                        ? Some(float.Log2(sample.High / Metering.MiddleGray)) : None),
-                    PlainHistogram = Histogram(ran.Measured, bars),
-                }).Bracket();
-        });
+    private static readonly Fin<Scope> s_histogram = ScopeKind.Histogram.Scoped(s_linearDisplay.Gamut);
+
+    private static IO<PictureReading> Plain(GradedFrame proxy, PictureReading picture) {
+        PixelPass.Frame frame = new();
+        PixelPass.Measured levels = new(frame, new Measurement.Percentiles(0.01f, ScopeKind.HighlightQuantile, Some(picture.Working)));
+        PixelPass signal = Unassociated(frame.Converted(new ColorEncoding(picture.Working, new Transfer.Linear()), ColorEncoding.Srgb));
+        PixelPass.Measured colors = new(signal, new Measurement.ChromaticProfile(ColorEncoding.Srgb.Gamut, [
+            new ChromaticBand(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing), new ChromaticWeight.Powered(1f, 1f)),
+        ]));
+        return use(proxy.Run(EffectChain.Empty, proxy.Extent, [levels, colors]), static ran => ran.Picture.Dispose())
+            .Map(ran => picture with {
+                HighlightStops = ran.Measured.Find(levels).Bind(static result => result is MeasuredValue.Levels { High: > 0f and < float.PositiveInfinity } sample
+                    ? Some(float.Log2(sample.High / Metering.MiddleGray)) : None),
+                Accent = ran.Measured.Find(colors).Bind(static reading => reading is MeasuredValue.ChromaticProfile { MeanChroma: > 7f / byte.MaxValue } profile
+                    ? profile.Bands.Head.Bind(Hue) : None),
+            }).Bracket();
+    }
+
+    private static Option<Angle> Hue(Vector3 rgb) {
+        float peak = float.Max(rgb.X, float.Max(rgb.Y, rgb.Z));
+        return peak is > 0f and < float.PositiveInfinity
+            ? Some(new Unicolour(ColourSpace.Rgb, float.Max(0f, rgb.X / peak), float.Max(0f, rgb.Y / peak), float.Max(0f, rgb.Z / peak)).Oklch.H)
+                .Filter(double.IsFinite).Map(static hue => Angle.FromDegrees(hue))
+            : None;
+    }
 
     private IO<PictureReading> Graded(GradedFrame proxy, EffectChain stack, Option<ScopeKind> scope, bool includeTones) {
         Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Func<HashMap<PixelPass.Measured, MeasuredValue>, PictureReading> Value)> Select(EffectGraph graph) {
@@ -322,25 +347,31 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             PixelPass surface = light.Converted(sceneEncoding.Encoding, sceneLinear).Exposed(-s_labelHeadroom);
             Option<PixelPass.Measured> display = includeTones ? Some(new PixelPass.Measured(linear, new Measurement.Tones(s_grid, s_linearDisplay.Gamut, 0.12f, 0.88f))) : None;
             PixelPass.Measured scene = new(surface, new Measurement.Tones(s_grid, sceneLinear.Gamut, 0f, 1f));
-            PixelPass.Measured clipping = new(picture,
-                new Measurement.Clipping(new LevelRange(float.NegativeInfinity, (float)LevelsReading.NearWhiteCode / byte.MaxValue)));
-            return from histogram in ScopeKind.Histogram.Scoped(s_linearDisplay.Gamut)
+            PixelPass.Measured clipping = new(linear, new Measurement.Clipping(new LevelRange(float.NegativeInfinity, 1f)));
+            return from baseline in graph.AtStage(EffectStage.Formation)
+                   from histogram in s_histogram
                    from plot in scope.Filter(static shown => shown != ScopeKind.Histogram).Traverse(static shown => shown.Scoped(s_linearDisplay.Gamut)).As()
-                   let bars = new PixelPass.Measured(linear, new Measurement.Scope(histogram))
+                   let signal = Unassociated(linear)
+                   let bars = new PixelPass.Measured(signal, new Measurement.Scope(histogram))
+                   let reference = ReferenceEquals(baseline.Root, graph.Root)
+                       ? bars
+                       : new PixelPass.Measured(Unassociated(baseline.Root.Converted(baseline.Context.Encoding, s_linearDisplay)), new Measurement.Scope(histogram))
                    let field = plot.Map(kind => new PixelPass.Measured(kind switch {
-                       Scope.Histogram or Scope.Chromaticity => linear,
-                       Scope.Waveform or Scope.Vectorscope => picture,
+                       Scope.Histogram or Scope.Chromaticity => signal,
+                       Scope.Waveform or Scope.Vectorscope => Unassociated(picture),
                    }, new Measurement.Scope(kind)))
-                   let requests = display.ToSeq() + Seq(clipping, bars) + scope.Map(_ => scene).ToSeq() + field.ToSeq()
+                   let requests = display.ToSeq() + Seq(clipping, bars, reference).Distinct() + scope.Map(_ => scene).ToSeq() + field.ToSeq()
                    select (graph.Root, requests, new Func<HashMap<PixelPass.Measured, MeasuredValue>, PictureReading>(readings => {
-                       Samples measured = Histogram(readings, bars);
-                       double pixels = MemoryMarshal.ToEnumerable(measured.Values).Sum(static value => (double)value);
-                       Option<Fraction> nearWhite = readings.Find(clipping).Bind(result => result is MeasuredValue.Clipped clipped && pixels > 0d
-                           ? Some(Fraction.Clamped((float)(clipped.AboveAny / pixels))) : None);
+                       ReadOnlyMemory<float> measured = Histogram(readings, bars);
+                       ReadOnlyMemory<float> ungraded = Histogram(readings, reference);
+                       double pixels = MemoryMarshal.ToEnumerable(measured).Sum(static value => (double)value);
+                       Option<Fraction> clipped = readings.Find(clipping).Bind(result => result is MeasuredValue.Clipped counts && pixels > 0d
+                           ? Some(Fraction.Clamped((float)(counts.AboveAny / pixels))) : None);
+                       (AxisRange stops, int bins) = ScopeWindow(measured, ungraded);
                        return this with {
                            LutOmitted = graph.Omitted.Strict(),
                            Tones = display.Bind(readings.Find).Bind(static result => result is MeasuredValue.Tones tones ? Some(tones.Grid) : Option<ToneField.Grid>.None),
-                           Levels = Some(new LevelsReading(measured, PlainHistogram, nearWhite,
+                           Levels = Some(new LevelsReading(stops, Window(measured, bins), Window(ungraded, bins), clipped,
                                readings.Find(scene).ToSeq().Bind(static result => result is MeasuredValue.Tones tones ? Labels(tones.Grid) : Seq<(UnitPoint, int)>()),
                                ScopePlot(readings, plot, field))),
                        };
@@ -361,9 +392,27 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             .Map(static ran => ran.Value(ran.Measured)).Bracket();
     }
 
-    private static Samples Histogram(HashMap<PixelPass.Measured, MeasuredValue> readings, PixelPass.Measured bars)
-        => new(readings.Find(bars).Bind(static result => result is MeasuredValue.Counts counts ? counts.Planes.Last : None)
-            .Bind(static plane => plane.TryGetMemory(out ReadOnlyMemory<float> samples) ? Some(samples) : None).IfNone(ReadOnlyMemory<float>.Empty));
+    private static PixelPass Unassociated(PixelPass pass) => new PixelPass.Positional(pass, new PositionalOperation.Unpremultiply());
+
+    private static ReadOnlyMemory<float> Histogram(HashMap<PixelPass.Measured, MeasuredValue> readings, PixelPass.Measured bars)
+        => readings.Find(bars).Bind(static result => result is MeasuredValue.Counts counts ? counts.Planes.Last : None)
+            .Bind(static plane => plane.TryGetMemory(out ReadOnlyMemory<float> samples) ? Some(samples) : None).IfNone(ReadOnlyMemory<float>.Empty);
+
+    private static (AxisRange Stops, int Bins) ScopeWindow(ReadOnlyMemory<float> picture, ReadOnlyMemory<float> baseline) {
+        int whiteMark = ScopeKind.ContourInterval * int.CreateChecked(float.Ceiling(LevelsReading.DisplayWhite / ScopeKind.ContourInterval));
+        int brightBin = ValidBins(picture).Concat(ValidBins(baseline)).DefaultIfEmpty(0).Max();
+        int brightMark = ScopeKind.ContourInterval * int.CreateChecked(float.Ceiling(
+            (ScopeKind.HistogramStops.Low + (brightBin + 1f) / ScopeKind.BinsPerStop) / ScopeKind.ContourInterval));
+        float high = float.Max(whiteMark, brightMark);
+        return (AxisRange.Validated(ScopeKind.HistogramStops.Low, high).ThrowIfFail(),
+            int.CreateChecked((high - ScopeKind.HistogramStops.Low) * ScopeKind.BinsPerStop));
+
+        static IEnumerable<int> ValidBins(ReadOnlyMemory<float> histogram)
+            => MemoryMarshal.ToEnumerable(histogram).Index().Where(static bin => bin.Item > 0f).Select(static bin => bin.Index);
+    }
+
+    private static Samples Window(ReadOnlyMemory<float> counts, int bins)
+        => new(counts[..int.Min(bins, counts.Length)]);
 
     private static Seq<(UnitPoint At, int Stops)> Labels(ToneField.Grid grid) {
         int low = int.CreateChecked(ScopeKind.Stops.Low) / ScopeKind.ContourInterval;

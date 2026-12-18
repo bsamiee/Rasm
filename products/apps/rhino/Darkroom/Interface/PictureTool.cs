@@ -86,13 +86,11 @@ internal closed record PictureTool {
 }
 
 internal closed record PicturePreview {
-    internal sealed record Look(Guid Id) : PicturePreview;
     internal sealed record Chain(EffectChain Stack) : PicturePreview;
     internal sealed record Layer(Guid Id, LayerProof Mode) : PicturePreview;
 
-    internal EffectChain Applied(EffectChain stack, LookLibrary looks)
+    internal EffectChain Applied(EffectChain stack)
         => this switch {
-            Look look => looks.Resolve(Some(look.Id), stack),
             Chain chain => chain.Stack,
             Layer layer => stack.Find(layer.Id).Bind(effect => stack.Applied(new EffectEdit.Replace(effect with {
                 On = layer.Mode is not LayerProof.Bypassed,
@@ -124,6 +122,7 @@ internal closed record StripSource {
 
 internal sealed record TestBand(int Index, string Label, bool Current, Option<EffectChain> Chain, Func<DarkroomState, Fin<IO<Unit>>> Pick) {
     internal Option<Guid> Look { get; init; }
+    internal Option<Error> Refused { get; init; }
 }
 
 internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
@@ -153,16 +152,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     public Seq<TestBand> Bands(DarkroomState room) {
         QuantityFormat format = RhinoQuantities.Of(room.Document);
         return Source switch {
-            StripSource.Looks => new TestBand(0, DarkroomWords.Write(format.Culture, "Strip.Model"),
-                Current: room.ShowingModel, None, static state => DarkroomState.Write(state.Document, view =>
-                    view with { ModelReference = Some(state.Picture.SourceId), Preview = None }))
-                .Cons(ComparisonPage.Of(room.Looks.Stacks, Page).Map((look, index) => {
-                    bool current = room.BaseLook.Exists(held => held.Id == look.Id);
-                    return (current ? Some(room.Stack) : look.On(room.Stack).ToOption()).Map(stack =>
-                        new TestBand(index + 1, look.Name, current && !room.ShowingModel, Some(stack),
-                            state => when(!current, LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(look.Name, format.Culture))).As()
-                                >> DarkroomState.Write(state.Document, static view => view with { ModelReference = None, Preview = None })) { Look = Some(look.Id) });
-                }).Somes()),
+            StripSource.Looks => LookBands(room, format.Culture),
             StripSource.Family family => new TestBand(0, DarkroomWords.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(room.Stack), static _ => unitIO)
                 .Cons(EffectRows.Available(room.Stack).Filter(kind => kind.Family == family.Kind).Map((kind, index) =>
                     EffectRows.Tried(room.Stack, kind).ToOption().Map(trial =>
@@ -170,6 +160,30 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
             StripSource.Strengths strengths => room.Stack.Find(strengths.Effect)
                 .Map(effect => effect.Read(new Strengths(this, strengths.Setting, room.Stack, format))).IfNone([]),
         };
+    }
+
+    private Seq<TestBand> LookBands(DarkroomState room, CultureInfo culture) {
+        bool edited = room.LookChanged;
+        Seq<TestBand> baseline = [
+            new(0, DarkroomWords.Write(culture, "Strip.Model"), room.ShowingModel, None, static state => DarkroomState.Write(state.Document,
+                view => view with { ModelReference = Some(state.Picture.SourceId), Preview = None })),
+            .. Conversions.Present(edited, new TestBand(1, DarkroomWords.Write(culture, "Strip.Edits"), !room.ShowingModel,
+                Some(room.Stack), static state => DarkroomState.Write(state.Document,
+                    static view => view with { ModelReference = None, Preview = None }))).ToSeq(),
+        ];
+        return baseline + ComparisonPage.Of(room.Looks.Stacks, Page).Map((look, index) => {
+            string label = look.DisplayName(culture);
+            bool current = !edited && room.BaseLook.Exists(held => held.Id == look.Id);
+            Fin<EffectChain> grade = current ? room.Stack : room.Picture.Frame.Match(
+                Some: frame => LookLibrary.ForFrame(look, room.Stack, frame),
+                None: () => room.Looks.Resolve(Some(look.Id), room.Stack));
+            return new TestBand(baseline.Count + index, label, current && !room.ShowingModel, grade.ToOption(),
+                state => grade.Map(_ => when(!current, LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(label, culture))).As()
+                    >> DarkroomState.Write(state.Document, static view => view with { ModelReference = None, Preview = None }))) {
+                Look = Some(look.Id),
+                Refused = grade.Match(static _ => Option<Error>.None, static error => Some(error)),
+            };
+        });
     }
 
     private double Step(Scale scale) {
@@ -314,7 +328,11 @@ internal sealed partial class ScopeKind {
 
     public static AxisRange Stops { get; } = AxisRange.Validated(-8f, 6f).ThrowIfFail();
 
-    public static readonly ScopeKind Histogram = new(static working => Scope.Histogram.Validated(112, Stops.Low, Stops.High, working).Map(static Scope (scope) => scope));
+    internal const int BinsPerStop = 8;
+    internal static AxisRange HistogramStops { get; } = AxisRange.Validated(Stops.Low, 16f).ThrowIfFail();
+
+    public static readonly ScopeKind Histogram = new(static working => Scope.Histogram.Validated(int.CreateChecked(HistogramStops.Span * BinsPerStop),
+        HistogramStops.Low, HistogramStops.High, working).Map(static Scope (scope) => scope));
     public static readonly ScopeKind Waveform = new(static working => s_plot.Map(plot => (Scope)new Scope.Waveform(plot, working)));
     public static readonly ScopeKind Vectorscope = new(static _ => s_plot.Bind(static plot => Scope.Vectorscope.Validated(plot,
         YbrConfiguration.Rec709, magnification: 1f)).Map(static Scope (scope) => scope));

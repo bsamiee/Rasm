@@ -1,4 +1,4 @@
-"""Cycles capture of the architectural studio through Darkroom on the hardware device `-c gpu` resolves, one render per session: paired fresh sessions give the samples, and Cycles' own `--debug-cycles` timings feed the `render_*` series."""
+"""Darkroom studio capture on a Cycles GPU, with one measured render per session."""
 
 from functools import partial
 from pathlib import Path
@@ -29,7 +29,12 @@ def test_cycles_capture(
     benchmark: BenchmarkFixture, request: pytest.FixtureRequest, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, blender_artifacts: Path, complexity: Literal["easy", "hard"]
 ) -> None:
     """Measures one Darkroom render of the graded studio at 1280x720 and 32 samples, a warmup render loading kernels and building the scene outside the round, the result saved and read back after it."""
-    assert configure_cycles_device(camera_scene, resolve_backend(request.config.getoption("--blender-gpu-backend"), available_backends()))
+    graphics = request.config.getoption("--blender-gpu-backend")
+    available = available_backends()
+    backend = resolve_backend(graphics, available)
+    assert graphics is not None and backend is not None, f"No compatible Cycles GPU for the {graphics!r} graphics profile. Available compute backends: {', '.join(available) or 'none'}"
+    assert configure_cycles_device(camera_scene, backend), f"Cycles could not configure {backend} for the {graphics} graphics profile"
+    benchmark.extra_info["compute_backend"] = backend.value
     build_architectural_studio(camera_scene, complexity=complexity)
     settled(assigned(camera_scene, {("cycles", "samples"): 32, ("cycles", "use_adaptive_sampling"): False, ("cycles", "use_denoising"): False}))
     camera_scene.render.resolution_x, camera_scene.render.resolution_y = 1280, 720

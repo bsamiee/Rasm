@@ -31,7 +31,7 @@ public closed record ScaleMapping {
             SymmetricLog { Threshold: var threshold } => Fault.Unless(RhinoMath.IsValidDouble(threshold) && threshold > 0d, RhinoReason.OutOfRange, threshold),
         };
 
-    internal double Project(double value)
+    public double Project(double value)
         => this switch {
             Linear => value,
             Power { Exponent: var exponent } => double.CopySign(Math.Pow(double.Abs(value), exponent), value),
@@ -39,7 +39,7 @@ public closed record ScaleMapping {
             SymmetricLog { Threshold: var threshold } => double.CopySign(SpecialFunctions.Log1p(double.Abs(value) / threshold), value),
         };
 
-    internal Fin<Axis> ToAxis(AxisRange domain, Option<Notation> notation)
+    public Fin<Axis> ToAxis(AxisRange domain, Option<Notation> notation)
         => this switch {
             Linear => new Axis.Linear(domain) { Notation = notation },
             Power { Exponent: var exponent } => Factor.Validated((float)exponent).Map(power => (Axis)new Axis.Linear(domain) { Exponent = power, Notation = notation }),
@@ -97,6 +97,7 @@ public sealed record FalseColorScale(Interval Range, ColorRamp Ramp) {
 
     public Fin<ColorAxis> Axis
         => from range in Fault.Unless(Range.IsValid && !Range.IsSingleton, RhinoReason.Invalid, Range)
+           from scale in Fault.Unless(RhinoMath.IsValidDouble(UnitScale) && UnitScale > 0d, RhinoReason.OutOfRange, UnitScale)
            from mapped in Mapping.Validate(Range)
            from domain in AxisRange.Validated((float)Range.T0, (float)Range.T1)
            from axis in Mapping.ToAxis(domain, Notation)
@@ -113,6 +114,8 @@ public closed record AnalysisPalette {
         public Color Unmatched { get; init; } = Color.Transparent;
     }
 
+    public static implicit operator AnalysisPalette(FalseColorScale scale) => new Continuous(scale);
+
     public Fin<ColorLookup> Compile()
         => this switch {
             Continuous { Scale: var scale } => scale.Compile(),
@@ -122,11 +125,11 @@ public closed record AnalysisPalette {
                 categorical.Unmatched)),
         };
 
-    public Fin<Axis> Axis
+    public Fin<Axis> DomainAxis
         => this switch {
             Continuous { Scale: var scale } => scale.Axis.Map(static axis => axis.Axis),
             Categorical categorical => Validated(categorical)
-                .Bind(static rows => Rasm.UI.Plotting.Axis.Band.Validated(rows.Map(static row => row.Label), Fraction.MinValue).Map(static band => (Axis)band)),
+                .Bind(static rows => Axis.Band.Validated(rows.Map(static row => row.Label), Fraction.MinValue).Map(static band => (Axis)band)),
         };
 
     public Fin<Legend> Legend

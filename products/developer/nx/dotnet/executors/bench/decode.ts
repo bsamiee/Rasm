@@ -87,9 +87,7 @@ const decodeBdnFullJson = Effect.fnUntraced(function* (
                     const sizes = declared[0];
                     const indexed = rows.entries().toArray();
                     const byLaunch = Map.groupBy(indexed, ([, { LaunchIndex }]) => LaunchIndex);
-                    const [covered, groups] = sizes !== undefined && byLaunch.size === 1 && byLaunch.has(0)
-                        ? Array.mapAccum(sizes, 0, (offset, count) => [offset + count, indexed.slice(offset, offset + count)] as const)
-                        : [rows.length, byLaunch.values().toArray()] as const;
+                    const [covered, groups] = sizes !== undefined && byLaunch.size === 1 && byLaunch.has(0) ? Array.mapAccum(sizes, 0, (offset, count) => [offset + count, indexed.slice(offset, offset + count)] as const) : ([rows.length, byLaunch.values().toArray()] as const);
                     const launches = groups.filter(Array.isArrayNonEmpty);
                     const inconsistent = sizes !== undefined && (covered !== rows.length || launches.length !== sizes.length || declared.some((counts) => counts.length !== sizes.length || counts.some((count, index) => count !== launches[index]?.length)));
                     const invalid = launches.some((launch) => new Set(launch.map(([, row]) => row.IterationIndex)).size !== launch.length || launch.some(([, { Operations, Nanoseconds }]) => Operations <= 0 || Nanoseconds <= 0));

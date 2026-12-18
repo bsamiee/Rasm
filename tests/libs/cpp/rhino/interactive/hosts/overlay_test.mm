@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -43,24 +44,19 @@ constexpr double pickbox_radius = 12.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto grips_at(const CRhinoViewport& viewport, std::ranges::input_range auto&& origins) -> std::shared_ptr<scene::List> {
-    const auto placed = test::evaluated_list(
-        viewport, pickbox_radius, origins | std::views::transform([](const ON_3dPoint& origin) { return test::Placed_primitive{.origin = origin}; }) | std::ranges::to<std::vector>());
+auto grips_at(const CRhinoViewport& viewport, std::span<const test::Placed_primitive> grips, test::Evaluated_list options = {}) -> std::shared_ptr<scene::List> {
+    const auto placed = test::evaluated_list(viewport, pickbox_radius, grips, std::move(options));
     REQUIRE(placed.has_value());
     return *placed;
 }
 
-auto choices(const CRhinoViewport& viewport, double current) -> std::shared_ptr<scene::List> {
-    const std::shared_ptr<scene::List> list = grips_at(viewport, std::array{ON_3dPoint::Origin, ON_3dPoint{1.0, 0.0, 0.0}, ON_3dPoint{2.0, 0.0, 0.0}});
-    auto rows = std::make_shared<scene::Rows>(*list->rows);
-    rows->parts[0].input.kind = rhino_input_kind_choose;
-    rows->parts[1].input.kind = rhino_input_kind_choose;
-    rows->parts[1].input.choice = 1.0;
-    rows->parts[2].input.kind = rhino_input_kind_press;
-    rows->parts[2].flags = rhino_part_flags_disabled;
-    list->values = {{.current = current}};
-    list->rows = std::move(rows);
-    return list;
+auto choices(const CRhinoViewport& viewport, double current, bool press_enabled) -> std::shared_ptr<scene::List> {
+    const std::array grips{
+        test::Placed_primitive{.origin = ON_3dPoint::Origin, .input = {.kind = rhino_input_kind_choose}},
+        test::Placed_primitive{.origin = ON_3dPoint{1.0, 0.0, 0.0}, .input = {.choice = 1.0, .kind = rhino_input_kind_choose}},
+        test::Placed_primitive{.origin = ON_3dPoint{2.0, 0.0, 0.0}, .input = {.kind = rhino_input_kind_press}, .flags = press_enabled ? rhino_part_flags_none : rhino_part_flags_disabled}
+    };
+    return grips_at(viewport, grips, {.components = std::vector<rhino_component>(1U), .values = {current}});
 }
 
 }
@@ -71,12 +67,11 @@ TEST_CASE("Releasing one of two attachments keeps the focused list and its press
     ON::Begin();
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
-    const std::shared_ptr<scene::List> list = choices(viewport, 1.0);
+    const auto list = choices(viewport, 1.0, false);
     const auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, Binding{}, since);
     REQUIRE(overlay->attach(list).has_value());
     REQUIRE(overlay->attach(list).has_value());
     const Part chosen{.list = list->handle, .part = 1U};
-    list->changes.resize(list->rows->parts.size());
     list->interaction.pressed = scene::Press{.part = chosen.part, .faulted = false};
     overlay->gesture = Pressing{.part = chosen, .down = {}};
     overlay->focus = chosen;
@@ -101,10 +96,7 @@ TEST_CASE("Tab stops offer the chosen choice, else the first enabled one, and ev
     ON::Begin();
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
-    const std::shared_ptr<scene::List> list = choices(viewport, row.current);
-    auto rows = std::make_shared<scene::Rows>(*list->rows);
-    rows->parts[2].flags = row.press_enabled ? rhino_part_flags_none : rhino_part_flags_disabled;
-    list->rows = std::move(rows);
+    const auto list = choices(viewport, row.current, row.press_enabled);
     std::ranges::for_each(row.locked, [&list](std::uint32_t part) { list->marked[part].locked = true; });
     Overlay overlay{{}, {}, Binding{}, since};
     REQUIRE(overlay.attach(list).has_value());
@@ -115,11 +107,8 @@ TEST_CASE("Entry positions count only editable fields on accepted labels and fol
     ON::Begin();
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
-    const std::shared_ptr<scene::List> list = grips_at(viewport, std::array{ON_3dPoint::Origin, ON_3dPoint{1.0, 0.0, 0.0}});
-    auto rows = std::make_shared<scene::Rows>(*list->rows);
-    rows->components.resize(3U);
-    rows->components[1].flags = rhino_component_flags_locked;
-    list->rows = std::move(rows);
+    const std::array grips{test::Placed_primitive{.origin = ON_3dPoint::Origin}, test::Placed_primitive{.origin = ON_3dPoint{1.0, 0.0, 0.0}}};
+    const auto list = grips_at(viewport, grips, {.components = {{}, {.flags = rhino_component_flags_locked}, {}}});
     auto& layout = list->evaluations.front();
     layout.candidates.resize(4U);
     std::ranges::for_each(layout.candidates, [](scene::Candidate& candidate) {
@@ -154,22 +143,18 @@ TEST_CASE_METHOD(test::Headless_document, "An overlay with keyboard focus owns n
     REQUIRE(ready());
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
-    const std::shared_ptr<scene::List> list = grips_at(viewport, std::array{ON_3dPoint::Origin});
-    auto rows = std::make_shared<scene::Rows>(*list->rows);
-    rows->parts.front().input.kind = rhino_input_kind_press;
-    rows->facts.front().responsive = true;
-    list->rows = std::move(rows);
-    const Binding binding{.owner = ON_CreateId(), .document = ownership.get(), .viewport = 0U};
+    const auto list = grips_at(viewport, std::array{test::Placed_primitive{.origin = ON_3dPoint::Origin, .input = {.kind = rhino_input_kind_press}}});
+    const Binding binding{.owner = ON_CreateId(), .document = serial(), .viewport = 0U};
     const auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, binding, since);
     REQUIRE(overlay->attach(list).has_value());
-    take_focus(*overlay, *document, {.list = list->handle, .part = 0U}, CRhinoUserInterfaceObject::FocusReason::Pointer, since);
+    take_focus(*overlay, *document(), {.list = list->handle, .part = 0U}, CRhinoUserInterfaceObject::FocusReason::Pointer, since);
     REQUIRE(overlay->canvas->HasKeyboardFocus());
     auto flags = rhino_input_state_flags_none;
-    REQUIRE(rhino_input_state_read(ownership.get(), &flags) == rhino_status_done);
+    REQUIRE(rhino_input_state_read(serial(), &flags) == rhino_status_done);
     CHECK((flags & rhino_input_state_flags_overlay_focused) != 0U);
     CHECK((flags & rhino_input_state_flags_overlay_entering) == 0U);
-    overlay->canvas->release_keyboard_focus(*document);
-    REQUIRE(rhino_input_state_read(ownership.get(), &flags) == rhino_status_done);
+    overlay->canvas->release_keyboard_focus(*document());
+    REQUIRE(rhino_input_state_read(serial(), &flags) == rhino_status_done);
     CHECK((flags & rhino_input_state_flags_overlay_focused) == 0U);
 }
 
@@ -179,12 +164,11 @@ TEST_CASE("Right drag orbits unless the frontmost grip offers a secondary action
     ON::Begin();
     CRhinoViewport viewport;
     REQUIRE(top.bind(viewport));
-    const std::shared_ptr<scene::List> list = grips_at(viewport, std::array{ON_3dPoint{0.0, 0.0, 8.0}, ON_3dPoint{0.0, 0.0, 2.0}});
-    auto rows = std::make_shared<scene::Rows>(*list->rows);
-    std::ranges::for_each(rows->parts, [](rhino_part& part) { part.input.kind = rhino_input_kind_press; });
-    rows->parts[secondary ? 0U : 1U].secondary.count = 1U;
-    std::ranges::for_each(rows->facts, [](scene::Part_facts& facts) { facts.responsive = true; });
-    list->rows = std::move(rows);
+    const std::array grips{
+        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 8.0}, .input = {.kind = rhino_input_kind_press}, .secondary = {.first = 0U, .count = secondary ? 1U : 0U}},
+        test::Placed_primitive{.origin = ON_3dPoint{0.0, 0.0, 2.0}, .input = {.kind = rhino_input_kind_press}, .secondary = {.first = 0U, .count = secondary ? 0U : 1U}}
+    };
+    const auto list = grips_at(viewport, grips);
     const auto overlay = std::make_shared<Overlay>(std::weak_ptr<scene::Scene>{}, std::weak_ptr<const Overlays>{}, Binding{}, since);
     REQUIRE(overlay->attach(list).has_value());
     const CRhinoMouseEventArgs primary{top.port[0] / 2, top.port[1] / 2, CRhinoMouseCallback::left_mouse_button, &viewport};

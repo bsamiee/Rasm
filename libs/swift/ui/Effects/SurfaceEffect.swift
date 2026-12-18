@@ -201,29 +201,38 @@ internal struct ResolvedEffectPass: Identifiable, Sendable {
                 switch count {
                 case 0: []
                 default:
-                    try session.resources(of: Self.self, for: (width, height, format, count), in: graph) { () throws(RenderingError) in
+                    try session.resources(of: Self.self, for: (width, height, format, count), in: graph) { allocator throws(RenderingError) in
                         try (0..<count).map { index throws(RenderingError) in
-                            try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
+                            try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.Chain.\(index)", usage: [.shaderRead, .shaderWrite, .renderTarget])
                         }
                     }
                 }
             let working = context.withTime(context.time, destination: context.destination.linear)
             let firstEffect = prepare ? 1 : 0
             let lastEffect = firstEffect + active.count - 1
-            if prepare {
-                let mapping = ImagePresentation.ColorMapping(from: sourceColor, to: workingColor)
-                try graph.encode(ImagePresentation.copy(source, into: links[0], color: mapping))
+            let preparation: Pass? =
+                prepare
+                ? try ImagePresentation.copy(source, into: links[0], color: ImagePresentation.ColorMapping(from: sourceColor, to: workingColor))
+                : nil
+            switch preparation {
+            case let pass?: try graph.encode(pass)
+            case nil: ()
             }
-            for (index, entry) in active.enumerated() {
+            _ = try active.enumerated().map { index, entry throws(RenderingError) in
                 let step = firstEffect + index
                 let from = step == 0 ? source : links[(step - 1) % count]
                 let to = step == lastEffect && !finish ? destination : links[step % count]
                 try entry.element.encode(source: from, destination: to, context: working, budget: budget, session: session.instance(entry.offset), into: &graph)
             }
-            if finish {
-                let mapping = ImagePresentation.ColorMapping(from: workingColor, to: finalColor, highlights: highlights)
-                let resolved = links[max(0, lastEffect) % count]
-                try graph.encode(Self.transfer(resolved, into: destination, color: mapping, renderOnly: renderOnly))
+            let completion: Pass? =
+                finish
+                ? try Self.transfer(
+                    links[max(0, lastEffect) % count], into: destination, color: ImagePresentation.ColorMapping(from: workingColor, to: finalColor, highlights: highlights),
+                    renderOnly: renderOnly)
+                : nil
+            switch completion {
+            case let pass?: try graph.encode(pass)
+            case nil: ()
             }
         }
     }
@@ -331,7 +340,11 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
     public let input: Input
     public let start: Double
     public let plays: Double
+    public let drivers: EffectDriver
+    public let authoredColors: Set<Color>
+    public let degradesOnReduceTransparency: Bool
     private let duration: Double
+    private let initialHasClockDriver: Bool
     private let chain: @Sendable (Double) -> EffectChain
 
     public init<Value: Sendable>(
@@ -339,22 +352,24 @@ public struct SurfaceKeyframeEffect<Input: Equatable & Sendable>: FiniteSurfaceE
         @KeyframesBuilder<Value> keyframes: @escaping @Sendable (Input) -> some Keyframes<Value> & SendableMetatype
     ) {
         let timeline: @Sendable () -> KeyframeTimeline<Value> = { KeyframeTimeline(initialValue: initialValue) { keyframes(input) } }
+        let initial = timeline()
+        let baseline = effects(initial.value(time: 0))
         self.input = input
         self.start = start
         self.plays = plays
-        duration = timeline().duration
+        duration = initial.duration
+        initialHasClockDriver = baseline.drivers.contains(.clock)
+        drivers = baseline.drivers.union(.clock)
+        authoredColors = baseline.authoredColors
+        degradesOnReduceTransparency = baseline.degradesOnReduceTransparency
         chain = { time in effects(timeline().value(time: time)) }
     }
 
     public static func == (lhs: Self, rhs: Self) -> Bool { (lhs.input, lhs.start, lhs.plays, lhs.duration) == (rhs.input, rhs.start, rhs.plays, rhs.duration) }
 
-    public var drivers: EffectDriver { chain(0).drivers.union(.clock) }
-    public var authoredColors: Set<Color> { chain(0).authoredColors }
-    public var degradesOnReduceTransparency: Bool { chain(0).degradesOnReduceTransparency }
-
     internal func animationWindows(in _: CGSize, budget _: EffectBudget) -> [Range<Double>]? {
         let end = start + duration * plays
-        return end.isFinite && end >= start && !chain(0).drivers.contains(.clock) ? [start..<end] : nil
+        return end.isFinite && end >= start && !initialHasClockDriver ? [start..<end] : nil
     }
 
     public func passes(context: EffectContext, budget: EffectBudget) -> [EffectPass] {
@@ -428,22 +443,6 @@ struct EffectPassModifier: ViewModifier {
 }
 
 private struct ProceduralSurface: View {
-    @MainActor private final class Storage {
-        private var active: (queue: any MTL4CommandQueue, session: ComputeEffectSession)?
-
-        func session(for graph: borrowing PassGraph) -> ComputeEffectSession {
-            let queue = graph.commandQueue
-            switch active {
-            case (let bound, let session)? where bound === queue: return session
-            default:
-                let session = ComputeEffectSession(device: queue.device)
-                active = (queue, session)
-                return session
-            }
-        }
-    }
-
-    @State private var storage = Storage()
     let configuration: MetalSurfaceConfiguration
     let cadence: EffectPass.Cadence
     let pipelines: Set<EffectLibrary.Pipeline>
@@ -452,14 +451,11 @@ private struct ProceduralSurface: View {
     let encode: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget, ComputeEffectSession) throws(RenderingError) -> Void
 
     var body: some View {
-        let encoder: @MainActor @Sendable (inout PassGraph, any CAMetalDrawable, CGSize, CFTimeInterval, EffectContext, EffectBudget) throws(RenderingError) -> Void = {
-            graph, drawable, size, time, frame, budget in
-            let session = storage.session(for: graph)
-            let rendered = context.withTime(
-                clock.time(at: frame.frameTiming?.presentationTimestamp ?? time), destination: frame.destination, frameTiming: frame.frameTiming, pixelLength: frame.pixelLength)
+        MetalSurface(configuration: configuration, cadence: cadence, pipelines: pipelines) { graph, drawable, size, time, frame, budget, session throws(RenderingError) in
+            let renderedTime = clock.isRunning ? clock.time(at: frame.frameTiming?.presentationTimestamp ?? time) : frame.time
+            let rendered = context.withTime(renderedTime, destination: frame.destination, frameTiming: frame.frameTiming, pixelLength: frame.pixelLength)
             try encode(&graph, drawable, size, time, rendered, budget, session)
         }
-        return MetalSurface(configuration: configuration, cadence: cadence, pipelines: pipelines, encoder: encoder)
     }
 }
 

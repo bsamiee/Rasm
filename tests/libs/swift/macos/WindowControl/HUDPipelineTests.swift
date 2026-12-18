@@ -20,7 +20,7 @@ extension HUDPipelineRegistry.Entry {
 
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite(.metal4, .serialized) @MainActor struct HUDPipelineTests {
+@Suite(.tags(.metal), .metal4, .serialized) @MainActor struct HUDPipelineTests {
     @Test(arguments: [
         HUDShaderPass.radialMenu, .zoneQuad(appearance: .glass), .zoneField(appearance: .custom), .tilingGuide(kind: .dropZone), .focusBorder(style: .rotatingGradient, glowEnabled: true),
         .windowProxy(mode: .genie)

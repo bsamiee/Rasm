@@ -5,7 +5,6 @@ using Darkroom.Looks;
 using Darkroom.Output;
 using NodaTime;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -149,7 +148,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
                 (RenderRegion.Action or RenderRegion.Title or RenderRegion.Share or RenderRegion.Pixels, _) => new RenderStart.Region(View.Target, Region),
             },
             Overscan = Overscan,
-            Settings = [ChannelRequest.Including(toSeq(GuideRole.Items).Map<RenderChannel>(static role => role.Channel))],
+            Settings = [ChannelRequest.Including(GradedFrame.CaptureChannels)],
             Material = Clay.Map(static clay => clay.Material),
         };
 
@@ -161,7 +160,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) : 
             RenderView.Snapshot { State: var name } => name,
         });
 
-    public EffectChain Stack(LookLibrary looks, EffectChain documentStack) => looks.Resolve(Look, documentStack);
+    public Fin<EffectChain> Stack(LookLibrary looks, EffectChain documentStack) => looks.Resolve(Look, documentStack);
 
     public Option<string> LookName(LookLibrary looks, Option<Guid> activeLook, EffectChain documentStack)
         => (Look.Bind(looks.Find) || activeLook.Bind(looks.Find)).Map(static look => look.Name)
@@ -191,6 +190,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     public static RenderQueue Empty { get; } = new([], OutputCapture.Default);
 
     internal static HostEvent<uint> Marks { get; } = RenderingEvent.Events.Of<RenderingEvent>().Marks()
+        + DocumentEvents.UndoRedone.Choose(static args => args.IsEndUndo || args.IsEndRedo ? DocumentEvents.UndoRedone.Document(args) : None)
         + NamedStates.Catalog(s_named.Map(static row => row.Table)).Marks
         + (HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Rename += handler, static handler => RhinoView.Rename -= handler)
             + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)

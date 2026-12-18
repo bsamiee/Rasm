@@ -59,7 +59,7 @@ describe('bench executor', () => {
         { case: 'three percent more instructions', files: report(false, { instructions: 10_300 }), refusal: /instructions/v },
         { case: 'a case that reports an error', files: report(false, { error_occurred: true, error_message: 'device lost' }), refusal: /device lost/v },
         { case: 'a counting process skips a case', files: report(true, { skipped: true, skip_message: 'counting fixture unavailable' }), refusal: /counting fixture unavailable/v },
-        { case: 'a counting process that cannot confirm the interposer loaded', files: { 'counted.json': Formatter.formatJson({ benchmarks: [{ name: 'BM_Kernel', cpu_time: 1000 }] }) }, refusal: /counting process loaded no interposer/v },
+        { case: 'a counting process that reports no active benchmark hooks', files: { 'counted.json': Formatter.formatJson({ benchmarks: [{ name: 'BM_Kernel', cpu_time: 1000 }] }) }, refusal: /requires active benchmark allocation hooks/v },
         { case: 'a report without cases', files: report(false), refusal: /benchmark entries/v },
     ])('refuses $case', async ({ files, refusal }, { workspace, measured }) => {
         workspace.write(files);

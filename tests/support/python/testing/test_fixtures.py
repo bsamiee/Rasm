@@ -3,6 +3,7 @@
 from collections.abc import Callable
 from contextlib import closing
 from enum import StrEnum
+import hashlib
 from http import HTTPStatus
 from http.client import HTTPConnection, HTTPMessage
 from io import BytesIO
@@ -11,6 +12,7 @@ from pathlib import Path
 import select
 import socket
 import sys
+from textwrap import dedent
 from threading import Event
 from urllib.parse import urlparse
 
@@ -278,41 +280,123 @@ def test_refused_cause_type_matches_same_fault_and_preserves_all_faults() -> Non
         refused(error, Reason.INVALID, cause=OSError)
 
 
-@pytest.mark.parametrize("profile, examples", [("default", 40), ("thorough", 250)])
-def test_hypothesis_profiles_are_selected_by_option(pytester: pytest.Pytester, profile: str, examples: int) -> None:
-    """`--hypothesis-profile` selects each profile the base plugin registers before Hypothesis loads one, without a deadline."""
+@pytest.mark.parametrize(
+    "profile, examples, cache_options",
+    [
+        pytest.param("default", 40, (), id="default-cache"),
+        pytest.param("thorough", 250, (), id="thorough-cache"),
+        pytest.param("thorough", 250, ("-p", "no:cacheprovider"), id="thorough-without-cache"),
+    ],
+)
+def test_hypothesis_profiles_and_storage(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, profile: str, examples: int, cache_options: tuple[str, ...]
+) -> None:
+    """Hypothesis selects the requested profile and restores storage after pytest exits."""
+    storage = pytester.path / "hypothesis-storage"
+    monkeypatch.setenv("HYPOTHESIS_STORAGE_DIRECTORY", str(storage))
     pytester.makepyfile(f"""
         from hypothesis import settings
+        from hypothesis.configuration import storage_directory
 
-        def test_profile():
+        def test_profile(pytestconfig):
+            assert settings.get_current_profile_name() == {profile!r}
             assert settings.default.max_examples == {examples}
             assert settings.default.deadline is None
+            assert settings.default.database is None
+            cache = getattr(pytestconfig, "cache", None)
+            expected = pytestconfig.rootpath / "hypothesis-storage" if cache is None else cache.mkdir("hypothesis")
+            assert (cache is None) == {bool(cache_options)!r}
+            assert storage_directory(intent_to_write=False).path == expected
     """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "hypothesispytest", "-p", "rasm.testing.plugin", f"--hypothesis-profile={profile}").assert_outcomes(passed=1)
+    args = ["--disable-plugin-autoload", "-p", "hypothesispytest", "-p", "rasm.testing.plugin", f"--hypothesis-profile={profile}", *cache_options]
+    run = pytester.runpython_c(dedent(f"""
+        import pytest
+        from hypothesis.configuration import storage_directory
+
+        previous = storage_directory(intent_to_write=False).path
+        exit_code = pytest.main({args!r})
+        assert storage_directory(intent_to_write=False).path == previous
+        raise SystemExit(exit_code)
+    """))
+    assert run.ret == pytest.ExitCode.OK
+    run.assert_outcomes(passed=1)
 
 
-def test_base_plugin_does_not_require_optional_dependencies(pytester: pytest.Pytester) -> None:
-    """An extra whose requirements name absent distributions registers no plugin and does not prevent collection."""
-    pytester.makepyfile(
-        absent="""
-        from importlib import metadata
-
-        present = metadata.distributions
-
-        def distributions(**context):
-            return iter(()) if context.get("name") in {"hypercorn", "opentelemetry-test-utils", "opencolorio"} else present(**context)
-
-        metadata.distributions = distributions
-    """
+@pytest.mark.parametrize(
+    "args, conftest_plugins, expected",
+    [
+        pytest.param(("--fixture-probe=yes",), (), "yes", id="autoload"),
+        pytest.param(("--disable-plugin-autoload",), (), None, id="autoload-disabled"),
+        pytest.param(("--disable-plugin-autoload", "-p", "rasm_testing", "--fixture-probe=yes"), (), "yes", id="base-entry-point"),
+        pytest.param(("--disable-plugin-autoload", "-p", "rasm.testing.plugin", "-p", "available"), (), "default", id="explicit-module"),
+        pytest.param(("--disable-plugin-autoload", "-p", "rasm_testing"), ("available",), "default", id="explicit-conftest-plugin"),
+        pytest.param(("--disable-plugin-autoload",), ("rasm.testing.plugin",), "default", id="late-base-plugin"),
+        pytest.param(("--disable-plugin-autoload", "-p", "rasm_testing", "-p", "no:available_fixture"), (), None, id="blocked-entry-point"),
+        pytest.param(("--disable-plugin-autoload", "-p", "rasm_testing", "-p", "no:available"), (), None, id="blocked-module"),
+    ],
+)
+def test_optional_plugins_respect_installed_requirements(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, args: tuple[str, ...], conftest_plugins: tuple[str, ...], expected: str | None
+) -> None:
+    """Pytest loads eligible fixtures once and skips unavailable or blocked plugins."""
+    monkeypatch.delenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", raising=False)
+    monkeypatch.delenv("PYTEST_PLUGINS", raising=False)
+    metadata = pytester.path / "rasm_testing-1.0.dist-info"
+    metadata.mkdir()
+    (metadata / "METADATA").write_text(
+        """Metadata-Version: 2.4
+Name: rasm-testing
+Version: 1.0
+Provides-Extra: available
+Provides-Extra: absent
+Provides-Extra: incompatible
+Provides-Extra: gated
+Requires-Dist: hypothesis>=6; extra == "available"
+Requires-Dist: fixture-probe-missing; extra == "available" and python_version < "3"
+Requires-Dist: fixture-probe-missing; extra == "absent"
+Requires-Dist: hypothesis<1; extra == "incompatible"
+Requires-Dist: hypothesis; extra == "gated" and python_version < "3"
+""",
+        encoding="utf-8",
     )
-    pytester.makepyfile("""
-        def test_base(pytestconfig):
-            manager = pytestconfig.pluginmanager
-            assert not manager.hasplugin("rasm_hosting")
-            assert not manager.hasplugin("rasm_telemetry")
-            assert not manager.hasplugin("rasm_ocio")
-    """)
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "absent", "-p", "rasm.testing.plugin").assert_outcomes(passed=1)
+    (metadata / "entry_points.txt").write_text(
+        """[pytest11]
+rasm_testing = rasm.testing.plugin
+
+[pytest11.optional]
+available_fixture = available
+absent_fixture = absent
+incompatible_fixture = incompatible
+gated_fixture = gated
+""",
+        encoding="utf-8",
+    )
+    if conftest_plugins:
+        pytester.makeconftest(f"pytest_plugins = {conftest_plugins!r}")
+    pytester.makepyfile(
+        available="""
+        import pytest
+
+        def pytest_addoption(parser):
+            parser.addoption("--fixture-probe", default="default")
+
+        @pytest.fixture
+        def available_probe(pytestconfig):
+            return pytestconfig.getoption("--fixture-probe")
+        """,
+        test_optional=f"""
+        import pytest
+
+        def test_optional(request):
+            expected = {expected!r}
+            if expected is None:
+                with pytest.raises(pytest.FixtureLookupError, match="available_probe"):
+                    request.getfixturevalue("available_probe")
+            else:
+                assert request.getfixturevalue("available_probe") == expected
+        """,
+    )
+    pytester.runpytest_subprocess(*args).assert_outcomes(passed=1)
 
 
 def test_telemetry_isolates_every_case_and_restores_the_session(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -452,18 +536,21 @@ def test_ocio_config_selects_host_and_is_session_scoped(pytester: pytest.Pyteste
     pytester.makepyfile(
         PyOpenColorIO="""
         calls = []
+        live_config = object()
+        builtin_config = object()
+
         class Config:
             @staticmethod
             def CreateFromBuiltinConfig(name):
                 calls.append(name)
-                return object()
+                return builtin_config
 
         def GetCurrentConfig():
             calls.append("live")
-            return object()
+            return live_config
     """
     )
-    expected = "live" if hosted else "ocio://default"
+    expected, attribute = ("live", "live_config") if hosted else ("ocio://default", "builtin_config")
     pytester.makepyfile(
         test_ocio=f"""
         import sys
@@ -475,12 +562,14 @@ def test_ocio_config_selects_host_and_is_session_scoped(pytester: pytest.Pyteste
 
         def test_first(ocio_config):
             assert PyOpenColorIO.calls == [{expected!r}]
+            assert ocio_config is PyOpenColorIO.{attribute}
 
         def test_second(ocio_config):
             assert PyOpenColorIO.calls == [{expected!r}]
+            assert ocio_config is PyOpenColorIO.{attribute}
     """
     )
-    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin", "-p", "rasm_ocio").assert_outcomes(passed=2)
+    pytester.runpytest_subprocess("--disable-plugin-autoload", "-p", "rasm.testing.plugin", "-p", "rasm.testing.ocio").assert_outcomes(passed=2)
 
 
 def test_benchmark_plugin_collects_garbage_around_cases_and_smoke_runs_each_workload_once(pytester: pytest.Pytester) -> None:
@@ -688,18 +777,35 @@ def test_digest_bytes_matches_blake2b_64_bit_vector() -> None:
 
 def test_array_digests_are_layout_independent_and_cover_shape_dtype_and_bytes() -> None:
     """Equal logical pixels have equal digests even in strided storage; distinct fields cannot collide by omission."""
-    dense = numpy.arange(6, dtype=numpy.int16).reshape(2, 3)
-    strided = numpy.zeros((2, 6), dtype=numpy.int16)
+    rows, columns = 257, 263
+    dense = numpy.arange(rows * columns, dtype=">i4").reshape(rows, columns)
+    strided = numpy.zeros((rows, 2 * columns), dtype=dense.dtype)
     strided[:, ::2] = dense
+    reversed_pixels = dense[::-1, ::-1]
+    broadcast = numpy.broadcast_to(dense[:, :1], dense.shape)
+    changed = dense.copy()
+    changed[-1, -1] += 1
     digest = digest_array(dense)
+    assert digest == hashlib.blake2b(f"{dense.shape}:{dense.dtype}".encode() + dense.tobytes(), digest_size=8).hexdigest()
     assert digest_array(strided[:, ::2]) == digest
     assert digest_array(numpy.asfortranarray(dense)) == digest
-    assert digest_array(dense[:, ::-1]) == digest_array(dense[:, ::-1].copy())
-    assert digest != digest_array(dense.reshape(3, 2))
-    assert digest != digest_array(dense.astype(numpy.uint16))
-    assert digest != digest_array(dense + 1)
+    assert digest_array(reversed_pixels) == digest_array(reversed_pixels.copy()) != digest
+    assert digest_array(broadcast) == digest_array(broadcast.copy()) != digest
+    assert digest != digest_array(dense.reshape(columns, rows))
+    assert digest != digest_array(dense.view(">u4"))
+    assert digest != digest_array(changed)
     with pytest.raises(ValueError, match="nondeterministic pointer bytes"):
         digest_array(numpy.asarray(["pixel"], dtype=object))
+    with pytest.raises(ValueError, match="Variable-width strings"):
+        digest_array(numpy.asarray(["pixel"], dtype=numpy.dtypes.StringDType()))
+
+
+def test_array_digest_covers_fixed_width_records_without_repacking() -> None:
+    """A strided record contributes its complete element bytes in logical order."""
+    layout = numpy.dtype({"names": ["luminance"], "formats": [">u2"], "offsets": [1], "itemsize": 4})
+    records = numpy.frombuffer(bytes(range(20)), dtype=layout)[::-2]
+    expected_bytes = bytes(range(16, 20)) + bytes(range(8, 12)) + bytes(range(4))
+    assert digest_array(records) == hashlib.blake2b(f"{records.shape}:{layout}".encode() + expected_bytes, digest_size=8).hexdigest()
 
 
 def test_uniform_and_swatch_arrays_preserve_color_and_alpha() -> None:
@@ -709,33 +815,83 @@ def test_uniform_and_swatch_arrays_preserve_color_and_alpha() -> None:
 
 
 def test_hdr_grid_is_seeded_and_honors_layout_channel_and_subnormal_controls() -> None:
-    """The grid shape never changes with storage layout, and seeded outputs are reproducible."""
-    actual = synthetic_hdr_grid(16, 12, channels=4, seed=21, edge_alpha=0.25, strided=True, denormal=True)
-    assert actual.shape == (16, 12, 4)
+    """Layout selects storage independently of radiance, coverage and numeric stress."""
+    height, width = 17, 13
+    actual = synthetic_hdr_grid(height, width, channels=4, seed=21, edge_alpha=0.25, strided=True, denormal=True)
+    dense = synthetic_hdr_grid(height, width, channels=4, seed=21, edge_alpha=0.25, denormal=True)
+    ordinary = synthetic_hdr_grid(height, width, channels=4, seed=21, edge_alpha=0.25)
+    assert actual.shape == (height, width, 4)
     assert actual.dtype == numpy.float32
+    assert dense.flags.c_contiguous
     assert not actual.flags.c_contiguous
-    assert numpy.all((actual[:2, :1, :3] > 0) & (actual[:2, :1, :3] < numpy.finfo(numpy.float32).tiny))
+    shadow = actual[:2, :1, :3]
+    assert numpy.all((shadow > 0) & (shadow < numpy.finfo(numpy.float32).tiny))
     assert actual[0, 0, 3] == 0.25
     assert actual[8, 6, 3] == 1.0
-    numpy.testing.assert_array_equal(actual, synthetic_hdr_grid(16, 12, channels=4, seed=21, edge_alpha=0.25, strided=True, denormal=True))
-    reseeded = synthetic_hdr_grid(16, 12, channels=4, seed=22, edge_alpha=0.25, strided=True, denormal=True)
+    numpy.testing.assert_array_equal(actual, dense)
+    numpy.testing.assert_array_equal(actual[4:8, 3:6, :3], ordinary[4:8, 3:6, :3] * numpy.float32(6.5))
+    numpy.testing.assert_array_equal(actual[..., 3], ordinary[..., 3])
+    numpy.testing.assert_array_equal(actual[..., :3], synthetic_hdr_grid(height, width, seed=21, denormal=True))
+    reseeded = synthetic_hdr_grid(height, width, channels=4, seed=22, edge_alpha=0.25, strided=True, denormal=True)
     numpy.testing.assert_array_equal(actual[..., 3], reseeded[..., 3])
-    assert not numpy.array_equal(actual[..., :3], reseeded[..., :3])
+    numpy.testing.assert_array_equal(actual[..., :2], reseeded[..., :2])
+    assert not numpy.array_equal(actual[..., 2], reseeded[..., 2])
 
 
-def test_draw_ttf_has_requested_cmap_advance_bounds_and_name() -> None:
-    """The font binary maps each glyph its Adobe Glyph List name reads and carries its metrics and family, readable by FontTools."""
-    binary = draw_ttf({"A": (650, (((100, 0), (300, 700), (500, 0)),))}, family="Asymmetric", style="Bold")
-    with TTFont(BytesIO(binary)) as font:
+def test_draw_ttf_serializes_outline_metrics_and_face_identity() -> None:
+    binary = draw_ttf({"A": (650, (((100, -40), (300, 700), (500, 0)),))}, family="Asymmetric Test", style="Bold", ascent=780, descent=-230)
+    with TTFont(BytesIO(binary), checkChecksums=2) as font:
+        font.ensureDecompiled()
         assert font.getBestCmap() == {65: "A"}
+        assert font.getGlyphOrder() == [".notdef", "A"]
+        assert tuple(font["glyf"]["A"].coordinates) == ((100, -40), (300, 700), (500, 0))
         assert font["hmtx"]["A"] == (650, 100)
-        assert font["glyf"]["A"].yMax == 700
-        assert font["name"].getDebugName(1) == "Asymmetric"
+        assert (font["head"].xMin, font["head"].yMin, font["head"].xMax, font["head"].yMax) == (100, -40, 500, 700)
+        assert (font["hhea"].ascent, font["hhea"].descent) == (780, -230)
+        os2 = font["OS/2"]
+        assert (os2.sTypoAscender, os2.sTypoDescender, os2.usWinAscent, os2.usWinDescent) == (780, -230, 780, 230)
+        assert (os2.usWeightClass, os2.fsSelection, font["head"].macStyle) == (700, 0b100000, 0b1)
+        assert tuple(map(font["name"].getDebugName, (1, 2, 4, 6))) == ("Asymmetric Test", "Bold", "Asymmetric Test Bold", "AsymmetricTest-Bold")
+
+
+def test_draw_ttf_preserves_explicit_cmap_and_variation_sequences() -> None:
+    glyphs = dict.fromkeys(("A", "u1F441", "eye.text", "eye.emoji"), (400, ((40, 0, 360, 420),)))
+    cmap = {0x1F441: "u1F441", 0xE000: "eye.text"}
+    variations = {(0x1F441, 0xFE0E): None, (0x1F441, 0xFE0F): "eye.emoji"}
+    binary = draw_ttf(glyphs, cmap=cmap, variations=variations)
+    assert binary == draw_ttf(glyphs, cmap=dict(reversed(cmap.items())), variations=dict(reversed(variations.items())))
+    with TTFont(BytesIO(binary)) as font:
+        assert font.getBestCmap() == cmap
+        subtables = {(table.platformID, table.platEncID): table for table in font["cmap"].tables}
+        assert subtables[3, 1].cmap == {0xE000: "eye.text"}
+        assert subtables[0, 5].format == 14
+        assert subtables[0, 5].uvsDict == {0xFE0E: [(0x1F441, None)], 0xFE0F: [(0x1F441, "eye.emoji")]}
+    with TTFont(BytesIO(draw_ttf(glyphs, cmap={}))) as font:
+        assert font.getBestCmap() == {}
+
+
+@pytest.mark.parametrize(("code", "glyph", "message"), [(-1, "A", "Unicode scalar"), (0xD800, "A", "Unicode scalar"), (0x110000, "A", "Unicode scalar"), (0x41, "glyph1", "missing glyph")])
+def test_draw_ttf_refuses_invalid_cmap_rows(code: int, glyph: str, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        draw_ttf({"A": (400, ())}, cmap={code: glyph})
+
+
+def test_draw_ttf_registers_position_substitutions_for_the_declared_script() -> None:
+    glyphs = dict.fromkeys(("uni0628", "uni0628.alt", "uni0628.alt.init"), (400, ()))
+    features = "# Arabic default\nlanguagesystem arab dflt;\nfeature salt { sub uni0628 by uni0628.alt; } salt;"
+    with TTFont(BytesIO(draw_ttf(glyphs, features=features))) as font:
+        table = font["GSUB"].table
+        arabic, = table.ScriptList.ScriptRecord
+        assert arabic.ScriptTag == "arab"
+        registered = {table.FeatureList.FeatureRecord[index].FeatureTag: table.FeatureList.FeatureRecord[index].Feature for index in arabic.Script.DefaultLangSys.FeatureIndex}
+        assert set(registered) == {"init", "salt"}
+        lookup, = registered["init"].LookupListIndex
+        assert table.LookupList.Lookup[lookup].SubTable[0].mapping == {"uni0628.alt": "uni0628.alt.init"}
 
 
 def test_probe_font_keeps_required_letters_and_layout_features() -> None:
     """Required script letters map through cmap and the ligature substitutes their ordered glyphs."""
-    data, joining, codes = probe_font(2, with_features=True, required=(0x0627, 0x0644))
+    data, joining, codes = probe_font(1, with_features=True, required=iter((0x0644, 0x0627, 0x0644)))
     assert codes == (0x0627, 0x0644)
     assert joining[0x0627] == ("R", "ALEF")
     assert joining[0x0644] == ("D", "LAM")
@@ -744,7 +900,9 @@ def test_probe_font_keeps_required_letters_and_layout_features() -> None:
         assert cmap is not None
         assert (cmap[0x0627], cmap[0x0644]) == ("uni0627", "uni0644")
         substitutions = font["GSUB"].table
-        features = {record.FeatureTag: record.Feature for record in substitutions.FeatureList.FeatureRecord}
+        arabic, = substitutions.ScriptList.ScriptRecord
+        assert arabic.ScriptTag == "arab"
+        features = {record.FeatureTag: record.Feature for index in arabic.Script.DefaultLangSys.FeatureIndex for record in (substitutions.FeatureList.FeatureRecord[index],)}
         assert set(features) == {"fina", "init", "medi", "rlig"}
         ligatures = {
             (lead, *ligature.Component): ligature.LigGlyph
@@ -753,4 +911,22 @@ def test_probe_font_keeps_required_letters_and_layout_features() -> None:
             for lead, rules in subtable.ligatures.items()
             for ligature in rules
         }
-        assert ligatures == {("uni0644", "uni0627"): "uni0644_uni0627"}
+        assert ligatures == dict.fromkeys((("uni0644", "uni0627"), ("uni0644.init", "uni0627.fina"), ("uni0644.medi", "uni0627.fina")), "uni0644_uni0627")
+
+
+def test_probe_font_with_features_disabled_keeps_only_nominal_glyphs() -> None:
+    binary, joining, codes = probe_font(0, with_features=False, required=(0x0627, 0x0644))
+    assert codes == (0x0627, 0x0644)
+    assert set(joining) == {0x0627, 0x0640, 0x0644}
+    with TTFont(BytesIO(binary)) as font:
+        assert "GSUB" not in font
+        assert font.getGlyphOrder() == [".notdef", "space", "x", "H", "uni0640", "uni0627", "uni0644", "uni064E", "uni064F", "uni0650", "uni0651", "uni0653"]
+
+
+def test_probe_font_refuses_required_codepoints_outside_its_repertoire() -> None:
+    with pytest.raises(ValueError, match=r"U\+0061, U\+062B"):
+        probe_font(22, with_features=False, required=(0x062B, 0x61))
+    with pytest.raises(ValueError, match="Unicode scalar"):
+        probe_font(0, with_features=False, required=(0xD800,))
+    with pytest.raises(ValueError, match="Letter count"):
+        probe_font(-1, with_features=False)

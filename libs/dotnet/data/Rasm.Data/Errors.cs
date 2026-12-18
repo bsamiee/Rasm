@@ -1,6 +1,12 @@
+using System.Globalization;
+
 namespace Rasm.Data;
 
 // --- [ERRORS] --------------------------------------------------------------------------
+
+public sealed record RetryAfter(object? Subject, NodaTime.Duration Delay) {
+    public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Subject} (retry after {Delay.TotalMilliseconds:F0}ms)");
+}
 
 [SmartEnum<string>]
 [TypeShape(Marshaler = typeof(KeyMarshaler<DataReason, string, ValidationError>))]
@@ -26,7 +32,46 @@ public sealed partial class DataReason : IFaultReason {
 
     internal bool IsTransient => this == Contended || this == Unavailable || this == Throttled;
 
+    internal bool IsRetryable => IsTransient || this == TimedOut;
+
     public bool IsCauseOf(Error error) => Any(error, reason => reason == this);
 
-    internal static bool Any(Error error, Func<DataReason, bool> predicate) => error.FoldM(static leaf => leaf is Fault<DataReason> fault ? fault.Reason.ToSeq() : []).As().Exists(predicate);
+    public Fault<DataReason> WithRetryAfter(object? subject, NodaTime.Duration delay, Option<Error> inner = default)
+        => Fault.Of(this, delay > NodaTime.Duration.Zero ? new RetryAfter(subject, delay) : subject, inner: inner);
+
+    public static Option<NodaTime.Duration> RetryDelay(Error error)
+        => error.FoldM(static leaf => leaf is Fault<DataReason> { Subject: RetryAfter { Delay: var delay } } && delay > NodaTime.Duration.Zero ? Seq(delay) : [])
+            .As()
+            .Fold(Option<NodaTime.Duration>.None, static (best, next) => best.Match(Some: current => Some(current >= next ? current : next), None: () => Some(next)));
+
+    internal static bool Any(Error error, Func<DataReason, bool> predicate) => Reasons(error).Exists(predicate);
+
+    internal static bool IsCancelled(Error error)
+        => error.Is(Errors.Cancelled)
+            || !error.FoldM(static leaf => leaf is not Fault<DataReason> && (leaf.Is(Errors.Cancelled) || leaf.Exception.Exists(static ex => ex is OperationCanceledException)) ? Seq(unit) : [])
+                .As()
+                .IsEmpty;
+
+    internal static bool IsPermanentError(Error error) {
+        Seq<DataReason> reasons = Reasons(error);
+        return reasons.IsEmpty
+            ? !error.FoldM(static leaf => leaf.Exception.Exists(static ex => ex is ArgumentException
+                    or NotSupportedException
+                    or UnauthorizedAccessException
+                    or FormatException
+                    or InvalidDataException
+                    or ObjectDisposedException)
+                    ? Seq(unit)
+                    : [])
+                .As()
+                .IsEmpty
+            : !reasons.Exists(static reason => reason.IsRetryable);
+    }
+
+    internal static string TelemetryReason(Error error)
+        => IsCancelled(error)
+            ? "cancelled"
+            : Reasons(error).Head.Map(static reason => reason.Key).IfNone(error.IsExceptional ? "exceptional" : "expected");
+
+    private static Seq<DataReason> Reasons(Error error) => error.FoldM(static leaf => leaf is Fault<DataReason> fault ? fault.Reason.ToSeq() : []).As();
 }

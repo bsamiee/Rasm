@@ -25,7 +25,7 @@ TEST_CASE_METHOD(test::Headless_document, "A refused attachment publishes no hos
     const rhino_display_callbacks callbacks{.on = [](void*, const rhino_display_event*) { return rhino_status_done; }, .released = [](void*) {}, .context = &spec};
     rhino_handle list{};
     REQUIRE(rhino_display_list_add(library.ownership.get(), &spec, callbacks, &list) == rhino_status_done);
-    const rhino_host overlay{.data = {.overlay = {.viewport = {}, .owner = library.product, .document = ownership.get()}}, .kind = rhino_host_kind_overlay, .reserved = 0U};
+    const rhino_host overlay{.data = {.overlay = {.viewport = {}, .owner = library.product, .document = serial()}}, .kind = rhino_host_kind_overlay, .reserved = 0U};
     auto foreign = list;
     foreign.pool = std::numeric_limits<std::uint32_t>::max();
     const rhino_host malformed{
@@ -34,7 +34,7 @@ TEST_CASE_METHOD(test::Headless_document, "A refused attachment publishes no hos
                     {.associated = nullptr,
                         .attributes = {.data = nullptr, .count = 0U, .version = 0, .opennurbs = 0U},
                         .associated_count = 1U,
-                        .document = ownership.get(),
+                        .document = serial(),
                         .follows = false,
                         .reserved = {}}},
         .kind = rhino_host_kind_widget,

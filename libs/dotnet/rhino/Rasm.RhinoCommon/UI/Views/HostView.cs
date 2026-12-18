@@ -213,7 +213,8 @@ public closed record CommitMode {
     public sealed record Deferred(Settlements Held) : CommitMode;
 
     public sealed record Targets(IO<Seq<RhinoObject>> Objects, IO<Option<RhinoViewport>> Viewport) : CommitMode {
-        public IO<Selection> Selection { get; init; } = IO.pure(Documents.Objects.Selection.Empty);
+        public IO<Selection> Selected { get; init; } = IO.pure(Selection.Empty);
+        public Func<IO<Unit>, IO<Unit>> Modify { get; init; } = static edit => edit;
     }
 
     public sealed record Contents(IO<Seq<RenderContent>> Selected) : CommitMode;

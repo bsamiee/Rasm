@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
@@ -97,42 +98,41 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
         Seq<RenderChannel.Custom> customs = needs.Choose(static channel => channel is RenderChannel.Custom custom ? Some(custom) : None);
         Seq<RenderChannel.Custom> writes = _definition.Writes(state).Distinct().Strict();
         EffectProgress progress = new(pipeline, rect.Height);
-        return (from read in use(Calls.Of(() => pipeline.GetChannelForRead(s_rgba.Id)))
+        return (from staging in Staged(pipeline)
+                from read in use(Calls.Of(() => pipeline.GetChannelForRead(s_rgba.Id)))
                 from write in use(Calls.Of(() => pipeline.GetChannelForWrite(s_rgba.Id)))
                 from custom in Guides(pipeline, customs, (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
                 let fills = toHashMap(writes.Map(channel => (channel.Id, new Memory2D<byte>(
                     new byte[checked(rect.Height * rect.Width * channel.PixelSize)], rect.Height, checked(rect.Width * channel.PixelSize)))))
                 from ran in OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSucc
-                    ? Gpu(read, write, custom, fills)
-                    : Cpu(read, write, custom, fills)
+                    ? Gpu(staging, read, write, custom, fills)
+                    : Cpu(staging, read, write, custom, fills)
                 from accepted in progress.Report(1d)
-                from filled in writes.MapM(channel => Filled(channel, fills[channel.Id]))
-                from committed in IO.lift(write.Commit)
+                from committed in when(ran, writes.MapM(channel => Filled(channel, fills[channel.Id])).Bind(_ => IO.lift(write.Commit)).Map(static _ => unit)).As()
                 select unit).Ensuring(IO.lift(progress.Close)).Bracket();
 
         [SupportedOSPlatform("macos")]
-        IO<Unit> Gpu(PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
+        IO<bool> Gpu(Staging staging, PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
             => from gpu in IO.lift(_definition.Gpu)
                from source in use(IO.lift(() => Pipelines.Texture(read)))
                from target in use(IO.lift(() => Pipelines.Texture(write)))
                from writable in IO.lift(() => Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
                from guides in Guides(pipeline, standards, static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
-               from frame in Framed(pipeline, rect, source, target, guides, custom, fills, progress.Report)
-               from buffer in use(gpu(state, frame))
-               from completed in PassEncoder.Completed(buffer)
-               select unit;
+               from encoded in gpu(state, Framed(pipeline, rect, staging, source, target, guides, custom, fills, progress.Report))
+               from buffer in encoded.Traverse(static held => use(() => held)).As()
+               from completed in buffer.Traverse(static held => PassEncoder.Completed(held)).As()
+               select buffer.IsSome;
 
-        IO<Unit> Cpu(PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
+        IO<bool> Cpu(Staging staging, PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
             => from cpu in IO.lift(_definition.Cpu.ToFin(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed))))
                from source in Calls.Of(read.CPU)
                from target in Calls.Of(write.CPU)
                from samples in IO.lift(RenderChannel.Samples(source, rect))
                let output = new Memory2D<float>(samples.Span.ToArray())
                from guides in Guides(pipeline, standards, (opened, _) => Calls.Of(opened.CPU).Bind(held => IO.lift(RenderChannel.Samples(held, rect))))
-               from frame in Framed(pipeline, rect, samples, output, guides, custom, fills, progress.Report)
-               from ran in cpu(state, frame)
+               from ran in cpu(state, Framed(pipeline, rect, staging, samples, output, guides, custom, fills, progress.Report))
                from written in IO.lift(() => RenderChannel.Written(target, rect, output))
-               select unit;
+               select true;
 
         IO<Unit> Filled(RenderChannel.Custom channel, Memory2D<byte> pixels)
             => (from written in use(Calls.Of(() => pipeline.GetChannelForWrite(channel.Id)))
@@ -150,22 +150,33 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                select held.Map(value => (channel.Id, value));
     }
 
-    private static IO<EffectFrame<TPixels>> Framed<TPixels>(
-        PostEffectPipeline pipeline, Rectangle rect, TPixels read, TPixels write, HashMap<Guid, TPixels> guides, HashMap<Guid, Memory2D<byte>> custom,
-        HashMap<Guid, Memory2D<byte>> fills, Func<double, IO<Unit>> report)
+    private sealed record Staging(Option<RhinoDoc> Document, Option<CameraView> Camera, Option<NodaTime.Duration> Time, PipelinePosition Position);
+
+    private IO<Staging> Staged(PostEffectPipeline pipeline)
         => from session in RenderSession.Find(pipeline.RenderingId)
            let document = session.Bind(static found => found.Document)
-           select new EffectFrame<TPixels>(rect, pipeline.Dimensions(), read, write) {
-               Guides = guides,
-               CustomGuides = custom,
-               CustomWrites = fills,
-               Rendering = pipeline.IsRendering,
-               MaxLuminance = pipeline.GetMaxLuminance(),
-               Session = pipeline.RenderingId,
-               Document = document,
-               Time = document.Bind(RenderJob.Running).Bind(static job => job.Time),
-               Report = report,
-           };
+           from camera in (session.Traverse(static found => found.Camera).As()
+               | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraView>.None))).As()
+           from workflow in document.Traverse(static doc => EffectList.Workflow(doc)).As()
+           from position in IO.lift(PipelinePosition.Of(PostEffectType, Id, toSeq(pipeline.ExecutionOrder()),
+               workflow.Bind(static held => held.Gamma), workflow.Map(static held => held.ToneMapper)))
+           select new Staging(document, camera, document.Bind(RenderJob.Running).Bind(static job => job.Time), position);
+
+    private static EffectFrame<TPixels> Framed<TPixels>(
+        PostEffectPipeline pipeline, Rectangle rect, Staging staging, TPixels read, TPixels write, HashMap<Guid, TPixels> guides, HashMap<Guid, Memory2D<byte>> custom,
+        HashMap<Guid, Memory2D<byte>> fills, Func<double, IO<Unit>> report)
+        => new(rect, pipeline.Dimensions(), read, write, staging.Position) {
+            Guides = guides,
+            CustomGuides = custom,
+            CustomWrites = fills,
+            Rendering = pipeline.IsRendering,
+            MaxLuminance = pipeline.GetMaxLuminance(),
+            Session = pipeline.RenderingId,
+            Document = staging.Document,
+            Camera = staging.Camera,
+            Time = staging.Time,
+            Report = report,
+        };
 
     private sealed class EffectProgress(PostEffectPipeline pipeline, int height) {
         private readonly Lock _gate = new();
@@ -178,7 +189,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                 if (_closed || _result.IsFail) return _result;
                 _result = Fault.Unless(fraction is >= 0d and <= 1d, RhinoReason.OutOfRange, fraction).Bind(_ => {
                     int rows = (int)(fraction * height);
-                    if (rows <= _rows) return Fin.Succ(unit);
+                    if (rows <= _rows) return unit;
                     _rows = rows;
                     return Reported(rows);
                 });

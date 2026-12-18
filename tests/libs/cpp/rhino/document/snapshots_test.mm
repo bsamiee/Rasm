@@ -23,10 +23,10 @@ TEST_CASE_METHOD(test::Headless_document, "Snapshot names distinguish invalid in
     unsigned deliveries{};
     const rhino_rows rows{.context = &deliveries, .receive = [](void* context, const void*, std::size_t) static { ++*static_cast<unsigned*>(context); }};
     ON_Viewport camera;
-    CHECK(rhino_snapshot_read(ownership.get(), &request, rows) == expected);
+    CHECK(rhino_snapshot_read(serial(), &request, rows) == expected);
     CHECK(deliveries == 0U);
-    CHECK(rhino_snapshot_camera_read(ownership.get(), name, &camera) == expected);
-    CHECK(rhino_snapshot_change_apply(ownership.get(), &change) == expected);
+    CHECK(rhino_snapshot_camera_read(serial(), name, &camera) == expected);
+    CHECK(rhino_snapshot_change_apply(serial(), &change) == expected);
 }
 
 TEST_CASE_METHOD(test::Headless_document, "A snapshot text value that is empty or holds a NUL is refused before its snapshot is looked up", "[rhino][document]") {
@@ -38,5 +38,5 @@ TEST_CASE_METHOD(test::Headless_document, "A snapshot text value that is empty o
     const rhino_text name{.units = units.data(), .count = 1UZ};
     const rhino_text_pair pair{.key = name, .value = {.units = absent ? nullptr : units.data(), .count = count}};
     const rhino_snapshot_change change{.name = name, .kind = rhino_snapshot_change_kind_texts, .reserved = 0U, .data = {.texts = {.pairs = &pair, .count = 1UZ, .replaces = false, .reserved = {}}}};
-    CHECK(rhino_snapshot_change_apply(ownership.get(), &change) == expected);
+    CHECK(rhino_snapshot_change_apply(serial(), &change) == expected);
 }

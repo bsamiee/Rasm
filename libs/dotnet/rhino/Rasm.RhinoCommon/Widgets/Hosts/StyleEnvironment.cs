@@ -74,9 +74,7 @@ internal sealed class StyleEnvironment(
 
     internal static IO<Seq<(BoxShadow Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles, StyleEnvironment environment)
         => environment.Choices.Contains(DisplayChoice.LessTransparency) ? IO.pure(Seq<(BoxShadow Key, DisplayImage Image)>())
-        : from found in IO.lift(styles.Traverse(environment.Shadowed).As())
-          from drawn in IO.lift(() => environment.Rasterized(toSeq(found.Somes().AsEnumerable().Distinct())))
-          select drawn;
+        : IO.lift(styles.Traverse(environment.Shadowed).As()).Bind(found => IO.lift(() => environment.Rasterized(toSeq(found.Somes().AsEnumerable().Distinct()))));
 
     private Seq<(BoxShadow Key, DisplayImage Image)> Rasterized(Seq<BoxShadow> shadows) {
         (_rasters, _priorRasters) = (_priorRasters, _rasters);

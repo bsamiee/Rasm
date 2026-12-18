@@ -68,7 +68,7 @@ TEST_CASE("An invalid gumball fails before the headless drag refusal and publish
     const test::Headless_document opened;
     REQUIRE(opened.ready());
     rhino_gumball request{};
-    request.document = opened.ownership.get();
+    request.document = opened.serial();
     request.object_count = row.object_count;
     request.directions = partial_compass.data();
     request.direction_count = row.direction_count;

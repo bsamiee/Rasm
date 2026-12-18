@@ -31,6 +31,8 @@ public closed record Shape {
 
         internal SKPath Path { get; }
 
+        internal long ApproximateBytes => Path.PointCount * 8L + Path.VerbCount + 128L;
+
         public bool Equals([NotNullWhen(true)] Outlined? other) => other is not null && _hash == other._hash && string.Equals(PathData, other.PathData, StringComparison.Ordinal);
 
         public override int GetHashCode() => _hash;

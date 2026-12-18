@@ -3,6 +3,7 @@
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant int addend [[function_constant(0)]];
+constant int stride [[function_constant(3)]];
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -11,7 +12,10 @@ constant int addend [[function_constant(0)]];
     output[position.y * extent.x + position.x] = (source[position.x] + bias) * int(position.y + 1U);
 }
 
-[[kernel]] void constant_probe(device int* output [[buffer(0)]], uint index [[thread_position_in_grid]]) { output[index] = addend + int(index); }
+[[kernel]] void constant_probe(device int* output [[buffer(0)]], uint index [[thread_position_in_grid]]) {
+    const int step = is_function_constant_defined(stride) ? stride : 1;
+    output[index] = addend + step * int(index);
+}
 
 [[kernel]] void group_reversal(device int* values [[buffer(0)]],
     threadgroup int* staged [[threadgroup(0)]],

@@ -129,6 +129,19 @@ describe('BDN full JSON decoder', () => {
         });
     });
 
+    it('keeps package energy samples when CPU counts are unavailable', async () => {
+        const energy = [250, 0, 125, 60, 35, 120, 30, 0, 110, 190];
+        const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { series: { energy_nj: energy }, host: {} } }) }];
+        const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport(), companions }], { ecosystem: 'dotnet', suiteName: 'S' }));
+
+        expect(suite.host?.pCoreRatio).toBeUndefined();
+        expect(suite.benchmarks[0]?.metrics['energy_nj']).toStrictEqual({
+            samples: energy, rounds: [energy], unit: 'nJ', budget: 'latency', polarity: 'lower', sampling: 'sampled',
+        });
+        expect(suite.benchmarks[0]?.metrics['cycles']).toBeUndefined();
+        expect(suite.benchmarks[0]?.metrics['instructions']).toBeUndefined();
+    });
+
     it.each([
         { runner: 'a separate process', unlabelledLaunches: false, wall: [[1000, 1002, 1001, 1000, 1002], [1001, 1000, 1002, 1001, 1000]] },
         { runner: 'an in-process toolchain', unlabelledLaunches: true, wall: [[1000, 1001, 1002, 1000, 1001], [1002, 1000, 1001, 1002, 1000]] },

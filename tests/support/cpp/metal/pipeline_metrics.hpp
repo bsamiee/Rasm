@@ -6,14 +6,10 @@
 
 #import <Metal/Metal.h>
 
-#include <concepts>
 #include <cstdint>
 #include <expected>
-#include <functional>
-#include <map>
+#include <memory>
 #include <span>
-#include <string>
-#include <utility>
 #include <variant>
 
 #include "metal/compute.hpp"
@@ -27,10 +23,9 @@ struct Pipeline_metrics {
     NSUInteger max_threads_per_threadgroup{};
     NSUInteger simd_width{};
     NSUInteger threadgroup_bytes{};
-    NSUInteger tile_bytes{};
     NSUInteger render_imageblock_sample_bytes{};
     NSUInteger allocated_bytes{};
-    std::uint64_t binary_bytes{};
+    std::uint64_t archive_bytes{};
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -39,17 +34,14 @@ class Pipeline_inspector {
 public:
     static auto open(const Compute_harness& harness) -> Pipeline_inspector;
 
-    auto inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) -> std::expected<Pipeline_metrics, Compute_error>;
+    auto inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) const -> std::expected<Pipeline_metrics, Compute_error>;
 
 private:
-    explicit Pipeline_inspector(Compute_harness harness) noexcept
-        : harness_{std::move(harness)} {}
+    struct State;
 
-    template <std::invocable Measure>
-    auto binary_bytes_of(const std::string& key, Measure measure) -> std::expected<std::uint64_t, Compute_error>;
+    explicit Pipeline_inspector(const Compute_harness& harness);
 
-    Compute_harness harness_;
-    std::map<std::string, std::uint64_t, std::less<>> binary_cache_{};
+    std::shared_ptr<const State> state_;
 };
 
 }

@@ -245,6 +245,10 @@ extern "C" void bench_contended() noexcept {
     }
 }
 
+#if defined(BENCH_COUNTING_VARIABLE) && (defined(__APPLE__) || defined(__linux__))
+extern "C" void bench_register_interposer(std::uintptr_t anchor) noexcept { bench::interposer_anchor.store(anchor, std::memory_order_release); }
+#endif
+
 // --- [READING] -------------------------------------------------------------------------
 
 extern "C" bool bench_ledger_hooked() noexcept { return bench::trace_hooked(); }

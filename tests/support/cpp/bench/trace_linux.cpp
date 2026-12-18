@@ -86,7 +86,9 @@ extern "C" void bench_moved(std::size_t taken, std::size_t released) noexcept {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto bench::trace_hooked() noexcept -> bool { return image_of(std::bit_cast<std::uintptr_t>(&std::realloc)).begin != image_of(std::bit_cast<std::uintptr_t>(&malloc_usable_size)).begin; }
+auto bench::trace_hooked() noexcept -> bool {
+    return interposer_binds(image_of, &std::malloc, &std::calloc, &std::realloc, &std::free, &std::aligned_alloc, &memalign, &valloc, &pvalloc, &posix_memalign, &pthread_mutex_lock);
+}
 
 auto bench::start_trace() noexcept -> void { static_cast<void>(pthread_once(&Tracing::initialized, &initialize_tracing)); }
 

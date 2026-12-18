@@ -110,10 +110,13 @@ internal static class ViewRows {
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Look"), held =>
                     Chosen(room, "Views.Look", held.Look,
                            [None, .. room.Looks.Stacks.Map(static look => Some(look.Id))],
-                           id => new Item<Option<Guid>>(id.Bind(room.Looks.Find).Map(static look => look.Name)
-                               .IfNone(DarkroomWords.Write(LocalText.Culture, "Views.DocumentLook"))),
+                           id => new Item<Option<Guid>>(id.Match(
+                               Some: key => room.Looks.FindStack(key).Map(static look => look.DisplayName(LocalText.Culture))
+                                   .IfNone(static () => DarkroomWords.Write(LocalText.Culture, "Views.UnavailableLook")),
+                               None: static () => DarkroomWords.Write(LocalText.Culture, "Views.DocumentLook"))),
                            id => Changed(room, held with { Look = id },
-                               id.Bind(room.Looks.Find).Map(look => DarkroomWords.Write(LocalText.Culture, "Undo.View.Look", ("view", held.Label), ("look", look.Name)))
+                               id.Bind(room.Looks.FindStack).Map(look => DarkroomWords.Write(LocalText.Culture, "Undo.View.Look",
+                                       ("view", held.Label), ("look", look.DisplayName(LocalText.Culture))))
                                    .IfNone(DarkroomWords.Write(LocalText.Culture, "Undo.View.DocLook", ("view", held.Label)))))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Duplicate"),
                     held => Edited(room, DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", held.Label)), queue => queue.Duplicated(held.Id))),
@@ -130,7 +133,8 @@ internal static class ViewRows {
             Domain = entry => {
                 Option<double> aspect = entry.Size switch {
                     RenderSize.Fixed { Pixels: var pixels } => Some((double)pixels.Width / pixels.Height),
-                    RenderSize.Viewport => (room.Picture.Prints.Find(entry.Id) || room.Picture.LiveCamera).Map(static camera => camera.Window.Aspect),
+                    RenderSize.Viewport => (room.Picture.Prints.Find(entry.Id).Map(static print => print.Camera) || room.Picture.LiveCamera)
+                        .Map(static camera => camera.Window.Aspect),
                 };
                 Seq<RenderSize> sizes = [entry.Size, .. aspect.ToSeq().Bind(FrameRatio.Presets), .. room.Queue.Sizes, .. papers.Map(static paper => paper.Size)];
                 return new Domain<RenderSize>.Offered(sizes.Distinct());
@@ -288,7 +292,7 @@ internal static class ViewRows {
         => IO.lift(() => ignore(Session.StartAsync(
             (from stopped in CameraRows.Stop(room.Document)
              let moment = Moment(room.View, entry, frame)
-             from stored in room.Walled || room.Run.Running || room.Run.Paused
+             from stored in room.Walking || room.Walled || room.Run.Running || room.Run.Paused
                  ? KeptFrames.Metadata<CameraView>(entry.Id, moment, KeptSize.Picture, nameof(CameraView))
                  : IO.pure(Option<CameraView>.None)
              from camera in stored.Match(Some: IO.pure, None: () => entry.Camera(room.Document, moment))
@@ -320,7 +324,7 @@ internal static class ViewRows {
         => DarkroomState.Write(room.Document, view => {
             int moment = Moment(view, entry, frame);
             return view with {
-                Entry = Some(entry.Id), Moment = moment,
+                Entry = Some(entry.Id), Moment = moment, PinnedPrints = [],
                 CameraFrame = Conversions.Present(entry.Series.Exists(static series => series.Moves), (Entry: entry.Id, Frame: moment)),
             };
         });
@@ -555,24 +559,25 @@ internal static class ViewRows {
 
     private static CollectionView<OtherRunSummary> Other(OtherRunSummary other, Form<DarkroomState> form) {
         Key key = DarkroomInterface.KeyOf(other.ActiveView.Id);
-        ItemPicture.Live picture = new((other.DocumentSerial, other.ActiveView, other.Completed), size =>
-            from doc in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(other.DocumentSerial), subject: other.DocumentSerial)).OnMainThread
+        Option<ItemPicture> picture = other.DocumentSerial.Map<ItemPicture>(serial => new ItemPicture.Live((serial, other.ActiveView, other.Completed), size =>
+            from doc in IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).OnMainThread
             from states in DarkroomState.Of(doc).Read
-            from state in IO.lift(states.Head.ToFin(Fault.Of(DarkroomReason.Missing, other.DocumentSerial)))
-            from image in RenderPicture.Entry(PictureCache.Of(doc), state, other.ActiveView, None, size)
-            select image);
-        IO<Unit> show = QueueRun.ActivateOther(other.DocumentSerial);
+            from state in IO.lift(states.Head.ToFin(Fault.Of(DarkroomReason.Missing, serial)))
+            from image in RunPicture(state, other.ActiveView, state.Run.TakeOf(other.ActiveView.Id)).Render(size)
+            select image));
+        Option<IO<Unit>> show = other.DocumentSerial.Map(QueueRun.ActivateOther);
         return new(new Bound<Seq<OtherRunSummary>>(key, other.DocumentName, Some(Seq(other)), static _ => unitIO),
             held => new Item<OtherRunSummary>(held.DocumentName) {
-                Picture = Some<ItemPicture>(picture),
+                Picture = picture,
                 Reading = held.Finish.Map(Clock),
                 Note = Some(DarkroomWords.Write(LocalText.Culture, "Night.OtherFrame", ("view", held.ActiveView.Label), ("done", held.Completed), ("total", held.Total))),
                 Progress = Some<Progress>(new Progress.Running(Some((Done: held.Completed, held.Total)))),
-                Actions = [Row.Run<OtherRunSummary>(DarkroomWords.Write(LocalText.Culture, "Night.ShowIt"), _ => show) with { Emphasis = Emphasis.Primary }],
+                Actions = show.Map(run => (Command<OtherRunSummary>)Row.Run<OtherRunSummary>(DarkroomWords.Write(LocalText.Culture, "Night.ShowIt"), _ => run)
+                    with { Emphasis = Emphasis.Primary }).ToSeq(),
             }, _ => key) {
             Arrangement = Thumbnails(62f, 40f),
             Pictures = form.Pictures, Ordered = false, Removable = false,
-            Activated = Some<Func<OtherRunSummary, IO<Unit>>>(_ => show),
+            Activated = show.Map<Func<OtherRunSummary, IO<Unit>>>(run => _ => run),
         };
     }
 
@@ -603,8 +608,7 @@ internal static class ViewRows {
                 : Setting(DarkroomWords.Write(LocalText.Culture, key), value, choices, label, next =>
                     from prior in DarkroomSettings.Stored.Read
                     from saved in DarkroomSettings.Stored.Write(prior with { Queue = change(prior.Queue, next) })
-                    from shown in DarkroomPanel.Interface.Show(room.Document)
-                    from refreshed in shown.Session.Show(identity)
+                    from refreshed in QueueRun.RefreshPreflight(room.Document)
                     select unit);
 
         string place = DarkroomWords.Write(LocalText.Culture, "Night.RunIn");
@@ -644,8 +648,10 @@ internal static class ViewRows {
         ]) with {
             Behavior = Behavior.None with {
                 Menu = [
-            Row.Run<Unit>(DarkroomWords.Write(LocalText.Culture, "Views.Settings"), _ => DarkroomSettings.Page.Show(room.Document)),
-            Row.Run<Unit>(DarkroomWords.Write(LocalText.Culture, "Night.Priority"), _ => Priority(room)),
+                    Row.Run<Unit>(DarkroomWords.Write(LocalText.Culture, "Views.Settings"), _ => DarkroomSettings.Page.Show(room.Document)),
+                    Row.Run<Unit>(DarkroomWords.Write(LocalText.Culture, "Night.Priority"), _ => Priority(room)),
+                    .. Conversions.Present(!locked, (Command<Unit>)Row.Run<Unit>(DarkroomWords.Write(LocalText.Culture, "Night.RefreshChecks"),
+                        _ => QueueRun.RefreshPreflight(room.Document))).ToSeq(),
                 ],
             },
         };
@@ -818,7 +824,8 @@ internal static class ViewRows {
                 }))))) : list;
         View heading = Heading(title, summary, new View.Text(figure) { Role = morning ? TypeRole.Title : TypeRole.Figure });
         Seq<View> controls = morning ? [
-            Button(DarkroomWords.Write(LocalText.Culture, "Morning.Deliver", ("count", selected.Count)),
+            Button(selected.IsEmpty ? DarkroomWords.Write(LocalText.Culture, "Files.Choose")
+                : DarkroomWords.Write(LocalText.Culture, "Morning.Deliver", ("count", selected.Count)),
                 Conversions.Present(!selected.IsEmpty, Page(room, DarkroomInterface.Files, view => view with { DeliveryRun = run.Work.Map(static work => work.Id) }))),
             Button(DarkroomWords.Write(LocalText.Culture, "Morning.Close"), Some(Page(room, DarkroomInterface.Views))),
         ] : [
@@ -955,7 +962,9 @@ internal static class ViewRows {
     private static Item<QueuedRender> WallRow(DarkroomState room, QueuedRender entry)
         => room.MorningWall ? SessionRow(room, entry, morning: true, IsPrint(room, entry), None, None) : Proof(room, entry) with {
             Note = Conversions.Present(room.View.Wall is WallState.Every { Target: var target } && target == Some(entry.Id), DarkroomWords.Write(LocalText.Culture, "Wall.PickLook"))
-                || entry.Look.Bind(room.Looks.Find).Map(look => DarkroomWords.Write(LocalText.Culture, "Wall.Wears", ("look", look.Name))),
+                || entry.Look.Map(id => room.Looks.FindStack(id).Map(look => DarkroomWords.Write(LocalText.Culture, "Wall.Wears",
+                        ("look", look.DisplayName(LocalText.Culture))))
+                    .IfNone(static () => DarkroomWords.Write(LocalText.Culture, "Views.UnavailableLook"))),
         };
 
     private static bool IsPrint(DarkroomState room, QueuedRender entry)
@@ -963,27 +972,38 @@ internal static class ViewRows {
 
     private static Option<int> SavedMoment(DarkroomState room, QueuedRender entry, Option<TakeProgress> take)
         => take.Bind(kept => Conversions.Present(room.View.Entry == Some(entry.Id), room.View.Moment)
-            .Filter(at => kept.CompletedPositions.Exists(number => number.To() == at))
-            || kept.CompletedPositions.Head.Map(static number => number.To()))
+            .Filter(at => room.Run.Generation(entry.Id, at).IsSome)
+            || kept.CompletedPositions.Choose(number => room.Run.Generation(entry.Id, number.To())).Head.Map(static print => print.Moment.To()))
             || Conversions.Present(room.Run.Work.IsNone && room.Run.Kept.Contains(entry.Id), SequenceNumber.MinValue.To());
 
     private static ItemPicture.Live RunPicture(DarkroomState room, QueuedRender entry, Option<TakeProgress> take) {
         Option<int> moment = SavedMoment(room, entry, take);
+        Option<KeptGeneration> print = moment.Bind(at => room.Run.Generation(entry.Id, at));
+        Option<EffectChain> grade = room.Run.Work.Bind(work => work.Data.Grade(entry, room.Looks, room.Stack).ToOption());
         DarkroomState proof = room with { View = room.View with { Entry = Some(entry.Id), Moment = moment.IfNone(0), Preview = None } };
-        return new((entry, take, moment, room.Run.Work.Map(static work => work.Id), room.Stack, room.Looks), size =>
-            RenderPicture.Entry(PictureCache.Of(room.Document), proof, entry, None, size, allowKept: moment.IsSome));
+        return new((entry, take, moment, print, grade, room.Run.Work.Map(static work => work.Id), room.Stack, room.Looks), size =>
+            RenderPicture.Entry(PictureCache.Of(room.Document), proof, entry, grade, size,
+                allowKept: print.IsSome || room.Run.Work.IsNone && moment.IsSome, print: print));
     }
 
     private static IO<Unit> OpenPrint(DarkroomState room, QueuedRender entry)
         => SavedMoment(room, entry, room.Run.TakeOf(entry.Id)).Filter(_ => IsPrint(room, entry)).Match(
-            Some: moment => Page(room, DarkroomInterface.Picture, view => view with {
-                Entry = Some(entry.Id), Moment = moment, ShowViewport = false, Plain = false,
-            }), None: () => unitIO);
+            Some: moment =>
+                from camera in room.Run.Generation(entry.Id, moment).Traverse(print =>
+                    KeptFrames.Metadata(print, KeptSize.Picture, static metadata => KeptFrames.Field<CameraView>(metadata, nameof(CameraView)))).As()
+                from stood in camera.Flatten().Flatten().Traverse(held => Stand(room.Document, held)).As()
+                from shown in Page(room, DarkroomInterface.Views, view => view with {
+                    Entry = Some(entry.Id), Moment = moment, ShowViewport = false, Plain = false,
+                    PinnedPrints = room.Run.Committed.Find(entry.Id).IfNone([]),
+                    PinnedGrade = room.Run.Work.Bind(work => work.Data.Grade(entry, room.Looks, room.Stack).ToOption()),
+                })
+                select unit,
+            None: () => unitIO);
 
     internal static ItemPicture.Live Picture(DarkroomState room, QueuedRender entry)
         => new((room.Stack, room.Looks, room.View.Preview, entry, room.Run.TakeOf(entry.Id),
             Moment: room.View.Entry == Some(entry.Id) ? room.View.Moment : 0,
-            Revision: room.Picture.SourceId == entry.Id ? room.Picture.Revision : 0L),
+            Revision: room.Picture.SourceId == entry.Id ? room.Picture.Revision : 0L, Kept: KeptFrames.Revision(entry.Id)),
             size => RenderPicture.Entry(PictureCache.Of(room.Document), room, entry,
                 room.View.Preview.Filter(static preview => preview is not PicturePreview.Layer).Map(preview => preview.Applied(room.Stack, room.Looks)), size));
 

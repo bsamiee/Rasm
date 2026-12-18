@@ -416,9 +416,9 @@ public enum ParticleLayers: Sendable {
         try RenderingError.require(starts.spacing.isFinite && starts.spacing * side >= 1 && starts.size.value.isFinite && starts.size.value > 0, .parameters)
         let drawOffset = MemoryLayout<SIMD4<UInt32>>.stride
         let shape = (domain.minimum, domain.extent, count, length, seed)
-        let cache: RibbonHistory = try session.resources(of: RibbonHistory.self, for: shape, in: graph) { () throws(RenderingError) in
-            let samples = try device.buffer(of: SIMD4<Float>.self, count: 2 * count * length, label: "Ribbons.Samples")
-            let head = try device.buffer(copying: (SIMD4<UInt32>.zero, MTLDrawPrimitivesIndirectArguments()), label: "Ribbons.Head")
+        let cache: RibbonHistory = try session.resources(of: RibbonHistory.self, for: shape, in: graph) { allocator throws(RenderingError) in
+            let samples = try allocator.buffer(of: SIMD4<Float>.self, count: 2 * count * length, label: "Ribbons.Samples")
+            let head = try allocator.buffer(copying: (SIMD4<UInt32>.zero, MTLDrawPrimitivesIndirectArguments()), label: "Ribbons.Head")
             return RibbonHistory(samples: samples, head: head)
         }
         let settings = SIMD4(UInt32(length), seed, UInt32(count), UInt32(verticesPerSegment))

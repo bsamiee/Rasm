@@ -28,9 +28,19 @@ public closed record RestorePacing {
 
     public sealed record ConstantTime(int Frames, NodaTime.Duration Delay) : RestorePacing;
 
-    internal Fin<Unit> Restore(NamedViewTable table, int index, RhinoViewport viewport)
+    internal Fin<Unit> Restore(NamedViewTable table, int index, ViewInfo stored, RhinoViewport viewport)
         => this switch {
-            Immediate { MatchAspect: true } => Fault.Unless(table.RestoreWithAspectRatio(index, viewport), RhinoReason.Declined, index),
+            Immediate { MatchAspect: true } =>
+                from view in Optional(viewport.ParentView).Filter(parent => parent.MainViewport.Id == viewport.Id).ToFin(Fault.Of(RhinoReason.Unsupported, viewport.Id))
+                from aspect in Conversions.Present(stored.Viewport.FrustumAspect).Filter(static ratio => ratio is > 0d and < double.PositiveInfinity)
+                    .ToFin(Fault.Of(RhinoReason.Invalid, stored.Name))
+                let port = viewport.Size
+                let fitted = new Size(
+                    (int)double.Round(double.Min(port.Width, port.Height * aspect), MidpointRounding.AwayFromZero),
+                    (int)double.Round(double.Min(port.Height, port.Width / aspect), MidpointRounding.AwayFromZero))
+                from sized in fitted == port ? unit : Viewports.Resize(view, fitted)
+                from restored in Fault.Unless(table.Restore(index, viewport), RhinoReason.Declined, index)
+                select restored,
             Immediate => Fault.Unless(table.Restore(index, viewport), RhinoReason.Declined, index),
             ConstantSpeed { UnitsPerFrame: var units, Delay: var delay } => Animated(index, delay, units,
                 milliseconds => table.RestoreAnimatedConstantSpeed(index, viewport, units, milliseconds)),
@@ -43,8 +53,6 @@ public closed record RestorePacing {
            from milliseconds in Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1))
            from restored in Fault.Unless(restore(milliseconds), RhinoReason.Declined, index)
            select restored;
-
-
 }
 
 public sealed record NamedViewState(StateName Name, ViewportTarget Source) : NamedState(NamedViews.Table, Name) {
@@ -75,13 +83,13 @@ public sealed record NamedViewEdit(StateName Name, Func<ViewInfo, IO<Unit>> Stag
 }
 
 public sealed record NamedViewRestore(StateName Name, ViewportSet Viewports, RestorePacing Pacing) : NamedRestore(NamedViews.Table, Name) {
-    public Option<bool> Projection { get; init; }
+    public HostSetting Projection { get; init; }
 
-    public Option<bool> ConstructionPlane { get; init; }
+    public HostSetting ConstructionPlane { get; init; }
 
-    public Option<bool> ClippingPlanes { get; init; }
+    public HostSetting ClippingPlanes { get; init; }
 
-    public Option<bool> DisplayMode { get; init; }
+    public HostSetting DisplayMode { get; init; }
 
     protected override IO<NamedWrite> Restore(RhinoDoc doc)
         => NamedViews.Restore(doc, this);
@@ -220,10 +228,9 @@ public sealed class NamedViews : NamedTable {
         => (from index in Find(doc, request.Name)
             from stored in use(Calls.Of(() => doc.NamedViews[index]))
             from applied in Held(doc, request.Viewports, Some<Func<RhinoViewport, IO<Unit>>>(viewport => (
-                from projection in request.Projection.Traverse(s_setsProjection.Held).As()
-                from plane in request.ConstructionPlane.Traverse(s_setsPlane.Held).As()
-                from clips in request.ClippingPlanes.Traverse(s_setsClipping.Held).As()
-                from mode in request.DisplayMode.Traverse(s_setsMode.Held).As()
+                from settings in Seq((Setting: request.Projection, Store: s_setsProjection), (request.ConstructionPlane, s_setsPlane),
+                        (request.ClippingPlanes, s_setsClipping), (request.DisplayMode, s_setsMode))
+                    .MapM(static row => IO.lift(row.Setting.Apply(unitIO, row.Store.Held)).Flatten())
                 from original in IO.lift(() => viewport.Name)
                 from changed in Applied(doc, index, stored, viewport, request.Pacing)
                     .Ensuring(IO.lift(() => { viewport.Name = original; }))
@@ -231,7 +238,7 @@ public sealed class NamedViews : NamedTable {
             select applied).Bracket().OnMainThread;
 
     internal static IO<Unit> Applied(RhinoDoc doc, int index, ViewInfo stored, RhinoViewport viewport, RestorePacing pacing)
-        => IO.lift(() => pacing.Restore(doc.NamedViews, index, viewport))
+        => IO.lift(() => pacing.Restore(doc.NamedViews, index, stored, viewport))
             .Bind(_ => when(ViewSettings.DefinedViewSetDisplayMode, Moded(viewport, stored.DisplayModeId)).As());
 
     internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set, Option<Func<RhinoViewport, IO<Unit>>> apply = default)

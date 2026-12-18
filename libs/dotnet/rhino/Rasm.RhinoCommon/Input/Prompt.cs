@@ -177,10 +177,10 @@ public static class PromptOptions {
         => new() { Rows = choices.Bind(choice => Choose(choice.Name, choice.Chosen).Rows).Strict() };
 
     public static PromptOptions<T> Of<TState, T>(Seq<Property<TState>> properties, TState state, Func<Commit<TState>, IO<T>> changed,
-        Seq<Command<TState>> commands = default, Option<Func<IO<T>>> afterOperation = default)
+        Seq<Command<TState>> commands = default, Option<Func<IO<T>>> afterOperation = default, Seq<TState> targets = default)
         where TState : notnull
         => new() {
-            Rows = (properties.Choose(property => property.Open(new Lowering<TState, T>(property, state, changed)))
+            Rows = (properties.Choose(property => property.Open(new Lowering<TState, T>(property, state, changed, targets)))
                 + commands.Choose(command => command.Read(new Commanding<TState, T>(state, changed, afterOperation)))).Strict(),
         };
 
@@ -197,7 +197,7 @@ public static class PromptOptions {
         };
 
     private static Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Lowered<TState, TValue, T>(
-        Property<TState, TValue> property, TState state, Func<Commit<TState>, IO<T>> changed)
+        Property<TState, TValue> property, TState state, Func<Commit<TState>, IO<T>> changed, Seq<TState> targets)
         where TState : notnull where TValue : notnull {
         Option<TValue> current = property.Read(state);
         Domain<TValue> domain = property.Domain(state);
@@ -214,8 +214,9 @@ public static class PromptOptions {
             (_, _, Domain<TValue>.Measured { Scale: var scale }, _) => Some(Row(property, current, (getter, doc, name) =>
                 from space in IO.lift(() => Viewports.SpaceIn((Optional(getter.View()) || Optional(doc.Views.ActiveView)).Map(static view => view.ActiveViewport)))
                 from units in DocumentUnits.Read(doc, space)
-                from option in Numbered(getter, name, scale, current, units.Length, number => IO.lift(() => domain.Decoded(current, number))
-                    .Bind(value => Committed(property, state, value, doc, changed, space)))
+                let offered = targets.Count > 1 ? scale.Within(double.NegativeInfinity, double.PositiveInfinity) : scale
+                from option in Numbered(getter, name, offered, current, units.Length, number => IO.lift(() => domain.Decoded(current, number))
+                    .Bind(value => Committed(property, state, value, doc, changed, space, targets)))
                 select option)),
             (_, _, Domain<TValue>.Text or Domain<TValue>.File, _) => Some(Row(property, current, (getter, doc, name) =>
                 Plain(getter, name, property.In(new Snapshot<TState>(Seq(state), static (_, _) => unitIO) { Format = RhinoQuantities.Of(doc) }).Text,
@@ -246,14 +247,23 @@ public static class PromptOptions {
             select option;
 
     private static IO<T> Committed<TState, TValue, T>(
-        Property<TState, TValue> property, TState state, TValue value, RhinoDoc doc, Func<Commit<TState>, IO<T>> changed, Option<Space> space = default)
+        Property<TState, TValue> property, TState state, TValue value, RhinoDoc doc, Func<Commit<TState>, IO<T>> changed, Option<Space> space = default,
+        Seq<TState> targets = default)
         where TState : notnull where TValue : notnull
-        => from format in IO.lift(() => RhinoQuantities.Of(doc, space))
-           from next in IO.lift(() => property.Written(state, value)
-               .BindFail(error => property.Domain(state).Admitted(value, format).Match<Fin<TState>>(Succ: _ => error, Fail: static refusal => refusal)))
-           from committed in changed(new Commit<TState>(property.Said(next, format),
-               target => EqualityComparer<TState>.Default.Equals(target, state) ? next : property.Written(target, value)))
-           select committed;
+    {
+        Seq<TState> offered = targets.Filter(target => property.Read(target).IsSome).Strict();
+        Fin<TState> Write(TState target) => offered.Count > 1
+            ? property.Read(target).IsSome ? property.Written(target, value, offered, EditPhase.Commit) : target
+            : property.Written(target, value);
+        return from format in IO.lift(() => RhinoQuantities.Of(doc, space))
+               from next in IO.lift(() => Write(state)
+                   .BindFail(error => property.Domain(state).Admitted(value, format).Match<Fin<TState>>(Succ: _ => error, Fail: static refusal => refusal)))
+               let stop = offered.Count(target => property.Domain(target).Nearest(value).Refusal.IsSome)
+               let said = stop is 0 ? property.Said(next, format)
+                   : $"{property.Name} {property.Domain(state).Written(format, value)} · {stop} of {offered.Count} stopped at their limits"
+               from committed in changed(new Commit<TState>(said, target => EqualityComparer<TState>.Default.Equals(target, state) ? next : Write(target)))
+               select committed;
+    }
 
     // --- [HOLDERS]
 
@@ -340,10 +350,10 @@ public static class PromptOptions {
 
     // --- [READERS]
 
-    private sealed record Lowering<TState, T>(Property<TState> Property, TState State, Func<Commit<TState>, IO<T>> Changed)
+    private sealed record Lowering<TState, T>(Property<TState> Property, TState State, Func<Commit<TState>, IO<T>> Changed, Seq<TState> Targets)
         : IShapeReader<Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>>> where TState : notnull {
         public Option<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Read<TValue>() where TValue : notnull
-            => Property is Property<TState, TValue> { Write.IsSome: true } typed ? Lowered(typed, State, Changed) : None;
+            => Property is Property<TState, TValue> { Write.IsSome: true } typed ? Lowered(typed, State, Changed, Targets) : None;
     }
 
     private sealed record Commanding<TState, T>(TState State, Func<Commit<TState>, IO<T>> Changed, Option<Func<IO<T>>> AfterOperation)

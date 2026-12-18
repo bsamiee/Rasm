@@ -66,6 +66,7 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason Line = new("This arch is a line. Pull it outward to make stones first");
     public static readonly ArchReason JointMissed = new("A joint crosses no edge of the ring");
     public static readonly ArchReason GravityOutsideSection = new("Gravity acts across the arch face");
+    public static readonly ArchReason WallGravityOutsideSection = new("Wall load requires gravity toward the ring in its plane");
     public static readonly ArchReason WallMissed = new("No arch stands in the wall");
 
     public string Message { get; }

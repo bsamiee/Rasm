@@ -14,6 +14,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Plug-In Shells">
+        <CompilerVisibleProperty Include="RhinoOutputKind" />
         <CompilerVisibleProperty Include="PlugInBody" />
         <CompilerVisibleProperty Include="PlugInShellTypes" />
         <CompilerVisibleProperty Include="PlugInRegistrationTypes" />

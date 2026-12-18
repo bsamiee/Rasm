@@ -118,11 +118,11 @@ public enum OpticsEffect: DrawnEffect {
         let (width, height) = (source.width, source.height)
         let importSource = color != color.linear
         let resolve = target != color.linear
-        let textures = try session.resources(of: Self.self, for: (width, height, importSource, resolve, radius != nil), in: graph) { () throws(RenderingError) in
+        let textures = try session.resources(of: Self.self, for: (width, height, importSource, resolve, radius != nil), in: graph) { allocator throws(RenderingError) in
             let format = PixelContract.sdr.pixelFormat(for: .intermediate)
-            let input = importSource ? try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Optics.Source") : nil
-            let filtered = resolve ? try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Optics.Filtered") : nil
-            let coverage = radius == nil ? nil : try session.makeTexture(width: width, height: height, pixelFormat: .r32Float, label: "Optics.Radius")
+            let input = importSource ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Optics.Source") : nil
+            let filtered = resolve ? try allocator.texture(width: width, height: height, pixelFormat: format, label: "Optics.Filtered") : nil
+            let coverage = radius == nil ? nil : try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Optics.Radius")
             return (input: input, filtered: filtered, coverage: coverage)
         }
         let input = textures.input ?? source
@@ -188,8 +188,8 @@ public enum OpticsEffect: DrawnEffect {
             let group = MTLSize(width: tile / 16, height: lines, depth: 1)
 
             var psfPasses: [Pass] = []
-            let spectrum = try session.resources(of: DiffractionRecord.self, for: (aperture, halfPSF, core.bitPattern, spectralSpread.bitPattern, displayP3), in: graph) { () throws(RenderingError) in
-                let spectrum = try session.makeTexture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Spectrum", slices: 2)
+            let spectrum = try session.resources(of: DiffractionRecord.self, for: (aperture, halfPSF, core.bitPattern, spectralSpread.bitPattern, displayP3), in: graph) { allocator throws(RenderingError) in
+                let spectrum = try allocator.texture(width: tile, height: tile, pixelFormat: .rgba32Float, label: "Diffraction.Spectrum", slices: 2)
                 let device = session.device
                 let pupil = try session.makeTexture(width: tile, height: tile, pixelFormat: .r32Float, label: "Diffraction.Pupil")
                 let pupilRows = try session.makeTexture(width: tile, height: tile, pixelFormat: .rg32Float, label: "Diffraction.PupilRows")
@@ -215,9 +215,9 @@ public enum OpticsEffect: DrawnEffect {
             }
             graph.residency.retain(spectrum)
 
-            let atlas = try session.resources(of: OpticsFunction.self, for: (tilesX * tile, tilesY * tile), in: graph) { () throws(RenderingError) in
-                let forward = try session.makeTexture(width: tilesX * tile, height: tilesY * tile, pixelFormat: .rgba16Float, label: "Diffraction.Forward", slices: 2)
-                let inverse = try session.makeTexture(width: tilesX * tile, height: tilesY * tile, pixelFormat: .rgba16Float, label: "Diffraction.Inverse", slices: 2)
+            let atlas = try session.resources(of: OpticsFunction.self, for: (tilesX * tile, tilesY * tile), in: graph) { allocator throws(RenderingError) in
+                let forward = try allocator.texture(width: tilesX * tile, height: tilesY * tile, pixelFormat: .rgba16Float, label: "Diffraction.Forward", slices: 2)
+                let inverse = try allocator.texture(width: tilesX * tile, height: tilesY * tile, pixelFormat: .rgba16Float, label: "Diffraction.Inverse", slices: 2)
                 return (forward: forward, inverse: inverse)
             }
             graph.residency.retain(atlas.forward)
@@ -297,11 +297,11 @@ public enum OpticsEffect: DrawnEffect {
         case ...0: return try ImageOptics.bokeh(source, radius: radius, settings: settings, into: destination, minimum: minimum)
         default:
             let finer = minimum == nil ? max(1, reduction - 1) : reduction
-            let workspace = try session.resources(of: BokehGatherParameters.self, for: (width, height, reduction, finer), in: graph) { () throws(RenderingError) in
-                let color = try session.makePyramid(width: width / 2, height: height / 2, pixelFormat: .rgba16Float, levels: reduction)
-                let radii = try session.makePyramid(width: width / 2, height: height / 2, pixelFormat: .r32Float, levels: reduction)
+            let workspace = try session.resources(of: BokehGatherParameters.self, for: (width, height, reduction, finer), in: graph) { allocator throws(RenderingError) in
+                let color = try allocator.pyramid(width: width / 2, height: height / 2, pixelFormat: .rgba16Float, levels: reduction)
+                let radii = try allocator.pyramid(width: width / 2, height: height / 2, pixelFormat: .r32Float, levels: reduction)
                 let filtered = try (finer...reduction).map { level throws(RenderingError) in
-                    try session.makeTexture(width: width >> level, height: height >> level, pixelFormat: .rgba16Float, label: "Bokeh.Defocus")
+                    try allocator.texture(width: width >> level, height: height >> level, pixelFormat: .rgba16Float, label: "Bokeh.Defocus")
                 }
                 return (color: color, radii: radii, filtered: filtered)
             }

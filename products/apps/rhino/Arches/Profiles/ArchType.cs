@@ -376,7 +376,6 @@ internal sealed record ArchShape {
         new ConcurrentLruBuilder<(ArchType Type, ArchCrown Crown, int Lobes, double Rise), ArchProfile>().WithCapacity(128).WithAtomicGetOrAdd().Build();
 
     public ArchShape(ArchType type, ArchCrown crown, int lobes, double rise) {
-        ArgumentOutOfRangeException.ThrowIfNotEqual(double.IsFinite(rise), true, nameof(rise));
         Type = type;
         Crown = type.Crowns.Find(crown.Equals).IfNone(type.Crowns[0]);
         Lobes = type.Lobes.IsNone ? 1 : lobes switch {
@@ -384,7 +383,9 @@ internal sealed record ArchShape {
             > MaximumLobes => throw new ArgumentOutOfRangeException(nameof(lobes), lobes, ArchReason.LobesMany.Message),
             _ => lobes,
         };
-        Rise = double.CopySign(type.Rises.Map(scale => scale.Nearest(double.Abs(rise)).At).IfNone(() => ProfileAt(0d).Rise), rise);
+        Rise = double.IsFinite(rise)
+            ? double.CopySign(type.Rises.Map(scale => scale.Nearest(double.Abs(rise)).At).IfNone(() => ProfileAt(0d).Rise), rise)
+            : throw new ArgumentOutOfRangeException(nameof(rise), rise, ArchReason.Degenerate.Message);
     }
 
     public ArchType Type { get; }

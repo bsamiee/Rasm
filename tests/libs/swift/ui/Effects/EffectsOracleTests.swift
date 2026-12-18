@@ -15,12 +15,12 @@ internal import simd
 // --- [SUITE] ---------------------------------------------------------------------------
 
 struct EffectsOracleTests {
-    @Test(.metal4) func compilesSwiftUIEffects() async {
+    @Test(.tags(.metal)) func compilesSwiftUIEffects() async {
         let failures = await EffectLibrary.prewarm()
         failures.forEach { Issue.record($0) }
     }
 
-    @Test(.metal4) func dispatchCoversTheBoundOptionalOutput() async throws {
+    @Test(.tags(.metal), .metal4) func dispatchCoversTheBoundOptionalOutput() async throws {
         let device = try MetalDevice.current
         let renderer = try Renderer.shared(for: device)
         let columns: [UInt8] = [17, 51, 77, 115, 161]
@@ -39,7 +39,7 @@ struct EffectsOracleTests {
         await #expect(throws: RenderingError(.unmet(.argument(key)))) { _ = try await renderer.run([ambiguous]) }
     }
 
-    @Test(.metal4) func drawsWithStageLocalAndSharedBufferSlots() async throws {
+    @Test(.tags(.metal), .metal4) func drawsWithStageLocalAndSharedBufferSlots() async throws {
         let device = try MetalDevice.current
         let renderer = try Renderer.shared(for: device)
         let chart = try device.makeTexture(width: 12, height: 6)
@@ -57,7 +57,7 @@ struct EffectsOracleTests {
         expectNoDifference(try output.texel(1, 3), SIMD4<UInt8>.zero)
     }
 
-    @Test(.metal4, arguments: [(CGFloat.zero, SIMD4<Float>(0.1084, 0, 0, 0.502)), (0.5, SIMD4(0.0542, 0, 0.5, 0.751)), (1, SIMD4(0, 0, 1, 1))]) func reducedTransitionBlendsLinearPremultipliedPixels(
+    @Test(.tags(.metal), .metal4, arguments: [(CGFloat.zero, SIMD4<Float>(0.1084, 0, 0, 0.502)), (0.5, SIMD4(0.0542, 0, 0.5, 0.751)), (1, SIMD4(0, 0, 1, 1))]) func reducedTransitionBlendsLinearPremultipliedPixels(
         _ progress: CGFloat, _ expected: SIMD4<Float>
     ) async throws {
         let device = try MetalDevice.current
@@ -74,7 +74,7 @@ struct EffectsOracleTests {
         #expect(pixel.indices.allSatisfy { abs(pixel[$0] - expected[$0]) <= 0.002 })
     }
 
-    @Test(.metal4, arguments: [true, false]) func foldedPanelReflectsTheAuthoredLightColor(_ red: Bool) async throws {
+    @Test(.tags(.metal), .metal4, arguments: [true, false]) func foldedPanelReflectsTheAuthoredLightColor(_ red: Bool) async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device, depth: .double)
         let source = try device.makeTexture(width: 8, height: 8, usage: .shaderRead) { _, _ in SIMD4<UInt8>(64, 64, 64, 255) }
@@ -148,7 +148,7 @@ struct EffectsOracleTests {
         #expect(twentyOK)
     }
 
-    @Test(.metal4, arguments: [(EffectBudget.full, false, SIMD4<UInt8>(128, 128, 128, 255)), (.full, true, SIMD4(0, 0, 0, 255)), (.minimal, false, SIMD4(0, 255, 0, 255))])
+    @Test(.tags(.metal), .metal4, arguments: [(EffectBudget.full, false, SIMD4<UInt8>(128, 128, 128, 255)), (.full, true, SIMD4(0, 0, 0, 255)), (.minimal, false, SIMD4(0, 255, 0, 255))])
     func imageChainAppliesOnlyPermittedEffects(_ budget: EffectBudget, _ reduceTransparency: Bool, _ expected: SIMD4<UInt8>) async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device, depth: .double)
@@ -230,7 +230,7 @@ struct EffectsOracleTests {
         #expect(step5)
     }
 
-    @Test(.metal4) func weighsLinearLuminanceByCoverageAndPreservesHighlights() async throws {
+    @Test(.tags(.metal), .metal4) func weighsLinearLuminanceByCoverageAndPreservesHighlights() async throws {
         let device = try MetalDevice.current
         let sensor = try SurfaceLumaSensor(device: device, maxAnalysisDimension: 1)
         let pixels: [SIMD4<Float16>] = [SIMD4(1, 0, 0, 1), SIMD4(0, 0.5, 0, 0.5), .zero]
@@ -268,7 +268,7 @@ struct EffectsOracleTests {
         }
     }
 
-    @Test(.metal4, arguments: [(1, 1, [Int]()), (1, 1, [0]), (3, 2, []), (3, 2, [5]), (5, 3, [1, 11])], [MTLPixelFormat.r8Unorm, .rgba32Float]) func jumpFloodDistance(
+    @Test(.tags(.metal), .metal4, arguments: [(1, 1, [Int]()), (1, 1, [0]), (3, 2, []), (3, 2, [5]), (5, 3, [1, 11])], [MTLPixelFormat.r8Unorm, .rgba32Float]) func jumpFloodDistance(
         _ mask: (width: Int, height: Int, seeds: [Int]), _ format: MTLPixelFormat
     ) async throws {
         let device = try MetalDevice.current
@@ -296,7 +296,7 @@ struct EffectsOracleTests {
         }
     }
 
-    @Test(.metal4) func layerStylesDistance() async throws {
+    @Test(.tags(.metal), .metal4) func layerStylesDistance() async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device, depth: .double)
         let (width, height) = (41, 27)

@@ -95,6 +95,9 @@ typedef struct rhino_surface_node {
 
 [[gnu::nothrow]] rhino_status rhino_curve_edit_apply(const void* curve, const rhino_curve_edit* edit, void* _Nullable* _Nonnull result);
 
+[[gnu::nothrow]] rhino_status rhino_curve_offset_normal(
+    const void* curve, const rhino_curve_offset* offset, uint32_t max_refinements, rhino_cancellation cancellation, void* _Nullable* _Nonnull result);
+
 [[gnu::nothrow]] rhino_status rhino_curve_symmetry_read(const void* curve, double tolerance, double angle_tolerance, rhino_rows planes);
 
 // --- [OVERLAPS]

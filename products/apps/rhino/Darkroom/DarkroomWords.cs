@@ -44,6 +44,7 @@ internal static class DarkroomWords {
     public static string Undo(LookEdit edit, LookLibrary looks, CultureInfo culture)
         => edit switch {
             LookEdit.Saved { Look: var look } => Write(culture, "Undo.Look.Kept", ("name", look.Name)),
+            LookEdit.Updated { Look: var id } => Write(culture, "Undo.Look.Updated", ("name", Name(looks, id, culture))),
             LookEdit.Renamed { Name: var name } => Write(culture, "Undo.Look.Renamed", ("name", name)),
             LookEdit.Moved { Look: var id, Place: var place } => Write(culture, "Undo.Look.Moved", ("name", Name(looks, id, culture)), ("place", Place(place, culture))),
             LookEdit.Deleted { Look: var id } => Write(culture, "Undo.Look.Deleted", ("name", Name(looks, id, culture))),
@@ -87,6 +88,8 @@ internal static class DarkroomWords {
             Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.Duplicate) => Seq(Write(culture, "Refusal.Look.Duplicate")),
             Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.Included) => Seq(Write(culture, "Refusal.Look.Included")),
             Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.NoStudioFolder) => Seq(Write(culture, "Refusal.Look.NoStudio")),
+            Fault<DarkroomReason> { Reason: var reason, Subject: Guid look } when reason == Some(DarkroomReason.MissingLook) =>
+                Seq(Write(culture, "Refusal.Look.Missing", ("look", look.ToString("D", culture)))),
             Fault<UIReason> { Reason: var reason, Subject: var subject } when reason == Some(UIReason.Unfit) && subject is not null =>
                 Seq(Write(culture, "Refusal.Drop.Unfit", ("file", string.Create(format.Culture, $"{subject}")))),
             _ => [],

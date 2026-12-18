@@ -108,10 +108,10 @@ public closed record RenderChannel {
     internal static unsafe Fin<Memory2D<byte>> Pixels(Custom channel, rhino_channel_source source, Rectangle region)
         => Block(channel, region, channel.PixelSize, None, pixels => Received(source, pixels), channel);
 
-    internal static unsafe Fin<Unit> Pixels(Custom channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<byte> pixels)
+    internal static Fin<Unit> Pixels(Custom channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<byte> pixels)
         => Send(source, region, channel.PixelSize, pixels, channel);
 
-    internal static unsafe Fin<Unit> Pixels(Standard channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<float> pixels)
+    internal static Fin<Unit> Pixels(Standard channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<float> pixels)
         => Send(source, region, channel.PixelBytes, pixels, channel);
 
     internal static Fin<Memory2D<byte>> Block(

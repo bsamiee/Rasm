@@ -271,7 +271,7 @@ struct AccessibilityAndCaptureTests {
         expectNoDifference(double.state.withLock(\.enhancedToggleCalls).map(\.enabled), [false, true])
     }
 
-    @Test(.metal4) func captureServicePrefersScreenCaptureKitFallsBackToBackingStoreAndUnionsChildSheets() async throws {
+    @Test(.tags(.metal)) func captureServicePrefersScreenCaptureKitFallsBackToBackingStoreAndUnionsChildSheets() async throws {
         let transparent = try CGImage.bitmap(width: 16, height: 16)
         let visible = try CGImage.bitmap(width: 16, height: 16, fill: CGColor(srgbRed: 0.2, green: 0.6, blue: 0.9, alpha: 1))
 
@@ -493,7 +493,7 @@ struct AccessibilityAndCaptureTests {
         #expect(scrollArea.isDisjoint(with: [.closeButton, .menuItemCmdChar]))
     }
 
-    @Test(.metal4) func capturePreservesChildStackingAndQuartzCoordinates() async throws {
+    @Test(.tags(.metal)) func capturePreservesChildStackingAndQuartzCoordinates() async throws {
         let rootImage = try CGImage.bitmap(width: 200, height: 100, fill: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
         let childImage = try CGImage.bitmap(width: 50, height: 40, fill: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
         let behind = try CGImage.bitmap(width: 40, height: 40, fill: CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 1))

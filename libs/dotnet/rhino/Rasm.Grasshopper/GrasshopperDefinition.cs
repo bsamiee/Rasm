@@ -1,5 +1,6 @@
 using Grasshopper2;
 using Grasshopper2.UI.Icon;
+using Rasm.Data.Files;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents.Events;
@@ -7,12 +8,18 @@ using Rasm.RhinoCommon.Settings;
 
 namespace Rasm.Grasshopper;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum Admission { Whole, Partial }
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record GrasshopperDefinition {
     public Option<IIcon> Icon { get; init; }
-    public Option<(string Description, string Agreement)> Licence { get; init; }
-    public Option<string> Documentation { get; init; }
+    public Option<string> Licence { get; init; }
+    public Option<string> Agreement { get; init; }
+    public Option<FolderPath> Documentation { get; init; }
+    public Admission Admission { get; init; }
     public Seq<GrasshopperTheme> Themes { get; init; }
     public Seq<EditorExtension> Editor { get; init; }
     public Seq<CanvasExtension> Canvas { get; init; }

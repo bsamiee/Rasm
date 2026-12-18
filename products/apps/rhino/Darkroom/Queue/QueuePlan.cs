@@ -1,6 +1,4 @@
 using System.Drawing;
-using System.Numerics;
-using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using System.Text.Json.Schema;
 using Darkroom.Looks;
@@ -9,6 +7,7 @@ using NodaTime;
 using NodaTime.Text;
 using Rasm.Data;
 using Rasm.Data.Files;
+using Rasm.Data.Records;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -58,6 +57,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     public Option<QueueTarget> Target { get; init; }
     public Option<TakeFailure> Failure { get; init; }
     public HashMap<Guid, EncodedBytes> Grades { get; init; }
+    public Option<WorkerId> Parent { get; init; }
     public HashMap<Guid, string> Omitted { get; init; }
     public bool DeliverOnComplete { get; init; }
     public bool HasSidecars => DeliverOnComplete && (Output.ExportLut || Output.ExportStMap);
@@ -83,6 +83,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
             Continuation = None,
             OwnedSnapshot = false,
             Target = None,
+            Parent = None,
         })
             .Map(static encoded => ContentKeys.Of(nameof(QueueJob), hash => hash.Bytes(encoded.Bytes.Span)).Id.ToString("N"));
 
@@ -104,11 +105,14 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
         => from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
            from libraries in LookLibrary.Of(doc).Read
            let looks = libraries.Head.IfNone(LookLibrary.Empty)
-           from grades in IO.lift(Entries.Traverse(entry => s_grade.Encode(entry.Stack(looks, stack)).Map(ready => (entry.Id, ready))).As())
-           select this with { Grades = toHashMap(grades) };
+           from grades in Entries.Filter(entry => !Grades.ContainsKey(entry.Id)).MapM(entry =>
+               from grade in looks.Resolve(doc, entry.Look, stack)
+               from ready in IO.lift(s_grade.Encode(grade))
+               select (entry.Id, ready))
+           select this with { Grades = Grades + toHashMap(grades) };
 
     internal Fin<EffectChain> Grade(QueuedRender entry, LookLibrary looks, EffectChain stack)
-        => Grades.Find(entry.Id).Match(Some: s_grade.Decode, None: () => Fin.Succ(entry.Stack(looks, stack)));
+        => Grades.Find(entry.Id).Match(Some: s_grade.Decode, None: () => looks.Resolve(entry.Look, stack));
 
     public IO<QueueJob> Snapshot(RhinoDoc doc)
         => from folder in Snapshots
@@ -226,7 +230,7 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<Guid
         => (from stamp in DocumentEvents.Stamp(frame.Document)
             from run in DarkroomEffect.Definition.Run(Some(frame.Document), stack)
             from graded in use(GradedFrame.Open(run with { PreviousCamera = frame.PreviousCamera, Time = frame.Moment.Time }, frame.Session, frame.Camera))
-            from kept in KeptFrames.Save(entry.Id, frame.Moment.Number.Map(static number => number.To()).IfNone(SequenceNumber.MinValue.To()),
+            from kept in KeptFrames.Save(entry.Id, frame.Moment.Number.IfNone(SequenceNumber.MinValue),
                 graded, side, Some(stamp))
             from saved in recorded is null ? unitIO : recorded(kept)
             select unit).Bracket();
@@ -245,20 +249,21 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<Guid
            })
                .Filter(static row => row.Frames > 0).Strict()
            from sizes in toSeq(pending.GroupBy(static row => (row.Entry.View, row.Entry.Framing, row.Entry.Size, row.Entry.Overscan)))
-               .MapM(views => Extent(doc, views.First().Entry).Map(extent => (Extent: extent, Frames: views.Sum(static entry => (long)entry.Frames))))
-           from effects in job.DeliverOnComplete && !sizes.IsEmpty && !job.Output.Targets.IsEmpty
+               .MapM(views => Extent(doc, views.First().Entry).Map(extent => (Extent: extent, Rows: toSeq(views).Strict())))
+           from delivery in job.DeliverOnComplete && !sizes.IsEmpty && !job.Output.Targets.IsEmpty
                ? from current in EffectList.State<DarkroomEffect, EffectChain>(doc)
                  from catalogs in LookLibrary.Of(doc).Read
                  let looks = catalogs.Head.IfNone(LookLibrary.Empty)
-                 select Some(pending.Max(row => row.Entry.Stack(looks, current).Effects.Count(static effect => effect.Runs)))
-               : IO.pure(Option<int>.None)
-           let planes = toSeq(GuideRole.Items).Count + 1
+                 from quotes in IO.lift(sizes.Bind(size => size.Rows.Map(row => (size.Extent, row.Entry, row.Frames)))
+                     .Traverse(row => job.Grade(row.Entry, looks, current).Map(grade => (Int128)row.Frames * job.Output.Targets.Map(target =>
+                         (Int128)target.EstimatedBytes(row.Extent, grade, Some(GradedFrame.CaptureChannels))).Sum())).As())
+                 select quotes.Sum()
+               : IO.pure((Int128)0)
            select (Kept: long.CreateSaturating(sizes.Map(row => {
                PixelExtent proxy = row.Extent.Fitted(bound);
-               return ((Int128)Pixels(row.Extent) + (proxy == row.Extent ? 0L : Pixels(proxy))) * row.Frames * planes * Unsafe.SizeOf<Vector4>();
-           }).Sum()),
-               Delivery: effects.Map(active => long.CreateSaturating(sizes.Map(row =>
-                   job.Output.Targets.Map(target => (Int128)target.EstimatedBytes(row.Extent, active)).Sum() * row.Frames).Sum())).IfNone(0L));
+               return ((Int128)Pixels(row.Extent) + (proxy == row.Extent ? 0L : Pixels(proxy)))
+                   * row.Rows.Sum(static entry => (long)entry.Frames) * GradedFrame.KeptPixelBytes;
+           }).Sum()), Delivery: long.CreateSaturating(delivery));
 
     private static long Pixels(PixelExtent extent) => (long)extent.Width * extent.Height;
 

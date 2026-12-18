@@ -39,7 +39,9 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
                 IO.lift(() => shown.Control.Detach()) >> when(close == PanelClose.Panel, shown.Dock.Closed).As()).As().Map(unit)),
         };
 
-    public IO<Unit> Follow => DocumentEvents.Each(doc => Show(doc).Bind(static shown => shown.Followed).OnMainThread, HeadlessSources.None);
+    public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)
+        => DocumentEvents.Each(doc => Show(doc).Bind(shown => shown.Followed >> (observe is null ? unitIO : observe(doc, shown))).OnMainThread,
+            HeadlessSources.None);
 
     private string Named => Interface.Tools.Head.Map(static tool => tool.Name).IfNone(Identity.Name);
 
@@ -69,13 +71,13 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
     // --- [EDITING]
 
     public IO<Option<TState>> Edit(RhinoDoc doc, TState initial)
-        => from present in Present(doc)
-           from prior in present.Traverse(static shown => shown.Session.Shown).As()
-           let visible = present.Filter(_ => prior.Exists(static state => !state.Hidden))
-           from hidden in visible.Traverse(static shown => shown.Session.Show(static state => state with { Hidden = true })).As()
-           from answer in Asked(doc, StateSource.Held(initial), initial)
-               .Ensuring(visible.Traverse(static shown => shown.Session.Show(static state => state with { Hidden = false })).As().Map(unit))
-           select answer;
+        => (from present in Present(doc)
+            from prior in present.Traverse(static shown => shown.Session.Shown).As()
+            let visible = present.Filter(_ => prior.Exists(static state => !state.Hidden))
+            from answer in visible.Traverse(static shown => shown.Session.Show(static state => state with { Hidden = true })).As()
+                .Bind(_ => Asked(doc, StateSource.Held(initial), initial))
+                .Ensuring(visible.Traverse(static shown => shown.Session.Show(static state => state with { Hidden = false })).As().Map(unit))
+            select answer).OnMainThread;
 
     private IO<Option<TState>> Asked(RhinoDoc doc, StateSource<TState> held, TState initial)
         => (use(ShownInterface<TState>.Opened(this, doc, held, None))
@@ -114,13 +116,12 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
     internal IO<Unit> Change(Func<PanelState, PanelState> change) => Layout.Write(new Commit<SessionLayout>(nameof(SessionLayout.Panel), layout => layout with { Panel = change(layout.Panel) }));
 
     internal IO<Unit> Apply(PanelState next)
-        => from prior in presence.ValueIO
-           from placed in when(prior != next, Preference.Exchange(
-               presence.SwapIO(_ => next).Bind(_ => panel.Traverse(host => (prior == PanelState.Docked, next == PanelState.Docked) switch {
-                   (false, true) => host.Show(doc),
-                   (true, false) => host.Close(doc),
-                   _ => unitIO,
+        => presence.ValueIO.Bind(prior => when(prior != next, Preference.Exchange(
+                presence.SwapIO(_ => next).Bind(_ => panel.Traverse(host => (prior == PanelState.Docked, next == PanelState.Docked) switch {
+                    (false, true) => host.Show(doc),
+                    (true, false) => host.Close(doc),
+                    _ => unitIO,
                 }).As()).Map(unit),
-               presence.SwapMaybeIO(current => Conversions.Present(current == next, prior)).Map(unit)).Map(unit)).As()
-           select unit;
+                presence.SwapMaybeIO(current => Conversions.Present(current == next, prior)).Map(unit)).Map(unit)).As())
+            .OnMainThread;
 }

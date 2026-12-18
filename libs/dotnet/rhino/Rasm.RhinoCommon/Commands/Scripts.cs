@@ -39,7 +39,7 @@ public sealed partial class MacroEntry {
 public closed record ScriptValue {
     public static ScriptValue Off { get; } = new Named("No");
     public static ScriptValue On { get; } = new Named("Yes");
-    public static ScriptValue Absent { get; } = new Named("None");
+    public static Named Absent { get; } = new("None");
 
     public Fin<string> Text
         => this switch {
@@ -74,7 +74,7 @@ public closed record ScriptValue {
                 .Apply(static (en, loc) => new LocalizeStringPair(en, loc)).As();
     }
 
-    internal static Fin<LocalizeStringPair> OptionWord<TState>(Property<TState> property) where TState : notnull {
+    public static Fin<LocalizeStringPair> OptionWord<TState>(Property<TState> property) where TState : notnull {
         string raw = RawOptionName(property);
         Option<string> localized = HostUtils.RunningInRhino ? Some(LocalText.Option(raw).Local) : None;
         return Word(raw, localized);
@@ -165,19 +165,17 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
 
     public Fin<string> Text => Chain.Traverse(static macro => macro.Phrase).As().Map(static phrases => string.Join(' ', phrases));
 
-    public Fin<string> Admit() => Chain.Traverse(static macro => macro.Admitted()).As().Map(static phrases => string.Join(' ', phrases));
+    public Fin<string> Admit()
+        => Chain.Traverse(static macro => macro.Definition.Traverse(command =>
+                from valid in command.Input.Properties.Traverse(static properties => properties.Validate()).As()
+                from steps in macro.Steps.Traverse(command.Accepts).As()
+                select unit).As().Bind(_ => macro.Phrase))
+            .As()
+            .Map(static phrases => string.Join(' ', phrases));
 
     private Fin<string> Phrase
         => (ScriptValue.Token(Command), Steps.Traverse(static step => step.Text).As())
             .Apply((command, steps) => string.Join(' ', (Entry.Prefix + (Scripted ? "_-" : "_") + command).Cons(steps))).As();
-
-    private Fin<string> Admitted()
-        => from defined in Definition.Traverse(command =>
-               from valid in command.Input.Properties.Traverse(static properties => properties.Validate()).As()
-               from steps in Steps.Traverse(command.Accepts).As()
-               select unit).As()
-           from phrase in Phrase
-           select phrase;
 
     public static Macro Of(CommandDefinition command, params Seq<MacroStep> steps) => new(command.EnglishName, steps) { Definition = command };
 
@@ -193,9 +191,9 @@ public sealed record Assignment<TState>(
     Func<TState, Fin<TState>> Apply,
     Func<TState, bool> Holds) where TState : notnull;
 
-public sealed record NodePort(int Index, string Name, string Description, string TypeName, bool Optional);
+public sealed record NodePort(int Index, string Name, Option<string> Description, Option<string> TypeName, bool Optional);
 
-public sealed record NodeOutput(int Index, string Name, string Description, string TypeName, Option<object> Value, NodeTree Tree);
+public sealed record NodeOutput(int Index, string Name, Option<string> Description, Option<string> TypeName, Option<object> Value, NodeTree Tree);
 
 public sealed record NodeEvaluation(Guid ComponentId, NodeTree Tree, Seq<NodeOutput> Outputs, Seq<string> Warnings) {
     public Option<NodeOutput> Port(int index) => Outputs.At(index);
@@ -250,9 +248,9 @@ public static class Scripts {
         IReadOnlyList<bool> optionals = node.InputsOptional;
         return toSeq(Enumerable.Range(0, names.Count)).Map(index => new NodePort(
             index,
-            names[index] ?? string.Empty,
-            index < descriptions.Count ? descriptions[index] ?? string.Empty : string.Empty,
-            index < types.Count ? types[index] ?? string.Empty : string.Empty,
+            Conversions.Unset(Conversions.Present(names[index])),
+            index < descriptions.Count ? Conversions.Present(descriptions[index]) : None,
+            index < types.Count ? Conversions.Present(types[index]) : None,
             index < optionals.Count && optionals[index])).Strict();
     }
 
@@ -270,7 +268,10 @@ public static class Scripts {
                 NodeArgument.Provided { Value: var value } => value,
                 NodeArgument.Omitted => (object?)null,
             }).ToArray()
-            let evaluated = Ran(node, arguments, mode)
+            let evaluated = fun(() => {
+                object?[]? values = node.Evaluate(arguments, mode is NodeTree.Preserved, out string[]? warnings);
+                return (Values: values, Warnings: warnings);
+            })()
             let warnings = Conversions.Rows(evaluated.Warnings).Filter(static warning => !string.IsNullOrWhiteSpace(warning)).Strict()
             from outputs in Optional(evaluated.Values).ToFin(warnings.IsEmpty
                 ? Fault.Of(RhinoReason.Declined, node.ComponentGuid)
@@ -284,17 +285,12 @@ public static class Scripts {
                 mode,
                 toSeq(Enumerable.Range(0, outputs.Length)).Map(index => new NodeOutput(
                     index,
-                    names[index] ?? string.Empty,
-                    index < descriptions.Count ? descriptions[index] ?? string.Empty : string.Empty,
-                    index < types.Count ? types[index] ?? string.Empty : string.Empty,
+                    Conversions.Unset(Conversions.Present(names[index])),
+                    index < descriptions.Count ? Conversions.Present(descriptions[index]) : None,
+                    index < types.Count ? Conversions.Present(types[index]) : None,
                     Optional(outputs[index]),
                     mode)).Strict(),
                 warnings));
-
-    private static (object?[]? Values, string[]? Warnings) Ran(ComponentFunctionInfo node, object?[] arguments, NodeTree tree) {
-        object?[]? values = node.Evaluate(arguments, tree is NodeTree.Preserved, out string[]? warnings);
-        return (values, warnings);
-    }
 
     private closed record NodeArgument {
         public sealed record Provided(object Value) : NodeArgument;

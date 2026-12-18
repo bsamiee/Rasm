@@ -28,7 +28,7 @@ TEST_CASE("Refusing a session clears the incoming pointer without consuming the 
 
 TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore the pending command only when the last owner leaves", "[rhino][session]") {
     REQUIRE(ready());
-    auto* history = RhinoHistoryManager(document);
+    auto* history = RhinoHistoryManager(document());
     REQUIRE(history != nullptr);
     const auto depth = history->RecordSettingStackCount();
     const auto pending = history->RecordNextCommand();
@@ -38,7 +38,7 @@ TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore th
     test::Library_session first;
     test::Library_session second{.product = first.product};
     REQUIRE(std::array{first.opened, second.opened} == std::array{rhino_status_done, rhino_status_done});
-    const rhino_hold pause{.kind = rhino_hold_kind_history_recording, .data = {.document = ownership.get()}};
+    const rhino_hold pause{.kind = rhino_hold_kind_history_recording, .data = {.document = serial()}};
     rhino_handle earlier{};
     rhino_handle later{};
     REQUIRE(rhino_hold_add(first.ownership.get(), &pause, &earlier) == rhino_status_done);

@@ -23,10 +23,10 @@ public struct FinishingStructureTensor: Equatable, Sendable {
 
     fileprivate func passes(source: any MTLTexture, session: ComputeEffectSession, in graph: borrowing PassGraph) throws(RenderingError) -> (tensor: any MTLTexture, passes: [Pass]) {
         let (width, height) = (source.width, source.height)
-        let fields = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
+        let fields = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
             Fields(
-                tensor: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.StructureTensor"),
-                smoothed: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.TensorRows"))
+                tensor: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.StructureTensor"),
+                smoothed: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.TensorRows"))
         }
         return (
             fields.tensor,
@@ -110,8 +110,8 @@ public struct FinishingContours: ComputeEffect, Equatable {
     ) throws(RenderingError) {
         try destination.validateWrite(inputs: [source], device: graph.commandQueue.device)
         let (width, height) = (destination.width, destination.height)
-        let response = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
-            try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.ContourResponse")
+        let response = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.ContourResponse")
         }
         let (tensor, preparation) = try structure.passes(source: source, session: session, in: graph)
         let record = Pass.Argument.value(
@@ -213,8 +213,8 @@ public struct FinishingWatercolor: ComputeEffect {
         try destination.validateWrite(inputs: [source, regions].compactMap(\.self), device: graph.commandQueue.device)
         try destination.validateWrite(inputs: [paperHeight], device: graph.commandQueue.device, matchingSize: false)
         let (width, height) = (destination.width, destination.height)
-        let pigment = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
-            try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.WatercolorPigment")
+        let pigment = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
+            try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.WatercolorPigment")
         }
         try EffectLibrary.encode(
             [

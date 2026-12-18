@@ -112,11 +112,8 @@ public sealed record EffectChain {
 
     public IO<EffectGraph> Graph(PixelPass input, EffectContext context, EffectFiles files)
         => (from unread in Unread.Find(static stored => stored.On && stored.Mix is not 0f).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
-            from paths in (Needs.Images + Needs.Luts).Distinct().MapM(path => files.Resolve(path).Map(resolved => (path, resolved)))
-            let locations = toHashMap(paths)
-            from images in EffectFiles.Read(files.Images, Needs.Images, locations)
-            from luts in EffectFiles.Read(files.Luts, Needs.Luts, locations)
-            select context with { Images = images, Luts = luts, SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))) })
+            from assets in files.Read(Needs)
+            select context with { Images = assets.Images, Luts = assets.Luts, SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))) })
             .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
 }
 
@@ -147,6 +144,13 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pix
             ImmutableHashSet<Guid> ids = [.. kept.Map(static item => item.Id)];
             return Prefix(Steps.TakeWhile(step => ids.Contains(step.Effect.Id)).Strict(), kept);
         });
+    }
+
+    public Fin<EffectGraph> AtStage(EffectStage stage) {
+        Seq<Effect> kept = All.Filter(effect => effect.Kind.Stage == stage).Strict();
+        return Steps.ForAll(step => step.Effect.Kind.Stage == stage)
+            ? this with { Chain = kept }
+            : Stepped(Prefix([], kept), kept);
     }
 
     public Fin<EffectGraph> Without(Guid effect) {
@@ -220,7 +224,16 @@ public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTr
     public static EffectFiles Create(int capacity = 16, Option<Func<string, IO<PixelFrame>>> image = default)
         => new(new FileCache<PixelFrame>(image.IfNone(static path => ImageFile.Read(path)), capacity), new FileCache<ColorTransform>(LutFormat.Read, capacity));
 
-    internal static IO<HashMap<string, T>> Read<T>(FileCache<T> cache, Seq<string> paths, HashMap<string, string> resolved) where T : notnull {
+    public IO<Unit> Check(EffectNeeds needs) => Read(needs).Map(unit);
+
+    internal IO<(HashMap<string, PixelFrame> Images, HashMap<string, ColorTransform> Luts)> Read(EffectNeeds needs)
+        => from paths in (needs.Images + needs.Luts).Distinct().MapM(path => Resolve(path).Map(resolved => (path, resolved)))
+           let resolved = toHashMap(paths)
+           from images in Read(Images, needs.Images, resolved)
+           from luts in Read(Luts, needs.Luts, resolved)
+           select (images, luts);
+
+    private static IO<HashMap<string, T>> Read<T>(FileCache<T> cache, Seq<string> paths, HashMap<string, string> resolved) where T : notnull {
         Seq<(string Stored, string Resolved)> entries = paths.Choose(path => resolved.Find(path).Map(target => (Stored: path, Resolved: target))).Strict();
         return from files in toSeq(entries.AsEnumerable().DistinctBy(static entry => entry.Resolved, StringComparer.Ordinal))
                    .MapM(entry => (cache.Read(entry.Resolved)

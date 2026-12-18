@@ -20,7 +20,7 @@ internal static class ArchGeometry {
             Some: _ => Scopes.Acquired(Stones(conditions, arch))
                 .Bind(stones => new BrepCombination.Appended().Run(conditions, stones.Values))
                 .Bind(static whole => whole.Only).Map(static GeometryBase (solid) => solid).Bracket(),
-            None: () => Soffit(conditions, arch).Map(static GeometryBase (curve) => curve));
+            None: () => Soffits(conditions, arch).Bind(static made => made.Only).Map(static GeometryBase (curve) => curve));
 
     private static IO<Curve> SoffitOf(Conditions conditions, Arch arch) {
         IO<Shapes<Curve>> profile = arch.Shape.Profile.Line.Drawn(conditions, arch.Facing, arch.Length);
@@ -31,18 +31,6 @@ internal static class ArchGeometry {
 
     internal static IO<Shapes<Curve>> Soffits(Conditions conditions, Arch arch)
         => Bays(conditions, arch, SoffitOf(conditions, arch).Map(static curve => Seq(curve)));
-
-    internal static IO<Curve> Soffit(Conditions conditions, Arch arch)
-        => arch.Row is { Bays: 1, Rail.IsNone: true }
-            ? SoffitOf(conditions, arch)
-            : (from bays in Scopes.Acquired(Soffits(conditions, arch))
-               from chain in Scopes.Transfer(static () => new PolyCurve(), joined =>
-                   bays.Values.FoldM(unit, (_, bay) => (
-                       joined.SegmentCount > 0 && joined.PointAtEnd.DistanceTo(bay.PointAtStart) > conditions.Tolerances.Absolute
-                           ? Calls.Accepted(() => joined.Append(new Line(joined.PointAtEnd, bay.PointAtStart)))
-                           : unitIO)
-                       >> Calls.Accepted(() => joined.Append(bay))).Map(_ => joined))
-               select (Curve)chain).Bracket();
 
     // --- [STONES]
 

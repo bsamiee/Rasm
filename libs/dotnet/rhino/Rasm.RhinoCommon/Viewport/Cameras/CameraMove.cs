@@ -11,14 +11,20 @@ namespace Rasm.RhinoCommon.Viewport.Cameras;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.Duration Span, Func<double, double> Progress, Redraw Redraw) {
-    public CameraMove(ViewportSet viewports, CameraView to, NodaTime.Duration span, Func<double, double> progress, Redraw redraw)
-        : this(viewports, to.Pose, span, progress, redraw) => Path = Some<Func<CameraView, Func<double, Fin<CameraView>>>>(start =>
-            to.Sized(start.Pixels).Match(Succ: start.Toward, Fail: error => _ => Fin.Fail<CameraView>(error)));
+public readonly union CameraGoal(CameraPose, CameraView, Func<CameraView, Func<double, Fin<CameraView>>>) {
+    internal Func<double, Fin<CameraView>> From(CameraView start)
+        => this switch {
+            CameraPose pose => Departed(start, start.WithPose(pose)),
+            CameraView view => Departed(start, view.Conformed(start)),
+            Func<CameraView, Func<double, Fin<CameraView>>> path => path(start),
+        };
 
+    private static Func<double, Fin<CameraView>> Departed(CameraView start, Fin<CameraView> goal)
+        => goal.Match(Succ: start.Toward, Fail: static error => _ => error);
+}
+
+public sealed record CameraMove(ViewportSet Viewports, CameraGoal To, NodaTime.Duration Span, Func<double, double> Progress, Redraw Redraw) {
     public Option<Func<Func<NodaTime.Duration, bool>, IO<Unit>>> Frames { get; init; }
-
-    public Option<Func<CameraView, Func<double, Fin<CameraView>>>> Path { get; init; }
 
     public required TimeProvider Clock { get; init; }
 
@@ -44,7 +50,7 @@ public sealed record CameraMove(ViewportSet Viewports, CameraPose To, NodaTime.D
             let step = MainLoop.Turn >> IO.lift(() => tick(Clock.GetElapsedTime(start).ToDuration())).OnMainThread
             from ended in step.RepeatUntil(static next => !next)
             select unit).OnMainThread
-            | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), failed)).Map(unit);
+            | @catch(static error => !error.Is(Errors.Cancelled), failed)).Map(unit);
 
 }
 
@@ -82,8 +88,7 @@ public sealed class MotionHandle {
     private readonly Atom<(MotionState Prior, MotionState Next)> _state;
 
     internal MotionHandle(RhinoDoc document, CameraMove move, Seq<(ViewportRef Row, CameraView Opening)> legs) {
-        Func<CameraView, Func<double, Fin<CameraView>>> path = move.Path.IfNone(start => Toward(start, move.To));
-        MotionState opening = new(legs.Map(leg => new ViewportMotion(leg.Row, leg.Opening, path(leg.Opening))).Strict(),
+        MotionState opening = new(legs.Map(leg => new ViewportMotion(leg.Row, leg.Opening, move.To.From(leg.Opening))).Strict(),
             NodaTime.Duration.Zero, NodaTime.Duration.Zero, None, new Phase.Paused());
         (_document, _move, _state) = (document, move, Atom((Prior: opening, Next: opening)));
     }
@@ -114,20 +119,12 @@ public sealed class MotionHandle {
             }
             select unit).OnMainThread.Uninterrupted;
 
-    public IO<Unit> Retarget(CameraPose goal) => Retarget(start => Toward(start, goal));
-
-    public IO<Unit> Retarget(CameraView goal) => Retarget(start =>
-        goal.Sized(start.Pixels).Match(Succ: start.Toward, Fail: error => _ => Fin.Fail<CameraView>(error)));
-
-    public IO<Unit> Retarget(Func<CameraView, Func<double, Fin<CameraView>>> path)
+    public IO<Unit> Retarget(CameraGoal goal)
         => Transition(state => state.Phase switch {
             Phase.Stopped => state,
-            Phase.Running or Phase.Paused => state with { Start = state.Clock, Viewports = state.Viewports.Map(leg => leg with { Path = path(leg.Shown) }).Strict() },
+            Phase.Running or Phase.Paused => state with { Start = state.Clock, Viewports = state.Viewports.Map(leg => leg with { Path = goal.From(leg.Shown) }).Strict() },
         })
             .Bind(static moved => when(moved.Prior.Phase is Phase.Stopped, IO.fail<Unit>(Errors.Cancelled)).As()).OnMainThread;
-
-    private static Func<double, Fin<CameraView>> Toward(CameraView start, CameraPose goal)
-        => start.WithPose(goal).Match(Succ: start.Toward, Fail: error => _ => Fin.Fail<CameraView>(error));
 
     public IO<Unit> Stop() => Halt(unit);
 

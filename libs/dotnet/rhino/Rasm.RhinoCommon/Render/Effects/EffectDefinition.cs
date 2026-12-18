@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.UI.Editing;
 using Rhino;
 
@@ -25,7 +26,7 @@ public interface IDefinesEffect<TState> where TState : notnull {
 public sealed record EffectDefinition<TState>(TState Default) where TState : notnull {
     [SupportedOSPlatform("macos")]
     [field: MaybeNull]
-    public Fin<Func<TState, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>> Gpu {
+    public Fin<Func<TState, EffectFrame<IMTLTexture>, IO<Option<IMTLCommandBuffer>>>> Gpu {
         get => field ?? Fault.Of(RhinoReason.Unsupported, typeof(TState));
         init;
     }
@@ -44,7 +45,7 @@ public sealed record EffectDefinition<TState>(TState Default) where TState : not
     }
 }
 
-public sealed record EffectFrame<TPixels>(Rectangle Region, Size Extent, TPixels Read, TPixels Write) {
+public sealed record EffectFrame<TPixels>(Rectangle Region, Size Extent, TPixels Read, TPixels Write, PipelinePosition Position) {
     public HashMap<Guid, TPixels> Guides { get; init; }
     public HashMap<Guid, Memory2D<byte>> CustomGuides { get; init; }
     public HashMap<Guid, Memory2D<byte>> CustomWrites { get; init; }
@@ -52,6 +53,7 @@ public sealed record EffectFrame<TPixels>(Rectangle Region, Size Extent, TPixels
     public float MaxLuminance { get; init; }
     public Guid Session { get; init; }
     public Option<RhinoDoc> Document { get; init; }
+    public Option<CameraView> Camera { get; init; }
     public Option<NodaTime.Duration> Time { get; init; }
     public Func<double, IO<Unit>> Report { get; init; } = static _ => IO.pure(unit);
 }

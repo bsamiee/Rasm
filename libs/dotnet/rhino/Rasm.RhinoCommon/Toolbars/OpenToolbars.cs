@@ -190,14 +190,21 @@ public sealed record OpenContainer(OpenToolbarFile File, Guid Id, string Name, O
                 None: static () => IO.pure<ContainerState>(new ContainerState.Missing()),
                 Some: group => IO.lift(() => group.Visible).Bind(visible => !visible
                     ? IO.pure<ContainerState>(new ContainerState.Hidden())
-                    : ActiveTabOptional(doc).Map<ContainerState>(static active => new ContainerState.Visible(active))))),
+                    : DockBar.Filter(Panels.DockBarIdInUse).Match(
+                            None: static () => IO.pure(Option<Guid>.None),
+                            Some: bar => ToolbarCallbacks.ActiveTab(bar, doc).Map(Some)
+                                | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(Option<Guid>.None)))
+                        .Map<ContainerState>(static active => new ContainerState.Visible(active))))),
         }).OnMainThread;
 
     public Preference<bool> Visible => Preference.Of(Group.Map(static group => group.Visible).OnMainThread, shown => ApplyVisibility(shown, None));
 
     public IO<Unit> Show(bool visible, RhinoDoc doc) => OpenToolbars.LiveDocument(doc).Bind(open => ApplyVisibility(visible, Some(open)));
 
-    public Preference<Guid> Active => ActivePreference(None);
+    public Preference<Guid> Active
+        => Preference.Of(
+            Bar.Bind(static bar => ToolbarCallbacks.ActiveTab(bar, None)),
+            selected => Bar.Bind(bar => ToolbarCallbacks.SelectTab(bar, selected, None)));
 
     public Preference<Guid> ActiveFor(RhinoDoc doc)
         => Preference.Of(
@@ -206,40 +213,26 @@ public sealed record OpenContainer(OpenToolbarFile File, Guid Id, string Name, O
 
     public IO<bool> Docked => Group.Map(static group => group.IsDocked).OnMainThread;
 
-    private Preference<Guid> ActivePreference(Option<RhinoDoc> doc)
-        => Preference.Of(
-            Bar.Bind(bar => ToolbarCallbacks.ActiveTab(bar, doc)),
-            selected => Bar.Bind(bar => ToolbarCallbacks.SelectTab(bar, selected, doc)));
-
     private IO<Unit> ApplyVisibility(bool shown, Option<RhinoDoc> doc)
         => (from group in Group
             from applied in when(IO.lift(() => group.Visible != shown),
-                from preserved in SiblingTabs(doc)
+                from siblings in File.Containers
+                from preserved in siblings
+                    .Filter(sibling => sibling.Id != Id)
+                    .Choose(static sibling => sibling.DockBar.Filter(Panels.DockBarIdInUse))
+                    .MapM(bar => ToolbarCallbacks.ActiveTab(bar, doc).Map(selected => Some((DockBar: bar, Selected: selected)))
+                        | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(Option<(Guid DockBar, Guid Selected)>.None)))
+                    .Map(static rows => rows.Choose(identity).Strict())
                 from written in IO.lift(() => {
                     group.Visible = shown;
                     return Fault.Unless(group.Visible == shown, RhinoReason.Declined, (Id, shown));
                 })
-                from restored in preserved.MapM(entry => RestoreTab(entry.DockBar, entry.Selected, doc))
+                from restored in preserved.MapM(entry =>
+                    ToolbarCallbacks.ActiveTab(entry.DockBar, doc)
+                        .Bind(current => current == entry.Selected ? unitIO : ToolbarCallbacks.SelectTab(entry.DockBar, entry.Selected, doc))
+                    | @catch(static error => !error.Is(Errors.Cancelled), _ => unitIO))
                 select unit).As()
             select unit).OnMainThread;
-
-    private IO<Seq<(Guid DockBar, Guid Selected)>> SiblingTabs(Option<RhinoDoc> doc)
-        => File.Containers.Bind(siblings => siblings
-            .Filter(sibling => sibling.Id != Id)
-            .Choose(static sibling => sibling.DockBar.Filter(Panels.DockBarIdInUse))
-            .MapM(bar => (ToolbarCallbacks.ActiveTab(bar, doc).Map(selected => Some((DockBar: bar, Selected: selected)))
-                | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(Option<(Guid DockBar, Guid Selected)>.None))))
-            .Map(static rows => rows.Choose(identity).Strict()));
-
-    private static IO<Unit> RestoreTab(Guid dockBar, Guid expected, Option<RhinoDoc> doc)
-        => (ToolbarCallbacks.ActiveTab(dockBar, doc).Bind(current => current == expected ? unitIO : ToolbarCallbacks.SelectTab(dockBar, expected, doc))
-            | @catch(static error => !error.Is(Errors.Cancelled), _ => unitIO)).Map(unit);
-
-    private IO<Option<Guid>> ActiveTabOptional(Option<RhinoDoc> doc)
-        => DockBar.Filter(Panels.DockBarIdInUse).Match(
-            None: static () => IO.pure(Option<Guid>.None),
-            Some: bar => ToolbarCallbacks.ActiveTab(bar, doc).Map(Some)
-                | @catch(static error => !error.Is(Errors.Cancelled), _ => IO.pure(Option<Guid>.None)));
 
     private IO<Guid> Bar => IO.lift(() => DockBar.Filter(Panels.DockBarIdInUse).ToFin(Fault.Of(RhinoReason.Unavailable, Id))).OnMainThread;
 
@@ -269,7 +262,13 @@ public sealed record WindowLayout(string Name) {
         => from open in OpenToolbars.LiveDocument(doc)
            from layouts in All
            from target in IO.lift(Resolve(layouts))
-           from restored in RestoreResolved(open, layouts, target)
+           let shadowed = target.Kind == Some(WindowLayoutKind.Saved)
+               && layouts.Exists(layout => layout.Kind == Some(WindowLayoutKind.Default) && string.Equals(layout.Name, target.Name, StringComparison.OrdinalIgnoreCase))
+           from restored in shadowed
+               ? target.Id.Match(
+                   Some: id => ToolbarCallbacks.RestoreLayoutById(open, id),
+                   None: () => IO.fail<Unit>(Fault.Of(RhinoReason.Repeated, target)))
+               : ToolbarCallbacks.RestoreLayout(open, target.Name)
            select unit;
 
     public IO<Unit> Save(RhinoDoc doc)
@@ -307,16 +306,6 @@ public sealed record WindowLayout(string Name) {
             [var layout] => layout,
             var matches => Fault.Of(RhinoReason.Repeated, (name, matches)),
         };
-
-    private static IO<Unit> RestoreResolved(RhinoDoc doc, Seq<WindowLayout> layouts, WindowLayout target) {
-        bool shadowed = target.Kind == Some(WindowLayoutKind.Saved)
-            && layouts.Exists(layout => layout.Kind == Some(WindowLayoutKind.Default) && string.Equals(layout.Name, target.Name, StringComparison.OrdinalIgnoreCase));
-        return shadowed
-            ? target.Id.Match(
-                Some: id => ToolbarCallbacks.RestoreLayoutById(doc, id),
-                None: () => IO.fail<Unit>(Fault.Of(RhinoReason.Repeated, target)))
-            : ToolbarCallbacks.RestoreLayout(doc, target.Name);
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -346,10 +335,13 @@ public static class OpenToolbars {
 
     public static IO<OpenToolbarFile> Find(ToolbarLocator file)
         => IO.lift(() => file switch {
-            ToolbarLocator.Path { File: var path } => FindByPath(path),
+            ToolbarLocator.Path { File: var path } => Optional(RhinoApp.ToolbarFiles.FindByPath(path.To())).ToFin(
+                File.Exists(path.To()) ? Fault.Of(RhinoReason.Unavailable, path) : Fault.Of(RhinoReason.Missing, path)),
             ToolbarLocator.Id { File: var id } => FindById(id),
-            ToolbarLocator.Name { Text: var text, IgnoringCase: var ignoring } => FindByName(text, ignoring),
-            ToolbarLocator.Own => Session.Product.Bind(FindOwn),
+            ToolbarLocator.Name { Text: var text, IgnoringCase: var ignoring } => FindNamed(text, ignoring),
+            ToolbarLocator.Own => Session.Product.Bind(static id => FindById(id).BindFail(error => OwnPath(id).Match(
+                Succ: path => File.Exists(path.To()) ? Fault.Of(RhinoReason.Unavailable, (id, path)) : error,
+                Fail: _ => error))),
         }).Bind(static found => IO.lift(OpenToolbarFile.Of(found))).OnMainThread;
 
     public static IO<OpenToolbarFile> Open(FilePath path)
@@ -386,10 +378,6 @@ public static class OpenToolbars {
 
     internal static Seq<Toolbar> ToolbarsOf(ToolbarFile file) => Conversions.Rows(toSeq(Range(0, file.ToolbarCount)).Map(file.GetToolbar));
 
-    private static Fin<ToolbarFile> FindByPath(FilePath path)
-        => Optional(RhinoApp.ToolbarFiles.FindByPath(path.To())).ToFin(
-            File.Exists(path.To()) ? Fault.Of(RhinoReason.Unavailable, path) : Fault.Of(RhinoReason.Missing, path));
-
     private static Fin<ToolbarFile> FindById(Guid id)
         => Files.Filter(held => held.Id == id).Strict() switch {
             [] => Fault.Of(RhinoReason.Missing, id),
@@ -397,7 +385,7 @@ public static class OpenToolbars {
             var matches => Fault.Of(RhinoReason.Repeated, (id, matches.Map(static file => file.Path).Strict())),
         };
 
-    private static Fin<ToolbarFile> FindByName(string text, bool ignoringCase) {
+    private static Fin<ToolbarFile> FindNamed(string text, bool ignoringCase) {
         Option<ToolbarFile> first = Optional(RhinoApp.ToolbarFiles.FindByName(text, ignoringCase));
         StringComparison comparison = ignoringCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         Seq<ToolbarFile> matches = Files.Filter(file => string.Equals(file.Name, text, comparison)).Strict();
@@ -407,11 +395,6 @@ public static class OpenToolbars {
             _ => Fault.Of(RhinoReason.Repeated, (text, matches.Map(static file => (file.Id, file.Path)).Strict())),
         };
     }
-
-    private static Fin<ToolbarFile> FindOwn(Guid id)
-        => FindById(id).BindFail(error => OwnPath(id).Match(
-            Succ: path => File.Exists(path.To()) ? Fault.Of(RhinoReason.Unavailable, (id, path)) : error,
-            Fail: _ => error));
 
     private static Fin<FilePath> OwnPath(Guid id) => FilePath.From(Path.ChangeExtension(PlugIn.PathFromId(id), ".rui"));
 
@@ -468,7 +451,12 @@ internal static class ToolbarCallbacks {
                         Kind = Some(index < coreCount ? WindowLayoutKind.Default : WindowLayoutKind.Saved),
                     }).Strict()
                     : Fault.Of(RhinoReason.Unsupported, WindowLayoutMenuItems))
-            | @catch(static error => !error.Is(Errors.Cancelled) && error.Only(RhinoReason.Unsupported), _ => LayoutNamesFallback());
+            | @catch(static error => !error.Is(Errors.Cancelled) && error.Only(RhinoReason.Unsupported), static _ =>
+                from saved in LayoutNames(defaults: false)
+                from all in LayoutNames(defaults: true)
+                let builtIn = all.Take(int.Max(0, all.Count - saved.Count)).Map(static name => new WindowLayout(name) { Kind = Some(WindowLayoutKind.Default) })
+                let stored = saved.Map(static name => new WindowLayout(name) { Kind = Some(WindowLayoutKind.Saved) })
+                select (builtIn + stored).Strict());
 
     internal static IO<Unit> ImportLayout(RhinoDoc doc, FilePath file)
         => BooleanResult(ImportWindowLayout, doc, args => args.Set("filename", file.To()), file);
@@ -478,40 +466,57 @@ internal static class ToolbarCallbacks {
 
     internal static IO<Unit> RestoreLayoutById(RhinoDoc doc, Guid id)
         => IO.lift(static () => Fault.Unless(!RhinoApp.IsRunningUnattended, RhinoReason.Unavailable, WindowLayoutCommand))
-            >> Invoke(WindowLayoutCommand,
+            >> Invoke<Unit>(WindowLayoutCommand,
                 args => {
                     args.Set(DocumentSlot, doc.RuntimeSerialNumber);
                     args.Set("id", id);
                 },
-                static _ => Fin.Succ(unit));
+                static _ => unit);
 
     internal static IO<Unit> DeleteLayout(RhinoDoc doc, string name)
         => BooleanResult(DeleteWindowLayout, doc, args => args.Set("name", name), name);
 
     internal static IO<string> ResolvePopUp(PopUpTarget target)
         => target switch {
-            PopUpTarget.Container { Name: var name } => ListContainers().Bind(containers => IO.lift(
-                containers.Filter(entry => string.Equals(entry.English, name, StringComparison.OrdinalIgnoreCase)
+            PopUpTarget.Container { Name: var name } => Invoke(ToolBarOrContainerList,
+                static args => args.Set("getContainers", value: true),
+                static args => args.TryGetStrings("englishNames", out string[] english)
+                    && args.TryGetStrings("localizedNames", out string[] local)
+                    && args.TryGetGuids("ids", out Guid[] ids)
+                    && english.Length == local.Length && english.Length == ids.Length
+                        ? (Fin<Seq<(Guid Id, string English, string Local)>>)toSeq(Range(0, ids.Length)).Map(index => (ids[index], english[index], local[index])).Strict()
+                        : Fault.Of(RhinoReason.Unsupported, ToolBarOrContainerList))
+                .Bind(containers => IO.lift(containers.Filter(entry => string.Equals(entry.English, name, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(entry.Local, name, StringComparison.OrdinalIgnoreCase)).Strict() switch {
                         [] => Fault.Of(RhinoReason.Missing, target),
                         [var matched] => (Fin<string>)("$container$" + matched.Local),
                         var matches => Fault.Of(RhinoReason.Repeated, (target, matches.Map(static entry => (entry.Id, entry.Local)).Strict())),
                     })),
-            PopUpTarget.Toolbar { Name: var name, File: var file } => ListToolbars().Bind(toolbars => IO.lift(file.Match(
-                Some: alias => {
-                    string qualified = $"{alias}.{name}";
-                    return toolbars.Filter(entry => string.Equals(entry.English, qualified, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(entry.Local, qualified, StringComparison.OrdinalIgnoreCase)).Strict() switch {
-                            [] => Fault.Of(RhinoReason.Missing, target),
-                            [var matched] => (Fin<string>)matched.Local,
-                            var matches => Fault.Of(RhinoReason.Repeated, (target, matches.Map(static entry => (entry.FileId, entry.Id, entry.Local)).Strict())),
-                        };
-                },
-                None: () => toolbars.Filter(entry => MatchesToolbarName(entry.English, name) || MatchesToolbarName(entry.Local, name)).Strict() switch {
-                    [] => Fault.Of(RhinoReason.Missing, target),
-                    [var matched] => (Fin<string>)matched.Local,
-                    var matches => Fault.Of(RhinoReason.Repeated, (target, matches.Map(static entry => (entry.FileId, entry.Id, entry.Local)).Strict())),
-                }))),
+            PopUpTarget.Toolbar { Name: var name, File: var file } => Invoke(ToolBarOrContainerList,
+                static args => args.Set("getContainers", value: false),
+                static args => args.TryGetStrings("englishNames", out string[] english)
+                    && args.TryGetStrings("localizedNames", out string[] local)
+                    && args.TryGetGuids("fileIds", out Guid[] fileIds)
+                    && args.TryGetGuids("ids", out Guid[] ids)
+                    && english.Length == local.Length && english.Length == fileIds.Length && english.Length == ids.Length
+                        ? (Fin<Seq<(Guid FileId, Guid Id, string English, string Local)>>)toSeq(Range(0, ids.Length))
+                            .Map(index => (fileIds[index], ids[index], english[index], local[index])).Strict()
+                        : Fault.Of(RhinoReason.Unsupported, ToolBarOrContainerList))
+                .Bind(toolbars => IO.lift(file.Match(
+                    Some: alias => {
+                        string qualified = $"{alias}.{name}";
+                        return toolbars.Filter(entry => string.Equals(entry.English, qualified, StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(entry.Local, qualified, StringComparison.OrdinalIgnoreCase)).Strict() switch {
+                                [] => Fault.Of(RhinoReason.Missing, target),
+                                [var matched] => (Fin<string>)matched.Local,
+                                var matches => Fault.Of(RhinoReason.Repeated, (target, matches.Map(static entry => (entry.FileId, entry.Id, entry.Local)).Strict())),
+                            };
+                    },
+                    None: () => toolbars.Filter(entry => MatchesToolbarName(entry.English, name) || MatchesToolbarName(entry.Local, name)).Strict() switch {
+                        [] => Fault.Of(RhinoReason.Missing, target),
+                        [var matched] => (Fin<string>)matched.Local,
+                        var matches => Fault.Of(RhinoReason.Repeated, (target, matches.Map(static entry => (entry.FileId, entry.Id, entry.Local)).Strict())),
+                    }))),
         };
 
     internal static IO<Unit> PopUp(RhinoDoc doc, string targetName, Option<System.Drawing.Point> at)
@@ -523,40 +528,12 @@ internal static class ToolbarCallbacks {
             },
             static args => RequireHandled(PopUpToolBar, args));
 
-    private static IO<Seq<WindowLayout>> LayoutNamesFallback()
-        => from saved in LayoutNames(defaults: false)
-           from all in LayoutNames(defaults: true)
-           let savedNames = toHashSet(saved, StringComparer.OrdinalIgnoreCase)
-           select all.Map(name => new WindowLayout(name) { Kind = Some(savedNames.Contains(name) ? WindowLayoutKind.Saved : WindowLayoutKind.Default) }).Strict();
-
     private static IO<Seq<string>> LayoutNames(bool defaults)
         => Invoke(WindowLayoutNames,
             args => args.Set("defaults", defaults),
             static args => args.TryGetStrings("names", out string[] names)
                 ? (Fin<Seq<string>>)Conversions.Rows(names).Strict()
                 : Fault.Of(RhinoReason.Missing, WindowLayoutNames));
-
-    private static IO<Seq<(Guid Id, string English, string Local)>> ListContainers()
-        => Invoke(ToolBarOrContainerList,
-            static args => args.Set("getContainers", value: true),
-            static args => args.TryGetStrings("englishNames", out string[] english)
-                && args.TryGetStrings("localizedNames", out string[] local)
-                && args.TryGetGuids("ids", out Guid[] ids)
-                && english.Length == local.Length && english.Length == ids.Length
-                    ? (Fin<Seq<(Guid Id, string English, string Local)>>)toSeq(Range(0, ids.Length)).Map(index => (ids[index], english[index], local[index])).Strict()
-                    : Fault.Of(RhinoReason.Unsupported, ToolBarOrContainerList));
-
-    private static IO<Seq<(Guid FileId, Guid Id, string English, string Local)>> ListToolbars()
-        => Invoke(ToolBarOrContainerList,
-            static args => args.Set("getContainers", value: false),
-            static args => args.TryGetStrings("englishNames", out string[] english)
-                && args.TryGetStrings("localizedNames", out string[] local)
-                && args.TryGetGuids("fileIds", out Guid[] fileIds)
-                && args.TryGetGuids("ids", out Guid[] ids)
-                && english.Length == local.Length && english.Length == fileIds.Length && english.Length == ids.Length
-                    ? (Fin<Seq<(Guid FileId, Guid Id, string English, string Local)>>)toSeq(Range(0, ids.Length))
-                        .Map(index => (fileIds[index], ids[index], english[index], local[index])).Strict()
-                    : Fault.Of(RhinoReason.Unsupported, ToolBarOrContainerList));
 
     private static bool MatchesToolbarName(string qualified, string bare) {
         int dot = qualified.LastIndexOf('.');

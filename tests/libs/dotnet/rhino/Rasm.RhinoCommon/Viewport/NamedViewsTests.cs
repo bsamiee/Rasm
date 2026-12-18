@@ -1,9 +1,11 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
+using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Xunit;
 
@@ -68,5 +70,21 @@ public sealed class NamedViewsTests(Fixtures fixtures) {
             from failed in IO.lift(() => Assert.Equal(new Size(320, 160), Expect.FailedReason(attempt, RhinoReason.Declined).Subject))
             select saved.View.MainViewport.Size));
         Assert.Equal(s_tall, restored);
+    }
+
+    [Fact]
+    public async Task ARestoreDisablingTheConstructionPlaneKeepsTheTargetPlaneAndTheApplicationSetting() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Plane tilted = new(new Point3d(5d, 5d, 5d), Vector3d.XAxis, Vector3d.ZAxis);
+        (Plane Kept, bool SettingBefore, bool SettingAfter) result = await RhinoHost.RunAsync(RhinoHost.Native(
+            from saved in Saved(doc)
+            from setting in IO.lift(static () => ViewSettings.DefinedViewSetCPlane)
+            from placed in IO.lift(() => saved.View.MainViewport.SetConstructionPlane(tilted))
+            from restored in NamedStates.Apply(doc, [saved.Restore with { ConstructionPlane = HostSetting.Disabled }])
+            from kept in IO.lift(() => (Plane: saved.View.MainViewport.ConstructionPlane(), Setting: ViewSettings.DefinedViewSetCPlane))
+            select (kept.Plane, setting, kept.Setting)));
+        Assert.InRange(result.Kept.Origin.DistanceTo(tilted.Origin), 0d, RhinoMath.SqrtEpsilon);
+        Assert.InRange(Vector3d.VectorAngle(result.Kept.ZAxis, tilted.ZAxis), 0d, RhinoMath.SqrtEpsilon);
+        Assert.Equal(result.SettingBefore, result.SettingAfter);
     }
 }

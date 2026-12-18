@@ -1,7 +1,10 @@
 using System.Linq.Expressions;
+using System.Runtime.CompilerServices;
 using Arches.Commands;
 using Arches.Masonry;
 using Arches.Profiles;
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
 using Rasm.Geometry;
@@ -20,12 +23,13 @@ internal static class ArchGuides {
         if (handle.Grip.Input is not PartInput.Hold hold || hold.Drag.Motions is not [.., { By: Bound<double> { Domain: Domain<double>.Measured measured } }])
             return handle;
 
-        ArchIncrements choice = ArchIncrements.Current;
+        ArchIncrements choice = state.Value.Increments;
         bool length = measured.Scale.Notation is Notation.Spatial;
         Seq<Graduation> divisions = measured.Scale.Notation switch {
-            Notation.Spatial => choice.Lengths(state.Value),
+            Notation.Spatial => choice.Lengths(state.Units, state.Value.Span),
             Notation.Angle => Graduation.Angular(state.Document),
-            _ => handle.Graduations,
+            _ => handle.Graduations.IsEmpty && measured.Scale.Step is > 0d and var step
+                ? [new Graduation(step, measured.Scale.Notation)] : handle.Graduations,
         };
         return handle with {
             Graduations = divisions,
@@ -218,7 +222,7 @@ internal static class ArchGuides {
             Ring = ring == 0d ? None : Some(state.Stone with { Crown = ring }),
         })),
         static state => Scale.Length.Within(Limit.Of(0d, ArchReason.NoStones), Widest(state, state.Stone.Taper))
-            with { Landmarks = new Landmark(0d, "A line").Cons(Standing.Places(state)) });
+            with { Landmarks = new Landmark(0d, "A line").Cons(Standing.KnownPlaces(state)) });
 
     public static Property<ArchState, double> Foot { get; } = Length(
         Stone(static ring => ring.Foot) with {
@@ -340,7 +344,7 @@ internal static class ArchGuides {
     public static Option<(Plane Turning, double Radius)> TurnGuide(Arch arch)
         => arch.Span.Turning.Map(turning => (turning, double.Max(arch.Stilt + arch.Shape.Profile.Rise * arch.Length, arch.Length / 4d)));
 
-    public static (Seq<Point3d> Bedding, Seq<Point3d> Silhouette, Plane Outward) RingGuide(Arch arch) {
+    public static (Rail Bedding, Seq<Point3d> Silhouette, Plane Outward) RingGuide(Arch arch) {
         Plane outward = new(arch.Facing.Origin, -arch.Facing.ZAxis);
         Option<RingSection> section = arch.Section;
         Option<Arc> radial = section.Bind(static held => held.Aim).Map(focus => {
@@ -349,11 +353,8 @@ internal static class ArchGuides {
             Plane swing = new(center, radius, Vector3d.CrossProduct(outward.ZAxis, radius));
             return new Arc(swing, radius.Length, 2d * double.Atan2(-Strokes.Foot.Real, -focus.Imaginary));
         });
-        Seq<Point3d> bedding = radial.Match(arc => {
-            int divisions = int.Max(2, (int)double.Ceiling(arc.Angle / double.DegreesToRadians(1d)));
-            return toSeq(Enumerable.Range(0, divisions + 1)).Map(index =>
-                arc.PointAt(double.Lerp(arc.StartAngle, arc.EndAngle, (double)index / divisions))).Strict();
-        }, () => arch.Shape.Profile.Bedding.Sampled().Map(arch.At).Strict());
+        Rail bedding = radial.Filter(static arc => arc.IsValid).Match(Rail.Along, () =>
+            new Rail(new Primitive.Path(arch.Shape.Profile.Bedding.Sampled().Map(at => (ScalarPoint)arch.At(at)).Strict()), 0d, 1d));
         Seq<Point3d> silhouette = section.Map(static held => held.Extrados(0d, 2d)).IfNone(() => arch.Shape.Profile.Line.Sampled()).Map(arch.At).Strict();
         return (bedding, silhouette, outward);
     }
@@ -382,15 +383,20 @@ internal static class ArchGuides {
         return (new Plane(front, arch.Inward, away), front + arch.Inward * depth + away * (depth * double.Tan(angle)));
     }
 
-    public static Seq<(int Index, Rail Rail, Line Bed)> JointGuides(Arch arch, RingSection section, Scale scale) {
+    private static readonly ICache<(Arch Arch, RingSection Section, double From, double To), Seq<(int Index, Rail Rail, Line Bed)>> s_jointRails =
+        new ConcurrentLruBuilder<(Arch, RingSection, double, double), Seq<(int, Rail, Line)>>().WithCapacity(32).WithAtomicGetOrAdd().Build();
+
+    public static Seq<(int Index, Rail Rail, Line Bed)> JointGuides(Arch arch, RingSection section, Scale scale)
+        => s_jointRails.GetOrAdd((arch, section, scale.High.At, scale.Low.At), static key => JointGuides(key.Arch, key.Section, key.From, key.To));
+
+    private static Seq<(int Index, Rail Rail, Line Bed)> JointGuides(Arch arch, RingSection section, double from, double least) {
         double adjustment = section.Ring.BeddingAdjustment;
-        double from = scale.High.At;
         return section.Beds.Map(static (along, joint) => (Along: along, Joint: joint))
             .Filter(row => row.Joint > 0 && row.Joint < section.Ring.Count
                 && !(section.Ring.Keystone && section.Middle.Exists(stone => row.Joint == stone || row.Joint == stone + 1)))
             .Choose(row => {
                 int stones = int.Min(row.Joint, section.Ring.Count - row.Joint);
-                double to = double.Max(scale.Low.At, stones - adjustment);
+                double to = double.Max(least, stones - adjustment);
                 return BedRail(arch, section, row.Along <= 1d, 2d * stones, adjustment, from, to)
                     .Map(rail => (row.Joint, rail, BedLine(arch, section, row.Along)));
             }).Strict();
@@ -437,4 +443,37 @@ internal static class ArchGuides {
     }
 
     public static Ray3d PierRay(Arch arch) => new(arch.Span.End, arch.Span.Frame.XAxis);
+
+    private static readonly ConditionalWeakTable<Arch, Lazy<(Option<Rail> Bays, Option<Rail> Pier)>> s_rowTracks = [];
+
+    public static (Option<Rail> Bays, Option<Rail> Pier) RowTracks(Arch arch)
+        => s_rowTracks.GetValue(arch, static held => new(() => held.Row.Rail
+            .Bind(rail => rail.Read(curve => CurvedTracks(held, curve)).ToOption()).IfNone(default((Option<Rail>, Option<Rail>))))).Value;
+
+    private static Fin<(Option<Rail> Bays, Option<Rail> Pier)> CurvedTracks(Arch arch, Curve curve) {
+        double length = curve.GetLength();
+        int count = arch.Row.Bays;
+        double Foot(Point3d point) => curve.ClosestPoint(point, out double parameter)
+            ? parameter <= curve.Domain.T0 ? 0d : curve.GetLength(new Interval(curve.Domain.T0, parameter)) : 0d;
+        double first = Foot(arch.Span.End);
+        double second = arch.Stood.At(1).Map(bay => Foot(bay.Span.Start)).IfNone(first);
+        double gap = count > 1 ? double.Max(second - first, 0d) : arch.Pier;
+        double minimum = arch.Ring.Map(static ring => 2d * ring.Foot).IfNone(0d);
+        double maxPier = count > 1 ? (length - count * Rhino.RhinoMath.ZeroTolerance) / (count - 1d) : 0d;
+        int maxBays = gap > 0d ? int.Min(arch.RowCapacity, int.CreateSaturating(1d + length / gap)) : arch.RowCapacity;
+        int divisions = int.Log2(arch.RowCapacity) + 2;
+        Option<Rail> Track(double low, double current, double high, Func<double, double> location) {
+            if (!(high > low && current >= low && current <= high))
+                return None;
+
+            return Rail.Through(toSeq(Enumerable.Range(0, divisions + 1).Select(index => double.Lerp(low, high, index / (double)divisions))
+                .Append(current).Distinct().Order().Select(at => {
+                    double along = double.Clamp(location(at), 0d, length);
+                    return (At: at, Point: along <= 0d ? curve.PointAtStart : along >= length ? curve.PointAtEnd : curve.PointAtLength(along));
+                }).DistinctBy(static point => point.Point)).Strict());
+        }
+
+        return (Track(1d, count, int.Max(count, maxBays), at => first + (length + gap) * (1d / at - 1d / count)),
+            count > 1 ? Track(minimum, arch.Pier, maxPier, at => second + (at - arch.Pier) / count) : None);
+    }
 }

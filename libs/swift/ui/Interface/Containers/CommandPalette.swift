@@ -10,8 +10,7 @@ public struct CommandPaletteConfiguration: Sendable {
     public var maxHeight: CGFloat
     public var recentLimit: Int
     public var recentStorageKey: String?
-    public var onFailure: (@MainActor @Sendable (any Error) -> Void)? { didSet { failureRevision = onFailure.map { _ in UUID() } } }
-    fileprivate private(set) var failureRevision: UUID?
+    public var onFailure: (@MainActor @Sendable (any Error) -> Void)?
 
     public init(
         shortcut: KeyboardShortcut? = KeyboardShortcut("p", modifiers: [.command, .shift]), placeholder: LocalizedStringResource? = nil,
@@ -25,7 +24,6 @@ public struct CommandPaletteConfiguration: Sendable {
         self.recentLimit = recentLimit
         self.recentStorageKey = recentStorageKey
         self.onFailure = onFailure
-        failureRevision = onFailure.map { _ in UUID() }
     }
 }
 
@@ -44,12 +42,13 @@ extension View { func commandPalette(using overlays: OverlayController?, command
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+@MainActor private final class CommandPaletteFailureBox { var handler: (@MainActor @Sendable (any Error) -> Void)? }
+
 private struct WindowCommandPalette: ViewModifier {
     private struct Installation: Equatable {
         let mount: UUID?
         let recentLimit: Int
         let recentStorage: String?
-        let failureRevision: UUID?
     }
 
     let overlays: OverlayController?
@@ -58,10 +57,12 @@ private struct WindowCommandPalette: ViewModifier {
     @Environment(\.theme) private var theme
     @Environment(\.commandPaletteConfiguration) private var configuration
     @State private var dispatch = CommandDispatch()
+    @State private var failureBox = CommandPaletteFailureBox()
 
     func body(content: Content) -> some View {
+        failureBox.handler = configuration.onFailure
         let mount = overlays?.mountID
-        let installation = Installation(mount: mount, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey, failureRevision: configuration.failureRevision)
+        let installation = Installation(mount: mount, recentLimit: configuration.recentLimit, recentStorage: configuration.recentStorageKey)
         let fallbackWidth = theme.panels.commandPaletteMaxWidth
         let scaleFadeFactor = theme.motion.scaleFadeFactor
 
@@ -91,9 +92,8 @@ private struct WindowCommandPalette: ViewModifier {
             }
         }.environment(\.commandCenter, center).observeWindow(onEvent: { event, _ in dispatch.handleWindowEvent(event, center: center) }) { window in dispatch.attach(to: window, center: center) }
             .onChange(of: installation, initial: true) {
-                center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage) {
-                    [weak controller = overlays, handler = configuration.onFailure] error in
-                    switch (handler, controller, mount) {
+                center.configure(overlays: overlays, recentLimit: installation.recentLimit, storage: installation.recentStorage) { [weak controller = overlays, weak failureBox] error in
+                    switch (failureBox?.handler, controller, mount) {
                     case (let handler?, _, _): handler(error)
                     case (nil, let controller?, let mount?) where controller.mountID == mount:
                         controller.presentHUD(

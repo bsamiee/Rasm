@@ -30,15 +30,15 @@ public class DepthReadingBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => ((_read, _verify), _scope) = RhinoBenchHost.OpenSession(
+        => ((_read, _verify), _scope) = RhinoBenchHost.OpenSession(Cancellation,
             DisplayBenchHarness.InDocument(document =>
                 from scene in IO.lift(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 512, MeshResolution: 96)))
                 from ready in DisplayBenchHarness.InViewport(document, nameof(DepthReadingBenchmarks), new Size(1_920, 1_080), view => Prepared(document, view),
                     DisplayModeDescription.ShadedId, Some(scene.Bounds))
-                select ready), cancellationToken: Cancellation);
+                select ready));
 
     [Benchmark]
-    public ReadOnlyMemory2D<double> Read() => RhinoBenchHost.Run(DigestValidator.Required(_read), Cancellation);
+    public ReadOnlyMemory2D<double> Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));
 
     [GlobalCleanup]
     public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);

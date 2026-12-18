@@ -1,7 +1,7 @@
 internal import AppKit
 internal import Containers
 public import Foundation
-internal import SwiftUI
+public import SwiftUI
 public import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -80,12 +80,13 @@ enum FileIconRequest: Hashable, Sendable {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-actor FileIconCache {
+public actor FileIconCache {
     // --- [IDENTITY]
 
     private struct FileRevision: Hashable, Sendable {
         let inode: UInt64
         let volume: String?
+        let generation: Data?
         let created: Date?
         let contentChanged: Date?
         let attributesChanged: Date
@@ -96,31 +97,74 @@ actor FileIconCache {
         let revision: FileRevision?
     }
 
-    // --- [STATE]
-
-    static let shared = FileIconCache()
-
-    private var entries: BoundedCache<CacheKey, SymbolSource>
-    private var pending: [CacheKey: Task<SymbolSource, Never>] = [:]
-    private let nativeResolver: @Sendable (FileIconRequest) -> SymbolSource
-
-    init(capacity: Int = 256, nativeResolver: @escaping @Sendable (FileIconRequest) -> SymbolSource = FileIconCache.defaultNativeResolver) {
-        entries = BoundedCache(capacity: capacity)
-        self.nativeResolver = nativeResolver
+    private struct CachedIcon: Sendable {
+        let source: SymbolSource
+        let cost: Int
     }
 
-    nonisolated static func defaultNativeResolver(_ request: FileIconRequest) -> SymbolSource {
+    private enum Resolver: Sendable {
+        case native
+        case custom(@Sendable (FileIconRequest) -> SymbolSource)
+    }
+
+    // --- [STATE]
+
+    public static let shared = FileIconCache()
+    public static let defaultCostLimit = 32 * 1024 * 1024
+
+    private static let maximumResolutionDepth = 8
+
+    private var entries: BoundedCache<CacheKey, CachedIcon>
+    private var pending: [CacheKey: Task<CachedIcon, Never>] = [:]
+    private let resolver: Resolver
+
+    public init(capacity: Int = 256, costLimit: Int = FileIconCache.defaultCostLimit) {
+        entries = BoundedCache(capacity: capacity, costLimit: costLimit) { _, entry in (cost: entry.cost, pinned: false) }
+        resolver = .native
+    }
+
+    init(capacity: Int = 256, costLimit: Int = FileIconCache.defaultCostLimit, nativeResolver: @escaping @Sendable (FileIconRequest) -> SymbolSource) {
+        entries = BoundedCache(capacity: capacity, costLimit: costLimit) { _, entry in (cost: entry.cost, pinned: false) }
+        resolver = .custom(nativeResolver)
+    }
+
+    @MainActor private static func resolveNativeIcon(_ request: FileIconRequest) -> CachedIcon {
         let image: NSImage =
             switch request {
             case .contentType(let type): NSWorkspace.shared.icon(for: type)
             case .file(let url, _): NSWorkspace.shared.icon(forFile: url.path(percentEncoded: false))
             }
-        return .image(Image(nsImage: image))
+        return CachedIcon(source: .image(Image(nsImage: image)), cost: Self.estimatedByteCost(of: image))
+    }
+
+    @MainActor private static func estimatedByteCost(of image: NSImage) -> Int {
+        let represented = image.representations.reduce(0) { total, rep in
+            let pixels = max(0, rep.pixelsWide) * max(0, rep.pixelsHigh)
+            return total + pixels * 4
+        }
+        let fallback = image.size.width.isFinite && image.size.height.isFinite ? Int(max(1, image.size.width * image.size.height * 16)) : 4096
+        return max(1, represented > 0 ? represented : fallback)
+    }
+
+    private static func estimatedCost(of source: SymbolSource) -> Int {
+        switch source {
+        case .drawing(let drawing): max(1, drawing.layers.count * 256)
+        case .image: 4096
+        case .system, .resource, .file, .contentType: 64
+        }
     }
 
     // --- [LOOKUP]
 
-    func icon(for contentType: UTType, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) async -> SymbolSource {
+    public func clear() {
+        entries.removeAll()
+        pending.values.forEach { task in task.cancel() }
+        pending.removeAll()
+    }
+
+    public func resolveSymbol(_ source: SymbolSource) async -> SymbolSource { await resolveSymbol(source, visited: [], depth: 0) }
+
+    public func icon(for contentType: UTType, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) async -> SymbolSource {
         let type = folderState != nil && !contentType.conforms(to: .directory) ? .folder : contentType
         return switch rules.icon(for: type, folderState: folderState) {
         case let override?: override
@@ -128,7 +172,7 @@ actor FileIconCache {
         }
     }
 
-    func icon(for url: URL, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) async -> SymbolSource {
+    public func icon(for url: URL, folderState: FileIconRules.FolderState? = nil, rules: FileIconRules = FileIconRules()) async -> SymbolSource {
         let metadata = await Self.readMetadata(for: url)
         let type = metadata?.type ?? (url.hasDirectoryPath ? .folder : UTType(filenameExtension: url.pathExtension) ?? .item)
         let isDirectory = metadata?.isDirectory ?? type.conforms(to: .directory)
@@ -141,25 +185,71 @@ actor FileIconCache {
         }
     }
 
+    private func resolveSymbol(_ source: SymbolSource, visited: [SymbolSource], depth: Int) async -> SymbolSource {
+        switch source {
+        case .system, .resource, .image, .drawing: return source
+        case .file(let url, let rules, let state):
+            switch depth >= Self.maximumResolutionDepth || visited.contains(source) ? nil as URL? : url {
+            case nil: return Self.fallbackSymbol(for: state)
+            case let target?:
+                let candidate = await icon(for: target, folderState: state, rules: rules)
+                return await continueResolution(candidate, state: state, visited: visited + [source], depth: depth + 1)
+            }
+        case .contentType(let type, let rules, let state):
+            switch depth >= Self.maximumResolutionDepth || visited.contains(source) ? nil as UTType? : type {
+            case nil: return Self.fallbackSymbol(for: state)
+            case let target?:
+                let candidate = await icon(for: target, folderState: state, rules: rules)
+                return await continueResolution(candidate, state: state, visited: visited + [source], depth: depth + 1)
+            }
+        }
+    }
+
+    private func continueResolution(_ candidate: SymbolSource, state: FileIconRules.FolderState?, visited: [SymbolSource], depth: Int) async -> SymbolSource {
+        switch Task.isCancelled ? nil as SymbolSource? : candidate {
+        case nil: return Self.fallbackSymbol(for: state)
+        case let resolved?: return await resolveSymbol(resolved, visited: visited, depth: depth)
+        }
+    }
+
+    private static func fallbackSymbol(for folderState: FileIconRules.FolderState?) -> SymbolSource {
+        let name =
+            switch folderState {
+            case .collapsed: "folder"
+            case .expanded: "folder.fill"
+            case nil: "doc"
+            }
+        return .system(SystemSymbol(name))
+    }
+
     private func resolve(_ request: FileIconRequest, revision: FileRevision? = nil) async -> SymbolSource {
         let key = CacheKey(request: request, revision: revision)
         switch (entries.touch(key), pending[key]) {
-        case (let icon?, _): return icon
-        case (nil, let load?): return await load.value
+        case (let cached?, _): return cached.source
+        case (nil, let load?): return await load.value.source
         case (nil, nil):
-            let load = Task.detached { [nativeResolver] in nativeResolver(request) }
+            let resolver = self.resolver
+            let load = Task<CachedIcon, Never> {
+                switch resolver {
+                case .native: await Self.resolveNativeIcon(request)
+                case .custom(let resolveCustom):
+                    let source = resolveCustom(request)
+                    return CachedIcon(source: source, cost: Self.estimatedCost(of: source))
+                }
+            }
             pending[key] = load
-            let icon = await load.value
+            let cached = await load.value
             switch pending[key] {
             case .some(let current) where current == load:
                 pending[key] = nil
-                switch request {
-                case .file where revision == nil: break
-                case .file, .contentType: entries[key] = icon
+                let cacheableRequest = load.isCancelled ? nil : request
+                switch cacheableRequest {
+                case .file? where revision == nil, nil: break
+                case .file?, .contentType?: entries[key] = cached
                 }
             default: break
             }
-            return icon
+            return cached.source
         }
     }
 
@@ -170,16 +260,25 @@ actor FileIconCache {
         case var file where file.isFileURL:
             file.removeAllCachedResourceValues()
             let keys: Set<URLResourceKey> = [
-                .contentTypeKey, .isDirectoryKey, .isPackageKey, .fileIdentifierKey, .volumeUUIDStringKey, .creationDateKey, .contentModificationDateKey, .attributeModificationDateKey
+                .contentTypeKey, .isDirectoryKey, .isPackageKey, .fileIdentifierKey, .volumeUUIDStringKey, .generationIdentifierKey, .creationDateKey, .contentModificationDateKey,
+                .attributeModificationDateKey
             ]
             return switch Result(catching: { try file.resourceValues(forKeys: keys) }) {
             case .success(let values):
                 {
                     let type = values.contentType ?? (values.isDirectory == true ? .folder : nil)
+                    let generation: Data? = values.generationIdentifier.flatMap { identifier in
+                        switch Result(catching: { try NSKeyedArchiver.archivedData(withRootObject: identifier, requiringSecureCoding: true) }) {
+                        case .success(let data): data
+                        case .failure: nil
+                        }
+                    }
                     let revision: FileRevision? =
                         switch (values.fileIdentifier, values.attributeModificationDate) {
                         case (let inode?, let modified?):
-                            FileRevision(inode: inode, volume: values.volumeUUIDString, created: values.creationDate, contentChanged: values.contentModificationDate, attributesChanged: modified)
+                            FileRevision(
+                                inode: inode, volume: values.volumeUUIDString, generation: generation, created: values.creationDate, contentChanged: values.contentModificationDate,
+                                attributesChanged: modified)
                         default: nil
                         }
                     return (type, values.isDirectory, values.isPackage, revision)
@@ -190,3 +289,9 @@ actor FileIconCache {
         }
     }
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+extension EnvironmentValues { @Entry public var fileIconCache = FileIconCache.shared }
+
+extension View { public func fileIconCache(_ cache: FileIconCache) -> some View { environment(\.fileIconCache, cache) } }

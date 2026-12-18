@@ -38,7 +38,7 @@ import Testing
         return try PKDrawing(data: PKDrawing(strokes: strokes).dataRepresentation())
     }
 
-    @Test(.metal4) func paperMarkupPreservesPixels() async throws {
+    @Test(.tags(.metal)) func paperMarkupPreservesPixels() async throws {
         let source = try ink()
         let reference = try pixels(of: source, in: bounds)
         #expect(try pixels(of: PKDrawing(), in: bounds) != reference)

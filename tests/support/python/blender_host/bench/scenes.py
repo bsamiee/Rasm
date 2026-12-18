@@ -1,6 +1,9 @@
 """Deterministic procedural Blender 5.4 benchmark scene and HDR plate builders (zero checked-in `.blend` blobs)."""
 
+from collections.abc import Buffer, Iterable, Iterator
 from contextlib import ExitStack
+import hashlib
+from itertools import chain
 import math
 from pathlib import Path
 from typing import Literal
@@ -8,14 +11,14 @@ from typing import Literal
 import bmesh
 import bpy
 from expression.collections import seq
+from mathutils import Matrix
 import msgspec
 import numpy
 from numpy.typing import NDArray
 
 from rasm.blender.data import Snapshot
 from rasm.testing import settled
-from rasm.testing.arrays import digest_array, synthetic_hdr_grid
-from rasm.testing.bench import digest_bytes
+from rasm.testing.arrays import synthetic_hdr_grid
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -56,20 +59,18 @@ def _pbr_material(name: str, base_color: tuple[float, float, float, float], *, r
     return material
 
 
-def _subdivided_box_mesh(name: str, size: tuple[float, float, float], *, cuts: int) -> bpy.types.Mesh:
-    mesh = bpy.data.meshes.new(name)
+def _subdivided_box_mesh(name: str, size: tuple[float, float, float], *, cuts: int, material: bpy.types.Material | None = None) -> bpy.types.Mesh:
     bm = bmesh.new()
     with ExitStack() as cleanup:
         cleanup.callback(bm.free)
-        bmesh.ops.create_cube(bm, size=1.0)
-        bmesh.ops.scale(bm, vec=size, verts=bm.verts[:])
-        match cuts:
-            case count if count > 0:
-                bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=count, use_grid_fill=True)
-            case _:
-                pass
+        bmesh.ops.create_cube(bm, size=1.0, matrix=Matrix.Diagonal((*size, 1.0)))
+        if cuts > 0:
+            bmesh.ops.subdivide_edges(bm, edges=bm.edges[:], cuts=cuts, use_grid_fill=True)
         bmesh.ops.triangulate(bm, faces=bm.faces[:])
+        mesh = bpy.data.meshes.new(name)
         bm.to_mesh(mesh)
+    if material is not None:
+        mesh.materials.append(material)
     mesh.update()
     return mesh
 
@@ -93,16 +94,11 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
     brass = _pbr_material("BenchBrass", (0.82, 0.64, 0.28, 1.0), roughness=0.22, metallic=0.92)
     glass = _pbr_material("BenchGlass", (0.88, 0.96, 1.0, 1.0), roughness=0.05, transmission=0.90)
 
-    floor_mesh = _subdivided_box_mesh("BenchFloor", (12.0, 12.0, 0.2), cuts=cuts)
-    floor_mesh.materials.append(plaster)
-    wall_mesh = _subdivided_box_mesh("BenchBackWall", (12.0, 0.25, 6.0), cuts=cuts)
-    wall_mesh.materials.append(plaster)
-    rib_mesh = _subdivided_box_mesh("BenchRib", (0.22, 1.4, 3.8), cuts=cuts)
-    rib_mesh.materials.append(accent)
-    fin_mesh = _subdivided_box_mesh("BenchGlassFin", (0.08, 1.1, 3.2), cuts=fin_cuts)
-    fin_mesh.materials.append(glass)
-    plinth_mesh = _subdivided_box_mesh("BenchPlinth", (1.6, 1.6, 1.2), cuts=cuts)
-    plinth_mesh.materials.append(brass)
+    floor_mesh = _subdivided_box_mesh("BenchFloor", (12.0, 12.0, 0.2), cuts=cuts, material=plaster)
+    wall_mesh = _subdivided_box_mesh("BenchBackWall", (12.0, 0.25, 6.0), cuts=cuts, material=plaster)
+    rib_mesh = _subdivided_box_mesh("BenchRib", (0.22, 1.4, 3.8), cuts=cuts, material=accent)
+    fin_mesh = _subdivided_box_mesh("BenchGlassFin", (0.08, 1.1, 3.2), cuts=fin_cuts, material=glass)
+    plinth_mesh = _subdivided_box_mesh("BenchPlinth", (1.6, 1.6, 1.2), cuts=cuts, material=brass)
 
     base = (
         _link_object(scene, "BenchFloor", floor_mesh, location=(0.0, 0.0, -0.1)),
@@ -114,8 +110,6 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
         for index in range(rib_count)
         for angle in ((index / rib_count) * math.pi - math.pi / 2.0,)
     )
-    created = (*base, *ribs)
-
     key_data = bpy.data.lights.new("BenchKeyLight", type="AREA")
     assert isinstance(key_data, bpy.types.AreaLight)
     key_data.energy, key_data.size = 650.0, 3.2
@@ -132,11 +126,10 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
     scene.camera = camera
 
     world = scene.world
-    match world:
-        case None:
-            world = scene.world = bpy.data.worlds.new("BenchWorld")
-        case _:
-            pass
+    if world is None:
+        world = scene.world = bpy.data.worlds.new("BenchWorld")
+    elif world.users > 1 or world.library is not None:
+        world = scene.world = world.copy()
     world_tree = world.node_tree
     assert world_tree is not None
     world_tree.nodes.clear()
@@ -155,23 +148,22 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
         case False:
             pass
 
-    triangles = sum(len(obj.data.polygons) for obj in created if isinstance(obj.data, bpy.types.Mesh))
-    return StudioScene(object_count=len(created) + 3, triangle_count=triangles, camera_name=camera.name)
+    triangles = sum(len(mesh.polygons) for obj in chain(base, ribs) if isinstance(mesh := obj.data, bpy.types.Mesh))
+    return StudioScene(object_count=len(base) + len(ribs) + 3, triangle_count=triangles, camera_name=camera.name)
 
 
 def build_instanced_field(scene: bpy.types.Scene, /, *, object_count: int, mesh_cuts: int, idprop_count: int = 0) -> tuple[bpy.types.Object, ...]:
     """Populates `scene` with `object_count` instanced meshes and optional nested IDProperties for depsgraph/undo stress."""
-    shared_mesh = _subdivided_box_mesh("BenchInstanceMesh", (0.4, 0.4, 0.4), cuts=mesh_cuts)
+    if object_count == 0:
+        return ()
     side = max(1, math.isqrt(object_count))
+    shared_mesh = _subdivided_box_mesh("BenchInstanceMesh", (0.4, 0.4, 0.4), cuts=mesh_cuts)
     objects = tuple(
         _link_object(scene, f"BenchInst_{index:04d}", shared_mesh, location=((index % side) * 0.75, (index // side) * 0.75, (index % 5) * 0.3), rotation=(0.0, 0.0, (index % 12) * 0.25))
         for index in range(object_count)
     )
-    match objects:
-        case first, *_ if idprop_count > 0:
-            first["bench_payload"] = {f"k{slot:05d}": slot * 1.25 for slot in range(idprop_count)}
-        case _:
-            pass
+    if idprop_count > 0:
+        objects[0]["bench_payload"] = {f"k{slot:05d}": slot * 1.25 for slot in range(idprop_count)}
     return objects
 
 
@@ -185,8 +177,8 @@ def build_turntable_scene(scene: bpy.types.Scene, /, *, object_count: int, frame
     scene.frame_start = 1
     scene.frame_end = frame_count
 
-    shared = _subdivided_box_mesh("BenchTurntableCell", (0.35, 0.35, 0.8), cuts=1)
-    shared.materials.append(_pbr_material("BenchTurntableMat", (0.45, 0.58, 0.76, 1.0), roughness=0.3))
+    material = _pbr_material("BenchTurntableMat", (0.45, 0.58, 0.76, 1.0), roughness=0.3)
+    shared = _subdivided_box_mesh("BenchTurntableCell", (0.35, 0.35, 0.8), cuts=1, material=material)
 
     def link_cell(index: int, /) -> None:
         ring = (index // 16) + 1
@@ -214,51 +206,91 @@ def build_hdr_plate_image(name: str, height: int, width: int, /, *, seed: int = 
     return image, plane
 
 
-def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
-    """Computes an independent structural digest over a node tree's nodes, interface sockets, and links."""
-    node_rows = (f"N:{node.bl_idname}:{node.name}\n" for node in sorted(tree.nodes, key=lambda item: (item.bl_idname, item.name)))
+def _digest_buffers(buffers: Iterable[Buffer], /) -> str:
+    digest = hashlib.blake2b(digest_size=8)
+    seq.iter(digest.update)(buffers)
+    return digest.hexdigest()
 
-    def interface_row(item: bpy.types.NodeTreeInterfaceItem, /) -> str:
+
+def digest_node_tree(tree: bpy.types.NodeTree, /) -> str:
+    """Hashes node structure, nested interface order, and links in each multi-input socket's effective order."""
+
+    def interface_row(item: bpy.types.NodeTreeInterfaceItem, /) -> tuple[object, ...]:
         match item:
             case bpy.types.NodeTreeInterfaceSocket():
-                return f"I:{item.position}:{item.in_out}:{item.bl_socket_idname}:{item.identifier}:{item.name}\n"
+                return item.item_type, item.in_out, item.bl_socket_idname, item.identifier, item.name, item.is_panel_toggle
             case bpy.types.NodeTreeInterfacePanel():
-                return f"I:{item.position}:PANEL:{item.identifier}:{item.name}\n"
+                return item.item_type, item.identifier, item.name, tuple(map(interface_row, item.interface_items))
             case _:
                 raise TypeError(f"Unexpected interface item {item.item_type}")
 
-    interface_rows = map(interface_row, tree.interface.items_tree)
-    link_tuples = sorted(
-        (
-            "" if link.from_node is None else link.from_node.name,
-            "" if link.from_socket is None else link.from_socket.identifier,
-            "" if link.to_node is None else link.to_node.name,
-            "" if link.to_socket is None else link.to_socket.identifier,
-        )
+    def endpoint(node: bpy.types.Node | None, socket: bpy.types.NodeSocket | None, /) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        return (() if node is None else (node.name,)), (() if socket is None else (socket.identifier,))
+
+    nodes = sorted((node.bl_idname, node.name, node.mute) for node in tree.nodes)
+    items = tree.interface.root_panel.interface_items
+    links = sorted(
+        (endpoint(link.to_node, target), -link.multi_input_sort_id if target is not None and target.is_multi_input else 0, endpoint(link.from_node, link.from_socket), link.is_muted)
         for link in tree.links
+        for target in (link.to_socket,)
     )
-    link_rows = (f"L:{fn}.{fs}->{tn}.{ts}\n" for fn, fs, tn, ts in link_tuples)
-    return digest_bytes("".join((*node_rows, *interface_rows, *link_rows)).encode())
+    rows = chain(((tree.bl_idname, len(nodes), len(items), len(links)),), nodes, map(interface_row, items), ((target, source, muted) for target, _, source, muted in links))
+    return _digest_buffers(map(msgspec.msgpack.encode, rows))
+
+
+def _id_reference(block: bpy.types.ID, /) -> tuple[str, tuple[str, ...]]:
+    library = block.library
+    return block.name, () if library is None else (library.filepath,)
+
+
+def _matrix_rows(matrix: Matrix, /) -> tuple[tuple[float, ...], ...]:
+    return tuple(map(tuple, matrix))
 
 
 def digest_scene_geometry(scene: bpy.types.Scene, /) -> str:
-    """Hashes each mesh's coordinates and polygon topology once, and every object's transform and mesh reference."""
+    """Hashes original mesh topology, datablock bindings, and authored transforms without evaluating the scene."""
+    objects = sorted(scene.objects, key=_id_reference)
+    meshes = {mesh: _id_reference(mesh) for mesh in dict.fromkeys(data for obj in objects if isinstance(data := obj.data, bpy.types.Mesh))}
 
-    def _mesh_digest(mesh: bpy.types.Mesh, /) -> tuple[str, str, str]:
-        coordinates = numpy.empty(len(mesh.vertices) * 3, dtype=numpy.float32)
-        indices = numpy.empty(len(mesh.loops), dtype=numpy.int32)
-        loop_totals = numpy.empty(len(mesh.polygons), dtype=numpy.int32)
-        mesh.vertices.foreach_get("co", coordinates)
-        mesh.loops.foreach_get("vertex_index", indices)
-        mesh.polygons.foreach_get("loop_total", loop_totals)
-        return digest_array(coordinates), digest_array(indices), digest_array(loop_totals)
+    def mesh_buffers(mesh: bpy.types.Mesh, /) -> Iterator[Buffer]:
+        columns = (
+            (mesh.vertices, "co", 3, numpy.float32),
+            (mesh.edges, "vertices", 2, numpy.int32),
+            (mesh.loops, "vertex_index", 1, numpy.int32),
+            (mesh.loops, "edge_index", 1, numpy.int32),
+            (mesh.polygons, "loop_total", 1, numpy.int32),
+        )
+        lengths = tuple(len(elements) * width for elements, _, width, _ in columns)
+        yield msgspec.msgpack.encode((meshes[mesh], lengths))
+        for (elements, member, _, dtype), length in zip(columns, lengths, strict=True):
+            values = numpy.empty(length, dtype=dtype)
+            elements.foreach_get(member, values)
+            yield values.astype(values.dtype.newbyteorder("<"), copy=False)
 
-    objects = tuple(sorted(scene.objects, key=lambda item: item.name))
-    meshes = {mesh: _mesh_digest(mesh) for mesh in frozenset(obj.data for obj in objects if isinstance(obj.data, bpy.types.Mesh))}
-    rows = (
-        f"{obj.name}:{obj.type}:{meshes[obj.data] if isinstance(obj.data, bpy.types.Mesh) else None}:{tuple(round(float(axis), 6) for row in obj.matrix_basis for axis in row)}\n" for obj in objects
-    )
-    return digest_bytes("".join(rows).encode())
+    def parenting(obj: bpy.types.Object, /) -> tuple[object, ...] | None:
+        parent = obj.parent
+        if parent is None:
+            return None
+        mode = obj.parent_type
+        anchor: tuple[float | str, ...]
+        match mode:
+            case "BONE":
+                anchor = (obj.parent_bone, obj.parent_bone_head_tail_factor)
+            case "VERTEX":
+                anchor = (obj.parent_vertices[0],)
+            case "VERTEX_3":
+                anchor = tuple(obj.parent_vertices)
+            case _:
+                anchor = ()
+        return _id_reference(parent), mode, anchor, _matrix_rows(obj.matrix_parent_inverse)
+
+    def object_row(obj: bpy.types.Object, /) -> tuple[object, ...]:
+        mesh = obj.data
+        return _id_reference(obj), obj.type, meshes[mesh] if isinstance(mesh, bpy.types.Mesh) else None, _matrix_rows(obj.matrix_basis), parenting(obj)
+
+    header = msgspec.msgpack.encode((len(meshes), len(objects)))
+    mesh_rows = chain.from_iterable(map(mesh_buffers, sorted(meshes, key=lambda mesh: meshes[mesh])))
+    return _digest_buffers(chain((header,), mesh_rows, map(msgspec.msgpack.encode, map(object_row, objects))))
 
 
 def attach_exr_compositor_sink(scene: bpy.types.Scene, /, *, directory: Path | None = None, file_name: str = "result_####", exposure: float = 0.0) -> bpy.types.CompositorNodeOutputFile:

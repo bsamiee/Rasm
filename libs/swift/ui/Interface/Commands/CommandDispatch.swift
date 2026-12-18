@@ -9,16 +9,50 @@ public import SwiftUI
 // --- [MODELS] --------------------------------------------------------------------------
 
 private struct CommandContribution: Equatable {
+    struct Descriptor: Equatable {
+        let id: CommandID
+        let presentation: Command.Presentation
+        let target: ConcurrencyExtras.AnyHashableSendable?
+    }
+
     weak var center: CommandCenter?
     let source: Namespace.ID
-    let revision: UUID
     let overlayID: UUID?
     let scopeDepth: Int?
     let title: LocalizedStringResource
+    let descriptors: [Descriptor]
     let commands: [Command]
 
+    init(center: CommandCenter?, source: Namespace.ID, overlayID: UUID?, scopeDepth: Int?, title: LocalizedStringResource, commands: [Command]) {
+        self.center = center
+        self.source = source
+        self.overlayID = overlayID
+        self.scopeDepth = scopeDepth
+        self.title = title
+        self.descriptors = commands.map { command in Descriptor(id: command.id, presentation: command.presentation, target: command.target) }
+        self.commands = commands
+    }
+
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.center === rhs.center && lhs.source == rhs.source && lhs.revision == rhs.revision && lhs.overlayID == rhs.overlayID && lhs.scopeDepth == rhs.scopeDepth
+        lhs.center === rhs.center && lhs.source == rhs.source && lhs.overlayID == rhs.overlayID && lhs.scopeDepth == rhs.scopeDepth && lhs.title == rhs.title && lhs.descriptors == rhs.descriptors
+    }
+}
+
+@MainActor private final class CommandSectionActionBox {
+    private var actions: [CommandID: @MainActor @Sendable () async throws(any Error) -> Void] = [:]
+
+    func update(_ commands: [Command]) {
+        var next: [CommandID: @MainActor @Sendable () async throws(any Error) -> Void] = [:]
+        next.reserveCapacity(commands.count)
+        commands.forEach { command in next[command.id] = command.action }
+        actions = next
+    }
+
+    func perform(_ id: CommandID) async throws(any Error) {
+        switch actions[id] {
+        case let action?: try await action()
+        case nil: break
+        }
     }
 }
 
@@ -205,7 +239,7 @@ extension EnvironmentValues {
 
     fileprivate func allowsWindowRoute(_ id: CommandID) -> Bool { allowsWindowRoute(overlay: routes[id]?.overlayID) }
 
-    private func allowsWindowRoute(overlay id: UUID?) -> Bool {
+    fileprivate func allowsWindowRoute(overlay id: UUID?) -> Bool {
         switch (overlays, overlays?.modalEntryID) {
         case (let overlays?, let modalID?): id.map { !overlays.isBlocked($0, by: modalID) } ?? false
         default: true
@@ -628,7 +662,9 @@ enum WindowCommandAdmission: Equatable {
 extension View {
     public func commands(_ title: LocalizedStringResource, @CommandBuilder _ commands: () -> [Command]) -> some View { modifier(CommandSection(title: title, commands: commands())) }
 
-    public func supplementalCommandTarget(_ resolve: @escaping @MainActor (Selector, Any?) -> AnyObject?) -> some View { SupplementalTargetRepresentable(content: self, resolveTarget: resolve) }
+    public func supplementalCommandTarget(_ resolve: @escaping @MainActor (Selector, Any?) -> AnyObject?) -> some View {
+        background { SupplementalTargetProbe(resolveTarget: resolve).allowsHitTesting(false).accessibilityHidden(true) }
+    }
 
     func windowCommandScope(_ center: CommandCenter, admission: WindowCommandAdmission, parent: CommandCenter?, context: OverlayPresentationContext?) -> some View {
         background { WindowCommandScopeProbe(center: center, admission: admission, parent: parent, parentContext: context).allowsHitTesting(false).accessibilityHidden(true) }
@@ -723,11 +759,15 @@ private struct CommandSection: ViewModifier {
     @Environment(\.overlayContext) private var overlayContext
     @Environment(\.commandScopeDepth) private var scopeDepth
     @State private var registered: CommandContribution?
-    private let revision = UUID()
+    @State private var actionBox = CommandSectionActionBox()
 
     func body(content: Content) -> some View {
-        let contribution = CommandContribution(
-            center: center, source: source, revision: revision, overlayID: overlayContext?.parentID(for: overlays), scopeDepth: scopeDepth, title: title, commands: commands)
+        actionBox.update(commands)
+        let forwarded = commands.map { command in
+            let id = command.id
+            return command.replacingAction { [weak actionBox] () async throws(any Error) in try await actionBox?.perform(id) }
+        }
+        let contribution = CommandContribution(center: center, source: source, overlayID: overlayContext?.parentID(for: overlays), scopeDepth: scopeDepth, title: title, commands: forwarded)
         return content.onAppear { install(contribution) }.onChange(of: contribution) { _, current in
             switch registered {
             case .some: install(current)
@@ -853,31 +893,180 @@ struct ScopedHostedContent<Content: View>: View {
     var body: some View { content.environment(\.self, environment) }
 }
 
-private struct SupplementalTargetRepresentable<Content: View>: NSViewRepresentable {
-    let content: Content
-    let resolveTarget: @MainActor (Selector, Any?) -> AnyObject?
+@MainActor private final class SupplementalTargetResponder: NSResponder {
+    weak var host: SupplementalTargetHost?
 
-    final class Host: NSHostingView<ScopedHostedContent<Content>> {
-        var resolveTarget: (@MainActor (Selector, Any?) -> AnyObject?)?
+    override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
+        host?.resolve(action: action, sender: sender) ?? super.supplementalTarget(forAction: action, sender: sender)
+    }
+}
 
-        override func supplementalTarget(forAction action: Selector, sender: Any?) -> Any? {
-            switch resolveTarget?(action, sender) as? any NSObjectProtocol {
-            case let target? where target.responds(to: action): target
-            default: super.supplementalTarget(forAction: action, sender: sender)
+@MainActor private final class SupplementalTargetHost {
+    private struct Entry {
+        weak var view: NSView?
+        weak var center: CommandCenter?
+        let overlayID: UUID?
+        let scopeDepth: Int
+        let resolveTarget: @MainActor (Selector, Any?) -> AnyObject?
+    }
+
+    private static let registry = NSMapTable<NSWindow, SupplementalTargetHost>.weakToWeakObjects()
+
+    private weak var window: NSWindow?
+    private let responder = SupplementalTargetResponder()
+    private var entries: OrderedDictionary<ObjectIdentifier, Entry> = [:]
+    private var observation: WindowObservation?
+    private var isResolving = false
+
+    private init(window: NSWindow) {
+        self.window = window
+        responder.host = self
+        installResponder(on: window)
+        observation = WindowObservation(for: window) { [weak self] event, _ in
+            switch event {
+            case .willClose: self?.close()
+            default: break
             }
         }
     }
 
-    func makeNSView(context: Context) -> Host {
-        let view = Host(rootView: ScopedHostedContent(content: content, environment: context.environment))
-        view.resolveTarget = resolveTarget
-        return view
+    isolated deinit { close() }
+
+    static func mounted(in window: NSWindow) -> SupplementalTargetHost {
+        registry.object(forKey: window)
+            ?? {
+                let host = SupplementalTargetHost(window: window)
+                registry.setObject(host, forKey: window)
+                return host
+            }()
     }
 
-    func updateNSView(_ view: Host, context: Context) {
-        view.rootView = ScopedHostedContent(content: content, environment: context.environment)
-        view.resolveTarget = resolveTarget
+    func register(_ view: NSView, center: CommandCenter?, overlayID: UUID?, scopeDepth: Int, resolveTarget: @escaping @MainActor (Selector, Any?) -> AnyObject?) {
+        entries[ObjectIdentifier(view)] = Entry(view: view, center: center, overlayID: overlayID, scopeDepth: scopeDepth, resolveTarget: resolveTarget)
+        window.map(installResponder(on:))
     }
 
-    static func dismantleNSView(_ view: Host, coordinator _: Void) { view.resolveTarget = nil }
+    func unregister(_ view: NSView) {
+        entries.removeValue(forKey: ObjectIdentifier(view))
+        switch entries.isEmpty ? Optional(self) : nil {
+        case .some: close()
+        case nil: break
+        }
+    }
+
+    func resolve(action: Selector, sender: Any?) -> Any? {
+        switch isResolving ? nil : window {
+        case nil: return nil
+        case let window?:
+            isResolving = true
+            defer { isResolving = false }
+            let responderBounds = FocusRestoreStack.unwrapResponder(window.firstResponder).flatMap { view -> CGRect? in
+                let visible = view.visibleRect
+                return visible.isEmpty || (unsafe view.window) !== window ? nil : view.convert(visible, to: nil)
+            }
+            let ranked = entries.values.enumerated().compactMap { offset, entry -> (entry: Entry, rank: (Int, CGFloat, Int, Int))? in
+                switch entry.view {
+                case let view? where (unsafe view.window) === window && !view.isHiddenOrHasHiddenAncestor && entry.center?.allowsWindowRoute(overlay: entry.overlayID) != false:
+                    let frame = view.convert(view.visibleRect, to: nil)
+                    let containsResponder = responderBounds.map { region in !frame.isEmpty && (region.isEmpty ? frame.contains(region.origin) : frame.contains(region)) } ?? false
+                    let area = frame.isEmpty ? CGFloat.greatestFiniteMagnitude : frame.width * frame.height
+                    return (entry, (containsResponder ? 1 : 0, -area, entry.scopeDepth, offset))
+                default: return nil
+                }
+            }.sorted { lhs, rhs in lhs.rank > rhs.rank }
+            return ranked.firstNonNil { candidate -> (any NSObjectProtocol)? in
+                switch candidate.entry.resolveTarget(action, sender) as? any NSObjectProtocol {
+                case let target? where target.responds(to: action): target
+                default: nil
+                }
+            }
+        }
+    }
+
+    private func installResponder(on window: NSWindow) {
+        let chain = sequence(first: window.nextResponder) { current in current.nextResponder }
+        let alreadyLinked = chain.contains { current in current === responder }
+        switch alreadyLinked ? nil as NSWindow? : window {
+        case let target?:
+            responder.nextResponder = target.nextResponder
+            target.nextResponder = responder
+        case nil: break
+        }
+    }
+
+    private func close() {
+        switch window {
+        case let window?:
+            let predecessor = sequence(first: window as NSResponder) { current in current.nextResponder }.first { current in current.nextResponder === responder }
+            predecessor?.nextResponder = responder.nextResponder
+            responder.nextResponder = nil
+            switch Self.registry.object(forKey: window) {
+            case let current? where current === self: Self.registry.removeObject(forKey: window)
+            default: break
+            }
+        case nil: responder.nextResponder = nil
+        }
+        window = nil
+        observation = nil
+        entries.removeAll()
+    }
+}
+
+private struct SupplementalTargetProbe: NSViewRepresentable {
+    let resolveTarget: @MainActor (Selector, Any?) -> AnyObject?
+    @Environment(\.commandCenter) private var center
+    @Environment(\.commandScopeDepth) private var scopeDepth
+    @Environment(OverlayController.self) private var overlays: OverlayController?
+    @Environment(\.overlayContext) private var overlayContext
+
+    func makeNSView(context _: Context) -> Probe { Probe(frame: .zero) }
+
+    func updateNSView(_ view: Probe, context _: Context) {
+        view.configure(center: center, overlayID: overlayContext?.parentID(for: overlays), scopeDepth: scopeDepth, resolveTarget: resolveTarget)
+    }
+
+    static func dismantleNSView(_ view: Probe, coordinator _: Void) { view.detach() }
+
+    final class Probe: NSView {
+        private weak var attachedHost: SupplementalTargetHost?
+        private weak var center: CommandCenter?
+        private var overlayID: UUID?
+        private var scopeDepth: Int?
+        private var resolveTarget: (@MainActor (Selector, Any?) -> AnyObject?)?
+
+        override func hitTest(_: NSPoint) -> NSView? { nil }
+
+        func configure(center: CommandCenter?, overlayID: UUID?, scopeDepth: Int?, resolveTarget: @escaping @MainActor (Selector, Any?) -> AnyObject?) {
+            self.center = center
+            self.overlayID = overlayID
+            self.scopeDepth = scopeDepth
+            self.resolveTarget = resolveTarget
+            syncHost()
+        }
+
+        func detach() {
+            attachedHost?.unregister(self)
+            attachedHost = nil
+            resolveTarget = nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            syncHost()
+        }
+
+        private func syncHost() {
+            let nextWindow = unsafe window
+            let nextHost = nextWindow.flatMap { target in scopeDepth != nil && resolveTarget != nil ? SupplementalTargetHost.mounted(in: target) : nil }
+            switch (attachedHost, nextHost) {
+            case (let previous?, let next) where previous !== next: previous.unregister(self)
+            default: break
+            }
+            attachedHost = nextHost
+            switch (nextHost, scopeDepth, resolveTarget) {
+            case (let host?, let depth?, let resolver?): host.register(self, center: center, overlayID: overlayID, scopeDepth: depth, resolveTarget: resolver)
+            default: break
+            }
+        }
+    }
 }

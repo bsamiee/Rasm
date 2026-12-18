@@ -38,6 +38,41 @@ public sealed class FrameFileTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task ReadingANarrowRegionReturnsOnlyItsRowsAndColumnsInPixelOrder() {
+        string path = await fixtures.PathAsync("region.rimage");
+        Size size = new(5, 4);
+        Rectangle region = new(1, 1, 3, 2);
+        Vector4[] colors = PixelSamples.Create(size.Width, size.Height,
+            static at => new(at.X / 8f, at.Y / 8f, at.Index / 32f, 1f));
+        await RhinoHost.RunAsync(IO.lift(() => {
+            using RenderWindow window = Assert.IsType<RenderWindow>(RenderWindow.Create(size));
+            window.SetRGBAChannelColors(size, [.. colors.Select(static pixel => new Color4f(pixel.X, pixel.Y, pixel.Z, pixel.W))]);
+            window.SaveRenderImageAs(path, saveAlpha: true);
+        }).OnMainThread);
+        FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
+        Memory2D<float> read = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGBA, region).OnMainThread);
+
+        Assert.Equal((region.Width * 4, region.Height), (read.Width, read.Height));
+        Assert.All(Enumerable.Range(0, region.Height), row => Assert.Equal(
+            colors.AsSpan((region.Y + row) * size.Width + region.X, region.Width).ToArray(),
+            MemoryMarshal.Cast<float, Vector4>(read.Span.GetRowSpan(row)).ToArray()));
+    }
+
+    [Fact]
+    public async Task ReadingARegionOutsideTheFrameIsRefusedBeforeAnyPlaneIsRead() {
+        string path = await fixtures.PathAsync("outside.rimage");
+        Size size = new(4, 2);
+        await RhinoHost.RunAsync(IO.lift(() => {
+            using RenderWindow window = Assert.IsType<RenderWindow>(RenderWindow.Create(size));
+            window.SaveRenderImageAs(path, saveAlpha: true);
+        }).OnMainThread);
+        FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
+
+        await Expect.FailReasonAsync(file.Read(RenderWindow.StandardChannels.RGBA, new Rectangle(2, 0, size.Width, size.Height)).OnMainThread,
+            RhinoReason.OutOfRange);
+    }
+
+    [Fact]
     public async Task ReadingAPlaneAfterItsFileWasTruncatedRefusesThePartialFrame() {
         string path = await fixtures.PathAsync("interrupted.rimage");
         await RhinoHost.RunAsync(IO.lift(() => {

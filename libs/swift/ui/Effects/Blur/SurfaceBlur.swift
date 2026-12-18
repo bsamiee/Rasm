@@ -187,8 +187,8 @@ extension BlurEffect {
         case .single(let stage, _): return ([stage], [])
         case .gaussian(let axes):
             let intermediates = try axes.dropFirst().prefix(1).map { _ throws(RenderingError) in
-                try session.resources(of: GaussianBlurRecord.self, for: (width, height, format), in: graph) { () throws(RenderingError) in
-                    try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Effects.GaussianBlur.Intermediate")
+                try session.resources(of: GaussianBlurRecord.self, for: (width, height, format), in: graph) { allocator throws(RenderingError) in
+                    try allocator.texture(width: width, height: height, pixelFormat: format, label: "Effects.GaussianBlur.Intermediate")
                 }
             }
             return (axes.map { axis in SurfaceBlurStage(.gaussian, axis) }, intermediates)

@@ -24,6 +24,10 @@
         <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
 
+    <ItemGroup Label="User Interface">
+        <PackageReference Include="SkiaSharp" />
+    </ItemGroup>
+
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
         <None Update="Render/Effects.3dm" CopyToOutputDirectory="PreserveNewest" />
@@ -32,8 +36,11 @@
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>
 </Project>

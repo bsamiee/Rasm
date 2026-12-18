@@ -61,16 +61,34 @@ public sealed class HostTests(Fixtures fixtures) {
         int split = Array.IndexOf(alert, (byte)0xC3) + 1;
         await File.WriteAllBytesAsync(path, alert.AsMemory(0, split), TestContext.Current.CancellationToken);
 
-        AggregateException first = Assert.Throws<AggregateException>(() => _ = faults.Check("before the rest was written"));
-        Assert.Equal("Rhino refused an alert.", Assert.Single(first.InnerExceptions).Message);
+        InvalidOperationException first = Assert.Throws<InvalidOperationException>(() => _ = faults.Check("before the rest was written"));
+        Assert.Equal("Rhino refused an alert.", Assert.Single(Assert.IsType<AggregateException>(first.InnerException).InnerExceptions).Message);
         Assert.True(faults.Pending);
         _ = faults.Check("while the next record is incomplete");
 
         await using (FileStream append = new(path, FileMode.Append, FileAccess.Write, FileShare.Read))
             await append.WriteAsync(alert.AsMemory(split), TestContext.Current.CancellationToken);
 
-        AggregateException second = Assert.Throws<AggregateException>(() => _ = faults.Check("after the rest was written"));
-        Assert.Equal("Échec du rendu.", Assert.Single(second.InnerExceptions).Message);
+        InvalidOperationException second = Assert.Throws<InvalidOperationException>(() => _ = faults.Check("after the rest was written"));
+        Assert.Equal("Échec du rendu.", Assert.Single(Assert.IsType<AggregateException>(second.InnerException).InnerExceptions).Message);
+        Assert.False(faults.Pending);
+    }
+
+    [Fact]
+    public async Task ShutdownReportsCompleteAndInterruptedAlertsWithTheirPhase() {
+        string path = await fixtures.PathAsync("alerts.log");
+        RhinoFaults faults = new(() => path);
+        await File.WriteAllTextAsync(path, "Rhino refused an alert.\nÉchec du rendu.", TestContext.Current.CancellationToken);
+        faults.Reported("render", new ArgumentException("The render could not start."));
+
+        Fin<Unit> stopped = IO.lift(() => faults.Check("during shutdown", final: true)).RunSafe();
+
+        InvalidOperationException failure = Assert.Throws<InvalidOperationException>(() => _ = stopped.ThrowIfFail());
+        Assert.Contains("during shutdown", failure.Message, StringComparison.Ordinal);
+        Assert.Collection(Assert.IsType<AggregateException>(failure.InnerException).InnerExceptions,
+            source => Assert.Equal("The render could not start.", Assert.IsType<ArgumentException>(source.InnerException).Message),
+            alert => Assert.Equal("Rhino refused an alert.", alert.Message),
+            partial => Assert.Contains("Échec du rendu.", Assert.IsType<InvalidDataException>(partial).Message, StringComparison.Ordinal));
         Assert.False(faults.Pending);
     }
 
@@ -105,8 +123,10 @@ public sealed class HostTests(Fixtures fixtures) {
 
     [Fact(Timeout = 30_000)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task AnObservedIdleEventUnsubscribesOnRhinosMainThread() {
+    public async Task AnObservedIdleEventKeepsItsTriggerAndSubscriptionOnTheirOwningScopes() {
         bool detachedOnMainThread = false;
+        bool triggerReleased = false;
+        TaskCompletionSource<Unit> installed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         HostEvent<EventArgs> idle = HostEvent.Of<EventHandler, EventArgs>(
             static handler => RhinoApp.Idle += handler,
             handler => {
@@ -114,10 +134,18 @@ public sealed class HostTests(Fixtures fixtures) {
                 detachedOnMainThread = RhinoApp.IsOnMainThread;
             },
             static deliver => (_, args) => deliver(args));
+        HostEvent<EventArgs> deferred = idle with {
+            Subscribe = deliver => idle.Subscribe(deliver)
+                >> MainLoop.Post(IO.lift(() => installed.SetResult(unit)))
+                >> IO.liftAsync(environment => installed.Task.WaitAsync(environment.Token)),
+        };
+        IO<Unit> trigger = IO.lift(static () => Assert.True(RhinoApp.IsOnMainThread))
+            >> Scopes.Released(() => triggerReleased = true);
 
-        await RhinoHost.RunAsync(RhinoHost.Observed(idle, unitIO));
+        await RhinoHost.RunAsync(RhinoHost.Observed(deferred, trigger).Map(_ => Assert.False(triggerReleased)));
 
         Assert.True(detachedOnMainThread);
+        Assert.True(triggerReleased);
     }
 
 #if WINDOWS

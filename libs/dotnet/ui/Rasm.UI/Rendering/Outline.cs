@@ -36,6 +36,8 @@ internal abstract class Outline : IDisposable {
 
     // --- [DRAWING]
 
+    internal abstract long ApproximateBytes { get; }
+
     internal abstract void Draw(SKCanvas canvas, SKPaint paint);
 
     internal abstract void Clip(SKCanvas canvas, SKClipOperation operation);
@@ -51,6 +53,8 @@ internal abstract class Outline : IDisposable {
     private Outline() { }
 
     private sealed class Rounded(SKRoundRect shape) : Outline {
+        internal override long ApproximateBytes => 192L;
+
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawRoundRect(shape, paint);
 
         internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipRoundRect(shape, operation, antialias: true);
@@ -77,6 +81,8 @@ internal abstract class Outline : IDisposable {
         }
 
         internal SKPath Path { get; }
+
+        internal override long ApproximateBytes => (long)Path.PointCount * 8L + Path.VerbCount + 192L;
 
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawPath(Path, paint);
 

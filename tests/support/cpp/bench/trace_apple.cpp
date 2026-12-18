@@ -2,7 +2,9 @@
 #include <execinfo.h>
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
+#include <malloc/_malloc_type.h>
 #include <malloc/malloc.h>
+#include <os/lock.h>
 #include <pthread.h>
 
 #include <algorithm>
@@ -116,7 +118,9 @@ extern "C" void bench_resizing(std::size_t size) noexcept { (Tracing::ready.load
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto bench::trace_hooked() noexcept -> bool { return image_of(std::bit_cast<std::uintptr_t>(&std::realloc)).begin != image_of(std::bit_cast<std::uintptr_t>(&malloc_size)).begin; }
+auto bench::trace_hooked() noexcept -> bool {
+    return interposer_binds(image_of, &system_realloc, &reallocf, &malloc_zone_realloc, &malloc_type_realloc, &malloc_type_zone_realloc, &pthread_mutex_lock, &os_unfair_lock_lock);
+}
 
 auto bench::start_trace() noexcept -> void {
     static_cast<void>(pthread_once(&Tracing::initialized, &initialize_tracing));

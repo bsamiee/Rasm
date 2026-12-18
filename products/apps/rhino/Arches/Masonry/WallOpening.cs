@@ -52,7 +52,8 @@ internal static class WallOpening {
 
     public static ArchWall Around(GeometryBase wall, Arch arch) {
         BoundingBox box = Extent(wall, arch);
-        return new ArchWall(box.Max.Y, box.Diagonal.Z);
+        BoundingBox world = wall.GetBoundingBox(accurate: true);
+        return new ArchWall(box.Max.Y, box.Diagonal.Z) { CrestElevation = world.IsValid ? Some(world.Max.Z) : None };
     }
 
     private static Arch Stood(Arch arch, ArchWall wall) => arch with { Wall = Some(wall), Ring = arch.Ring.Map(ring => ring with { Depth = wall.Depth }) };
@@ -103,7 +104,8 @@ internal static class WallOpening {
             from solid in Wall(target)
             from accepted in IO.lift(() => Fault.Unless(!Crossings(wall, solid, arch, doc.ModelAbsoluteTolerance, doc.ModelAngleToleranceRadians).IsEmpty,
                 ArchReason.WallMissed, wall.Id))
-            select Stood(arch, Around(solid, arch) with { Source = wall.Id })).Bracket().OnMainThread;
+            from fitted in IO.lift(() => Stood(arch, Around(solid, arch) with { Source = wall.Id }).Accepted(doc.ModelAbsoluteTolerance))
+            select fitted).Bracket().OnMainThread;
 
     public static Option<string> Unavailable(RhinoDoc document, Arch arch) {
         double absolute = document.ModelAbsoluteTolerance;
@@ -153,11 +155,13 @@ internal static class WallOpening {
             select cut.Values.Map(static piece => new GeometryPair(piece, None)).Strict()).Bracket();
 
     public static IO<Unit> Open(CommandRun run, Guid wall, Seq<Guid> arches)
-        => EditTransaction.Run(transaction =>
-            from tolerances in Tolerances.Read(run.Document, Space.Model)
-            from cut in arches.FoldM(Seq(wall), (pieces, arch) => Pierced(run, transaction, tolerances, pieces, arch))
-            from opened in IO.lift(Fault.Unless(cut != Seq(wall), ArchReason.WallMissed, wall))
-            select unit);
+        => EditTransaction.Run(transaction => Open(run, wall, arches, transaction));
+
+    internal static IO<Unit> Open(CommandRun run, Guid wall, Seq<Guid> arches, EditTransaction transaction)
+        => from tolerances in Tolerances.Read(run.Document, Space.Model)
+           from cut in arches.FoldM(Seq(wall), (pieces, arch) => Pierced(run, transaction, tolerances, pieces, arch))
+           from opened in IO.lift(Fault.Unless(cut != Seq(wall), ArchReason.WallMissed, wall))
+           select unit;
 
     private static IO<Seq<Guid>> Pierced(CommandRun run, EditTransaction transaction, Tolerances tolerances, Seq<Guid> pieces, Guid arch)
         => (from opening in Found(run.Document, arch, Arch.Definition.State)
@@ -171,6 +175,7 @@ internal static class WallOpening {
                 Some: primary => from extents in IO.lift(() => targets.Map(solid => Around(solid.Held, opening.Held)).Strict())
                                let next = Stood(opening.Held, new ArchWall(extents.Max(static wall => wall.Top), extents.Max(static wall => wall.Depth)) {
                                    Source = primary.Object.Id,
+                                   CrestElevation = toSeq(extents.Choose(static wall => wall.CrestElevation).OrderDescending()).Head,
                                })
                                from moved in next == opening.Held ? IO.pure(opening)
                                    : Arch.Definition.Edit(run.Document, opening.Object, _ => next, transaction) >> Found(run.Document, arch, Arch.Definition.State)

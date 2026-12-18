@@ -37,14 +37,34 @@ public struct EffectContext: Equatable, Sendable {
         public let presentationTimestamp: Double
         public let submissionDeadline: Double?
         public let elapsed: Double
+        public let nominalInterval: Double?
 
-        public init(presentationTimestamp: Double, submissionDeadline: Double?, elapsed: Double) {
+        public init(presentationTimestamp: Double, submissionDeadline: Double?, elapsed: Double, nominalInterval: Double? = nil) {
             self.presentationTimestamp = presentationTimestamp
             self.submissionDeadline = submissionDeadline
             self.elapsed = elapsed.isFinite ? max(elapsed, 0) : 0
+            self.nominalInterval = nominalInterval.flatMap { value in value.isFinite && value > 0 ? value : nil }
         }
 
-        public init(presentationTimestamp: Double, elapsed: Double) { self.init(presentationTimestamp: presentationTimestamp, submissionDeadline: nil, elapsed: elapsed) }
+        public init(presentationTimestamp: Double, elapsed: Double, nominalInterval: Double? = nil) {
+            self.init(presentationTimestamp: presentationTimestamp, submissionDeadline: nil, elapsed: elapsed, nominalInterval: nominalInterval)
+        }
+
+        public var gpuBudget: Double? {
+            submissionDeadline.flatMap { deadline in
+                let budget = presentationTimestamp - deadline
+                return budget.isFinite && budget > 0 ? budget : nil
+            }
+        }
+
+        public func clampedElapsed(maximum: Double) -> Double { maximum.isFinite && maximum > 0 ? min(elapsed, maximum) : elapsed }
+
+        public func remainingUntilDeadline(at timestamp: Double) -> Double? {
+            submissionDeadline.flatMap { deadline in
+                let remaining = deadline - timestamp
+                return remaining.isFinite ? remaining : nil
+            }
+        }
     }
 
     public static let idle = Self()

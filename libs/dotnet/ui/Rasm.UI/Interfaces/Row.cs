@@ -269,7 +269,8 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
             Content = (snapshot, session, theme, query) => new Group<TState>(Content(
                 new Snapshot<TState>(snapshot.Targets.Choose(read), (_, edit) => snapshot.Edited(
                     Property.Of(static (TOuter state) => state), edit.In(read, write))) {
-                    Default = snapshot.Default.Bind(read), Refused = snapshot.Refused, Hovered = snapshot.Hovered,
+                    Default = snapshot.Default.Bind(read), Committed = snapshot.Committed.Map(targets => targets.Choose(read)),
+                    Refused = snapshot.Refused, Hovered = snapshot.Hovered,
                     Held = snapshot.Held, Locked = snapshot.Locked, Format = snapshot.Format,
                 }, session, theme, query)).Under(read, write).Rows,
             Template = Template,

@@ -1,3 +1,5 @@
+using Rasm.Data;
+using Rasm.Data.Files;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Commands;
@@ -28,6 +30,7 @@ internal static class DarkroomCommands {
             ("Remove", Editing(run, static (_, _, effect) => IO.pure<EffectEdit>(new EffectEdit.Remove(effect.Id)))),
             ("On", Editing(run, static (_, _, effect) => IO.pure<EffectEdit>(new EffectEdit.Replace(effect with { On = !effect.On })))),
             ("Set", Set(run)),
+            ("Preset", Preset(run)),
             ("Where", Editing(run, static (doc, _, effect) => Where(doc).Map<EffectEdit>(where => new EffectEdit.Replace(effect with { Where = where })))),
             ("Move", Editing(run, static (doc, stack, effect) => Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Command.Position"),
                 new ValueRequest<int>(new Domain<int>.Measured(Scale.Count.Within(1d, stack.Effects.Count))) {
@@ -36,6 +39,11 @@ internal static class DarkroomCommands {
         new("DarkroomLook", new CommandInput.Document(static run => Worked(run, "Command.Look",
             ("Apply", Looking(run, static library => library.Stacks.Map(static Look (stack) => stack), AppliedLook)),
             ("Keep", Kept(run)),
+            ("Import", Imported(run)),
+            ("Export", Looking(run, static library => library.Looks, static (command, _, look) => Export(command.Document, look))),
+            ("Update", Looking(run, static library => library.Stacks.Filter(static look => look.Place.Writable).Map(static Look (look) => look),
+                static (command, library, look) => ReadStack(command.Document)
+                    .Bind(stack => Edited(command, library, new LookEdit.Updated(look.Id, stack))))),
             ("Place", Looking(run, WritableLooks, static (command, library, look) => Chosen(command.Document, "Command.Place",
                 library.SavePlaces.Filter(place => place != look.Place), static place => DarkroomWords.Place(place, LocalText.Culture))
                 .Bind(place => Edited(command, library, new LookEdit.Moved(look.Id, place))))),
@@ -61,6 +69,14 @@ internal static class DarkroomCommands {
            from changed in effect.Read(new Settings(run.Document))
            from written in Written(run, stack, new EffectEdit.Replace(changed.Effect), Some(changed.Said))
            select written;
+
+    private static IO<Unit> Preset(CommandRun run)
+        => from stack in ReadStack(run.Document)
+           from effect in Chosen(run.Document, "Command.Which", stack.Effects, static effect => effect.Kind.Name)
+           from looks in ReadLooks(run.Document)
+           from look in Chosen(run.Document, "Command.WhichLook", looks.Fitting(effect.Kind), LookChoice)
+           from applied in LookLibrary.Apply(run.Document, look, effect.Id, DarkroomWords.AppliedLook(look.Name, LocalText.Culture))
+           select applied;
 
     private static IO<Coverage> Where(RhinoDoc doc)
         => Chosen(doc, "Command.Where", Coverage.Named.Map(static named => (named.Name, Then: IO.pure(named.Place)))
@@ -99,13 +115,13 @@ internal static class DarkroomCommands {
 
     private static IO<Unit> Looking(CommandRun run, Func<LookLibrary, Seq<Look>> offered, Func<CommandRun, LookLibrary, Look, IO<Unit>> act)
         => from library in ReadLooks(run.Document)
-           from look in Chosen(run.Document, "Command.WhichLook", offered(library), static look => look.Name)
+           from look in Chosen(run.Document, "Command.WhichLook", offered(library), LookChoice)
            from applied in act(run, library, look)
            select applied;
 
     private static IO<Unit> AppliedLook(CommandRun run, LookLibrary _, Look look) {
-        string name = DarkroomWords.AppliedLook(look.Name, LocalText.Culture);
-        return run.Commit(name, LookLibrary.Apply(run.Document, look, name)) >> CommandRun.Tell(name);
+        string name = DarkroomWords.AppliedLook(look.DisplayName(LocalText.Culture), LocalText.Culture);
+        return LookLibrary.Apply(run.Document, look, name);
     }
 
     private static IO<Unit> Kept(CommandRun run)
@@ -116,20 +132,38 @@ internal static class DarkroomCommands {
            from kept in Edited(run, library, new LookEdit.Saved(new Look.Stack(Guid.CreateVersion7(), name, place, stack)))
            select kept;
 
-    private static IO<Unit> Edited(CommandRun run, LookLibrary library, LookEdit edit) {
-        string name = DarkroomWords.Undo(edit, library, LocalText.Culture);
-        IO<Unit> write = LookLibrary.Edit(run.Document, edit, name);
-        bool recorded = edit switch {
-            LookEdit.Saved { Look: Look.Stack } => true,
-            LookEdit.Saved { Look: var look } => look.Place == LookPlace.Document,
-            LookEdit.Renamed { Look: var id } => DocumentLook(library, id),
-            LookEdit.Moved { Look: var id, Place: var place } => place == LookPlace.Document || DocumentLook(library, id),
-            LookEdit.Deleted { Look: var id } => DocumentLook(library, id),
-        };
-        return recorded ? run.Commit(name, write) >> CommandRun.Tell(name) : write;
+    private static IO<Unit> Imported(CommandRun run)
+        => from file in LookFile(run.Document, FileChoice.Open)
+           from look in LookLibrary.Import(file)
+           from library in ReadLooks(run.Document)
+           from kept in Edited(run, library, new LookEdit.Saved(look))
+           select kept;
+
+    internal static IO<Unit> Export(RhinoDoc doc, Look look)
+        => from file in LookFile(doc, FileChoice.Save)
+           from written in LookLibrary.Export(file, look)
+           from said in CommandRun.Tell(DarkroomWords.Write(LocalText.Culture, "Notice.Look.Exported", ("file", Path.GetFileName(file.To()))))
+           select unit;
+
+    private static IO<FilePath> LookFile(RhinoDoc doc, FileChoice choice) {
+        string suffix = $".{CodecKind.Json.Key}";
+        string prompt = DarkroomWords.Write(LocalText.Culture, choice == FileChoice.Open ? "Look.Import" : "Look.Export");
+        return from entered in Prompt.Of(prompt, new ValueRequest<string>(new Domain<string>.File(new FileRules(choice) {
+                       Kinds = [(DarkroomWords.Write(LocalText.Culture, "Command.WhichLook"), [suffix])],
+                   })).Ask(doc)
+               let path = choice == FileChoice.Save && !Path.HasExtension(entered.Value) ? entered.Value + suffix : entered.Value
+               from file in IO.lift(FilePath.From(path))
+               from format in IO.lift(Fault.Unless(file.Extension.Exists(extension => CodecKind.TryGet(extension.Name, out CodecKind? kind) && kind == CodecKind.Json),
+                   RhinoReason.Mismatched, suffix))
+               select file;
     }
 
-    private static bool DocumentLook(LookLibrary library, Guid id) => library.Find(id).Exists(static look => look.Place == LookPlace.Document);
+    private static IO<Unit> Edited(CommandRun run, LookLibrary library, LookEdit edit)
+        => LookLibrary.Edit(run.Document, edit, DarkroomWords.Undo(edit, library, LocalText.Culture));
+
+    private static string LookChoice(Look look)
+        => DarkroomWords.Write(LocalText.Culture, "Command.LookChoice", ("name", look.DisplayName(LocalText.Culture)),
+            ("place", DarkroomWords.Place(look.Place, LocalText.Culture)));
 
     private static IO<string> Named(RhinoDoc doc, Option<string> current = default)
         => Prompt.Of(DarkroomWords.Write(LocalText.Culture, "Command.Name"), new ValueRequest<string>(new Domain<string>.Text(new TextRules())) {

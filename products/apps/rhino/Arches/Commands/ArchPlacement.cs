@@ -5,6 +5,7 @@ using Arches.Profiles;
 using Arches.Widgets;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
@@ -280,7 +281,8 @@ internal static class ArchPlacement {
     private static IO<StageStep<Placing, PlacedArch>> Finished(RhinoDoc doc, Placing stage, ArchState state) {
         (ArchState final, Seq<PlacementRefusal> refusals) = stage.Proportioned(state.Arch with { Span = state.Draft.Map(static draft => draft.Span).IfNone(state.Arch.Span) });
         PlacedArch placed = new(stage, final.Arch, refusals);
-        return placed.Wall.Match(Some: wall => WallOpening.Check(doc, wall, placed.Arch), None: () => IO.lift(() => placed.Arch.Accepted()))
+        return placed.Wall.Match(Some: wall => WallOpening.Check(doc, wall, placed.Arch),
+                None: () => IO.lift(() => placed.Arch.Accepted(doc.ModelAbsoluteTolerance)))
             .Map(StageStep<Placing, PlacedArch> arch => new StageStep<Placing, PlacedArch>.Done(placed with { Arch = arch }));
     }
 
@@ -346,11 +348,11 @@ internal static class ArchPlacement {
                PropertiesAt = Some<Func<Placing, Seq<Property<Placing>>>>(static stage => s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value)),
                Rewind = static (current, previous) => current.Rewind(previous),
            }.Ask(run.Document)
-           from added in run.Commit($"{family.Title} arch",
-               from id in Arch.Definition.Add(run.Document, placed.Arch)
-               from opened in placed.Wall.Map(found => WallOpening.Open(run, found.Id, [id])).IfNone(unitIO)
+           from added in run.Commit($"{family.Title} arch", EditTransaction.Run(transaction =>
+               from id in Arch.Definition.Add(run.Document, placed.Arch, transaction)
+               from opened in placed.Wall.Map(found => WallOpening.Open(run, found.Id, [id], transaction)).IfNone(unitIO)
                from selected in (Selection.Empty with { Objects = [(id, ObjectSelection.Persistent)] }).Select(run.Document, SelectionChange.Replaced)
-               select unit)
+               select unit))
            let format = RhinoQuantities.Of(run.Document)
            from told in placed.Refusals.MapM(refusal => CommandRun.Tell(refusal.Written(format)))
            from stored in when(run.Mode is RunMode.Interactive, memory.Write(placed.Settings.Remembered(placed.Arch))).As()

@@ -129,7 +129,7 @@ public sealed class RenderFrame : IRenderedFrame {
     private static unsafe Fin<Option<Guid>> Showing(RenderWindow window, Seq<Guid> known)
         => Native.Available && window.SessionId != Guid.Empty
             ? Native.Value<Guid>(window.SessionId, channel => HostNative.rhino_render_window_channel_shown(window.SessionId, channel), window).Map(Conversions.Present)
-            : Fin.Succ(known.Find(window.IsChannelShown));
+            : known.Find(window.IsChannelShown);
 
     private IO<RhinoDoc> Document
         => Use(static (window, owner) => Fin.Succ((window.SessionId, Document: owner.Map(static held => held.Document))))

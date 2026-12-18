@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using Eto.Forms;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
@@ -63,33 +62,50 @@ public sealed record CommandMenu<TAction>(
            let watcher = Ref(Option<Owned<Unit>>.None)
            let rules = bindings.Bind(static binding => binding.Conditions).Distinct().Strict()
            let documents = CapturedDocument.Match(
-               Some: static serial => DocumentEvents.Closing.Choose(e => Conversions.Present(e.DocumentSerialNumber == serial, unit)),
-               None: static () => DocumentEvents.Closing.Signal() + DocumentEvents.Activated.Signal())
+               Some: static serial => DocumentEvents.Closing.WithHeadless().Choose(e => Conversions.Present(e.DocumentSerialNumber == serial, unit)),
+               None: static () => DocumentEvents.Closing.WithHeadless().Signal() + DocumentEvents.Activated.Signal())
            let refresh = Context.Bind(state => bindings.IterM(binding => binding.Refresh(state.Document, state.Available)))
            let follow = Context.Bind(state =>
-               Scopes.Replace(watcher, state.Available
-                       ? Monoid.combine(rules.Map(rule => rule.Changed(state.Document))).PerTurn().Within(_ => refresh)
+               Scopes.Replace(watcher, state.Available && !rules.IsEmpty
+                       ? Monoid.combine(rules.Map(rule => rule.Changed(state.Document))).PerTurn().Within(_ => refresh, Delivery.Posted)
                        : unitIO)
                    .Scoped(Some(scope))
                >> bindings.IterM(binding => binding.Refresh(state.Document, state.Available)))
            from first in follow
            from opened in HostEvent.Of<EventArgs>(h => menu.Opening += h, h => menu.Opening -= h).Within(_ => follow)
-           from changed in documents.PerTurn().Within(_ => follow)
+           from changed in documents.PerTurn().Within(_ => follow, Delivery.Posted)
            select unit;
 
     // --- [PROJECTION]
 
     private IO<Seq<Rendered>> Render(Seq<MenuEntry<TAction>> entries)
-        => from built in entries.MapM(RenderEntry)
-           from linked in LinkRadios(built.Map(static entry => entry.Item))
+        => from built in entries.MapM(entry => entry switch {
+               MenuEntry<TAction>.Separator => use(static () => new SeparatorMenuItem()).Map(static item => new Rendered(item, [])),
+               MenuEntry<TAction>.Item item => from made in use<MenuItem>(() => (item.Run.Marked.IsSome, item.Mark == MenuMark.Radio) switch {
+                                                   (true, true) => new RadioMenuItem(),
+                                                   (true, false) => new CheckMenuItem(),
+                                                   (false, _) => new ButtonMenuItem(),
+                                               })
+                                               from decorated in Decorated(made, item.Run.Presentation)
+                                               from activated in HostEvent.Of<EventArgs>(h => made.Click += h, h => made.Click -= h).Within(_ =>
+                                                   Context.Bind(state => when(state.Available,
+                                                       MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(
+                                                           IO.lift(() => state.Document.Map(static doc => doc.RuntimeSerialNumber).Bind(Live)).Bind(doc =>
+                                                               when(state.Document.IsNone || doc.IsSome,
+                                                                   when(Condition.Applies(item.Run.Enabled, doc), unitIO.Bind(_ => Dispatch(doc, item.Run.Action))).As()).As())
+                                                               .OnMainThread, item.Run.Presentation.Name))))).As()))
+                                               select new Rendered(made, [new(item.Run.Enabled.ToSeq() + item.Run.Marked.ToSeq(),
+                                                   (doc, live) => State(made, live ? item.Run.Read(doc) : Disabled))]),
+               MenuEntry<TAction>.Submenu submenu => SubmenuItem(submenu),
+           })
+           from linked in IO.lift(() => ignore(built.Map(static entry => entry.Item).Fold(Option<RadioMenuItem>.None, static (controller, item) => item switch {
+               SeparatorMenuItem => None,
+               RadioMenuItem radio => controller.Match(
+                   Some: head => ignore(radio.Controller = head).Return(Some(head)),
+                   None: () => Some(radio)),
+               _ => controller,
+           })))
            select built.Strict();
-
-    private IO<Rendered> RenderEntry(MenuEntry<TAction> entry)
-        => entry switch {
-            MenuEntry<TAction>.Separator => use(static () => new SeparatorMenuItem()).Map(static item => new Rendered(item, [])),
-            MenuEntry<TAction>.Item item => ActionItem(item.Run, ReferenceEquals(item.Mark, MenuMark.Radio)),
-            MenuEntry<TAction>.Submenu submenu => SubmenuItem(submenu),
-        };
 
     private IO<Rendered> SubmenuItem(MenuEntry<TAction>.Submenu submenu)
         => from children in Render(submenu.Children)
@@ -101,30 +117,10 @@ public sealed record CommandMenu<TAction>(
                live ? Condition.Applies(enabled, doc).Map(static allowed => (allowed, Option<bool>.None)) : Disabled))
            select new Rendered(item, binding.Cons(children.Bind(static child => child.Bindings)));
 
-    private IO<Rendered> ActionItem(CommandItem<TAction>.Run run, bool radio)
-        => from item in use<MenuItem>(() => (run.Marked.IsSome, radio) switch {
-               (true, true) => new RadioMenuItem(),
-               (true, false) => new CheckMenuItem(),
-               (false, _) => new ButtonMenuItem(),
-           })
-           from decorated in Decorated(item, run.Presentation)
-           from activated in HostEvent.Of<EventArgs>(h => item.Click += h, h => item.Click -= h).Within(_ => Activated(run))
-           select new Rendered(item, [new(run.Enabled.ToSeq() + run.Marked.ToSeq(),
-               (doc, live) => State(item, live ? run.Read(doc) : Disabled))]);
-
-    private IO<Unit> Activated(CommandItem<TAction>.Run run)
-        => Context.Bind(state => when(state.Available,
-            MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(
-                IO.lift(() => state.Document.Bind(doc => Live(doc.RuntimeSerialNumber))).Bind(current =>
-                    when(state.Document.IsNone || current.IsSome,
-                        Condition.Applies(run.Enabled, current)
-                            .Bind(allowed => when(allowed, unitIO.Bind(_ => Dispatch(current, run.Action))).As())).As())
-                    .OnMainThread, run.Presentation.Name))))).As());
-
     private static IO<(bool Enabled, Option<bool> Marked)> Disabled => IO.pure((false, Option<bool>.None));
 
     private static IO<Unit> State(MenuItem item, IO<(bool Enabled, Option<bool> Marked)> read)
-        => (read | @catch(error => IO.lift(() => Session.Failed(error, item.Text)) >> Disabled))
+        => (read | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => Session.Failed(error, item.Text)) >> Disabled))
             .Bind(state => IO.lift(() => {
                 item.Enabled = state.Enabled;
                 bool marked = state.Marked.IfNone(value: false);
@@ -134,17 +130,6 @@ public sealed record CommandMenu<TAction>(
                     _ => marked,
                 });
             }));
-
-    private static IO<Unit> LinkRadios(Seq<MenuItem> items)
-        => IO.lift(() => {
-            ignore(items.Fold(Option<RadioMenuItem>.None, static (controller, item) => item switch {
-                SeparatorMenuItem => None,
-                RadioMenuItem radio => controller.Match(
-                    Some: head => ignore(radio.Controller = head).Return(Some(head)),
-                    None: () => Some(radio)),
-                _ => controller,
-            }));
-        });
 
     private static IO<Unit> Decorated(MenuItem item, Presentation presentation)
         => IO.lift(() => {

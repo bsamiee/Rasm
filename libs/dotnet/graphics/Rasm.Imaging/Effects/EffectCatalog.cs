@@ -271,6 +271,10 @@ public sealed record EffectCatalog {
         EffectKind.Of<ColorLut>(new Guid(0xd8948345, 0xe067, 0x46c3, 0x9e, 0x56, 0x52, 0x22, 0x9c, 0x54, 0x0f, 0x9c), EffectStage.Display, EffectFamily.Grading) with {
             Synonyms = ["display lut", "cube", "print lut"],
         },
+        EffectKind.Of<GradientMapping>(new Guid("a6ed1fc0-61f1-416d-91a9-0a618b178d9a"), EffectStage.Display, EffectFamily.Print) with {
+            Preset = "Print Toning",
+            Synonyms = ["paper", "inking", "cyanotype", "duotone", "luminance ramp"],
+        },
         EffectKind.Of<Mosaic>(new Guid(0x3f5e6947, 0xcf6e, 0x4623, 0xa6, 0x07, 0x5d, 0xdd, 0xa6, 0xe0, 0x54, 0x86), EffectStage.Display, EffectFamily.Print,
             Effect.Setting(static (Mosaic state) => state.Size)) with {
             Synonyms = ["pixelate", "pixels", "stained glass"],

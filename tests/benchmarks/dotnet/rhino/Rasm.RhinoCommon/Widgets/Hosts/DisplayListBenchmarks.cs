@@ -60,7 +60,7 @@ public class DisplayListBenchmarks {
         _poseB = [.. initialOffsets];
         _poseB[0] = _poseA[0] + DragShift;
         BaySpan initial = new(toSeq(_poseA).Map(static offset => new BaySlot(offset)).Strict());
-        _scope = RhinoBenchHost.OpenSession(
+        _scope = RhinoBenchHost.OpenSession(Cancellation,
             DisplayBenchHarness.InDocument(document =>
                 from source in IO.lift(() => StateSource.Held(initial))
                 from store in Scopes.Acquired(Store.Open(source, RhinoQuantities.Of(document)))
@@ -89,7 +89,7 @@ public class DisplayListBenchmarks {
                 _boundsA = CurrentBounds(_poseA[0], cancellation);
                 DigestValidator.Require(nameof(Drag), _boundsA.IsValid && _boundsB.IsValid
                     && double.Abs(_boundsB.Max.Y - _boundsA.Max.Y - DragShift) <= 1e-3d);
-            }, Cancellation).Scope;
+            }).Scope;
     }
 
     [Benchmark]

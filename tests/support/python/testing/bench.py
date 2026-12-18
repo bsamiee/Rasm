@@ -442,7 +442,7 @@ def memory_footprint_budget(max_delta_bytes: int, /, *, settle: Callable[[], obj
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-pytest_plugins = () if sys.platform == "win32" else ("pytest_memray.plugin",)
+pytest_plugins = () if sys.platform == "win32" else ("memray",)
 
 
 def _tracked(config: pytest.Config, /) -> bool:
@@ -491,16 +491,20 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
-@pytest.hookimpl(wrapper=True, tryfirst=True)
-def pytest_runtest_protocol(item: pytest.Item) -> Generator[None, object, object]:
-    """Settles unreachable objects around the complete measured case and its fixtures."""
-    measured = _measured(item)
-    if measured:
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """Collects unreachable objects before the measured case sets up its fixtures."""
+    if _measured(item):
         gc.collect()
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object]:
+    """Collects unreachable objects after measured fixtures finish, including timer-driven cases."""
     try:
         return (yield)
     finally:
-        if measured:
+        if _measured(item):
             gc.collect()
 
 

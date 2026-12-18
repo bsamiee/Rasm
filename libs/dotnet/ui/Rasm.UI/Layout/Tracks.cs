@@ -28,7 +28,7 @@ public sealed record TrackPartition : IInterpolated<TrackPartition> {
         if (!float.IsFinite(origin)) throw new ArgumentOutOfRangeException(nameof(origin));
         if (!float.IsFinite(extent)) throw new ArgumentOutOfRangeException(nameof(extent));
         Seq<float> edges = _edges.Map(edge => edge is 0f or 1f ? edge
-            : float.Clamp((float.Round(float.FusedMultiplyAdd(edge, extent, origin)) - origin) / extent, 0f, 1f)).Strict();
+            : float.Clamp((float.Round(float.FusedMultiplyAdd(edge, extent, origin), MidpointRounding.ToEven) - origin) / extent, 0f, 1f)).Strict();
         return edges.Zip(edges.Tail);
     }
 

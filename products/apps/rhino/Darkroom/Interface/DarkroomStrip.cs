@@ -286,19 +286,26 @@ internal static class DarkroomStrip {
         Key Identity(Option<Looks.Look.Stack> item) => item.Map(static look => DarkroomInterface.KeyOf(look.Id)).IfNone(original);
         return Frames(
             new Key.Named(nameof(StripContent.Looks)), cards, Identity, active.Map(DarkroomInterface.KeyOf) || Some(original), hover,
-            item => new Item<Option<Looks.Look.Stack>>(item.Map(static look => look.Name).IfNone(() => DarkroomWords.Write(culture, room.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"))) {
-                Picture = Some<ItemPicture>(new ItemPicture.Live((room.Picture.Frame, room.Picture.Revision, room.Stack, item, active, room.Walled), size => RenderPicture.Frame(
-                    PictureCache.Of(room.Document), room, item.Filter(look => room.Walled || active != Some(look.Id)).Map(look => look.On(room.Stack)).IfNone(room.Stack),
-                    None, layout.Rendered(room).IfNone(size)))),
-                Actions = item.Map(Actions).IfNone([]),
-            },
+            Face,
             item => item.Map(look => ChooseLook(room, look)).IfNone(() => DarkroomState.Write(room.Document,
                 static view => view with { ModelReference = None, Preview = None })),
-            item => Preview(room, item.Bind(static look => look).Filter(held => room.ShowingModel || active != Some(held.Id))
-                .Map<PicturePreview>(static held => new PicturePreview.Look(held.Id)) ||
+            item => Preview(room, item.Flatten().Filter(held => room.ShowingModel || active != Some(held.Id))
+                .Bind(look => room.Picture.Frame.Bind(frame => LookLibrary.ForFrame(look, room.Stack, frame).ToOption()))
+                .Map<PicturePreview>(static stack => new PicturePreview.Chain(stack)) ||
                 Conversions.Present<PicturePreview>(room.ShowingModel && item.Exists(static look => look.IsNone), new PicturePreview.Chain(room.Stack))),
             Some<Func<Option<Looks.Look.Stack>, Edit<string>, IO<Unit>>>((item, edit) => item.Filter(look => look.Place.Writable && edit.Phase == EditPhase.Commit)
                 .Map(look => IO.lift(edit.From(Some(look.Name))).Bind(name => EditLook(room, new LookEdit.Renamed(look.Id, name)))).IfNone(unitIO)));
+
+        Item<Option<Looks.Look.Stack>> Face(Option<Looks.Look.Stack> item) => new(item.Map(look => look.DisplayName(culture))
+            .IfNone(() => DarkroomWords.Write(culture, room.Stack == EffectChain.Empty ? "Light.AsRendered" : "Strip.Edits"))) {
+            Picture = room.Picture.Frame.Map<ItemPicture>(frame => {
+                Fin<EffectChain> grade = item.Map(look => LookLibrary.ForFrame(look, room.Stack, frame)).IfNone(room.Stack);
+                return new ItemPicture.Live((frame, room.Picture.Revision, grade), size => RenderPicture.Frame(
+                    PictureCache.Of(room.Document), room, grade, None, layout.Rendered(room).IfNone(size)));
+            }),
+            Note = item.Bind(look => look.Description(culture)),
+            Actions = item.Map(Actions).IfNone([]),
+        };
 
         Seq<Command<Option<Looks.Look.Stack>>> Actions(Looks.Look.Stack held) => [
                     Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.Apply"), _ => ChooseLook(room, held)),
@@ -308,7 +315,8 @@ internal static class DarkroomStrip {
                         view with { Preview = None, Wall = new WallState.Every(view.Wall.Seen) })),
                     Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Strip.Copy"), _ =>
                         ViewRows.Page(room, DarkroomInterface.Picture) >> ApplySharedLook(room, held) >> DarkroomState.Write(room.Document, view =>
-                            view with { Preview = None, Naming = Some(new LookDraft(DarkroomWords.Write(culture, "Look.Copy", ("look", held.Name)), LookPlace.Document)) })),
+                            view with { Preview = None, Naming = Some(new LookDraft(DarkroomWords.Write(culture, "Look.Copy", ("look", held.DisplayName(culture))), LookPlace.Document)) })),
+                    Row.Run<Option<Looks.Look.Stack>>(DarkroomWords.Write(culture, "Look.Export"), _ => DarkroomCommands.Export(room.Document, held)),
                     .. Writable(held),
         ];
 
@@ -335,21 +343,21 @@ internal static class DarkroomStrip {
             ? RenderQueue.Of(room.Document).Write(new Commit<RenderQueue>(
                 DarkroomWords.Write(culture, "Undo.View.Look",
                     ("view", room.Queue.Entries.Find(entry => wall.Target == Some(entry.Id)).Map(static entry => entry.Label).IfNone(room.Now.Label)),
-                    ("look", look.Name)),
+                    ("look", look.DisplayName(culture))),
                 queue => queue.Entries.Find(entry => wall.Target == Some(entry.Id))
                     .ToFin(Fault.Of(DarkroomReason.Missing, wall.Target))
                     .Map(entry => queue.Replaced(entry with { Look = Conversions.Present(shared != Some(look.Id), look.Id) }))))
-            : when(shared != Some(look.Id), ApplySharedLook(room, look)).As();
+            : when(shared != Some(look.Id) || room.LookChanged, ApplySharedLook(room, look)).As();
         return (chosen >> DarkroomState.Write(room.Document, static view => view with { ModelReference = None })).Ensuring(Preview(room, None));
     }
 
     private static IO<Unit> ApplySharedLook(DarkroomState room, Looks.Look.Stack look)
-        => LookLibrary.Apply(room.Document, look, DarkroomWords.AppliedLook(look.Name, LocalText.Culture));
+        => LookLibrary.Apply(room.Document, look, DarkroomWords.AppliedLook(look.DisplayName(LocalText.Culture), LocalText.Culture));
 
     private static Option<Guid> SelectedLook(DarkroomState room)
         => (room.View.Wall is WallState.Every { Target.IsSome: true } wall
             ? wall.Target.Bind(id => room.Queue.Entries.Find(entry => entry.Id == id)).Bind(static entry => entry.Look)
-            : None) || room.BaseLook.Map(static look => look.Id);
+            : None) || room.BaseLook.Filter(_ => !room.LookChanged).Map(static look => look.Id);
 
     private static IO<Unit> EditLook(DarkroomState room, LookEdit edit) => LookLibrary.Edit(room.Document, edit, DarkroomWords.Undo(edit, room.Looks, LocalText.Culture));
 

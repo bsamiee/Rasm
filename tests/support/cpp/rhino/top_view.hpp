@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <optional>
 
 namespace test {
@@ -14,20 +15,36 @@ struct Top_view {
     std::array<double, 2> depth;
 
     auto projection() const -> std::optional<ON_Viewport> {
-        const double half_width = port[0] / (2.0 * pixels_per_unit);
-        const double half_height = port[1] / (2.0 * pixels_per_unit);
-        ON_Viewport camera;
-        const bool set = camera.SetProjection(ON::parallel_view) && camera.SetCameraLocation(ON_3dPoint{0.0, 0.0, eye}) && camera.SetCameraDirection(-ON_3dVector::ZAxis)
-                         && camera.SetCameraUp(ON_3dVector::YAxis) && camera.SetFrustum(-half_width, half_width, -half_height, half_height, depth[0], depth[1])
-                         && camera.SetScreenPort(0, port[0], port[1], 0, 0, 1);
-        return set ? std::optional{camera} : std::nullopt;
+        const auto [width, height] = port;
+        const auto [near_depth, far_depth] = depth;
+        const ON_3dPoint location{0.0, 0.0, eye};
+        if (width <= 0 || height <= 0 || !std::isfinite(pixels_per_unit) || pixels_per_unit <= 0.0 || !ON_Viewport::IsValidCameraLocation(location)
+            || !(0.0 < near_depth && near_depth < far_depth && std::isfinite(far_depth))) {
+            return std::nullopt;
+        }
+
+        const double center_x = 0.5 * width;
+        const double center_y = 0.5 * height;
+        const double half_width = center_x / pixels_per_unit;
+        const double half_height = center_y / pixels_per_unit;
+        ON_Viewport camera = ON_Viewport::DefaultTopViewYUp;
+        ON_Xform screen;
+        ON_Line ray;
+        const bool valid = camera.SetCameraLocation(location) && camera.SetFrustum(-half_width, half_width, -half_height, half_height, near_depth, far_depth)
+                           && camera.SetScreenPort(0, width, height, 0) && camera.GetXform(ON::world_cs, ON::screen_cs, screen) && screen.IsValid()
+                           && camera.GetFrustumLine(center_x, center_y, ray) && ray.IsValid();
+        return valid ? std::optional{camera} : std::nullopt;
     }
 
     auto bind(CRhinoViewport& viewport) const -> bool {
         const auto camera = projection();
-        const bool bound = camera && viewport.SetVP(*camera, BOOL32{false}, BOOL32{false});
-        viewport.SetScreenSize(port[0], port[1], true);
-        return bound && viewport.VP().IsValid();
+        if (!camera || !viewport.SetVP(*camera, BOOL32{false}, BOOL32{false})) {
+            return false;
+        }
+
+        const auto [width, height] = port;
+        viewport.SetScreenSize(width, height, true);
+        return viewport.VP().IsValid();
     }
 };
 

@@ -55,12 +55,12 @@ public enum FieldImageEffect: ComputeEffect {
         let coverageLevels = reaches.prefix { $0 < diagonal }.count + 1
         let longest = interval * Float(1 << (2 * (coverageLevels - 1)))
         let grid = longest >= 64 && coverageLevels > 1 ? SIMD2((scene.width + 255) / 256, (scene.height + 255) / 256) : SIMD2<Int>.zero
-        let (cascades, tiles) = try session.resources(of: Self.self, for: (baseProbes, coverageLevels, grid), in: graph) { () throws(RenderingError) in
-            let maps = grid == .zero ? nil : try session.makePyramid(width: grid.x * 64, height: grid.y * 64, pixelFormat: .rgba8Unorm, levels: 7)
+        let (cascades, tiles) = try session.resources(of: Self.self, for: (baseProbes, coverageLevels, grid), in: graph) { allocator throws(RenderingError) in
+            let maps = grid == .zero ? nil : try allocator.pyramid(width: grid.x * 64, height: grid.y * 64, pixelFormat: .rgba8Unorm, levels: 7)
             let probes = try (0..<coverageLevels).reversed().map { level throws(RenderingError) in
                 let side = 2 << level
                 let extent = SIMD2(side * max(1, baseProbes.x >> level), side * max(1, baseProbes.y >> level))
-                return (level: UInt32(level), atlas: try session.makeTexture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level)"))
+                return (level: UInt32(level), atlas: try allocator.texture(width: extent.x, height: extent.y, pixelFormat: .rgba16Float, label: "Radiance.\(level)"))
             }
             return (probes, maps)
         }

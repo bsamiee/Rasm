@@ -4,6 +4,7 @@ using Arches.Profiles;
 using Arches.Widgets;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -31,8 +32,10 @@ internal static class ArchEditing {
     // --- [SELECTION]
 
     private static readonly Prompt<Seq<Guid>> s_arches = Prompt.Of("Select arches", new ObjectRequest(ObjectType.Curve | ObjectType.Brep) {
-        Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Arch.Definition.State(found).IsSucc), End = new SelectionEnd.OnEnter(),
-    }, static picks => IO.pure(picks.Map(static pick => pick.ObjectId).Strict()));
+        Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Owner(found).IsSome), End = new SelectionEnd.OnEnter(),
+    }, static picks => IO.pure(picks.Choose(static pick => Optional(pick.Object()).Bind(Owner).Map(static owner => owner.Id)).Distinct().Strict()));
+
+    private static Option<RhinoObject> Owner(RhinoObject found) => Arch.Definition.OwnerOf(found).Filter(static owner => Arch.Definition.State(owner).IsSucc);
 
     private static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids)
         => (Selection.Empty
@@ -60,7 +63,7 @@ internal static class ArchEditing {
     private static IO<Unit> Along(CommandRun run, StateSource<ArchState> source) {
         const string label = "Bays along a curve";
         return Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
-            Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Arch.Definition.State(found).IsFail), PreSelect = false, DeselectAllBeforePostSelect = false,
+            Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Owner(found).IsNone), PreSelect = false, DeselectAllBeforePostSelect = false,
             UnselectObjectsOnExit = true,
         }, static picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Bind(curve => IO.lift(() => ArchRail.Of(curve))).Bracket()).Ask(run.Document)
             .Bind(rail => run.Commit(label, source.Write(new Commit<ArchState>(label,
@@ -77,10 +80,10 @@ internal static class ArchEditing {
          let format = RhinoQuantities.Of(run.Document, coordinates: true)
          let volume = new Notation.Spatial { Power = 3 }
          from prepared in cut.MapM(held => Prepared(held, value => format.Write(volume, value)))
-         from placed in run.Commit(said, (
-             from pieces in prepared.MapM(held => Loosened(run.Document, held.Source, held.Name, held.Members))
+         from placed in run.Commit(said, EditTransaction.Run(transaction =>
+             from pieces in prepared.MapM(held => Loosened(run.Document, transaction, held.Source, held.Name, held.Members))
              from selected in Selected(run.Document, pieces.Flatten().Strict())
-             select unit).BracketFail())
+             select unit))
          from told in CommandRun.Tell(said)
          select unit).Bracket())) {
         Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot", Icon = ArchesPlugIn.Icon("Stones") },
@@ -92,34 +95,37 @@ internal static class ArchEditing {
             _ => string.Create(CultureInfo.InvariantCulture, $"{count} stones, grouped and numbered"),
         };
 
-    private static IO<(RhinoObject Object, Arch Arch, Seq<Brep> Stones)> Cut(RhinoDoc doc, Tolerances tolerances, Guid id)
+    private static IO<(RhinoObject Object, Seq<RhinoObject> Members, Arch Arch, Seq<Brep> Stones)> Cut(RhinoDoc doc, Tolerances tolerances, Guid id)
         => from held in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
-           from writable in IO.lift(() => Fault.Unless(held.IsNormal && !held.IsReference && Optional(doc.Layers.FindIndex(held.Attributes.LayerIndex))
-               .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, id))
            from arch in IO.lift(() => Arch.Definition.State(held))
+           from members in IO.lift(() => Arch.Definition.ObjectIds(held).Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece)
+               .Bind(member => Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
+                   .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As())
            from stones in Scopes.Acquired(ArchGeometry.Stones(tolerances, arch))
-           select (held, arch, stones.Values);
+           select (held, members, arch, stones.Values);
 
-    private static IO<(Guid Source, string Name, Seq<GeometryPair> Members)> Prepared((RhinoObject Object, Arch Arch, Seq<Brep> Stones) cut, Func<double, string> measured)
+    private static IO<(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Members)> Prepared(
+        (RhinoObject Object, Seq<RhinoObject> Members, Arch Arch, Seq<Brep> Stones) cut, Func<double, string> measured)
         => from attributes in Scopes.Acquired(Scopes.Transfer(cut.Stones.Map((stone, index) =>
                IO.lift(() => stone.GetVolume() is > 0d and < double.PositiveInfinity and var volume
                    ? Fin.Succ(volume) : Fault.Of(RhinoReason.Unreadable, cut.Object.Id, index))
                    .Bind(volume => Numbered(cut.Object.Attributes, index + 1, measured(volume))))))
-           select (cut.Object.Id, $"{cut.Arch.Shape.Type.Title} {cut.Object.Id:N}", cut.Stones.Zip(attributes, static (stone, data) => new GeometryPair(stone, data)).Strict());
+           select (cut.Members, $"{cut.Arch.Shape.Type.Title} stones", cut.Stones.Zip(attributes, static (stone, data) => new GeometryPair(stone, data)).Strict());
 
-    private static IO<Seq<Guid>> Loosened(RhinoDoc doc, Guid source, string name, Seq<GeometryPair> pieces)
-        => from original in IO.lift(() => Conversions.Required(doc.Objects.FindId(source), subject: source))
-           from placed in pieces.MapM(piece => Scopes.Acquired(
-               ObjectEdits.Add(doc, [piece]).Bind(ids => IO.lift(Conversions.Required(ids.Head, subject: source))),
-               id => Calls.Accepted(() => doc.Objects.Delete(id, quiet: true)).OnMainThread))
-           from grouped in Scopes.Acquired(Groups.Put(doc, None, new GroupSpec(name, new ObjectTarget.Ids(placed))),
+    private static IO<Seq<Guid>> Loosened(RhinoDoc doc, EditTransaction transaction, Seq<RhinoObject> source, string name, Seq<GeometryPair> pieces)
+        => from placed in transaction.Apply(ObjectEdits.Add(doc, pieces), ids =>
+               Calls.Each(ids.Map(id => Calls.Accepted(() => doc.Objects.Delete(id, quiet: true)))).Map(unit))
+           from unique in IO.lift(() => Enumerable.Range(1, doc.Groups.Count + 1).Select(index => index is 1 ? name : $"{name} {index}")
+               .First(candidate => doc.Groups.FindName(candidate) is null))
+           from grouped in transaction.Apply(Groups.Put(doc, None, new GroupSpec(unique, new ObjectTarget.Ids(placed))),
                group => Groups.Remove(doc, new ComponentRef<Group>.ById(group.Id)).Map(unit))
-           from removed in Scopes.Acquired(Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)),
-               _ => Calls.Accepted(() => doc.Objects.Undelete(original)).OnMainThread)
+           from removed in source.MapM(original => transaction.Apply(Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)),
+               _ => Calls.Accepted(() => doc.Objects.Undelete(original))))
            select placed;
 
     private static IO<ObjectAttributes> Numbered(ObjectAttributes source, int number, string volume)
         => Scopes.Transfer(source.Duplicate, attributes =>
+            from groups in IO.lift(attributes.RemoveFromAllGroups)
             from named in IO.lift(() => attributes.Name = number.ToString(CultureInfo.InvariantCulture))
             from measured in Calls.Accepted(() => attributes.SetUserString(nameof(VolumeMassProperties.Volume), volume))
             select attributes);

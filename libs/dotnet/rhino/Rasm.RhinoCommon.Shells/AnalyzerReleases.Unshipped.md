@@ -7,3 +7,8 @@ SHELL002 | Rasm.RhinoCommon.Shells | Error | Bind parameter has no compatible ho
 SHELL003 | Rasm.RhinoCommon.Shells | Error | Callback has no compatible override
 SHELL004 | Rasm.RhinoCommon.Shells | Error | Shell name is already taken
 SHELL005 | Rasm.RhinoCommon.Shells | Error | Generated code cannot name a class
+SHELL006 | Rasm.RhinoCommon.Shells | Error | Incomparable registration constraints match one type
+SHELL007 | Rasm.RhinoCommon.Shells | Error | Host member match is ambiguous
+SHELL008 | Rasm.RhinoCommon.Shells | Error | Abstract host member is not implemented
+SHELL009 | Rasm.RhinoCommon.Shells | Error | Projected callback name collides
+SHELL010 | Rasm.RhinoCommon.Shells | Error | Host output contract is violated

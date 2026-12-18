@@ -12,6 +12,19 @@ namespace Rasm.UI.Typography;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public enum CaretAffinity {
+    Leading,
+    Trailing,
+}
+
+public enum ImeClauseRole {
+    Input,
+    Converted,
+    TargetConverted,
+}
+
+public sealed record ImeClause(int Start, int End, ImeClauseRole Role);
+
 public sealed record Span(string Text) {
     public Option<StyleRole> Role { get; init; }
     public HashSet<StyleState> States { get; init; }
@@ -33,6 +46,8 @@ public sealed record Span(string Text) {
 
 public sealed record TextSelection(string Text, int Anchor, int Focus) {
     public Option<(int Start, int End)> Marked { get; init; }
+    public CaretAffinity Affinity { get; init; } = CaretAffinity.Leading;
+    public Seq<ImeClause> Clauses { get; init; }
 
     public (int Start, int End) Range => Within(Anchor, Focus);
 
@@ -58,9 +73,18 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
 
     private TextSelection Replaced(TextSelection inserted, Option<(int Start, int End)> replaced, bool marking) {
         (int start, int end) = (replaced || Marked).Map(range => Within(range.Start, range.End)).IfNone(Range);
+        int length = inserted.Text.Length;
         return new TextSelection(string.Concat(Text.AsSpan(..start), inserted.Text, Text.AsSpan(end..)),
-            start + int.Clamp(inserted.Anchor, 0, inserted.Text.Length), start + int.Clamp(inserted.Focus, 0, inserted.Text.Length)) {
-            Marked = marking && inserted.Text.Length > 0 ? Some((start, start + inserted.Text.Length)) : None,
+            start + int.Clamp(inserted.Anchor, 0, length), start + int.Clamp(inserted.Focus, 0, length)) {
+            Marked = marking && length > 0 ? Some((start, start + length)) : None,
+            Affinity = inserted.Affinity,
+            Clauses = marking && length > 0
+                ? inserted.Clauses.Choose(clause => {
+                    int lo = int.Clamp(clause.Start, 0, length);
+                    int hi = int.Clamp(clause.End, 0, length);
+                    return lo < hi ? Some(new ImeClause(start + lo, start + hi, clause.Role)) : None;
+                }).Strict()
+                : [],
         };
     }
 }

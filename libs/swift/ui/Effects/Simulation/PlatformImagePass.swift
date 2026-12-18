@@ -76,13 +76,13 @@ public enum PlatformImagePass: Sendable {
         try RenderingError.require([radiusPixels, radiusWorld, historyWeight, positionTolerance].allSatisfy(\.isFinite) && radiusPixels > 0 && radiusWorld > 0 && positionTolerance > 0, .parameters)
         let width = destination.width
         let height = destination.height
-        let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), in: graph) { () throws(RenderingError) in
+        let cache = try session.resources(of: BounceHistory.self, for: (width, height, radiusPixels, radiusWorld), in: graph) { allocator throws(RenderingError) in
             BounceHistory(
-                previous: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.History"),
-                position: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Bounce.WorldPosition"),
-                sample: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Sample"),
-                resolved: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Resolve"),
-                seeds: try session.seedArguments(MTLSize(width: width, height: height, depth: 1), label: "Bounce.Seeds"))
+                previous: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.History"),
+                position: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Bounce.WorldPosition"),
+                sample: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Sample"),
+                resolved: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Bounce.Resolve"),
+                seeds: try allocator.seedArguments(MTLSize(width: width, height: height, depth: 1), label: "Bounce.Seeds"))
         }
         let passes = [
             EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [cache.position]),
@@ -114,9 +114,9 @@ public enum PlatformImagePass: Sendable {
         try destination.validateField(inputs: [source], device: device)
         try destination.validateField(inputs: [thumbnail], device: device, matchingSize: false)
         try RenderingError.require(weights.count == 8 * 7 + 6 * 9 && weights.allSatisfy(\.isFinite) && strength.isFinite && grid.x > 0 && grid.y > 0 && grid.z > 1, .parameters)
-        let (gain, bias) = try session.resources(of: ToneLattice.self, for: grid, in: graph) { () throws(RenderingError) in
+        let (gain, bias) = try session.resources(of: ToneLattice.self, for: grid, in: graph) { allocator throws(RenderingError) in
             let lattice: (String) throws(RenderingError) -> any MTLTexture = { label throws(RenderingError) in
-                try session.makeTexture(width: Int(grid.x), height: Int(grid.y), pixelFormat: .rgba16Float, label: label, depth: Int(grid.z))
+                try allocator.texture(width: Int(grid.x), height: Int(grid.y), pixelFormat: .rgba16Float, label: label, depth: Int(grid.z))
             }
             return (try lattice("Tone.Gain"), try lattice("Tone.Bias"))
         }

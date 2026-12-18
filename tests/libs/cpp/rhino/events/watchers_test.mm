@@ -67,22 +67,22 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     CHECK(subscribe({.listener = &visible, .audience = rhino_headless_flags_application}).generation != 0U);
     const auto handle = subscribe({.listener = &detached, .audience = headless});
 
-    const auto* original = document->AddPointObject(ON_3dPoint::Origin);
+    const auto* original = document()->AddPointObject(ON_3dPoint::Origin);
     REQUIRE(original != nullptr);
     const auto first = original->RuntimeSerialNumber();
-    const auto* middle = document->ReplaceObject(CRhinoObjRef{original}, ON_3dPoint{2.0, 3.0, 5.0});
+    const auto* middle = document()->ReplaceObject(CRhinoObjRef{original}, ON_3dPoint{2.0, 3.0, 5.0});
     REQUIRE(middle != nullptr);
     const auto second = middle->RuntimeSerialNumber();
     REQUIRE(rhino_release(library.ownership.get(), handle) == rhino_status_done);
     CHECK(subscribe({.listener = &late, .audience = headless}).generation != 0U);
-    const auto* last = document->ReplaceObject(CRhinoObjRef{middle}, ON_3dPoint{7.0, 11.0, 13.0});
+    const auto* last = document()->ReplaceObject(CRhinoObjRef{middle}, ON_3dPoint{7.0, 11.0, 13.0});
     REQUIRE(last != nullptr);
     const auto third = last->RuntimeSerialNumber();
-    const auto serial = ownership.get();
+    const auto serial = this->serial();
     const auto watcher = rhino::events::Watchers::application();
     REQUIRE(watcher != nullptr);
-    ownership.reset();
-    REQUIRE(CRhinoDoc::FromRuntimeSerialNumber(serial) == nullptr);
+    REQUIRE(CRhinoDoc::CloseDocument(serial));
+    REQUIRE(document() == nullptr);
     std::jthread{[&] { watcher->OnObjectReplaced(serial, first, third); }}.join();
     CHECK(kept.replacements.empty());
     const auto settled = std::make_shared<bool>(false);
@@ -102,7 +102,7 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
 
 TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent vetoes and discards a vote withdrawn during its callback", "[rhino][events]") {
     REQUIRE(ready());
-    auto& table = document->m_layer_table;
+    auto& table = document()->m_layer_table;
     const std::array layers{table.AddLayer(), table.AddLayer(), table.AddLayer()};
     REQUIRE(std::ranges::min(layers) >= 0);
 
@@ -145,7 +145,7 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
     REQUIRE(watcher->IsEnabled());
     ON_SimpleArray<int> allowed;
     allowed.Append(static_cast<int>(layers.size()), layers.data());
-    CHECK(watcher->DeleteLayerCheck(*document, allowed, true) == 2);
+    CHECK(watcher->DeleteLayerCheck(*document(), allowed, true) == 2);
     const auto spared = std::views::enumerate(layers) | std::views::transform([withdrawn](const auto& entry) {
         const auto [index, layer] = entry;
         return std::cmp_equal(index, withdrawn) ? layer : -1;

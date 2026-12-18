@@ -39,6 +39,12 @@ typedef enum rhino_subd_edit_kind : uint32_t {
 
 typedef enum rhino_subd_symmetry_kind : uint32_t { rhino_subd_symmetry_kind_reflect, rhino_subd_symmetry_kind_rotate, rhino_subd_symmetry_kind_reflect_and_rotate } rhino_subd_symmetry_kind;
 
+typedef enum rhino_subd_correspondence_kind : uint32_t {
+    rhino_subd_correspondence_kind_exact,
+    rhino_subd_correspondence_kind_partial,
+    rhino_subd_correspondence_kind_unknown
+} rhino_subd_correspondence_kind;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rhino_subd_component {
@@ -133,11 +139,21 @@ typedef struct rhino_subd_edit {
     size_t count;
 } rhino_subd_edit;
 
+typedef struct rhino_subd_change {
+    rhino_component_index source;
+    rhino_component_index target;
+    bool added;
+    bool paired;
+    uint8_t reserved[6];
+} rhino_subd_change;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [EDITS]
 
 [[gnu::nothrow]] rhino_status rhino_subd_edit_apply(void* staged, const rhino_subd_edit* edit, rhino_rows added);
+
+[[gnu::nothrow]] rhino_status rhino_subd_edit_apply_tracked(void* staged, const rhino_subd_edit* edit, rhino_rows changes, rhino_subd_correspondence_kind* _Nullable correspondence);
 
 [[gnu::nothrow]] rhino_status rhino_subd_preview_set(rhino_object object, const void* _Nullable staged);
 

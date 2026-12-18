@@ -8,18 +8,19 @@ from shlex import quote
 from subprocess import run, TimeoutExpired
 import sys
 import tempfile
-from zipfile import ZipFile
+from types import ModuleType
+from zipfile import BadZipFile, ZipFile
 
 from expression.collections import seq
 import numpy
 import OpenImageIO
 import pytest
 
-from rasm.blender_host.archive import ArchiveManifest, read_manifest, verify_archive_members
+from rasm.blender_host.archive import ArchiveManifest, InstalledOrigins, read_manifest, verify_archive_members, verify_installed_archive
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.blender_host.pixels import assert_non_black, assert_pixels_close, pixel_at, read_exr, write_exr
 from rasm.blender_host.runner import collect_profile_faults, run_blender_pytest, SessionOptions
-from rasm.records import Reason
+from rasm.records import Outcome, Reason
 from rasm.testing import refused, settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -29,29 +30,32 @@ _PROBE_EXTENSION = Path(__file__).resolve().parent / "probe_extension"
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _write_probe_zip(destination: Path, /) -> Path:
+def _write_probe_zip(destination: Path, /, *, prefix: str = "") -> Path:
     with ZipFile(destination, "w") as packed:
         sources = sorted(path for path in _PROBE_EXTENSION.iterdir() if path.is_file() and path.suffix in {".py", ".toml"})
 
         def write(source: Path, /) -> None:
-            packed.write(source, arcname=source.name)
+            packed.write(source, arcname=Path(prefix) / source.name)
 
         seq.iter(write)(sources)
     return destination
 
 
 @pytest.mark.parametrize(
-    ("arguments", "expected_status", "evidence"),
+    "arguments,interrupt_between_ticks,expected_status,evidence",
     (
-        (("--collect-only",), pytest.ExitCode.OK, ("test_resumed", "test_interrupted")),
-        (("-k", "resumed"), pytest.ExitCode.TESTS_FAILED, ("\nfirst tick\n", "\nsecond tick\n", "test_steps.py:")),
-        (("-k", "interrupted"), pytest.ExitCode.INTERRUPTED, ("KeyboardInterrupt",)),
-        (("-k", "wrapper_error"), pytest.ExitCode.TESTS_FAILED, ("RuntimeError: call wrapper refused", "RuntimeError: generator cleanup failed", "\nsuspended generator closed\n")),
-        (("--unknown-blender-option",), pytest.ExitCode.USAGE_ERROR, ("unrecognized arguments: --unknown-blender-option",)),
+        (("--collect-only",), False, pytest.ExitCode.OK, ("test_resumed", "test_interrupted")),
+        (("-k", "resumed"), False, pytest.ExitCode.TESTS_FAILED, ("\nfirst tick\n", "\nsecond tick\n", "assert 1 == 2")),
+        (("-k", "interrupted"), False, pytest.ExitCode.INTERRUPTED, ("KeyboardInterrupt",)),
+        (("-k", "interrupted"), True, pytest.ExitCode.INTERRUPTED, ("KeyboardInterrupt: between Blender callbacks",)),
+        (("-k", "wrapper_error"), False, pytest.ExitCode.TESTS_FAILED, ("RuntimeError: call wrapper refused", "RuntimeError: generator cleanup failed", "\nsuspended generator closed\n")),
+        (("--unknown-blender-option",), False, pytest.ExitCode.USAGE_ERROR, ("unrecognized arguments: --unknown-blender-option",)),
     ),
-    ids=("collect-only", "captured-failure", "interrupt", "hook-error", "usage-error"),
+    ids=("collect-only", "captured-failure", "call-interrupt", "callback-interrupt", "hook-error", "usage-error"),
 )
-def test_windowed_pytest_preserves_reports_and_teardown(pytester: pytest.Pytester, arguments: tuple[str, ...], expected_status: pytest.ExitCode, evidence: tuple[str, ...]) -> None:
+def test_windowed_pytest_preserves_reports_and_teardown(
+    pytester: pytest.Pytester, arguments: tuple[str, ...], interrupt_between_ticks: bool, expected_status: pytest.ExitCode, evidence: tuple[str, ...]
+) -> None:
     """Retains pytest's exit status, captured output, and fixture cleanup across timer steps."""
     pytester.makeini("[pytest]")
     pytester.makeconftest(
@@ -59,10 +63,12 @@ def test_windowed_pytest_preserves_reports_and_teardown(pytester: pytest.Pyteste
 import inspect
 import pytest
 
+from rasm.blender_host.bootstrap import collect_ui_cases
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_pycollect_makeitem(collector, name, obj):
     if name.startswith("test_") and inspect.isgeneratorfunction(obj):
-        return pytest.Function.from_parent(collector, name=name, callobj=obj)
+        return collect_ui_cases(collector, name, obj)
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item):
@@ -74,6 +80,7 @@ def pytest_runtest_call(item):
     )
     pytester.makepyfile(
         test_steps="""
+import logging
 from pathlib import Path
 import pytest
 
@@ -82,15 +89,23 @@ def close():
     yield
     Path("closed").write_text("fixture finalized", encoding="utf-8")
 
-def test_resumed(close):
+@pytest.mark.parametrize("first", ["first log"])
+def test_resumed(close, caplog, first):
     print("first tick")
+    logging.warning(first)
     yield 0.0
     print("second tick")
+    logging.warning("second log")
+    assert caplog.messages == ["first log", "second log"]
+    assert all(line in caplog.text for line in caplog.messages)
     assert 1 == 2
 
 def test_interrupted(close):
-    yield 0.0
-    raise KeyboardInterrupt
+    try:
+        yield 0.0
+        raise KeyboardInterrupt
+    finally:
+        Path("unwound").write_text("generator finalized", encoding="utf-8")
 
 def test_wrapper_error(close):
     try:
@@ -108,15 +123,21 @@ def test_wrapper_error(close):
 import sys
 from rasm.blender_host.bootstrap import _ui_pytest
 
-steps = _ui_pytest(sys.argv[1:], measured=False)
+steps = _ui_pytest(sys.argv[2:], measured=False)
 try:
+    if sys.argv[1] == "True":
+        next(steps)
+        steps.throw(KeyboardInterrupt("between Blender callbacks"))
     while True:
         next(steps)
 except StopIteration as completed:
     sys.exit(completed.value)
 """,
+        str(interrupt_between_ticks),
         "--disable-plugin-autoload",
         "--color=no",
+        "--log-file=timer.log",
+        "--log-file-level=WARNING",
         *arguments,
         timeout=15,
     )
@@ -128,9 +149,14 @@ except StopIteration as completed:
         assert not receipt.exists()
     else:
         assert receipt.read_text(encoding="utf-8") == "fixture finalized"
+    if expected_status is pytest.ExitCode.INTERRUPTED:
+        assert (pytester.path / "unwound").read_text(encoding="utf-8") == "generator finalized"
     if "wrapper_error" in arguments:
         assert "1 failed" in output
         assert "Captured stdout call" in output
+    if "resumed" in arguments:
+        lines = (pytester.path / "timer.log").read_text(encoding="utf-8").splitlines()
+        assert len(lines) == 2 and lines[0].endswith("first log") and lines[1].endswith("second log")
 
 
 def test_read_manifest_decodes_valid_archive_and_refuses_corrupt_inputs(tmp_path: Path) -> None:
@@ -142,7 +168,10 @@ def test_read_manifest_decodes_valid_archive_and_refuses_corrupt_inputs(tmp_path
     missing_manifest = tmp_path / "no-manifest.zip"
     with ZipFile(missing_manifest, "w") as packed:
         packed.writestr("__init__.py", "")
-    refused(read_manifest(missing_manifest), Reason.UNREADABLE)
+    with ZipFile(missing_manifest) as packed:
+        packed.extractall(tmp_path / "without-manifest")
+    refused(read_manifest(missing_manifest), Reason.UNREADABLE, subject=str(missing_manifest))
+    refused(verify_archive_members(missing_manifest, tmp_path / "without-manifest"), Reason.UNREADABLE, subject=str(missing_manifest))
 
     corrupt = tmp_path / "corrupt.zip"
     corrupt.write_bytes(b"not a zip")
@@ -151,13 +180,63 @@ def test_read_manifest_decodes_valid_archive_and_refuses_corrupt_inputs(tmp_path
     bad_toml = tmp_path / "bad-toml.zip"
     with ZipFile(bad_toml, "w") as packed:
         packed.writestr("blender_manifest.toml", 'id = "broken\n')
-    refused(read_manifest(bad_toml), Reason.UNREADABLE)
+    faults = refused(read_manifest(bad_toml), Reason.UNREADABLE)
+    assert "blender_manifest.toml" in faults[0].message
+
+    invalid_id = tmp_path / "invalid-id.zip"
+    with ZipFile(invalid_id, "w") as packed:
+        packed.writestr("blender_manifest.toml", 'id = "invalid-id"\nversion = "0.1.0"\n')
+    assert "invalid-id" in refused(read_manifest(invalid_id), Reason.INVALID)[0].message
+
+
+def test_archive_selects_one_extension_root(tmp_path: Path) -> None:
+    """Verify Blender selects a single wrapped extension, with precedence for a root manifest."""
+    prefix = "release/extension"
+    archive = _write_probe_zip(tmp_path / "wrapped.zip", prefix=prefix)
+    installed = tmp_path / "installed"
+    installed.mkdir()
+    asset = "assets/text/readme.txt"
+    payload = b"An asset owned by the extension.\n"
+    sources = ("__init__.py", "blender_manifest.toml")
+
+    def install(name: str, /) -> None:
+        (installed / name).write_bytes((_PROBE_EXTENSION / name).read_bytes())
+
+    seq.iter(install)(sources)
+    (installed / asset).parent.mkdir(parents=True)
+    (installed / asset).write_bytes(payload)
+    with ZipFile(archive, "a") as packed:
+        packed.mkdir(prefix)
+        packed.writestr(f"{prefix}/{asset}", payload)
+        packed.writestr("release/README.md", "Release notes")
+        packed.writestr(".metadata/blender_manifest.toml", "unrelated")
+
+    manifest = settled(read_manifest(archive))
+    assert manifest.id == "rasm_extension_probe"
+    expected = frozenset((*sources, asset))
+    assert settled(verify_archive_members(archive, installed)) == (len(expected), expected)
+
+    drive_qualified = _write_probe_zip(tmp_path / "drive-qualified.zip", prefix=prefix)
+    member = f"{prefix}/C:/asset.txt"
+    with ZipFile(drive_qualified, "a") as packed:
+        packed.writestr(member, payload)
+    fault = refused(read_manifest(drive_qualified), Reason.OUTSIDE, subject=str(drive_qualified))[0]
+    assert member in fault.message
+
+    with ZipFile(archive, "a") as packed:
+        packed.writestr("release/another/blender_manifest.toml", "unrelated")
+    faults = refused(read_manifest(archive), Reason.INVALID)
+    assert all(prefix in faults[0].message for prefix in ("release/extension", "release/another"))
+
+    with ZipFile(archive, "a") as packed:
+        packed.writestr("blender_manifest.toml", 'id = "root_extension"\nversion = "0.2.0"\n')
+    assert settled(read_manifest(archive)).id == "root_extension"
 
 
 def test_verify_archive_members_detects_match_corruption_absence_and_zip_slip(tmp_path: Path) -> None:
     """`verify_archive_members` verifies exact SHA-256 digests and catches tampering, missing files, and path escape."""
     archive = _write_probe_zip(tmp_path / "probe.zip")
-    members = {"vendor/one/__init__.py": b"one\n", "vendor/two/__init__.py": b"two\n"}
+    members = {"vendor/one/__init__.py": b"one\n", "vendor/two/__init__.py": b'PAYLOAD = "two"\n'}
     with ZipFile(archive, "a") as packed:
         seq.iter(lambda member: packed.writestr(*member))(members.items())
         packed.mkdir("empty")
@@ -170,17 +249,76 @@ def test_verify_archive_members_detects_match_corruption_absence_and_zip_slip(tm
     assert count == 4
     assert names == frozenset({"__init__.py", "blender_manifest.toml", *members})
 
-    entry = installed / "vendor" / "two" / "__init__.py"
-    entry.write_text("# tampered\n", encoding="utf-8")
-    refused(verify_archive_members(archive, installed), Reason.INVALID)
+    member = "vendor/two/__init__.py"
+    entry = installed / member
+    tampered = b'PAYLOAD = "TWO"\n'
+    corrupt = tmp_path / "corrupt-payload.zip"
+    corrupt.write_bytes(archive.read_bytes().replace(members[member], tampered, 1))
+    fault = refused(verify_archive_members(corrupt, installed), Reason.UNREADABLE, cause=BadZipFile)[0]
+    assert str(corrupt) in fault.subject and member in fault.subject
+
+    entry.write_bytes(tampered)
+    mismatch = refused(verify_archive_members(archive, installed), Reason.INVALID, subject=str(entry.resolve()))[0]
+    assert "SHA-256" in mismatch.message
 
     entry.unlink()
-    refused(verify_archive_members(archive, installed), Reason.ABSENT)
+    assert refused(verify_archive_members(archive, installed), Reason.ABSENT)[0].member == member
 
     escaping = tmp_path / "escape.zip"
     with ZipFile(escaping, "w") as packed:
         packed.writestr("../outside.py", "escape")
     refused(verify_archive_members(escaping, installed), Reason.OUTSIDE)
+
+    entry.write_bytes(members[member])
+    with ZipFile(archive, "a") as packed, pytest.warns(UserWarning, match="Duplicate name"):
+        packed.writestr(member, members[member])
+    duplicate = refused(verify_archive_members(archive, installed), Reason.INVALID)[0]
+    assert member in duplicate.message
+
+
+def test_verify_installed_archive_attests_loaded_identity_and_origins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tie an enabled extension and its vendored origins to installed archive members."""
+    archive = _write_probe_zip(tmp_path / "probe.zip")
+    installed = tmp_path / "rasm_extension_probe"
+    relative_library = "vendored/helpers/__init__.py"
+    with ZipFile(archive, "a") as packed:
+        packed.writestr(relative_library, "VALUE = 42\n")
+    with ZipFile(archive) as packed:
+        packed.extractall(installed)
+    package = f"bl_ext.test_repository.{installed.name}"
+    module = ModuleType(package)
+    monkeypatch.setitem(sys.modules, package, module)
+
+    def verify(name: str, /, **libraries: Path) -> Outcome[InstalledOrigins]:
+        return verify_installed_archive(archive, installed, name, library_origins=libraries, blender_version="5.4", blender_build_hash="test", blender_binary="blender")
+
+    refused(verify(package), Reason.UNMET, subject=package)
+    vars(module)["__addon_enabled__"] = True
+    refused(verify(package), Reason.ABSENT, subject=package)
+
+    entry = installed / "__init__.py"
+    library = installed / relative_library
+    module.__file__ = str(library)
+    refused(verify(package), Reason.OUTSIDE, subject=package)
+
+    module.__file__ = str(entry)
+    origins = settled(verify(package, helpers=library))
+    assert origins.extension_origin == str(entry.resolve())
+    assert origins.library_origins == {"helpers": str(library.resolve())}
+    assert origins.archive_sha256 == hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert origins.verified_members == 3
+
+    extra = installed / "extra.py"
+    extra.write_bytes(library.read_bytes())
+    assert refused(verify(package, helpers=extra), Reason.ABSENT)[0].member == extra.name
+
+    outside = tmp_path / "helpers.py"
+    outside.write_bytes(library.read_bytes())
+    refused(verify(package, helpers=outside), Reason.OUTSIDE, subject=package)
+
+    another = "bl_ext.test_repository.another_extension"
+    monkeypatch.setitem(sys.modules, another, module)
+    refused(verify(another), Reason.OUTSIDE, subject=another)
 
 
 def test_read_exr_selects_a_subimage_and_returns_its_data_window(tmp_path: Path) -> None:
@@ -597,10 +735,11 @@ def test_one_probe_session_isolates_cases_detects_leaks_and_keeps_evidence(tmp_p
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "unused-cache"))
     monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
     monkeypatch.setenv("PYTEST_PLUGINS", "unavailable_host_plugin")
-    archive = _write_probe_zip(tmp_path / "rasm_extension_probe-0.1.0.zip")
+    archive = _write_probe_zip(tmp_path / "rasm_extension_probe-0.1.0.zip", prefix="rasm_extension_probe")
     (tmp_path / "test_probe_smoke.py").write_text(
         """
 import os
+from pathlib import Path
 
 import bpy
 import pytest
@@ -614,7 +753,10 @@ pytestmark = pytest.mark.usefixtures("restored_test_state")
 
 @pytest.fixture(scope="session")
 def restored_test_state(identity):
+    bpy.app.handlers.render_pre.append(session_handler)
     yield
+    assert session_handler in bpy.app.handlers.render_pre, "session handler lost during scene reset"
+    bpy.app.handlers.render_pre.remove(session_handler)
     assert active not in bpy.app.handlers.load_post, "case handler survived teardown"
     assert identity.identifier("smoke_props") not in bpy.types.Scene.bl_rna.properties, "case property survived teardown"
 
@@ -637,6 +779,7 @@ def test_addon_and_identity_loaded(addon, identity, pytestconfig):
 
 @pytest.mark.parametrize("value", [pytest.param(1, id="1+2"), pytest.param(2, id="1 2")])
 def test_scene_and_artifacts_are_isolated(blender_artifacts, value):
+    assert session_handler in bpy.app.handlers.render_pre
     assert len(bpy.data.objects) == 0
     receipt = blender_artifacts / "frame"
     assert not receipt.exists()
@@ -665,11 +808,17 @@ def test_no_datablock_leaks_context_catches_leaked_mesh():
 
 @bpy.app.handlers.persistent
 def active(*_args):
+    Path("case-handler-ran").touch()
+
+
+def session_handler(*_args):
     pass
 
 
 def test_duplicate_handler_fails_teardown(blender_artifacts):
-    bpy.app.handlers.load_post.append(active)
+    bpy.app.handlers.render_pre.remove(session_handler)
+    bpy.app.handlers.load_post.extend((active, active))
+    bpy.data.scenes.new("LeakedRuntime").is_runtime_data = True
     (blender_artifacts / "frame").write_text("leaked-handler", encoding="utf-8")
 """,
         encoding="utf-8",
@@ -686,8 +835,12 @@ def test_duplicate_handler_fails_teardown(blender_artifacts):
     assert result.verdict.origins.verified_members == 2
     assert result.verdict.origins.archive_sha256 == hashlib.sha256(archive.read_bytes()).hexdigest()
     assert not (tmp_path / "unused-profile").exists()
-    assert "handlers.load_post: +1 leaked" in log
+    assert "handlers.load_post: +2 leaked" in log
+    assert "handlers.render_pre: +0 leaked, -1 removed" in log
+    assert "runtime scenes leaked: ('LeakedRuntime',)" in log
+    assert "session handler lost" not in log
     assert "survived teardown" not in log
+    assert not (tmp_path / "case-handler-ran").exists()
     assert sorted(receipt.read_text(encoding="utf-8") for receipt in result.artifacts.glob("*/frame")) == ["1", "2", "leaked-handler"]
     junit = (tmp_path / "junit.xml").read_text(encoding="utf-8")
     assert all(field in junit for field in ('tests="6"', 'failures="0"', 'errors="1"', 'skipped="0"')), junit

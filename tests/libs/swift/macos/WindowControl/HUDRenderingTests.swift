@@ -15,7 +15,7 @@ internal import Testing
 
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite(.metal4, .serialized) @MainActor struct HUDRenderingTests {
+@Suite(.tags(.metal), .metal4, .serialized) @MainActor struct HUDRenderingTests {
     private static let viewport = HUDOverlayViewport(size: CGSize(width: 64, height: 64), pixelScale: 1)
 
     private let device: any MTLDevice

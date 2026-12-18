@@ -40,7 +40,7 @@ public class BakeBenchmarks {
             return (new Point3d(index % Bays * 1.5d, inset, index / Bays * 3.6d), next);
         }).Items;
         _shifted = [.. _anchors.Select(static point => point + Vector3d.YAxis)];
-        _scope = RhinoBenchHost.OpenSession(Grasshopper2BenchPlugIn.Loaded >> RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
+        _scope = RhinoBenchHost.OpenSession(Cancellation, Grasshopper2BenchPlugIn.Loaded >> RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
             Bake first = Bake.Named(nameof(Anchors), Garden.TreeFromList(_shifted));
             Bake revision = first with { Values = Garden.TreeFromList(_anchors) };
             _document = document;
@@ -53,7 +53,7 @@ public class BakeBenchmarks {
             ValidateAndPurge(cancellation);
             _ = Update(cancellation);
             ValidateAndPurge(cancellation);
-        }, Cancellation).Scope;
+        }).Scope;
     }
 
     [Benchmark]

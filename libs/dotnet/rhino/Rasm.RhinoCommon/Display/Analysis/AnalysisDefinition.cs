@@ -28,40 +28,6 @@ public closed record AnalysisDefinition(LocalizeStringPair Name) {
         public Option<Func<RhinoObject, int, Mesh, Fin<AnalysisSamples>>> Sample { get; init; }
         public Option<AnalysisMeshCache> Cache { get; init; }
         public Option<Action<RhinoObject, DisplayPipelineAttributes>> PrepareAttributes { get; init; }
-
-        internal AnalysisPalette CurrentPalette()
-            => Palette.Match(Some: static read => read(), None: () => new AnalysisPalette.Continuous(Scale()));
-
-        internal Fin<Unit> Paint(RhinoObject obj, Mesh[] meshes, ColorLookup lookup) {
-            Func<Mesh, int, Fin<AnalysisSamples>> sampler = Sample.Match<Func<Mesh, int, Fin<AnalysisSamples>>>(
-                Some: read => (mesh, index) => read(obj, index, mesh),
-                None: () => (_, _) => new AnalysisSamples.Computed((mesh, index, destination) => Measure(obj, index, mesh, destination)));
-            return Cache.Match(
-                Some: cache => cache.PaintExisting(obj, meshes, Name.English, sampler, lookup),
-                None: () => Calls.Each(toSeq(meshes), (mesh, index) => mesh is null
-                    ? Fault.Of(RhinoReason.Missing, obj.Id, index)
-                    : PaintOne(obj, mesh, index, sampler, lookup)).Map(static _ => unit));
-        }
-
-        private static Fin<Unit> PaintOne(RhinoObject obj, Mesh mesh, int index, Func<Mesh, int, Fin<AnalysisSamples>> sampler, ColorLookup lookup) {
-            int count = mesh.Vertices.Count;
-            if (count is 0)
-                return unit;
-            double[] scratch = ArrayPool<double>.Shared.Rent(count);
-            try {
-                Span<double> values = scratch.AsSpan(0, count);
-                values.Fill(double.NaN);
-                return sampler(mesh, index)
-                    .Bind(field => field.Fill(mesh, index, values))
-                    .Bind(_ => {
-                        Color[] colors = new Color[count];
-                        return lookup.Paint(values, colors)
-                            .Bind(_ => Fault.Unless(mesh.VertexColors.SetColors(colors), RhinoReason.Declined, obj.Id, index));
-                    });
-            } finally {
-                ArrayPool<double>.Shared.Return(scratch);
-            }
-        }
     }
 
     public sealed record Texture(LocalizeStringPair Name, Action<RhinoObject, DisplayPipelineAttributes> SetUp) : AnalysisDefinition(Name);
@@ -119,14 +85,11 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
         => _definition.UserInterface.Iter(show => Contain(() => ignore(Session.StartAsync(show(on).OnMainThread, nameof(EnableUserInterface))), nameof(EnableUserInterface)));
 
     public sealed override bool ObjectSupportsAnalysisMode(RhinoObject obj)
-        => Try.lift(() => _definition.SupportedTypes.Match(
+        => Try.lift(() => obj is not null && _definition.SupportedTypes.Match(
                 Some: kinds => (obj.ObjectType & kinds) is not ObjectType.None && _definition.Supports.ForAll(accept => accept(obj)),
                 None: () => _definition.Supports.Match(Some: accept => accept(obj), None: () => base.ObjectSupportsAnalysisMode(obj))))
             .Run()
-            .IfFail(static error => {
-                Session.Failed(error, nameof(ObjectSupportsAnalysisMode));
-                return false;
-            });
+            .IfFail(static error => Session.Failed(error, nameof(ObjectSupportsAnalysisMode)).Return(false));
 
     // --- [APPEARANCE]
 
@@ -135,10 +98,38 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes)
         => _ = (_definition switch {
-            AnalysisDefinition.FalseColor mode => Try.lift(mode.CurrentPalette).Run()
+            AnalysisDefinition.FalseColor mode => Try.lift(() => mode.Palette.Match(
+                    Some: static read => read(),
+                    None: () => new AnalysisPalette.Continuous(mode.Scale()))).Run()
                 .Bind(palette => _lookup.Swap(held => held.Filter(row => row.Palette == palette) || Some((Palette: palette, Lookup: new Lazy<Fin<ColorLookup>>(palette.Compile))))
                     .Match(Some: static row => row.Lookup.Value, None: palette.Compile))
-                .Bind(lookup => mode.Paint(obj, meshes, lookup)),
+                .Bind(lookup => {
+                    Func<Mesh, int, Fin<AnalysisSamples>> sampler = mode.Sample.Match<Func<Mesh, int, Fin<AnalysisSamples>>>(
+                        Some: read => (mesh, index) => read(obj, index, mesh),
+                        None: () => (_, _) => new AnalysisSamples.Computed((mesh, index, destination) => mode.Measure(obj, index, mesh, destination)));
+                    return mode.Cache.Match(
+                        Some: cache => cache.PaintExisting(obj, meshes, mode.Name.English, sampler, lookup),
+                        None: () => Calls.Each(toSeq(meshes), Fin<Unit> (mesh, index) => {
+                            if (mesh is null)
+                                return Fault.Of(RhinoReason.Missing, obj.Id, index);
+                            int count = mesh.Vertices.Count;
+                            if (count is 0)
+                                return unit;
+                            double[] scratch = ArrayPool<double>.Shared.Rent(count);
+                            try {
+                                scratch.AsSpan(0, count).Fill(double.NaN);
+                                return sampler(mesh, index)
+                                    .Bind(field => field.Fill(mesh, index, scratch.AsSpan(0, count)))
+                                    .Bind(_ => {
+                                        Color[] colors = new Color[count];
+                                        return lookup.Paint(scratch.AsSpan(0, count), colors)
+                                            .Bind(_ => Fault.Unless(mesh.VertexColors.SetColors(colors), RhinoReason.Declined, obj.Id, index));
+                                    });
+                            } finally {
+                                ArrayPool<double>.Shared.Return(scratch);
+                            }
+                        }).Map(static _ => unit));
+                }),
             AnalysisDefinition.Texture or AnalysisDefinition.Wireframe => unit,
         }).IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));
 

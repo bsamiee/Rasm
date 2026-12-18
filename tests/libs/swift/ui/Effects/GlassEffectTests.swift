@@ -7,7 +7,7 @@ import Testing
 
 // --- [SUITE] ---------------------------------------------------------------------------
 
-@Suite(.metal4) struct GlassEffectTests {
+@Suite(.tags(.metal), .metal4) struct GlassEffectTests {
     private static let clearTransmission = GlassEffect.Transmission(transmittance: SIMD3(repeating: 1), recessOpacity: 0)
 
     @Test(arguments: [

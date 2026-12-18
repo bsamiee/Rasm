@@ -66,7 +66,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
            from next in write(state, held)
            select next;
 
-    private Fin<TState> Written(TState target, T value, Seq<TState> targets, EditPhase phase) {
+    public Fin<TState> Written(TState target, T value, Seq<TState> targets, EditPhase phase) {
         Domain<T> domain = Domain(target);
         return phase != EditPhase.Preview && phase != EditPhase.Begin && targets.Count > 1 && domain is Domain<T>.Measured
             && domain.Nearest(value) is { Refusal.IsSome: true } stop && targets.Exists(other => Domain(other).Admitted(value).IsSucc)

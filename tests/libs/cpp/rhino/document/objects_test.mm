@@ -28,10 +28,10 @@ TEST_CASE_METHOD(test::Headless_document, "Captive enumeration returns the origi
     shape.m_nurbs_curve_domain = shape.m_nurbs_curve0.Domain();
     auto control = std::make_unique<CRhinoMorphControl>();
     REQUIRE(control->SetControl(shape));
-    REQUIRE(document->AddObject(control.get()));
+    REQUIRE(document()->AddObject(control.get()));
     CRhinoObject* placed = control.release();
     const auto id = placed->ModelObjectId();
-    const rhino_object object{.document = ownership.get(), .id = std::bit_cast<rhino_uuid>(id)};
+    const rhino_object object{.document = serial(), .id = std::bit_cast<rhino_uuid>(id)};
     const rhino_rows receiver{.context = static_cast<void*>(&placed), .receive = [](void* context, const void*, std::size_t) static {
                                   auto*& owner = *static_cast<CRhinoObject**>(context);
                                   owner->Document()->PurgeObject(owner);

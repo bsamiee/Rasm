@@ -10,6 +10,7 @@ struct SurfaceEffectClock: Sendable {
     private var elapsed: TimeInterval = 0
     private var resumed: TimeInterval?
     private var reachedBoundary: TimeInterval = 0
+    private var lastSampleTimestamp: TimeInterval?
 
     var isRunning: Bool { resumed != nil }
 
@@ -17,10 +18,25 @@ struct SurfaceEffectClock: Sendable {
 
     func timestamp(for elapsed: TimeInterval) -> TimeInterval? { resumed.map { $0 + elapsed - self.elapsed } }
 
+    func frameTiming(at timestamp: TimeInterval, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil) -> EffectContext.FrameTiming {
+        let now = max(timestamp, reachedBoundary)
+        let raw = resumed == nil ? 0 : lastSampleTimestamp.map { max(0, now - $0) } ?? 0
+        let step = maximumStep.flatMap { cap in cap.isFinite && cap > 0 ? min(raw, cap) : nil } ?? raw
+        return EffectContext.FrameTiming(presentationTimestamp: now, elapsed: step, nominalInterval: nominalInterval)
+    }
+
+    mutating func sample(at timestamp: TimeInterval, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil) -> (time: TimeInterval, timing: EffectContext.FrameTiming) {
+        let now = max(timestamp, reachedBoundary)
+        let timing = frameTiming(at: now, maximumStep: maximumStep, nominalInterval: nominalInterval)
+        lastSampleTimestamp = resumed == nil ? nil : now
+        return (time(at: now), timing)
+    }
+
     mutating func setRunning(_ running: Bool, at timestamp: TimeInterval) {
         let now = max(timestamp, reachedBoundary)
         elapsed = time(at: now)
         resumed = running ? now : nil
+        lastSampleTimestamp = running ? now : nil
     }
 
     mutating func reachBoundary(_ timestamp: TimeInterval) { reachedBoundary = max(reachedBoundary, timestamp) }
@@ -132,8 +148,17 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let tracksDrag = admitsLocalInput && requested.contains(.drag)
         let hover = (tracksHover ? hoverLocation : nil).map { SurfaceInteraction(phase: .hovered, normalizedLocation: normalized($0)) }
         let interaction = inheritedChannel?.current ?? (tracksDrag ? drag : nil) ?? hover ?? .idle
-        let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !clockRunning)) { _ in
-            let context = colors.withTime(clock.time(at: CACurrentMediaTime()), interaction: interaction)
+        let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !clockRunning)) { timelineContext in
+            let now = CACurrentMediaTime()
+            let nominalInterval: TimeInterval? =
+                switch timelineContext.cadence {
+                case .live: budget.activity.frameInterval
+                case .seconds: 1.0
+                case .minutes: 60.0
+                @unknown default: budget.activity.frameInterval
+                }
+            let timing = clock.frameTiming(at: now, nominalInterval: nominalInterval)
+            let context = colors.withTime(clock.time(at: now), interaction: interaction, frameTiming: timing)
             content.modifier(EffectPassModifier(passes: effect.resolvedPasses(context: context, budget: budget), isEnabled: rendersEffect, context: context, clock: clock))
         }
         return timeline.onGeometryChange(for: CGSize.self) { proxy in
@@ -158,11 +183,12 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
             .task(id: wakeup) {
                 switch wakeup {
                 case let wakeup?:
-                    switch await Result(catching: { try await Task.sleep(for: .seconds(max(0, wakeup - CACurrentMediaTime()))) }) {
+                    let delay = max(0, wakeup - CACurrentMediaTime())
+                    switch await Result(catching: { try await SuspendingClock().sleep(for: .seconds(delay)) }) {
                     case .success:
                         clock.reachBoundary(wakeup)
                         let elapsed = clock.time(at: CACurrentMediaTime())
-                        waves.removeAll { $0.lifetime?.contains(elapsed) != true }
+                        waves = waves.filter { wave in wave.lifetime?.contains(elapsed) == true }
                     case .failure: ()
                     }
                 case nil: ()

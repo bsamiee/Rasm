@@ -11,7 +11,7 @@ internal import Testing
 
 // --- [SUITES] --------------------------------------------------------------------------
 
-@Suite(.metal4, .serialized) struct ImagingHardwareTests {
+@Suite(.tags(.metal), .metal4, .serialized) struct ImagingHardwareTests {
     // --- [TESTS]
 
     @Test func preservesDrawableComponentPrecision() throws {

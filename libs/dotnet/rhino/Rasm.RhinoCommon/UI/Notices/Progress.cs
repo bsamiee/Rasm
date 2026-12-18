@@ -95,7 +95,7 @@ public static class Progresses {
     private static IO<Unit> Open(Atom<HashSet<uint>> meters, uint serial, string label, long total)
         => IO.lift(Fin<Unit> () => (meters.Value.Contains(serial), RhinoDoc.FromRuntimeSerialNumber(serial)) switch {
             (false, { IsClosing: false, IsHeadless: false }) => StatusBar.ShowProgressMeter(
-                serial, 0, (int)long.Clamp(total, 1, int.MaxValue), label, embedLabel: true, showPercentComplete: true) switch {
+                serial, 0, (int)long.Clamp(total, 1, int.MaxValue), label, embedLabel: true, showPercentComplete: total > 0) switch {
                     1 => ignore(meters.Swap(held => held.Add(serial))),
                     -1 => unit,
                     var result => Fault.Of(RhinoReason.Declined, (label, serial, result)),

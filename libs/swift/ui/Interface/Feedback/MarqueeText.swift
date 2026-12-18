@@ -57,6 +57,7 @@ private struct MarqueeText: View {
     @Environment(\.marqueeMetrics) private var metrics
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.renderActivity) private var renderActivity
+    @Environment(\.windowObserver) private var windowObserver
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.pixelLength) private var pixelLength
     @Environment(\.isEnabled) private var isEnabled
@@ -79,7 +80,8 @@ private struct MarqueeText: View {
             case .hover: isHovered
             case .active(let active): active
             }
-        let moves = activates && isEnabled && containerWidth > 0 && overflow > pixelLength && motionPolicy.permitsAmbientMotion && !renderActivity.isPaused && !isVoiceOverEnabled
+        let windowPaused = windowObserver.map { observer in !observer.isVisible || observer.isOccluded || observer.isMiniaturized } ?? false
+        let moves = activates && isEnabled && containerWidth > 0 && overflow > pixelLength && motionPolicy.permitsAmbientMotion && !renderActivity.isPaused && !windowPaused && !isVoiceOverEnabled
         let gap: CGFloat? =
             switch travel {
             case .wrap(let gap): gap.flatMap { value in value.isFinite && value >= 0 ? value : nil } ?? defaultGap

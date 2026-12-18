@@ -80,22 +80,21 @@ public static class Details {
     // --- [WRITES]
 
     public static IO<Guid> Add(RhinoPageView page, string title, BoundingBox frame, DefinedViewportProjection projection,
-        DetailState? state = null, Option<CameraFit> fit = default)
-        => Add(page, title, IO.pure(frame), projection, state ?? new DetailState(), None, fit);
+        Option<DetailState> state = default, Option<CameraFit> fit = default)
+        => Add(page, title, IO.pure(frame), projection, state, None, fit);
 
     public static IO<Guid> Add(RhinoPageView page, string title, NurbsCurve boundary, DefinedViewportProjection projection,
-        DetailState? state = null, Option<CameraFit> fit = default)
-        => Add(page, title, IO.lift(() => boundary.GetBoundingBox(accurate: true)), projection, state ?? new DetailState(), Some(boundary), fit);
+        Option<DetailState> state = default, Option<CameraFit> fit = default)
+        => Add(page, title, IO.lift(() => boundary.GetBoundingBox(accurate: true)), projection, state, Some(boundary), fit);
 
     private static IO<Guid> Add(RhinoPageView page, string title, IO<BoundingBox> frame, DefinedViewportProjection projection,
-        DetailState state, Option<NurbsCurve> boundary, Option<CameraFit> fit)
+        Option<DetailState> state, Option<NurbsCurve> boundary, Option<CameraFit> fit)
         => Calls.Of(() => page.Document).Bind(doc => Commits.Commit(doc, nameof(Add),
             from area in frame
             from detail in Added(page, title, area, projection)
             let target = new ViewportSet.One(new ViewportTarget.Id(detail.Id))
-            from configured in (from fitted in fit.Traverse(camera => camera.Apply(doc, target, new Redraw.Silent())).As()
-                                from written in Written(doc, detail.Id, state, boundary)
-                                select written)
+            from configured in fit.Traverse(camera => camera.Apply(doc, target, new Redraw.Silent())).As()
+                    .Bind(_ => Written(doc, detail.Id, state.IfNone(static () => new DetailState()), boundary))
                 | @catch(error => Calls.Accepted(() => doc.Objects.Delete(detail.Id, quiet: true))
                     .MapFail(failed => Error.Many(error, failed)) >> IO.fail<Unit>(error))
             select detail.Id)).Map(static written => written.Value).OnMainThread;
@@ -112,6 +111,7 @@ public static class Details {
             from held in IO.lift(() => State(found.Geometry, found.Object.Attributes, Some(found.Object.IsActive)))
             let change = (wanted with { Layers = None }).Except(held)
             let viewport = found.Geometry.Viewport.Id
+            let page = Optional(found.Object.ParentPageView).ToFin(Fault.Of(RhinoReason.Missing, detail))
             from parallel in IO.lift(Fault.Unless(change.Scale.IsNone || found.Geometry.IsParallelProjection, RhinoReason.Unsupported, detail))
             from layers in wanted.Layers.Traverse(edits => toSeq(edits.AsIterable()).MapM(row =>
                 Layers.Table.Find(doc, new ComponentRef<Layer>.ById(row.Key)).Map(layer => (Layer: layer, Visible: row.Value)))).As()
@@ -128,8 +128,7 @@ public static class Details {
                 Step.Set<Layer, bool>(layer => layer.PerViewportIsVisible(viewport), (layer, visible) => layer.SetPerViewportVisible(viewport, visible), row.Visible)]))
             from named in change.Name.Traverse(name => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([detail]), _ => [
                 Step.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, value) => attributes.Name = value, name)], ObjectModes.Ignored)).As()
-            from activated in change.Active.Traverse(active => Calls.Of(() => found.Object.ParentPageView)
-                .Bind(page => Viewports.Activate(page, Conversions.Present(active, detail)))).As()
+            from activated in change.Active.Traverse(active => IO.lift(page).Bind(parent => Viewports.Activate(parent, Conversions.Present(active, detail)))).As()
             select unit).Bracket().OnMainThread;
 
     private static IO<Unit> Shaped(RhinoDoc doc, DetailView geometry, NurbsCurve boundary)

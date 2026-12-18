@@ -4,12 +4,19 @@ using NodaTime;
 
 namespace Rasm.Data;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum PreconditionSubset {
+    RevisionWrite,
+    RevisionDelete,
+    EventAppend,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ValueObject<string>]
+[ValueObject<string>(SkipIComparable = true)]
 [ValidationError<Fault<DataReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
-[KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 [TypeShape(Marshaler = typeof(KeyMarshaler<Revision, string, Fault<DataReason>>))]
 public sealed partial class Revision : DomainType<Revision, string> {
     public static Fin<Revision> From(string value) => TryCreate(value, out Revision? item, out Fault<DataReason>? fault) ? item : fault;
@@ -50,19 +57,48 @@ public closed record Precondition {
             AtVersion => Fault.Of(DataReason.Unsupported, (Subject: subject, When: this)),
         };
 
-    internal static Fin<Unit> Revisioned(Option<Precondition> when) => Fault.Unless(when.ForAll(static stated => stated is not AtVersion), DataReason.Unsupported, when);
+    public Fin<Unit> MetVersion<TSubject>(Option<long> held, TSubject subject)
+        => this switch {
+            Absent => Fault.Unless(held.IsNone, DataReason.Taken, subject),
+            Exists => Fault.Unless(held.IsSome, DataReason.NotFound, subject),
+            AtVersion { Version: var version } => Fault.Unless(
+                held.IfNone(0L) == version,
+                DataReason.Conflict,
+                (Subject: subject, When: this, Held: held)),
+            Matching => Fault.Of(DataReason.Unsupported, (Subject: subject, When: this)),
+        };
 
-    internal static Operation<TResult> Change<T, TResult>(Option<Precondition> when, Func<Fin<T>> prepare, Func<StoreInterpreter, T, Fin<IO<IO<TResult>>>> apply) {
-        Fin<T> input = Revisioned(when).Bind(_ => prepare());
-        return new(
+    public Fin<Unit> Validate(PreconditionSubset subset)
+        => (subset, this) switch {
+            (PreconditionSubset.RevisionWrite, Absent or Exists or Matching) => unit,
+            (PreconditionSubset.RevisionWrite, AtVersion) => Fault.Of(DataReason.Unsupported, this),
+            (PreconditionSubset.RevisionDelete, Exists or Matching) => unit,
+            (PreconditionSubset.RevisionDelete, Absent) => Fault.Of(DataReason.Invalid, this),
+            (PreconditionSubset.RevisionDelete, AtVersion) => Fault.Of(DataReason.Unsupported, this),
+            (PreconditionSubset.EventAppend, Absent or Exists or AtVersion { Version: >= 0 }) => unit,
+            (PreconditionSubset.EventAppend, AtVersion) => Fault.Of(DataReason.Invalid, this),
+            (PreconditionSubset.EventAppend, Matching) => Fault.Of(DataReason.Unsupported, this),
+        };
+
+    public static Fin<Unit> Validate(Option<Precondition> when, PreconditionSubset subset) => when.Traverse(stated => stated.Validate(subset)).As().Map(static _ => unit);
+
+    internal static Fin<Unit> Revisioned(Option<Precondition> when) => Validate(when, PreconditionSubset.RevisionWrite);
+
+    internal static Operation<TResult> Change<T, TResult>(Option<Precondition> when, Func<Fin<T>> prepare, Func<StoreInterpreter, T, Fin<IO<IO<TResult>>>> apply)
+        => new(
             when.IsNone ? Replay.Idempotent : Replay.Atomic,
-            (target, scope, _) =>
-                from writable in Scope.Writable(scope)
-                from supported in MatchingAllowed(target, scope, when)
-                from value in input
-                from plan in apply(target, value)
-                select plan);
-    }
+            () => {
+                Fin<T> prepared = (Validate(when, PreconditionSubset.RevisionWrite), prepare()).Apply(static (_, value) => value).As();
+                return PreparedPlan.Of(
+                    prepared.Map(static _ => unit),
+                    (target, scope, _) => (
+                            Scope.Writable(scope),
+                            MatchingAllowed(target, scope, when),
+                            prepared)
+                        .Apply(static (_, _, value) => value)
+                        .As()
+                        .Bind(value => apply(target, value)));
+            });
 
     internal static Fin<Unit> MatchingAllowed(StoreInterpreter target, Option<Scope> scope, Option<Precondition> when)
         => Fault.Unless(
@@ -70,9 +106,23 @@ public closed record Precondition {
             DataReason.Unsupported,
             (Engine: target.GetType(), Scope: scope, When: when));
 
-    internal static Operation<bool> Delete(Option<Precondition> when, Func<StoreInterpreter, Fin<IO<IO<bool>>>> delete) => Change(when, () => Deleting(when), (target, _) => delete(target));
+    internal static Operation<bool> Delete(Option<Precondition> when, Func<StoreInterpreter, Fin<IO<IO<bool>>>> delete)
+        => new(
+            when.IsNone ? Replay.Idempotent : Replay.Atomic,
+            () => {
+                Fin<Unit> prepared = Validate(when, PreconditionSubset.RevisionDelete);
+                return PreparedPlan.Of(
+                    prepared,
+                    (target, scope, _) => (
+                            Scope.Writable(scope),
+                            MatchingAllowed(target, scope, when),
+                            prepared)
+                        .Apply(static (_, _, _) => unit)
+                        .As()
+                        .Bind(_ => delete(target)));
+            });
 
-    internal static Fin<Unit> Deleting(Option<Precondition> when) => Fault.Unless(when.ForAll(static stated => stated is not Absent), DataReason.Invalid, when);
+    internal static Fin<Unit> Deleting(Option<Precondition> when) => Validate(when, PreconditionSubset.RevisionDelete);
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]

@@ -77,7 +77,7 @@ public closed record Manipulators {
     public sealed record Sun(Bound<double> Azimuth, Bound<double> Altitude, Plane Ground, double Radius) : Manipulators {
         internal override Widget Drawn() {
             Circle ring = new(Ground, Radius);
-            Rail arc = new(new ArcCurve(new Arc(new Plane(Ground.Origin, Ground.XAxis, Ground.ZAxis), Radius, double.Pi / 2d)), 0d, double.Pi / 2d);
+            Rail arc = Rail.Along(new Arc(new Plane(Ground.Origin, Ground.XAxis, Ground.ZAxis), Radius, double.Pi / 2d));
             Motion facing = new Motion.Rotate(Azimuth, Ground);
             Handle sun = Handles.Of(new Motion.Along(Altitude, arc)).Gripped(grip => grip with { Motions = [facing, .. grip.Motions] });
             return new WidgetPart(new Primitive.Ruler(Rail.Around(ring), Graduation.Compass(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick }
@@ -91,41 +91,43 @@ public closed record Manipulators {
     }
 
     public sealed record SunPath(Bound<SunWindow> Window, SunSite Site, Sphere Dome) : Manipulators {
+        public NodaTime.Duration Sampling { get; init; } = NodaTime.Duration.FromMinutes(15);
+
         internal override Widget Drawn()
             => Window.Value.Map(held => held.Step.HasTimeComponent
-                ? Daily(Window, held, At)
-                : Seasonal(Window, held, At)).Map(path =>
+                ? Daily(Window, held, (Site, Dome.Center, Dome.Radius), Sampling)
+                : Seasonal(Window, held, (Site, Dome.Center, Dome.Radius))).Map(path =>
                 path + new WidgetPart(new Primitive.Path(Dome.Center)) { Role = WidgetRole.Guide }).IfNone(Widget.Empty);
-
-        private Point3d At(LocalDateTime local) => Dome.Center + Dome.Radius * Site.Direction(Site.InstantOf(local));
     }
 
-    private static Widget Daily(Bound<SunWindow> window, SunWindow held, Func<LocalDateTime, Point3d> placed) {
+    private static Widget Daily(Bound<SunWindow> window, SunWindow held, (SunSite Site, Point3d Center, double Radius) sky, NodaTime.Duration sampling) {
+        const double last = (double)(NodaConstants.TicksPerDay - 1) / NodaConstants.TicksPerSecond;
         LocalDate date = held.Start.Date;
-        long end = NodaConstants.TicksPerDay - 1;
-        double last = (double)end / NodaConstants.TicksPerSecond;
-        double sample = NodaConstants.SecondsPerHour / 4d;
-        double At(LocalDateTime local) => (double)local.TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond;
-        LocalDateTime Time(double seconds) => date.At(LocalTime.FromTicksSinceMidnight(
-            long.Clamp((long)double.Round(seconds * NodaConstants.TicksPerSecond), 0L, end)));
         return SunTrack(window, new Scale(new Notation.Time(NodaTime.Duration.FromSeconds(1))).Within(0d, last),
-            Rail.Through(toSeq(Enumerable.Range(0, (int)(last / sample) + 1)).Map(index => index * sample).Add(last).Map(seconds => (seconds, placed(Time(seconds))))),
-            At, Time, Graduation.Time);
+            Interned.Of((Sky: sky, Date: date, Step: sampling.TotalSeconds), static key => key.Step is > 0d and < last
+                ? Rail.Through(toSeq(Enumerable.Range(0, (int)(last / key.Step) + 1)).Map(index => index * key.Step).Filter(static seconds => seconds < last).Add(last)
+                    .Map(seconds => (seconds, Sighted(key.Sky, Daytime(key.Date, seconds)))))
+                : None),
+            static local => (double)local.TimeOfDay.TickOfDay / NodaConstants.TicksPerSecond, seconds => Daytime(date, seconds), Graduation.Time);
     }
 
-    private static Widget Seasonal(Bound<SunWindow> window, SunWindow held, Func<LocalDateTime, Point3d> placed) {
+    private static Widget Seasonal(Bound<SunWindow> window, SunWindow held, (SunSite Site, Point3d Center, double Radius) sky) {
         LocalDate first = new(held.Start.Year, 1, 1);
-        LocalDate last = new(held.End.Year, 12, 31);
+        int days = Period.Between(first, new LocalDate(held.End.Year, 12, 31), PeriodUnits.Days).Days;
         LocalTime time = held.Start.TimeOfDay;
-        int days = Period.Between(first, last, PeriodUnits.Days).Days;
-        double At(LocalDateTime local) => Period.Between(first, local.Date, PeriodUnits.Days).Days;
-        LocalDateTime Date(double day) => first.PlusDays((int)double.Round(day)).At(time);
-        int stride = int.Max(1, days / 366);
-        Seq<double> stations = toSeq(Enumerable.Range(0, (days - 1) / stride + 1)).Map(index => (double)(index * stride)).Add(days);
         return SunTrack(window, Scale.Count.Within(0d, days),
-            Rail.Through(stations.Map(day => (day, placed(Date(day))))),
-            At, Date, []);
+            Interned.Of((Sky: sky, First: first, Days: days, Time: time, Stride: held.End.Year - held.Start.Year + 1), static key => Rail.Through(
+                toSeq(Enumerable.Range(0, (key.Days - 1) / key.Stride + 1)).Map(index => (double)index * key.Stride).Add(key.Days)
+                    .Map(day => (day, Sighted(key.Sky, Dated(key.First, key.Time, day)))))),
+            local => Period.Between(first, local.Date, PeriodUnits.Days).Days, day => Dated(first, time, day), []);
     }
+
+    private static Point3d Sighted((SunSite Site, Point3d Center, double Radius) sky, LocalDateTime local) => sky.Center + sky.Radius * sky.Site.Direction(sky.Site.InstantOf(local));
+
+    private static LocalDateTime Daytime(LocalDate date, double seconds)
+        => date.At(LocalTime.FromTicksSinceMidnight(long.Clamp((long)double.Round(seconds * NodaConstants.TicksPerSecond, MidpointRounding.ToEven), 0L, NodaConstants.TicksPerDay - 1)));
+
+    private static LocalDateTime Dated(LocalDate first, LocalTime time, double day) => first.PlusDays((int)double.Round(day, MidpointRounding.ToEven)).At(time);
 
     private static Widget SunTrack(Bound<SunWindow> window, Scale scale, Option<Rail> shaped,
         Func<LocalDateTime, double> read, Func<double, LocalDateTime> placed, Seq<Graduation> graduations)
@@ -181,7 +183,7 @@ public closed record Manipulators {
                 ScalarPoint.On(Plane, Half, Half), ScalarPoint.On(Plane, -Half, Half)) { Closed = true }) {
                 Role = WidgetRole.Sweep, Motions = [push],
             }
-                + new WidgetPart(new Primitive.Ruler(new Rail(new LineCurve(Plane.PointAt(Half, Half, Extent.T0),
+                + new WidgetPart(new Primitive.Ruler(new Rail(new Primitive.Path(Plane.PointAt(Half, Half, Extent.T0),
                     Plane.PointAt(Half, Half, Extent.T1)), Extent.T0, Extent.T1), Ladder(held)) {
                     Drawn = Some<(Scalar, Scalar)>((Extent.T0, held.Number())),
                 }) { Role = WidgetRole.Tick }

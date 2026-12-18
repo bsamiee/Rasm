@@ -3,7 +3,6 @@ using Arches.Masonry;
 using Arches.Profiles;
 using Arches.Widgets;
 using CsCheck;
-using Rhino.Geometry.Morphs;
 using Xunit;
 
 namespace Arches.Tests;
@@ -74,23 +73,40 @@ public sealed class ArchTests {
     }
 
     [Fact]
-    public void ReflectingAScaledArchExchangesFrontAndBackWithoutTurningTheCrownOrScalingStoneCounts()
-        => Gen.Int[2, 5].Select(Gen.Int[1, 3], Gen.Int[2, 7], ModelGrid.Offset).Sample(static (along, up, through, offset) => {
+    public void ReflectingAScaledRingKeepsTheMappedSpringingsAndPlacesTheDepthOnTheMappedSide()
+        => Gen.Int[2, 5].Select(Gen.Int[2, 7], ModelGrid.Offset).Sample(static (across, through, offset) => {
             ArchSpan span = ArchSpan.Validated(new(-3d, 1d, 4d), new(9d, 1d, 4d), Vector3d.ZAxis).ThrowIfFail();
+            ArchRing original = new(1d, 2d) { Count = 7, KeyWidth = 1.4, KeyProjection = 0.2, Joint = 0.015, LeftJamb = 0.15 };
             Arch arch = new(ArchShape.First(ArchType.Segmental).Risen(-0.25), span) {
-                Stilt = 0.7, Ring = new ArchRing(1d, 2d) { Count = 7, KeyWidth = 1.4, KeyProjection = 0.2, Joint = 0.015 },
+                Stilt = 0.7, Ring = original, Wall = new ArchWall(6d, 2d) { Source = Guid.NewGuid() },
             };
-            Transform motion = Transform.Translation(offset) * Transform.Scale(Plane.WorldXY, along, up, -through);
+            Transform motion = Transform.Translation(offset) * Transform.Scale(Plane.WorldXY, across, across, -through);
             Arch moved = Arch.Definition.Transformed(arch, motion).ThrowIfFail();
             ArchRing ring = moved.Ring.ToFin().ThrowIfFail();
-            RhinoHost.PointsClose(motion * new Point3d(-3d, 1d, 2d), moved.Span.Start, ModelGrid.Model.Absolute);
-            RhinoHost.PointsClose(motion * new Point3d(9d, 1d, 2d), moved.Span.End, ModelGrid.Model.Absolute);
-            RhinoHost.PointsClose(motion * new Point3d(3d, -2.7, 4d), moved.Top + moved.Inward * ring.Depth, ModelGrid.Model.Absolute);
-            Assert.Equal(up, ring.Crown, 1e-9);
-            Assert.Equal(0.2 * up, ring.KeyProjection, 1e-9);
-            Assert.Equal(0.015 * along, ring.Joint, 1e-9);
+            RhinoHost.PointsClose(motion * arch.Span.Start, moved.Span.Start, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(motion * arch.Span.End, moved.Span.End, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(motion * arch.AtDepth(original.Depth)(arch.Top), moved.AtDepth(ring.Depth)(moved.Top), ModelGrid.Model.Absolute);
+            Assert.Equal(across, ring.Crown, 1e-9);
+            Assert.Equal(0.2 * across, ring.KeyProjection, 1e-9);
+            Assert.Equal(0.015 * across, ring.Joint, 1e-9);
             Assert.Equal((7, 1.4), (ring.Count, ring.KeyWidth));
+            Assert.True(moved.Wall.IsNone);
         }, iter: 48);
+
+    [Fact]
+    public void InPlaneStretchRefusesCircularMasonryAndKeepsAnExactEllipticalSoffit() {
+        Arch outline = Springings.Semicircle;
+        Arch masonry = outline with { Ring = new ArchRing(1d, 2d) };
+        Transform stretch = Transform.Scale(Plane.WorldXY, 2d, 3d, 1d);
+        Expect.FailedReason(Arch.Definition.Transformed(masonry, stretch), ArchReason.ShapeChanged);
+
+        Arch transformed = Arch.Definition.Transformed(outline, stretch).ThrowIfFail();
+        Assert.Equal(ArchType.Elliptical, transformed.Shape.Type);
+        RhinoHost.PointsClose(stretch * outline.Span.Start, transformed.Span.Start, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(stretch * outline.Top, transformed.Top, ModelGrid.Model.Absolute);
+        Expect.FailedReason(Arch.Definition.Transformed(outline,
+            Transform.Shear(Plane.WorldXY, Vector3d.XAxis, Vector3d.XAxis + Vector3d.YAxis, Vector3d.ZAxis)), ArchReason.ShapeChanged);
+    }
 
     [Fact]
     public void AFlippedCenteredPlacementUsesTheFullTypedSpanAndCapsStoneDepthInMetres()
@@ -128,14 +144,14 @@ public sealed class ArchTests {
         }, iter: 24);
 
     [Fact]
-    public void AStretchAlongTheOpeningMovesTheFeetButLeavesTheMasonryAndCrownHeightAlone() {
-        Arch arch = new(ArchShape.First(ArchType.Parabolic), Springings.Span) { Stilt = 1d, Ring = new ArchRing(0.5, 2d) };
-        using StretchSpaceMorph stretch = new(new Point3d(-5d, 0d, 0d), new Point3d(5d, 0d, 0d), 16d) { Tolerance = ModelGrid.Model.Absolute };
-        Arch moved = Arch.Definition.Morphed.ToFin().ThrowIfFail()(arch, stretch).ThrowIfFail();
-        RhinoHost.PointsClose(new(-5d, 0d, 0d), moved.Span.Start, ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(new(11d, 0d, 0d), moved.Span.End, ModelGrid.Model.Absolute);
-        RhinoHost.PointsClose(new(3d, 6d, 0d), moved.Top, ModelGrid.Model.Absolute);
-        Assert.Equal(arch.Ring, moved.Ring);
+    public void AnAffineStretchKeepsAParabolicSoffitButADeviationFromAffineHasNoParameterTransport() {
+        Arch arch = new(ArchShape.First(ArchType.Parabolic), Springings.Span) { Stilt = 1d };
+        Transform stretch = Transform.Scale(Plane.WorldXY, 2d, 1d, 1d);
+        Arch moved = Arch.Definition.Transformed(arch, stretch).ThrowIfFail();
+        RhinoHost.PointsClose(stretch * arch.Span.Start, moved.Span.Start, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(stretch * arch.Span.End, moved.Span.End, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(stretch * arch.Top, moved.Top, ModelGrid.Model.Absolute);
+        Assert.True(Arch.Definition.Morphed.IsNone);
     }
 
     [Fact]
@@ -217,8 +233,8 @@ public sealed class ArchTests {
         ArchRail rail = ArchRail.Of(line).ThrowIfFail();
         Assert.Equal(1d, ArchRail.Division.On(rail, pier, capacity).ThrowIfFail().Span().ThrowIfFail());
         Expect.FailedReason(ArchRail.Division.On(rail, pier, capacity + 1), ArchReason.CurveShort);
-        Expect.FailedReason(Springings.Semicircle.Rowed(new ArchRow(int.MaxValue) { Rail = rail, Pier = Some(pier) }), ArchReason.CurveShort);
+        Expect.FailedReason(Springings.Semicircle.Rowed(new ArchRow(int.MaxValue) { Rail = rail, Pier = Some(pier) }), ArchReason.TooManyBays);
         ArchState state = new(Springings.Semicircle with { Row = new ArchRow { Rail = rail, Pier = Some(pier) } }, [], 1d);
-        Assert.Equal(capacity, ArchGuides.Bays.Domain(state).Nearest(int.MaxValue).At);
+        Assert.Equal(state.Arch.RowCapacity, ArchGuides.Bays.Domain(state).Nearest(int.MaxValue).At);
     }
 }

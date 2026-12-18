@@ -15,22 +15,38 @@ TEST_CASE_METHOD(test::Headless_document, "Closing a headless document retires o
     const auto retired = [&] {
         const test::Headless_document another;
         REQUIRE(another.ready());
-        CHECK(another.document != document);
-        CHECK(another.ownership.get() != ownership.get());
-        REQUIRE(another.document->AddPointObject(ON_3dPoint::Origin) != nullptr);
-        return another.ownership.get();
+        CHECK(another.document() != document());
+        CHECK(another.serial() != serial());
+        REQUIRE(another.document()->AddPointObject(ON_3dPoint::Origin) != nullptr);
+        return another.serial();
     }();
     CHECK(CRhinoDoc::FromRuntimeSerialNumber(retired) == nullptr);
-    CHECK(CRhinoDoc::FromRuntimeSerialNumber(ownership.get()) == document);
-    REQUIRE(document->AddPointObject(ON_3dPoint{1.0, 0.0, 0.0}) != nullptr);
+    CHECK(CRhinoDoc::FromRuntimeSerialNumber(serial()) == document());
+    REQUIRE(document()->AddPointObject(ON_3dPoint{1.0, 0.0, 0.0}) != nullptr);
+}
+
+TEST_CASE_METHOD(test::Headless_document, "A headless fixture observes a native close and worker creation leaves the live document intact", "[rhino][document]") {
+    REQUIRE(ready());
+    const test::Headless_document closed;
+    REQUIRE(closed.ready());
+    REQUIRE(CRhinoDoc::CloseDocument(closed.serial()));
+    CHECK(closed.document() == nullptr);
+    CHECK_FALSE(closed.ready());
+
+    CHECK(test::off_main_thread([this] {
+        const test::Headless_document on_worker;
+        return on_worker.serial() == CRhinoDoc::NullRuntimeSerialNumber && on_worker.document() == nullptr && !on_worker.ready() && document() == nullptr;
+    }));
+    CHECK(ready());
+    CHECK(CRhinoDoc::FromRuntimeSerialNumber(serial()) == document());
 }
 
 TEST_CASE_METHOD(test::Headless_document, "The save in progress is read only on Rhino's main thread", "[rhino][document]") {
     REQUIRE(ready());
     unsigned deliveries{};
     const rhino_rows rows{.context = &deliveries, .receive = [](void* context, const void*, std::size_t) static { ++*static_cast<unsigned*>(context); }};
-    CHECK(test::off_main_thread(rhino_document_write_read, ownership.get(), rows) == rhino_status_declined);
-    CHECK(rhino_document_write_read(ownership.get(), rows) == rhino_status_missing);
+    CHECK(test::off_main_thread(rhino_document_write_read, serial(), rows) == rhino_status_declined);
+    CHECK(rhino_document_write_read(serial(), rows) == rhino_status_missing);
     CHECK(deliveries == 0U);
 }
 

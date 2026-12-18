@@ -322,6 +322,8 @@ auto reflected() -> MTL4PipelineOptions* _Nonnull {
     return options;
 }
 
+auto color_target(const Render_draw& draw, std::size_t index) -> Color_target { return index < draw.targets.size() ? draw.targets[index] : Color_target{}; }
+
 template <typename Pipeline, std::invocable Make>
 auto cached(std::map<std::string, Pipeline, std::less<>>& held, const std::string& key, Make make) -> std::expected<Pipeline, Compute_error> {
     const auto found = held.find(key);
@@ -616,6 +618,18 @@ auto Compute_harness::device() const noexcept -> id<MTLDevice> _Nonnull { return
 
 auto Compute_harness::library() const noexcept -> id<MTLLibrary> _Nonnull { return state_->library; }
 
+auto Compute_harness::owns_pipeline(const Kernel& kernel, std::string_view key) const -> bool {
+    const std::scoped_lock lock{state_->compilation};
+    const auto found = state_->pipelines.find(key);
+    return found != state_->pipelines.end() && found->second == kernel.pipeline;
+}
+
+auto Compute_harness::owns_pipeline(const Compiled_draw& draw, std::string_view key) const -> bool {
+    const std::scoped_lock lock{state_->compilation};
+    const auto found = state_->render_pipelines.find(key);
+    return found != state_->render_pipelines.end() && found->second == draw.pipeline;
+}
+
 auto Compute_harness::buffer(NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error> {
     @autoreleasepool {
         return require(length != 0U && length <= state_->device.maxBufferLength, Compute_failure::buffer, "Shared buffer size is outside device limits").and_then([this, length] {
@@ -707,7 +721,6 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
         const auto kernel_pipeline = [&held](const Dispatch& dispatch) {
             return cached(held.pipelines, pipeline_key(dispatch), [&] {
                 return pipeline_descriptor(held.library, dispatch).and_then([&](MTL4ComputePipelineDescriptor* _Nonnull descriptor) {
-                    descriptor.options = reflected();
                     NSError* error = nil;
                     const auto made = [held.compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&error];
                     return present(made, Compute_failure::pipeline, std::format("Cannot create pipeline for {}", dispatch.entry), error);
@@ -717,7 +730,6 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
         const auto draw_pipeline = [&held](const Render_draw& draw, std::span<const MTLPixelFormat> formats) {
             return cached(held.render_pipelines, pipeline_key(draw, formats), [&] {
                 return pipeline_descriptor(held.library, draw, formats).and_then([&](MTL4RenderPipelineDescriptor* _Nonnull descriptor) {
-                    descriptor.options = reflected();
                     NSError* error = nil;
                     const auto made = [held.compiler newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&error];
                     return present(made, Compute_failure::pipeline, std::format("Cannot create render pipeline for {}+{}", draw.vertex_entry, draw.fragment_entry), error);
@@ -933,21 +945,32 @@ auto require(bool holds, Compute_failure kind, std::string detail, NSError* _Nul
 }
 
 auto pipeline_key(const Dispatch& dispatch) -> std::string {
-    const auto stitched = dispatch.stitched ? &*dispatch.stitched : nullptr;
-    const auto graph = stitched == nullptr ? std::string{} : std::format("{:?}|{:?}|{::?}", stitched->function_name, stitched->next_step, stitched->steps);
-    const auto constants = dispatch.constants | std::views::transform([](const Function_constant& constant) {
+    const auto graph = dispatch.stitched.transform([](const Stitched_graph& stitched) {
+        const auto advance = stitched.steps.size() > 1 ? std::string_view{stitched.next_step} : std::string_view{};
+        return std::format("{:?}|{:?}|{::?}", stitched.function_name, advance, stitched.steps);
+    }).value_or(std::string{});
+    const auto encoded = [](const Function_constant& constant) {
         return constant.value.visit([&constant]<typename Value>(const Value& value) {
             const auto payload = std::bit_cast<std::array<unsigned char, sizeof(Value)>>(value);
             return std::format("{}:{}={}", constant.index, std::to_underlying(scalar_type<Value>()), payload);
         });
-    });
-    return std::format("{:?}|{}|{}", dispatch.entry, graph, constants);
+    };
+    const auto key = [&](std::span<const Function_constant> constants) {
+        return std::format("{:?}|{}|{}", dispatch.entry, graph, constants | std::views::transform(encoded));
+    };
+    if (std::ranges::is_sorted(dispatch.constants, {}, &Function_constant::index)) {
+        return key(dispatch.constants);
+    }
+    auto ordered = dispatch.constants;
+    std::ranges::stable_sort(ordered, {}, &Function_constant::index);
+    return key(ordered);
 }
 
 auto pipeline_key(const Render_draw& draw, std::span<const MTLPixelFormat> color_formats) -> std::string {
     const auto formats = color_formats | std::views::transform([](MTLPixelFormat format) { return std::to_underlying(format); });
     const auto equation = [](const Blend_equation& held) { return std::array{std::to_underlying(held.source), std::to_underlying(held.destination), std::to_underlying(held.operation)}; };
-    const auto targets = draw.targets | std::views::transform([&equation](const Color_target& target) {
+    const auto targets = std::views::indices(color_formats.size()) | std::views::transform([&](std::size_t index) {
+        const auto target = color_target(draw, index);
         return std::format(
             "{}:{}", target.write_mask, target.blending | std::views::transform([&equation](const Blending& blending) { return std::array{equation(blending.rgb), equation(blending.alpha)}; }));
     });
@@ -957,6 +980,7 @@ auto pipeline_key(const Render_draw& draw, std::span<const MTLPixelFormat> color
 auto pipeline_descriptor(id<MTLLibrary> _Nonnull library, const Dispatch& dispatch) -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error> {
     return library_function(library, dispatch.entry).and_then([&](MTL4LibraryFunctionDescriptor* _Nonnull entry) -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error> {
         MTL4ComputePipelineDescriptor* const descriptor = [MTL4ComputePipelineDescriptor new];
+        descriptor.options = reflected();
         descriptor.computeFunctionDescriptor = specialized(entry, dispatch.constants);
         return dispatch.stitched ? stitched_function(library, *dispatch.stitched).transform([descriptor](MTL4StitchedFunctionDescriptor* _Nonnull stitched) {
             MTL4StaticLinkingDescriptor* const linking = [MTL4StaticLinkingDescriptor new];
@@ -972,11 +996,12 @@ auto pipeline_descriptor(id<MTLLibrary> _Nonnull library, const Render_draw& dra
     return library_function(library, draw.vertex_entry).and_then([&](MTL4LibraryFunctionDescriptor* _Nonnull vertex) {
         return library_function(library, draw.fragment_entry).transform([&](MTL4LibraryFunctionDescriptor* _Nonnull fragment) {
             MTL4RenderPipelineDescriptor* const descriptor = [MTL4RenderPipelineDescriptor new];
+            descriptor.options = reflected();
             descriptor.vertexFunctionDescriptor = vertex;
             descriptor.fragmentFunctionDescriptor = fragment;
             std::ranges::for_each(std::views::indices(color_formats.size()), [&](std::size_t at) {
                 MTL4RenderPipelineColorAttachmentDescriptor* const attachment = descriptor.colorAttachments[at];
-                const Color_target target = at < draw.targets.size() ? draw.targets[at] : Color_target{};
+                const auto target = color_target(draw, at);
                 attachment.pixelFormat = color_formats[at];
                 attachment.writeMask = target.write_mask;
                 std::ranges::for_each(target.blending, [attachment](const Blending& blending) {

@@ -224,6 +224,7 @@ public struct SurfaceLease: ~Copyable, Sendable {
     @ObservationIgnored weak var hostWindow: NSWindow?
     @ObservationIgnored private var laneRegistrars: [OverlayLane: ObservationRegistrar] = [:]
     @ObservationIgnored private var bandRegistrars: [OverlayBand: ObservationRegistrar] = [:]
+    @ObservationIgnored private var bandEntryCache: [OverlayBand: [(slotID: UUID, entry: OverlayEntry, state: OverlaySlotEntry)]] = [:]
     @ObservationIgnored private var canvasVersion: UInt64 = 0
     @ObservationIgnored private var laneVersion: UInt64 = 0
     @ObservationIgnored private var bandVersion: UInt64 = 0
@@ -291,9 +292,16 @@ public struct SurfaceLease: ~Copyable, Sendable {
 
     func entries(in band: OverlayBand) -> [(slotID: UUID, entry: OverlayEntry, state: OverlaySlotEntry)] {
         bandRegistrar(for: band).access(self, keyPath: \.bandVersion)
-        return reducerState.entriesWithSlots.compactMap { slot, state -> (slotID: UUID, entry: OverlayEntry, state: OverlaySlotEntry)? in
-            state.request.band == band && state.request.backend == .inWindow ? registrations[state.id].map { registration in (slot, registration.entry, state) } : nil
-        }.sorted { lhs, rhs in lhs.state.request.position < rhs.state.request.position }
+        return bandEntryCache[band]
+            ?? {
+                let resolved = reducerState.entriesWithSlots.compactMap { slot, state -> (slotID: UUID, entry: OverlayEntry, state: OverlaySlotEntry)? in
+                    state.request.band == band && state.request.backend == .inWindow ? registrations[state.id].map { registration in (slot, registration.entry, state) } : nil
+                }.sorted { lhs, rhs in
+                    lhs.state.request.position == rhs.state.request.position ? lhs.state.id.uuidString < rhs.state.id.uuidString : lhs.state.request.position < rhs.state.request.position
+                }
+                bandEntryCache[band] = resolved
+                return resolved
+            }()
     }
 
     func entry(for id: UUID) -> OverlayEntry? { registrations[id]?.entry }
@@ -328,6 +336,7 @@ public struct SurfaceLease: ~Copyable, Sendable {
 
     public func invalidate() {
         sleepGateTask.take()?.cancel()
+        bandEntryCache.removeAll()
         dispatch(.invalidate(now: clock.now))
     }
 
@@ -545,13 +554,16 @@ public struct SurfaceLease: ~Copyable, Sendable {
             let registration = registrations.removeValue(forKey: id)
             vetoTasks.removeValue(forKey: id)?.cancel()
             switch registration {
-            case let registration?: broadcast.yield(.finished(id: id, lane: registration.entry.lane, reason: outcome))
+            case let registration?:
+                bandEntryCache.removeValue(forKey: registration.entry.band)
+                broadcast.yield(.finished(id: id, lane: registration.entry.lane, reason: outcome))
             case nil: break
             }
         case .publishLane(let lane):
             laneVersion &+= 1
             laneRegistrar(for: lane).withMutation(of: self, keyPath: \.laneVersion) {}
         case .publishBand(let band):
+            bandEntryCache.removeValue(forKey: band)
             bandVersion &+= 1
             bandRegistrar(for: band).withMutation(of: self, keyPath: \.bandVersion) {}
         case .publishCanvas:

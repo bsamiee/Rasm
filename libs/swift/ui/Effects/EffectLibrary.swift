@@ -115,8 +115,8 @@ public enum EffectLibrary: Sendable {
         let exponent = Int.bitWidth - (min(span, max(1, reach ?? span)) - 1).leadingZeroBitCount
         let steps = exponent == 0 ? [] : (0..<exponent).reversed().map { Int32(1) << $0 } + [1]
         let count = min(steps.count + 1, 2)
-        let labels = try session.resources(of: JumpFlood.self, for: (width, height, count), in: graph) { () throws(RenderingError) in
-            try (0..<count).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Sint, label: "Effects.JumpFlood.\(index)") }
+        let labels = try session.resources(of: JumpFlood.self, for: (width, height, count), in: graph) { allocator throws(RenderingError) in
+            try (0..<count).map { index throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .rgba16Sint, label: "Effects.JumpFlood.\(index)") }
         }
         let passes = steps.enumerated().map { index, step in pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(step)]) }
         return (labels[0], passes, labels[passes.count % 2])

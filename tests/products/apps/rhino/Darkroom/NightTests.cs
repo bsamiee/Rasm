@@ -241,8 +241,8 @@ public sealed class NightTests(Fixtures fixtures) {
             select batch)).OnMainThread);
 
         Assert.True(stopped.RequireFailure().Is(Errors.Cancelled));
-        (SequenceNumber moment, DateTime first) = Assert.Single(await RhinoHost.RunAsync(KeptFrames.Written(entry.Id, KeptSize.Print).OnMainThread));
-        Assert.Equal(SequenceNumber.MinValue, moment);
+        KeptGeneration first = Assert.Single(await RhinoHost.RunAsync(KeptFrames.Index(entry.Id).OnMainThread));
+        Assert.Equal(SequenceNumber.MinValue, first.Moment);
         BatchProgress completed = await RhinoHost.RunAsync(Studio.DisableAutoSave.Bind(_ => night.Use(reopened =>
             from read in FilePublication.Read(checkpoint, QueueProgress.Codec)
             from saved in IO.lift(read.ToFin(Error.New("The interrupted run has no checkpoint")))
@@ -257,9 +257,9 @@ public sealed class NightTests(Fixtures fixtures) {
 
         Assert.Equal([1, 2], rendered);
         Assert.Equal(3L, completed.Completed);
-        (Option<DateTime> retained, Option<DateTime> replaced, Seq<Option<DocumentStamp>> stamps) = await RhinoHost.RunAsync((
-            from current in KeptFrames.Written(entry.Id, 0, KeptSize.Print)
-            from previous in KeptFrames.Written(entry.Id, 0, KeptSize.Print, KeptSlot.Previous)
+        (Option<KeptGeneration> retained, Option<KeptGeneration> replaced, Seq<Option<DocumentStamp>> stamps) = await RhinoHost.RunAsync((
+            from current in KeptFrames.At(entry.Id, 0)
+            from previous in KeptFrames.At(entry.Id, 0, KeptSlot.Previous)
             from saved in Seq(0, 1, 2).MapM(moment => KeptFrames.Stamp(entry.Id, moment, KeptSize.Print))
             select (current, previous, saved)).OnMainThread);
         Assert.Equal(Some(first), retained);

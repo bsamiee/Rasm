@@ -115,7 +115,7 @@ public struct DividedStack<Content: View>: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
 
     public init(axis: Axis = .vertical, spacing: CGFloat? = nil, @ContentBuilder content: () -> Content) {
         self.axis = axis

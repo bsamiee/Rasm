@@ -84,7 +84,7 @@ public struct Avatar<Artwork: View>: View {
     @Environment(\.theme) private var theme
     @Environment(\.avatarMetrics) private var metrics
     @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
     @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     private var sizing = AvatarSizing()
 

@@ -22,6 +22,7 @@ namespace Arches.Widgets;
 
 internal static class Construction {
     private static readonly ConditionalWeakTable<Arch, Lazy<(double Extent, double Top)>> s_extents = [];
+    private static readonly ConditionalWeakTable<Arch, Widget> s_settingOut = [];
     private static readonly ICache<(ArchShape Shape, Scale Rise), Seq<(double Rise, Complex Center)>> s_centers =
         new ConcurrentLruBuilder<(ArchShape, Scale), Seq<(double, Complex)>>().WithCapacity(64).WithAtomicGetOrAdd().Build();
 
@@ -60,7 +61,7 @@ internal static class Construction {
         WidgetPart foot = WidgetPart.Anchored(face.Origin);
         WidgetPart head = WidgetPart.Anchored(face.PointAt(0d, span));
         Option<DraftingAids> aids = Optional(state.Document.Views.ActiveView).Map(static view => DraftingAids.Current(view.ActiveViewport));
-        ArchIncrements increments = ArchIncrements.Current;
+        ArchIncrements increments = held.Increments;
         Scalar width = ScalarPoint.OnScreen(left).Distance(ScalarPoint.OnScreen(right));
         Scalar upright = ScalarPoint.OnScreen(foot).Distance(ScalarPoint.OnScreen(head));
         Scalar spacious = (width >= 105d) * (upright >= 56d);
@@ -113,7 +114,7 @@ internal static class Construction {
         Widget levels = held.Type.Focus.IsNone ? Levels(held, scale, rise) : Widget.Empty;
         Seq<WidgetPart> targets = levels.Parts.Filter(static part => part.Input is PartInput.Choose).Strict();
         Scalar preview = targets.Fold((Scalar)0d, static (any, part) => any.Max(new Scalar.StateWeight(part, WidgetStyleState.Hover, WidgetStyleState.Focused)));
-        Widget drawing = datums + levels + SettingOutOf(arch).While(1d - preview);
+        Widget drawing = datums + levels + s_settingOut.GetValue(arch, SettingOutOf).While(1d - preview);
         Seq<Handle> pulls = held.Reach.IsSome && !arch.Shape.Profile.Foiled && held.Type.Focus.IsNone
             ? CompassPulls(state, rise, scale, unit, follows)
             : [];

@@ -123,14 +123,22 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        let isMounted = unsafe window != nil
+        synchronizeFromItem()
+    }
+
+    override func layout() {
+        synchronizeFromItem()
+        super.layout()
+    }
+
+    func updateHighlight(_ highlighted: Bool) {
         switch item {
-        case let item?: synchronize(with: item, highlighted: isMounted && item.isHighlighted)
+        case let item?: synchronize(with: item, highlighted: highlighted)
         case nil: break
         }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
+    private func synchronizeFromItem() {
         switch item {
         case let item?:
             let isHighlighted =
@@ -139,14 +147,6 @@ struct HostedMenuCardContent<Label: View, Accessory: View>: View {
                 default: unsafe window != nil && item.isHighlighted
                 }
             synchronize(with: item, highlighted: isHighlighted)
-        case nil: break
-        }
-        super.draw(dirtyRect)
-    }
-
-    func updateHighlight(_ highlighted: Bool) {
-        switch item {
-        case let item?: synchronize(with: item, highlighted: highlighted)
         case nil: break
         }
     }

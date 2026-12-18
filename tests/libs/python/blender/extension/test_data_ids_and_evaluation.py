@@ -4,13 +4,14 @@ from pathlib import Path
 
 import bpy
 from expression import NOTHING, Ok, Some
-from mathutils import Vector
+from mathutils import Matrix, Vector
 import numpy
 import PyOpenColorIO
 import pytest
 
 from rasm.blender.data import aspect, Change, Handle, Handler, hit, holder, IdName, instances, meshed, normalized, Refusal, retained, Tag, Update, written
 from rasm.blender_host.bench.devices import configure_cycles_cpu
+from rasm.blender_host.bench.scenes import digest_scene_geometry
 from rasm.blender_host.plugin import Registered
 from rasm.records import Reason
 from rasm.testing import refused, settled
@@ -27,6 +28,48 @@ def _cube_object(scene: bpy.types.Scene, name: str = "UnitCube") -> bpy.types.Ob
     obj = bpy.data.objects.new(name, mesh)
     scene.collection.objects.link(obj)
     return obj
+
+
+def test_scene_geometry_digest_tracks_mesh_binding(scene: bpy.types.Scene) -> None:
+    """Replacing one instance's mesh with a geometrically identical copy changes the fingerprint."""
+    cube = _cube_object(scene)
+    mesh = cube.data
+    assert isinstance(mesh, bpy.types.Mesh)
+    instance = bpy.data.objects.new("Instance", mesh)
+    scene.collection.objects.link(instance)
+    shared = digest_scene_geometry(scene)
+
+    instance.data = mesh.copy()
+    assert digest_scene_geometry(scene) != shared
+
+    instance.data = mesh
+    assert digest_scene_geometry(scene) == shared
+
+
+def test_scene_geometry_digest_tracks_parent_and_placement(scene: bpy.types.Scene) -> None:
+    """Parenting and a parent-relative offset both register before dependency graph evaluation."""
+    cube = _cube_object(scene)
+    pivot = bpy.data.objects.new("Pivot", None)
+    scene.collection.objects.link(pivot)
+    unparented = digest_scene_geometry(scene)
+
+    cube.parent = pivot
+    parented = digest_scene_geometry(scene)
+    assert parented != unparented
+
+    cube.matrix_parent_inverse = Matrix.Translation((2**-22, 0.0, 0.0))
+    assert digest_scene_geometry(scene) != parented
+
+
+def test_scene_geometry_digest_tracks_loose_edges(scene: bpy.types.Scene) -> None:
+    """A wire endpoint change registers even with unchanged vertices and no polygons."""
+    mesh = bpy.data.meshes.new("Wire")
+    mesh.from_pydata([(0, 0, 0), (2, 0, 0), (0, 4, 0)], [(0, 1)], [])
+    scene.collection.objects.link(bpy.data.objects.new("Wire", mesh))
+    original = digest_scene_geometry(scene)
+
+    mesh.edges[0].vertices = (0, 2)
+    assert digest_scene_geometry(scene) != original
 
 
 def test_handle_survives_undo_and_resolves_embedded_node_trees(scene: bpy.types.Scene) -> None:

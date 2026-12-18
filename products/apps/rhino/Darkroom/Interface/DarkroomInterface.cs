@@ -20,6 +20,7 @@ using Rasm.UI.Parts;
 using Rasm.UI.Styling;
 using Rhino;
 using SkiaSharp;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
@@ -29,6 +30,8 @@ namespace Darkroom.Interface;
 internal static class DarkroomInterface {
     private static readonly StyleRole s_search = new();
     private static readonly StyleRole s_render = new(StyleRole.Button);
+    private static readonly StyleSheet s_dock = Rules(Inked(Fraction.MaxValue));
+    private static readonly StyleSheet s_tintedDock = Rules(new ColorValue.Hue(PaletteHue.Accent));
 
     internal static TimingCurve.Eased Move { get; } = new(NodaTime.Duration.FromMilliseconds(460), Easing.Validated(0.22d, 0.8d, 0.24d, 1d).ThrowIfFail());
 
@@ -99,8 +102,7 @@ internal static class DarkroomInterface {
         Dropped = Some<Func<DarkroomState, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (room, files) =>
             files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(room.Taking)),
         Theme = static host => host with {
-            Palette = host.Palette with { Accent = host.Palette.Ink },
-            Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(Rules),
+            Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(s_dock),
             Metrics = host.Metrics with { Control = 30f, Stated = [(Gap.Row, 0f), (Gap.Inner, 3f), (Gap.Group, 10f), (Gap.Float, 8f), (Gap.Inset, 6f)] },
             TypeScale = host.TypeScale with {
                 Stated = host.TypeScale.Stated
@@ -113,15 +115,16 @@ internal static class DarkroomInterface {
                 Tone = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(160), Move.Easing),
                 Move = Move,
             },
-            Tiers = host.Tiers.Map(static (tier, style) => tier == Tier.Strip || tier == Tier.Tag || tier == Tier.Card
-                ? new TierStyle(DarkroomPanes.Glass, style.Inset) {
-                    Surface = new Unicolour("#181718"),
-                    LightSurface = new Unicolour("#FCFCFC"),
-                    LightOpacity = Fraction.Create(0.695f),
-                    Most = Fraction.Create(0.875f),
-                    Least = Fraction.Create(0.535f),
+            Tiers = host.Tiers.Map((tier, style) => tier == Tier.Strip || tier == Tier.Tag || tier == Tier.Card
+                ? style with {
+                    Backdrop = DarkroomPanes.Glass,
+                    Surface = Some(new Unicolour(ColourSpace.Rgb, 24d / byte.MaxValue)),
+                    LightSurface = Some(new Unicolour(ColourSpace.Rgb, 252d / byte.MaxValue)),
+                    LightOpacity = Fraction.Create(0.62f),
+                    Most = Fraction.Create(0.8f),
+                    Least = Fraction.Create(0.42f),
                 }
-                : style),
+                : tier == Tier.Panel ? style with { AccentFloor = host.Palette.Dark ? 8.5d : 4.6d } : style),
         },
     };
 
@@ -132,6 +135,9 @@ internal static class DarkroomInterface {
         CultureInfo culture = form.State.Format.Culture;
         bool look = page.Key == Picture;
         bool finding = search.Value.Value.IsSome;
+        Option<Angle> accent = form.State.Targets.Head.Bind(static room => room.Picture.Accent)
+            .Filter(_ => !form.State.Held.Exists(static key => key.Within(LightPoint.Warmth.Key)
+                || key.Within(LightPoint.Kelvin.Key) || key.Within(LightPoint.Tint.Key)));
         bool layers = look && !finding && form.State.Targets.Head.Exists(static room =>
             !room.RenderingPreview && !room.Walking && room.Picture.Frame.IsSome && room.View.Held<PictureTool.Layers>().IsSome);
         bool field = look && !layers && form.State.Targets.Head.Exists(room => !room.RenderingPreview && room.View.Naming.IsNone
@@ -164,7 +170,7 @@ internal static class DarkroomInterface {
         }).IfNone(static () => new View.Layers());
         return new View.Flex(PhysicalAxis.Vertical, rail, body with { Key = page.Key }) {
             Gap = Gap.Group,
-            Style = new(StyleRole.Panel),
+            Style = new(StyleRole.Panel) { Tint = accent, Rules = accent.IsSome ? s_tintedDock : StyleSheet.Empty },
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = page.Name },
         }.Grown();
     }
@@ -181,7 +187,7 @@ internal static class DarkroomInterface {
                     .Map(room => EffectRows.Submit(room, search.Value, text, culture)).IfNone(unitIO)),
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
             },
-            .. search.Value.Value.Filter(static text => text.Length == 0).Map<View>(_ => new View.Layers {
+            .. search.Value.Value.Map<View>(_ => new View.Layers {
                 Style = new(StyleRole.Dismiss),
                 BoxSizing = new BoxSizing(close, close),
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = dismiss },
@@ -245,66 +251,74 @@ internal static class DarkroomInterface {
 
     internal static ColorValue.Ink Inked(Fraction opacity) => new(Ink.Strong) { Alpha = opacity };
 
-    private static StyleSheet Rules {
-        get {
-            Metric.Points none = new(0f);
-            ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(StyleLength.Inset, none), (StyleLength.Gap, none), (StyleLength.Extent, none)] };
-            ColorValue ink = new ColorValue.Ink(Ink.Strong);
-            ViewStyle chosen = new() {
-                Fills = Seq<Material>(new Material.Solid(ink)),
-                Shape = new Shape.Placed(new Shape.Rounded(), new SKRect(0f, 0.95f, 1f, 1f)),
-                Text = ink,
-            };
-            ViewStyle focus = new() { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.084f)))) };
-            ViewStyle renderEdge = new() { Strokes = Seq(new Stroke(ink)) };
-            ColorValue warning = new ColorValue.Hue(PaletteHue.Failed);
-            ViewStyle remove = new() {
-                Text = Inked(Fraction.Create(0.92f)),
-                Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
-                Lengths = [
-                    (StyleLength.Radius, new Metric.Points(5f)), (StyleLength.Stroke, new Metric.Points(1f)),
-                    (StyleLength.Extent, new Metric.Points(27f)), (StyleLength.Icon, new Metric.Points(14f)),
-                    (StyleLength.Gap, new Metric.Points(5f)), (StyleLength.Inset, new Metric.Points(6f)),
+    private static StyleSheet Rules(ColorValue accent) {
+        Metric.Points none = new(0f);
+        ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(StyleLength.Inset, none), (StyleLength.Gap, none), (StyleLength.Extent, none)] };
+        ColorValue ink = new ColorValue.Ink(Ink.Strong);
+        ViewStyle chosen = new() {
+            Fills = Seq<Material>(new Material.Solid(accent)),
+            Shape = new Shape.Placed(new Shape.Rounded(), new SKRect(0f, 0.95f, 1f, 1f)),
+            Text = accent,
+            States = [(StyleState.WithoutColor, ViewStyle.Unpainted with {
+                Fills = Seq<Material>(new Material.Solid(ink)), Text = ink,
+            })],
+        };
+        ViewStyle focus = new() { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.084f)))) };
+        ViewStyle renderEdge = new() { Strokes = Seq(new Stroke(ink)) };
+        ViewStyle focused = new() {
+            Shape = new Shape.Rounded(),
+            Fills = Seq<Material>(),
+            Strokes = Seq(new Stroke(accent)),
+            Lengths = [(StyleLength.Stroke, new Metric.Stems(1f)), (StyleLength.Radius, new Metric.Points(4f))],
+            States = [(StyleState.WithoutColor, renderEdge)],
+        };
+        ColorValue warning = new ColorValue.Hue(PaletteHue.Failed);
+        ViewStyle remove = new() {
+            Text = Inked(Fraction.Create(0.92f)),
+            Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
+            Lengths = [
+                (StyleLength.Radius, new Metric.Points(5f)), (StyleLength.Stroke, new Metric.Points(1f)),
+                (StyleLength.Extent, new Metric.Points(27f)), (StyleLength.Icon, new Metric.Points(14f)),
+                (StyleLength.Gap, new Metric.Points(5f)), (StyleLength.Inset, new Metric.Points(6f)),
+            ],
+            States = [(StyleState.Hovered, ViewStyle.Unpainted with { Text = warning, Strokes = Seq(new Stroke(warning)) })],
+        };
+        return new([
+            (StyleRole.Panel, new ViewStyle {
+                Lengths = [(StyleLength.Inset, new Metric.Points(16f)), (StyleLength.Icon, new Metric.Points(16f))],
+                Within = [
+                    (StyleRole.TabList, clear with { Lengths = [(StyleLength.Gap, Gap.Inner)] }),
+                    (StyleRole.Tab, clear with {
+                        Text = new ColorValue.Ink(Ink.Soft),
+                        Lengths = [(StyleLength.Inset, Gap.Inset)],
+                        States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Focused, focused)],
+                    }),
+                    (StyleRole.ListRow, clear with { States = [(StyleState.Chosen, clear), (StyleState.Hovered, clear)] }),
+                    (StyleRole.Button, clear with {
+                        Lengths = [(StyleLength.Inset, new Metric.Points(3f)), (StyleLength.Icon, new Metric.Points(16f))],
+                        States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Focused, focused), (StyleState.Destructive, remove)],
+                    }),
+                    (s_render, clear with {
+                        Text = ink,
+                        Face = new() { Weight = SKFontStyleWeight.Medium },
+                        Shape = new Shape.Rounded(),
+                        Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
+                        Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Stroke, new Metric.Points(1f))],
+                        States = [
+                            (StyleState.Hovered, renderEdge), (StyleState.Focused, focused), (StyleState.MoreContrast, renderEdge),
+                            (StyleState.Pressed, renderEdge with { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.145f)))) }),
+                        ],
+                    }),
+                    (s_search, new ViewStyle {
+                        Shape = new Shape.Capsule(),
+                        Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.052f)))),
+                        Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
+                        States = [(StyleState.HoverWithin, focus), (StyleState.FocusWithin, focused with { Shape = new Shape.Capsule(), Fills = focus.Fills })],
+                        Within = [(StyleRole.Field, clear with { States = [(StyleState.FocusWithin, clear)] })],
+                    }),
                 ],
-                States = [(StyleState.Hovered, ViewStyle.Unpainted with { Text = warning, Strokes = Seq(new Stroke(warning)) })],
-            };
-            return new([
-                (StyleRole.Panel, new ViewStyle {
-                    Lengths = [(StyleLength.Inset, new Metric.Points(16f)), (StyleLength.Icon, new Metric.Points(16f))],
-                    Within = [
-                        (StyleRole.TabList, clear with { Lengths = [(StyleLength.Gap, Gap.Inner)] }),
-                        (StyleRole.Tab, clear with {
-                            Text = new ColorValue.Ink(Ink.Soft),
-                            Lengths = [(StyleLength.Inset, Gap.Inset)],
-                            States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Focused, renderEdge)],
-                        }),
-                        (StyleRole.ListRow, clear with { States = [(StyleState.Chosen, clear), (StyleState.Hovered, clear)] }),
-                        (StyleRole.Button, clear with {
-                            Lengths = [(StyleLength.Inset, new Metric.Points(3f)), (StyleLength.Icon, new Metric.Points(16f))],
-                            States = [(StyleState.Hovered, focus), (StyleState.Chosen, chosen), (StyleState.Destructive, remove)],
-                        }),
-                        (s_render, clear with {
-                            Text = ink,
-                            Face = new() { Weight = SKFontStyleWeight.Medium },
-                            Shape = new Shape.Rounded(),
-                            Strokes = Seq(new Stroke(Inked(Fraction.Create(0.31f)))),
-                            Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Stroke, new Metric.Points(1f))],
-                            States = [
-                                (StyleState.Hovered, renderEdge), (StyleState.MoreContrast, renderEdge),
-                                (StyleState.Pressed, renderEdge with { Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.145f)))) }),
-                            ],
-                        }),
-                        (s_search, new ViewStyle {
-                            Shape = new Shape.Capsule(),
-                            Fills = Seq<Material>(new Material.Solid(Inked(Fraction.Create(0.052f)))),
-                            Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
-                            States = [(StyleState.HoverWithin, focus), (StyleState.FocusWithin, focus)],
-                            Within = [(StyleRole.Field, clear with { States = [(StyleState.FocusWithin, clear)] })],
-                        }),
-                    ],
-                }),
-            ]);
-        }
+            }),
+        ]);
     }
 }
 

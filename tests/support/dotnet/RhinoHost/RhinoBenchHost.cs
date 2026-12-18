@@ -15,6 +15,8 @@ public static class RhinoBenchHost {
 
         internal CancellationToken Token => _environment.Token;
 
+        internal T Run<T>(IO<T> work) => RhinoBenchHost.Run(IO.liftVAsync(() => RanAsync(work, cancellation)));
+
         internal IO<T> Within<T>(IO<T> work) => work.Scoped(Some(_environment));
 
         internal IO<Unit> Released => IO.lift(_environment.DisposeResources).OnMainThread.Ensuring(IO.lift(cancellation.Dispose));
@@ -25,6 +27,10 @@ public static class RhinoBenchHost {
 
     private static async ValueTask<T> RanAsync<T>(IO<T> effect, CancellationToken cancellationToken) {
         using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        return await RanAsync(effect, cancellation).ConfigureAwait(false);
+    }
+
+    private static async ValueTask<T> RanAsync<T>(IO<T> effect, CancellationTokenSource cancellation) {
         using EnvIO environment = EnvIO.New(token: cancellation.Token, source: cancellation);
         return await effect.RunAsync(environment).ConfigureAwait(false);
     }
@@ -35,8 +41,7 @@ public static class RhinoBenchHost {
 
     public static IO<Unit> Native => RhinoProcess.Native.OnMainThread;
 
-    internal static (T Value, Scope Scope) OpenSession<T>(IO<T> setup, Action<T, CancellationToken>? validate = null,
-        CancellationToken cancellationToken = default) {
+    internal static (T Value, Scope Scope) OpenSession<T>(CancellationToken cancellationToken, IO<T> setup, Action<T, CancellationToken>? validate = null) {
         Scope scope = new(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
         try {
             T value = Run(scope.Within(setup.OnMainThread));
@@ -60,7 +65,6 @@ public static class RhinoBenchHost {
 
     internal static IO<RhinoDoc> HeadlessDocument
         => Scopes.Acquired(RhinoProcess.Opened(RhinoMode.Headless), RhinoProcess.Closed).OnMainThread;
-
 }
 
 internal static partial class RhinoProcess {

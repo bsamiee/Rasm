@@ -30,9 +30,11 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
     public WidgetStyleSheet StyleSheet { get; init; } = WidgetStyleSheet.Empty;
     public bool Output { get; init; }
     internal Seq<(Guid View, System.Drawing.RectangleF Bounds, StateEdit Close)> Menus { get; init; }
-    internal Seq<(object Identity, Func<Widget> Show)> Samples { get; init; }
+    internal Seq<(object Identity, IO<Widget> Show)> Samples { get; init; }
 
     public static Widget Empty { get; } = new();
+
+    public static Widget Deferred(object identity, IO<Widget> draw) => new() { Samples = [(identity, draw)] };
 
     public static implicit operator Widget(WidgetPart part) => new(part);
 
@@ -58,7 +60,7 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
 
     private Widget In(Guid viewport) => this with {
         Parts = Parts.Map(part => part with { Viewport = Some(viewport) }).Strict(),
-        Samples = Samples.Map<(object Identity, Func<Widget> Show)>(sample => ((viewport, sample.Identity), () => sample.Show().In(viewport))).Strict(),
+        Samples = Samples.Map<(object Identity, IO<Widget> Show)>(sample => ((viewport, sample.Identity), sample.Show.Map(drawn => drawn.In(viewport)))).Strict(),
     };
 
     public Widget Under(params Seq<Motion> motions) => this with { Parts = Parts.Map(part => part with { Motions = motions + part.Motions }).Strict() };
@@ -211,7 +213,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     public WidgetNeeds Requirements { get; init; }
     public Option<(TimingCurve Leave, Func<TState, TState, Widget> Draw)> Echo { get; init; }
     public Option<Func<WidgetState<TState>, Transform, RhinoViewport, Widget>> Transforming { get; init; }
-    public TimeProvider Clock { get; init; } = TimeProvider.System;
+    public required TimeProvider Clock { get; init; }
 
     public WidgetDefinition(Seq<Handle<TState>> handles) : this(state => Monoid.combine(handles.Map(handle => handle.In(state)))) { }
 
@@ -353,17 +355,14 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            let drawn = Pressed(resolved, source.Held)
            select (drawn with { Parts = drawn.Parts.Strict() }, state);
 
-    private static IO<Unit> Observed(WidgetSource<TState>.State source, MouseEvent mouse) {
-        return mouse.Kind switch {
+    private static IO<Unit> Observed(WidgetSource<TState>.State source, MouseEvent mouse)
+        => mouse.Kind switch {
             MouseEventKind.Leave => source.Pointer.SwapIO(last => last.Filter(point => mouse.Sample.Exists(at => point.Viewport != at.Viewport))).Map(unit),
             MouseEventKind.Move or MouseEventKind.Down or MouseEventKind.Up or MouseEventKind.DoubleClick or MouseEventKind.Enter or MouseEventKind.Hover =>
-                source.Pointer.SwapMaybeIO(last => {
-                    Option<(Guid Viewport, Point2d Client)> current = mouse.Sample.Map(static at => (at.Viewport, new Point2d(at.Client.X, at.Client.Y)));
-                    return Conversions.Present(last != current, current);
-                }).Map(unit),
+                source.Pointer.SwapMaybeIO(last => Some(mouse.Sample.Map(static at => (at.Viewport, Client: new Point2d(at.Client.X, at.Client.Y))))
+                    .Filter(current => current != last)).Map(unit),
             MouseEventKind.EndMove or MouseEventKind.EndDown or MouseEventKind.EndUp => unitIO,
         };
-    }
 
     private static Widget Pressed(Widget widget, Option<Key> key)
         => key.Match(
@@ -389,7 +388,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from cached in builds.Made.ValueIO
            let displayed = widget.Samples.Fold(widget, (current, sample) => cached.Find(sample.Identity).Map(product => current + product.Preview).IfNone(current))
            let shapes = displayed.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Built))
-           let jobs = widget.Samples.Map(static sample => (sample.Identity, Work: IO.lift(() => (Shapes: Seq<GeometryBase>(), Preview: sample.Show()))))
+           let jobs = widget.Samples.Map(static sample => (sample.Identity, Work: sample.Show.Map(static drawn => (Shapes: Seq<GeometryBase>(), Preview: drawn))))
                + shapes.Map(built => (built.Identity, Work: built.Make(new Conditions(tolerances) { Fidelity = Fidelity.Draft })
                    .Map(static made => (Shapes: made, Preview: Widget.Empty))))
            let wanted = toSeq(jobs.DistinctBy(static job => job.Identity))

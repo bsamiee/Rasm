@@ -68,6 +68,9 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
         let transform: CATransform3D
         let pacer: FramePacer
         let anchorAtTop: Bool
+        let final: SurfaceTransitionSample
+        let onComplete: (@MainActor () -> Void)?
+        var dynamicsState: SecondOrderDynamics.State<AnimatablePair<Double, Double>>
         var scale: CGFloat
     }
 
@@ -84,6 +87,20 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
         }
     }
 
+    func updateActivity(_ activity: RenderActivity) {
+        switch (active, activity) {
+        case (let transition?, .paused):
+            let window = transition.window
+            let final = transition.final
+            let completion = transition.onComplete
+            cancel()
+            window?.alphaValue = min(max(final.opacity, 0), 1)
+            completion?()
+        case (let transition?, _): transition.pacer.updateActivity(activity)
+        case (nil, _): break
+        }
+    }
+
     func stage(_ window: NSWindow, for configuration: SurfaceTransitionConfiguration) {
         switch active?.window {
         case let current? where current === window: break
@@ -91,18 +108,29 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
         }
     }
 
-    func animate(window: NSWindow?, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, anchorAtTop: Bool = false, onComplete: (@MainActor () -> Void)? = nil) {
-        let interruption = window.flatMap { window in active.flatMap { $0.window === window ? SurfaceTransitionSample(opacity: window.alphaValue, scale: $0.scale) : nil } }
+    func animate(
+        window: NSWindow?, phase: SurfaceTransitionPhase, configuration: SurfaceTransitionConfiguration, activity: RenderActivity = .active, anchorAtTop: Bool = false,
+        onComplete: (@MainActor () -> Void)? = nil
+    ) {
+        let interruption = window.flatMap { window in active.flatMap { current in current.window === window ? current.dynamicsState : nil } }
         cancel()
 
         let duration = configuration.duration(for: phase)
         let final = configuration.sample(phase: phase, progress: 1)
 
-        switch (window, duration > 0 ? window.flatMap { $0.screen ?? NSScreen.main } : nil) {
+        switch (window, duration > 0 && !activity.isPaused ? window.flatMap { $0.screen ?? NSScreen.main } : nil) {
         case (let window?, let screen?):
-            let initial = interruption ?? configuration.sample(phase: phase, progress: 0)
-            let id = UUID()
+            let initialSample =
+                interruption.map { previous in SurfaceTransitionSample(opacity: min(max(previous.position.first, 0), 1), scale: CGFloat(max(0.01, previous.position.second))) }
+                ?? configuration.sample(phase: phase, progress: 0)
             let start = CACurrentMediaTime()
+            let target = AnimatablePair(final.opacity, Double(final.scale))
+            let initialPosition = AnimatablePair(initialSample.opacity, Double(initialSample.scale))
+            let initialVelocity = interruption?.velocity ?? .zero
+            let parameters = SecondOrderDynamicsParameters(frequency: max(1.0, 0.9 / duration), damping: 1.0, response: 0) ?? .snappy
+            let dynamics = SecondOrderDynamics(parameters: parameters)
+            let initialState = SecondOrderDynamics.State(position: initialPosition, velocity: initialVelocity, at: start, target: target)
+            let id = UUID()
             let content = window.contentView
             content?.wantsLayer = true
             let layer = content?.layer
@@ -110,21 +138,29 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
             let pacer = FramePacer { [weak self, weak window] tick in
                 switch (self, window) {
                 case (let animator?, let window?) where animator.active?.id == id:
-                    let progress = min(max((tick.targetTimestamp - start) / duration, 0), 1)
-                    let elapsed = configuration.curve.value(at: progress)
-                    animator.apply(initial.interpolated(toward: final, fraction: elapsed), to: window)
-                    switch progress {
-                    case 1...:
+                    let current = animator.active?.dynamicsState ?? initialState
+                    let next = dynamics.sample(target: target, at: tick.targetTimestamp, from: current)
+                    let clampedOpacity = min(max(next.position.first, 0), 1)
+                    let clampedScale = CGFloat(max(0.01, next.position.second))
+                    animator.active?.dynamicsState = next
+                    animator.apply(SurfaceTransitionSample(opacity: clampedOpacity, scale: clampedScale), to: window)
+                    let finished = next.isAtRest || (tick.targetTimestamp - start) >= max(duration * 2.5, 0.05)
+                    switch finished ? Optional(onComplete) : nil {
+                    case let completion?:
                         animator.cancel()
-                        onComplete?()
-                    default: break
+                        window.alphaValue = min(max(final.opacity, 0), 1)
+                        completion?()
+                    case nil: break
                     }
                 case (let animator?, nil) where animator.active?.id == id: animator.cancel()
                 default: break
                 }
             }
-            active = Transition(id: id, window: window, layer: layer, transform: transform, pacer: pacer, anchorAtTop: anchorAtTop, scale: initial.scale)
-            apply(initial, to: window)
+            pacer.updateActivity(activity)
+            active = Transition(
+                id: id, window: window, layer: layer, transform: transform, pacer: pacer, anchorAtTop: anchorAtTop, final: final, onComplete: onComplete, dynamicsState: initialState,
+                scale: initialSample.scale)
+            apply(initialSample, to: window)
             pacer.attach(to: screen)
 
         default:
@@ -161,10 +197,6 @@ package struct SurfaceTransitionSample: Equatable, Sendable {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceTransitionSample {
-    fileprivate func interpolated(toward end: Self, fraction: Double) -> Self { Self(opacity: opacity + (end.opacity - opacity) * fraction, scale: scale + (end.scale - scale) * CGFloat(fraction)) }
-}
 
 extension SurfaceTransitionConfiguration {
     func sample(phase: SurfaceTransitionPhase, progress: Double) -> SurfaceTransitionSample {

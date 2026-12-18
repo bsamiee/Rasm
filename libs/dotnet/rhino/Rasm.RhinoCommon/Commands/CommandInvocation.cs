@@ -15,6 +15,7 @@ public enum InvocationMode {
 }
 
 public enum AdmissionLimit {
+    AdmissionOnly,
     QueuedOutsideScriptRunner,
     MenuScriptQueued,
     ChainedMacro,
@@ -46,94 +47,88 @@ public static class CommandInvocation {
 
     public static IO<Unit> Admit(RhinoDoc doc, Macro macro, Option<string> display = default, bool echo = false)
         => IO.lift(() => macro.Admit()).Bind(text => IO.lift(() =>
-            from open in OpenDocument(doc)
-            from accepted in Submit(open, macro, text, display, echo)
-            select unit).OnMainThread);
+            OpenDocument(doc).Bind(open => Submit(open, macro, text, display, echo))).OnMainThread);
 
     public static IO<Result> Execute(RhinoDoc doc, string commandName, bool scripted = false)
         => IO.lift(() => ScriptValue.Token(commandName)).Bind(name => Serialized((
             from open in IO.lift(() => OpenDocument(doc))
-            let serial = open.RuntimeSerialNumber
             let resolved = Conversions.Present(Command.LookupCommandId(name, searchForEnglishName: true))
             from runnable in IO.lift(() => Fault.Unless(
                 !Command.InCommand() || resolved.Exists(static id => Command.GetCommandStyle(id).HasFlag(Style.Transparent)),
                 RhinoReason.Unavailable, name))
-            from closed in atomIO(value: false)
-            from watching in DocumentEvents.Closing.In(open).Subscribe(_ => ignore(closed.Swap(static _ => true)))
-            from result in IO.lift(() => ExecuteCommand(open, (scripted ? "_-" : "_") + name, name))
-            from alive in IO.lift(() => Fault.Unless(!closed.Value, RhinoReason.Unavailable, serial))
-            select result).Bracket().OnMainThread));
+            from result in RunDirect(open, open.RuntimeSerialNumber, name, scripted)
+            select result).OnMainThread));
 
     public static IO<InvocationOutcome> Invoke(
         RhinoDoc doc, Macro macro, Option<string> display = default, bool echo = false, InvocationMode mode = InvocationMode.Correlate)
-        => (from validMode in IO.lift(() => Conversions.Known(mode))
-            from text in IO.lift(() => macro.Admit())
-            from outcome in validMode switch {
+        => IO.lift(() => (Conversions.Known(mode), macro.Admit()).Apply(static (validMode, text) => (Mode: validMode, Text: text)).As())
+            .Bind(checkedCall => checkedCall.Mode switch {
                 InvocationMode.Admit => (
                     from open in IO.lift(() => OpenDocument(doc))
                     let serial = open.RuntimeSerialNumber
                     let resolved = Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true))
-                    from accepted in IO.lift(() => Submit(open, macro, text, display, echo))
-                    let limit = LimitOf(macro, resolved, inScriptRunner: Command.InScriptRunnerCommand())
-                        .IfNone(AdmissionLimit.QueuedOutsideScriptRunner)
+                    from accepted in IO.lift(() => Submit(open, macro, checkedCall.Text, display, echo))
+                    let limit = LimitOf(macro, resolved, Command.InScriptRunnerCommand()).IfNone(AdmissionLimit.AdmissionOnly)
                     select (InvocationOutcome)new InvocationOutcome.Admitted(resolved, serial, limit)).OnMainThread,
-                InvocationMode.Correlate => Serialized(Correlated(doc, macro, text, display, echo)),
-            }
-            select outcome);
+                InvocationMode.Correlate => Serialized((
+                    from open in IO.lift(() => OpenDocument(doc))
+                    let serial = open.RuntimeSerialNumber
+                    let resolved = Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true))
+                    let route = RouteFor(macro, resolved)
+                    from outcome in route switch {
+                        Route.Direct { TargetId: var targetId } => RunDirect(open, serial, macro.Command, macro.Scripted)
+                            .Map<InvocationOutcome>(result => new InvocationOutcome.Completed(targetId, serial, result)),
+                        Route.Admitted { TargetId: var targetId, Limit: var limit } => IO.lift(() => Submit(open, macro, checkedCall.Text, display, echo))
+                            .Map(_ => (InvocationOutcome)new InvocationOutcome.Admitted(targetId, serial, limit)),
+                        Route.Observed { TargetId: var targetId } => (
+                            from state in atomIO<Correlation>(new Correlation.Waiting())
+                            from closing in DocumentEvents.Closing.In(open).Subscribe(_ => ignore(state.Swap(static held => held switch {
+                                Correlation.Finished => held,
+                                Correlation.Waiting or Correlation.Active or Correlation.Closed => new Correlation.Closed(),
+                            })))
+                            from events in ActiveCommands.Events.Subscribe(notice => {
+                                if (notice.DocumentSerial != serial || notice.Id != targetId) return;
+                                ignore(state.Swap(held => (held, notice.Phase) switch {
+                                    (Correlation.Waiting, CommandPhase.Begun) => new Correlation.Active(1),
+                                    (Correlation.Active { Depth: var depth }, CommandPhase.Begun) => new Correlation.Active(depth + 1),
+                                    (Correlation.Active { Depth: 1 }, CommandPhase.Ended) => new Correlation.Finished(notice.Result.IfNone(Result.Failure)),
+                                    (Correlation.Active { Depth: > 1 and var depth }, CommandPhase.Ended) => new Correlation.Active(depth - 1),
+                                    (Correlation.Waiting, CommandPhase.Ended)
+                                        or (Correlation.Active, CommandPhase.Ended)
+                                        or (Correlation.Finished or Correlation.Closed, CommandPhase.Begun or CommandPhase.Ended) => held,
+                                }));
+                            })
+                            from submitted in IO.lift(() => SubmitRaw(open, macro, checkedCall.Text, display, echo))
+                            from result in IO.lift(Fin<InvocationOutcome> () => (submitted, state.Value) switch {
+                                (true or false, Correlation.Closed) => Fault.Of(RhinoReason.Unavailable, serial),
+                                (false, Correlation.Waiting or Correlation.Active or Correlation.Finished) => Fault.Of(RhinoReason.Declined, macro.Command),
+                                (true, Correlation.Finished { Result: var ended }) => new InvocationOutcome.Completed(targetId, serial, ended),
+                                (true, Correlation.Active) => new InvocationOutcome.Admitted(Some(targetId), serial, AdmissionLimit.RemainedActive),
+                                (true, Correlation.Waiting) => new InvocationOutcome.Admitted(Some(targetId), serial, AdmissionLimit.NoBeginObserved),
+                            })
+                            select result).Bracket(),
+                    }
+                    select outcome).OnMainThread),
+            });
 
-    private static IO<InvocationOutcome> Correlated(RhinoDoc doc, Macro macro, string text, Option<string> display, bool echo)
-        => (from open in IO.lift(() => OpenDocument(doc))
-            let serial = open.RuntimeSerialNumber
-            let resolved = Conversions.Present(Command.LookupCommandId(macro.Command, searchForEnglishName: true))
-            let direct = macro.Steps.IsEmpty && macro.Then.IsNone && !macro.FromMenu && macro.Entry != MacroEntry.Nested
-                && resolved.Exists(id => !Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
-            from outcome in (direct, resolved) switch {
-                (true, var target) when target.Match(Some: static _ => true, None: static () => false) =>
-                    target.Match(
-                        Some: targetId => Direct(open, serial, targetId, macro),
-                        None: () => IO.fail<InvocationOutcome>(Fault.Of(RhinoReason.Missing, macro.Command))),
-                _ => LimitOf(macro, resolved, Command.InScriptRunnerCommand()).Match(
-                    Some: limit => IO.lift(() => Submit(open, macro, text, display, echo))
-                        .Map(_ => (InvocationOutcome)new InvocationOutcome.Admitted(resolved, serial, limit)),
-                    None: () => resolved.Match(
-                        Some: targetId => Observed(open, serial, targetId, macro, text, display, echo),
-                        None: () => IO.lift(() => Submit(open, macro, text, display, echo))
-                            .Map(_ => (InvocationOutcome)new InvocationOutcome.Admitted(None, serial, AdmissionLimit.UnresolvedCommand)))),
-            }
-            select outcome).OnMainThread;
+    private static Route RouteFor(Macro macro, Option<Guid> resolved) {
+        Option<Guid> direct = macro.Steps.IsEmpty && macro.Then.IsNone && !macro.FromMenu && macro.Entry != MacroEntry.Nested
+            ? resolved.Filter(id => !Command.InCommand() || (macro.Entry != MacroEntry.Cancelling && Command.GetCommandStyle(id).HasFlag(Style.Transparent)))
+            : None;
+        return direct.Match(
+            Some: static targetId => (Route)new Route.Direct(targetId),
+            None: () => LimitOf(macro, resolved, Command.InScriptRunnerCommand()).Match<Route>(
+                Some: limit => new Route.Admitted(resolved, limit),
+                None: () => resolved.Match<Route>(
+                    Some: static targetId => new Route.Observed(targetId),
+                    None: static () => new Route.Admitted(None, AdmissionLimit.UnresolvedCommand))));
+    }
 
-    private static IO<InvocationOutcome> Direct(RhinoDoc open, uint serial, Guid targetId, Macro macro)
+    private static IO<Result> RunDirect(RhinoDoc open, uint serial, string name, bool scripted)
         => (from closed in atomIO(value: false)
             from watching in DocumentEvents.Closing.In(open).Subscribe(_ => ignore(closed.Swap(static _ => true)))
-            from result in IO.lift(() => ExecuteCommand(open, (macro.Scripted ? "_-" : "_") + macro.Command, macro.Command))
+            from result in IO.lift(() => Guarded(() => RhinoApp.ExecuteCommand(open, (scripted ? "_-" : "_") + name), name))
             from alive in IO.lift(() => Fault.Unless(!closed.Value, RhinoReason.Unavailable, serial))
-            select (InvocationOutcome)new InvocationOutcome.Completed(targetId, serial, result)).Bracket();
-
-    private static IO<InvocationOutcome> Observed(
-        RhinoDoc open, uint serial, Guid targetId, Macro macro, string text, Option<string> display, bool echo)
-        => (from state in atomIO<Correlation>(new Correlation.Waiting())
-            from closing in DocumentEvents.Closing.In(open).Subscribe(_ => ignore(state.Swap(static held => held switch {
-                Correlation.Finished => held,
-                Correlation.Waiting or Correlation.Active or Correlation.Closed => new Correlation.Closed(),
-            })))
-            from events in ActiveCommands.Events.Subscribe(notice => {
-                if (notice.DocumentSerial != serial || notice.Id != targetId) return;
-                ignore(state.Swap(held => (held, notice.Phase) switch {
-                    (Correlation.Waiting, CommandPhase.Begun) => new Correlation.Active(1),
-                    (Correlation.Active { Depth: var depth }, CommandPhase.Begun) => new Correlation.Active(depth + 1),
-                    (Correlation.Active { Depth: 1 }, CommandPhase.Ended) => new Correlation.Finished(notice.Result.IfNone(Result.Failure)),
-                    (Correlation.Active { Depth: > 1 and var depth }, CommandPhase.Ended) => new Correlation.Active(depth - 1),
-                    _ => held,
-                }));
-            })
-            from submitted in IO.lift(() => SubmitRaw(open, macro, text, display, echo))
-            from result in IO.lift(() => (submitted, state.Value) switch {
-                (_, Correlation.Closed) => Fault.Of(RhinoReason.Unavailable, serial),
-                (false, _) => Fault.Of(RhinoReason.Declined, macro.Command),
-                (true, Correlation.Finished { Result: var ended }) => Fin.Succ<InvocationOutcome>(new InvocationOutcome.Completed(targetId, serial, ended)),
-                (true, Correlation.Active) => Fin.Succ<InvocationOutcome>(new InvocationOutcome.Admitted(Some(targetId), serial, AdmissionLimit.RemainedActive)),
-                (true, Correlation.Waiting) => Fin.Succ<InvocationOutcome>(new InvocationOutcome.Admitted(Some(targetId), serial, AdmissionLimit.NoBeginObserved)),
-            })
             select result).Bracket();
 
     private static Option<AdmissionLimit> LimitOf(Macro macro, Option<Guid> resolved, bool inScriptRunner)
@@ -159,20 +154,12 @@ public static class CommandInvocation {
         uint serial = open.RuntimeSerialNumber;
         return macro.FromMenu
             ? Fault.Unless(serial == RhinoDoc.ActiveDoc?.RuntimeSerialNumber, RhinoReason.Mismatched, serial)
-                .Bind(_ => RunGuarded(() => RhinoApp.RunMenuScript(text), macro.Command))
+                .Bind(_ => Guarded(() => RhinoApp.RunMenuScript(text), macro.Command))
             : Fault.Unless(!Command.InCommand() || Command.InScriptRunnerCommand(), RhinoReason.Unavailable, macro.Command)
-                .Bind(_ => RunGuarded(() => RhinoApp.RunScript(serial, text, Conversions.Unset(display), echo), macro.Command));
+                .Bind(_ => Guarded(() => RhinoApp.RunScript(serial, text, Conversions.Unset(display), echo), macro.Command));
     }
 
-    private static Fin<Result> ExecuteCommand(RhinoDoc open, string commandName, string subject) {
-        try {
-            return RhinoApp.ExecuteCommand(open, commandName);
-        } catch (ApplicationException raised) {
-            return Fault.Of(RhinoReason.Unavailable, subject, inner: Error.New(raised));
-        }
-    }
-
-    private static Fin<bool> RunGuarded(Func<bool> call, string subject) {
+    private static Fin<T> Guarded<T>(Func<T> call, string subject) {
         try {
             return call();
         } catch (ApplicationException raised) {
@@ -183,9 +170,7 @@ public static class CommandInvocation {
     private static IO<T> Serialized<T>(IO<T> work)
         => IO.lift(static () => s_depth.Value > 0).Bind(nested => nested
             ? Nested(work)
-            : (from entered in use(IO.liftAsync(static environment => s_gate.EnterAsync(environment.Token)))
-               from result in Nested(work)
-               select result).Bracket());
+            : use(IO.liftAsync(static environment => s_gate.EnterAsync(environment.Token))).Bind(_ => Nested(work)).Bracket());
 
     private static IO<T> Nested<T>(IO<T> work)
         => IO.liftVAsync(environment => {
@@ -197,6 +182,14 @@ public static class CommandInvocation {
                 s_depth.Value = prior;
             }
         });
+
+    private closed record Route {
+        public sealed record Direct(Guid TargetId) : Route;
+
+        public sealed record Observed(Guid TargetId) : Route;
+
+        public sealed record Admitted(Option<Guid> TargetId, AdmissionLimit Limit) : Route;
+    }
 
     private closed record Correlation {
         public sealed record Waiting : Correlation;

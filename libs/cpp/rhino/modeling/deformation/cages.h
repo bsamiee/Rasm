@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.h"
 
@@ -91,6 +92,8 @@ typedef struct rhino_localizer {
 // --- [CAGES]
 
 [[gnu::nothrow]] rhino_status rhino_cage_read(const void* geometry, rhino_cage* cage, void* homogeneous_points, void* knots, void* _Nullable localizers);
+
+[[gnu::nothrow]] rhino_status rhino_cage_localizers_read(const void* geometry, rhino_rows localizers, void* _Nullable retained);
 
 [[gnu::nothrow]] rhino_status rhino_cage_refine(const rhino_cage_definition* definition, int32_t direction, double knot, int32_t multiplicity, rhino_cage* cage, void* homogeneous_points, void* knots);
 

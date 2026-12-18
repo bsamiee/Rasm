@@ -174,6 +174,13 @@ public static class EffectList {
 
     internal static Guid ToneMapper(Option<Guid> chosen) => chosen.Bind(Conversions.Present).IfNone(static () => PostEffectUuids.ToneMapper_Clamp);
 
+    internal static IO<(Option<float> Gamma, Guid ToneMapper)> Workflow(RhinoDoc doc)
+        => RenderSettingsSource.Read(doc, static settings =>
+            (from workflow in use(() => settings.LinearWorkflow)
+             from effects in use(Calls.Of(() => settings.PostEffects))
+             from mapper in IO.lift(() => ToneMapper(Conversions.Present(effects.GetSelectedPostEffect(ToneMappingStage, out Guid id), id)))
+             select (Gamma: Conversions.Present(workflow.PostProcessGammaOn, workflow.PostProcessGamma), ToneMapper: mapper)).Bracket());
+
     // --- [INSTANCES]
 
     private static readonly AtomHashMap<int, (Guid Effect, Func<Option<Guid>> Rendering, Func<Guid, Option<string>, IO<Unit>> Refresh)> s_running =

@@ -128,16 +128,15 @@ public abstract partial class SqlInterpreter {
         => Session(SqlAccess.Read, (db, at) => IO
             .liftAsync(env => where.Limit
                 .Fold(
-                    where.After
-                        .Fold(
-                            where.StaleAfter
-                                .Map(span => at - span)
-                                .Fold(
-                                    where.Status.Fold(
-                                        where.Id.Fold(Items(db, queue), static (rows, id) => rows.Where(row => row.Id == id)),
-                                        static (rows, status) => rows.Where(row => row.Status == status)),
-                                    static (rows, silent) => rows.Where(row => row.HeartbeatAt <= silent)),
-                            static (rows, after) => rows.Where(row => row.Id > after))
+                    where.UpdatedSince.Fold(
+                        where.After.Fold(
+                            where.StaleAfter.Map(span => at - span).Fold(
+                                where.Status.Fold(
+                                    where.Id.Fold(Items(db, queue), static (rows, id) => rows.Where(row => row.Id == id)),
+                                    static (rows, status) => rows.Where(row => row.Status == status)),
+                                static (rows, silent) => rows.Where(row => row.HeartbeatAt <= silent)),
+                            static (rows, after) => rows.Where(row => row.Id > after)),
+                        static (rows, since) => rows.Where(row => row.UpdatedAt >= since))
                         .OrderBy(static row => row.Id)
                         .AsQueryable(),
                     static (rows, count) => rows.Take(count))

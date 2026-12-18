@@ -35,7 +35,8 @@ public interface IEffect<TSelf> where TSelf : class, IEffect<TSelf> {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record EffectLook<T>(string Name, T State) where T : class, IEffect<T> {
+public sealed record EffectLook<T>(string Key, T State) where T : class, IEffect<T> {
+    public string Name { get; init; } = Key;
     public Option<float> Exposure { get; init; }
     public BlendingMode Blend { get; init; } = BlendingMode.Normal;
     public Coverage Where { get; init; } = Coverage.Whole;
@@ -189,7 +190,7 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
 
     public abstract Type StateType { get; }
 
-    public abstract Seq<(string Name, Effect Effect)> Looks { get; }
+    public abstract Seq<(string Key, string Name, Effect Effect)> Looks { get; }
 
     public string Name => StateShape.Worded(Preset.IfNone(() => StateType.Name));
 
@@ -222,8 +223,8 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
 public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Family, T State) : EffectKind(Id, Stage, Family) where T : class, IEffect<T> {
     public override Type StateType => typeof(T);
 
-    public override Seq<(string Name, Effect Effect)> Looks
-        => T.Looks.Map<(string Name, Effect Effect)>(look => (look.Name, Opened(Id, look.State) with {
+    public override Seq<(string Key, string Name, Effect Effect)> Looks
+        => T.Looks.Map<(string Key, string Name, Effect Effect)>(look => (look.Key, look.Name, Opened(Id, look.State) with {
             Exposure = (look.Exposure || Exposure).IfNone(0f),
             Blend = look.Blend,
             Where = look.Where.Layers.IsEmpty ? Where : look.Where,

@@ -45,6 +45,10 @@ internal sealed partial class BenchProfile {
 
     private static Job Tiered { get; } = Job.Default.WithJitTieringMode(JitTieringMode.Force);
 
+    private static IterationEngineFactory Iterations { get; } = new();
+
+    private static IEngineFactory MeasuredEngine { get; } = OperatingSystem.IsMacOS() ? new InteractiveEngineFactory() : Iterations;
+
     private static Job Measured { get; } = Tiered
         .WithLaunchCount(1)
         .WithIterationTime(TimeInterval.FromMilliseconds(250))
@@ -53,9 +57,9 @@ internal sealed partial class BenchProfile {
     private static Job Short { get; } = Tiered.WithWarmupCount(1).WithIterationCount(5);
 
     public static readonly BenchProfile Default = new(nameof(Default), static (host, artifactsPath)
-        => Base(artifactsPath, Hosted(host is BenchHost.Metal ? Measured : Measured.WithWarmupCount(0), host).AsDefault())
+        => Base(artifactsPath, Hosted((host is BenchHost.Metal ? Measured : Measured.WithWarmupCount(0)).WithEngineFactory(MeasuredEngine), host).AsDefault())
             .AddDiagnoser(
-                QosCollector.Default, MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default,
+                MemoryDiagnoser.Default, ThreadingDiagnoser.Default, ExceptionDiagnoser.Default,
                 new NativeMemoryCollector(), new RuntimeCollector(), new RuntimeProfiler(EventPipeProfile.Jit),
                 new CpuCounterCollector(host)));
 
@@ -94,7 +98,7 @@ internal sealed partial class BenchProfile {
         };
 
     private static ManualConfig TraceJobs(BenchHost host, string artifactsPath)
-        => Base(artifactsPath, Hosted(Short.WithId(nameof(Trace)), host).AsDefault())
+        => Base(artifactsPath, Hosted(Short.WithEngineFactory(Iterations).WithId(nameof(Trace)), host).AsDefault())
             .AddDiagnoser(new RuntimeProfiler(EventPipeProfile.CpuSampling), new RuntimeCollector(), MemoryDiagnoser.Default);
 
     private static Job Hosted(Job job, BenchHost host)
@@ -103,12 +107,14 @@ internal sealed partial class BenchProfile {
             BenchHost.Metal or BenchHost.Rhino => job.WithToolchain(SameThreadInProcess),
         };
 
-    private static ManualConfig Ablated(string artifactsPath, string id, string variable)
-        => Base(artifactsPath,
-            Measured.WithWarmupCount(0).WithId("BaselineSimd").AsBaseline(),
-            Measured.WithWarmupCount(0).WithId(id).WithEnvironmentVariable(new EnvironmentVariable(variable, "0")),
-            Measured.WithWarmupCount(0).WithId("Scalar").WithEnvironmentVariable(new EnvironmentVariable("DOTNET_EnableHWIntrinsic", "0")))
-            .AddDiagnoser(QosCollector.Default, MemoryDiagnoser.Default);
+    private static ManualConfig Ablated(string artifactsPath, string id, string variable) {
+        Job measured = (OperatingSystem.IsMacOS() ? Measured.WithEngineFactory(MeasuredEngine) : Measured).WithWarmupCount(0);
+        return Base(artifactsPath,
+            measured.WithId("BaselineSimd").AsBaseline(),
+            measured.WithId(id).WithEnvironmentVariable(new EnvironmentVariable(variable, "0")),
+            measured.WithId("Scalar").WithEnvironmentVariable(new EnvironmentVariable("DOTNET_EnableHWIntrinsic", "0")))
+            .AddDiagnoser(MemoryDiagnoser.Default);
+    }
 
     private static ManualConfig Base(string artifactsPath, params Job[] jobs)
         => ManualConfig.CreateEmpty()
@@ -262,11 +268,11 @@ public static class BenchmarkEntry {
     }
 
     private static async ValueTask<Summary[]> RunHostedAsync(Assembly assembly, IConfig config, BenchHost host, CancellationToken cancellationToken) {
-        (bool valid, IReadOnlyList<Type> types) = TypeFilter.GetTypesWithRunnableBenchmarks([], [assembly], ConsoleLogger.Default);
+        (bool valid, IReadOnlyList<Type> types) = BenchmarkDotNet.Running.TypeFilter.GetTypesWithRunnableBenchmarks([], [assembly], ConsoleLogger.Default);
         if (!valid)
             return [];
 
-        BenchmarkRunInfo[] runs = await TypeFilter.FilterAsync(config, types, cancellationToken).ConfigureAwait(false);
+        BenchmarkRunInfo[] runs = await BenchmarkDotNet.Running.TypeFilter.FilterAsync(config, types, cancellationToken).ConfigureAwait(false);
         if (runs.Length is 0) {
             ConsoleLogger.Default.WriteLineError("No benchmarks match the selected filters. Use --list flat to see available cases.");
             return [];

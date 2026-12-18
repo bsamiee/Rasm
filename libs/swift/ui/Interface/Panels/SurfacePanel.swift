@@ -1,4 +1,5 @@
 public import AppKit
+private import Concurrency
 internal import Desktop
 internal import Keyboard
 internal import QuartzCore
@@ -454,9 +455,10 @@ private struct SurfacePanelRootView<Content: View>: View {
         }.modifier(PanelDragModifier(isEnabled: box.profile.allowsPinning, shape: containerShape)).containerShape(containerShape).environment(\.containerCornerRadii, resolvedRadii).motionPolicy(
             box.profile.motionPolicy
         ).environment(\.theme, theme).onChange(of: native, initial: true) { _, next in onChromeChange(next) }.environment(\.renderActivity, sleepGate.activity).environment(
-            \.windowState, windowObserver.state
-        ).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, box.profile.allowsPinning ? pin : nil).onChange(of: direction) { _, _ in onDirectionChange() }.inheritedWindowScope(
-            scope)
+            \.windowObserver, windowObserver
+        ).modifier(WindowStateBridge(observer: windowObserver)).environment(\.panelAvailableSize, availableSize).environment(\.panelPin, box.profile.allowsPinning ? pin : nil).onChange(
+            of: direction
+        ) { _, _ in onDirectionChange() }.inheritedWindowScope(scope)
     }
 
     @ContentBuilder private func panelContent(in direction: LayoutDirection) -> some View {
@@ -591,7 +593,9 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     private var previousActiveApplication: NSRunningApplication?
     private var notchRegion: CGRect?
     private var notchAnimation: FramePacer?
+    private var notchDynamics: SecondOrderDynamics.State<AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>>>?
     private var notchKeyboardPin: NotchSurfacePin?
+    private var activityTask: Task<Void, Never>?
     private var hitRegion: (@MainActor (CGPoint, CGRect) -> Bool)?
 
     package var inheritedScope: WindowScope? {
@@ -619,6 +623,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
     }
 
     isolated deinit {
+        activityTask.take()?.cancel()
         transitionAnimator.cancel()
         tearDownMonitorsAndObservers()
         stopNotchMonitoring()
@@ -856,12 +861,13 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                 sleepGate.attach(to: observer)
                 sleepGate.startMonitoring()
             }
+            startActivityObservation()
             onPresentationChanged?(true)
         default: break
         }
         switch phase {
         case .presented(id):
-            transitionAnimator.animate(window: panel, phase: .opening, configuration: transition, anchorAtTop: anchorsTransitionAtTop) { [weak self] in
+            transitionAnimator.animate(window: panel, phase: .opening, configuration: transition, activity: sleepGate.activity, anchorAtTop: anchorsTransitionAtTop) { [weak self] in
                 switch self?.phase {
                 case .presented(id): self?.onPresented?()
                 default: break
@@ -898,7 +904,8 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         }
         switch phase {
         case .leaving(id, reason):
-            transitionAnimator.animate(window: panelWindow, phase: .closing, configuration: animated ? resolvedTransition : .instant, anchorAtTop: anchorsTransitionAtTop) { [weak self] in
+            let transition = animated ? resolvedTransition : .instant
+            transitionAnimator.animate(window: panelWindow, phase: .closing, configuration: transition, activity: sleepGate.activity, anchorAtTop: anchorsTransitionAtTop) { [weak self] in
                 self?.finishLeaving(id: id, reason: reason)
             }
         default: break
@@ -932,6 +939,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
         switch phase {
         case .leaving(id, _):
             phase = .hidden
+            activityTask.take()?.cancel()
             tearDownMonitorsAndObservers()
             sleepGate.setOccluded(true)
             sleepGate.stopMonitoring()
@@ -1124,13 +1132,42 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                 default: break
                 }
             }
-            let tracksRegion = !profile.ignoresMouseEvents && (hitRegion != nil || contentBox.notchOutline != nil)
+            let needsGlobalNotchHover = !profile.ignoresMouseEvents && profile.notchPresentation == .onHover && contentBox.notchBehavior != nil
+            let needsWindowRegionTracking = !profile.ignoresMouseEvents && (hitRegion != nil || contentBox.notchOutline != nil)
             let pointer: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseUp, .rightMouseUp, .otherMouseUp]
             let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            let pointerMonitors: [EventMonitor] =
+                needsGlobalNotchHover
+                ? monitors(matching: pointer) { panel, _ in panel?.refreshPointer() }
+                : (needsWindowRegionTracking
+                    ? [
+                        .local(matching: pointer) { [weak self] event in
+                            self?.refreshPointer()
+                            return event
+                        }
+                    ] : [])
             inputMonitors =
-                (tracksRegion ? monitors(matching: pointer) { panel, _ in panel?.refreshPointer() } : [])
+                pointerMonitors
                 + (activeProfile.dismissal.dismissOnOutsideClick ? monitors(matching: clicks) { panel, event in panel?.dismissForOutsideClick(event) } : [])
             refreshPointer()
+        }
+    }
+
+    private func startActivityObservation() {
+        activityTask.take()?.cancel()
+        let stream = sleepGate.activities()
+        activityTask = Task { @MainActor [weak self] in
+            await stream.forEach { activity in
+                switch self {
+                case let panel?:
+                    panel.transitionAnimator.updateActivity(activity)
+                    switch activity {
+                    case .paused: panel.layoutNotch(animate: false)
+                    case .active, .throttled: panel.notchAnimation?.updateActivity(activity)
+                    }
+                case nil: break
+                }
+            }
         }
     }
 
@@ -1272,24 +1309,40 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                 }
             }
             notchAnimation.take()?.stop()
-            switch (animate && motionPolicy == .system && duration > 0, previous, window?.screen) {
-            case (true, let previous?, let screen?) where previous != destination:
+            let animatedScreen = animate && motionPolicy == .system && !sleepGate.activity.isPaused && duration > 0 ? window?.screen : nil
+            switch (previous, animatedScreen) {
+            case (let previous?, let screen?) where previous != destination:
+                let encode: (CGRect) -> AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> = { rect in
+                    AnimatablePair(AnimatablePair(Double(rect.minX), Double(rect.minY)), AnimatablePair(Double(rect.width), Double(rect.height)))
+                }
+                let decode: (AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>>) -> CGRect = { pair in
+                    CGRect(x: pair.first.first, y: pair.first.second, width: max(1, pair.second.first), height: max(1, pair.second.second))
+                }
                 let reserved = previous.union(destination).pixelAligned(scale: scale)
                 let start = CACurrentMediaTime()
+                let target = encode(destination)
+                let initialVelocity = notchDynamics?.velocity ?? .zero
+                let parameters = SecondOrderDynamicsParameters(frequency: max(1.0, 0.9 / duration), damping: 0.96, response: 0) ?? .snappy
+                let dynamics = SecondOrderDynamics(parameters: parameters)
+                notchDynamics = SecondOrderDynamics.State(position: encode(previous), velocity: initialVelocity, at: start, target: target)
                 let pacer = FramePacer { [weak self] tick in
-                    let progress = min(max((tick.targetTimestamp - start) / duration, 0), 1)
-                    let fraction = configuration.curve.value(at: progress)
-                    switch progress {
-                    case 1...:
-                        self?.notchAnimation.take()?.stop()
-                        apply(destination, destination)
-                    default:
-                        let rect = CGRect(
-                            x: previous.minX + (destination.minX - previous.minX) * fraction, y: previous.minY + (destination.minY - previous.minY) * fraction,
-                            width: previous.width + (destination.width - previous.width) * fraction, height: previous.height + (destination.height - previous.height) * fraction)
-                        apply(rect.pixelAligned(scale: scale), reserved)
+                    switch self {
+                    case let owner?:
+                        let current = owner.notchDynamics ?? SecondOrderDynamics.State(position: encode(previous), velocity: .zero, at: start, target: target)
+                        let next = dynamics.sample(target: target, at: tick.targetTimestamp, from: current)
+                        owner.notchDynamics = next
+                        let finished = next.isAtRest || (tick.targetTimestamp - start) >= max(duration * 3.0, 0.05)
+                        switch finished ? Optional(destination) : nil {
+                        case let settled?:
+                            owner.notchAnimation.take()?.stop()
+                            owner.notchDynamics = nil
+                            apply(settled, settled)
+                        case nil: apply(decode(next.position).pixelAligned(scale: scale), reserved)
+                        }
+                    case nil: break
                     }
                 }
+                pacer.updateActivity(sleepGate.activity)
                 notchAnimation = pacer
                 apply(previous, reserved)
                 switch notchAnimation {
@@ -1297,6 +1350,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
                 default: break
                 }
             default:
+                notchDynamics = nil
                 switch destination {
                 case let frame where frame.isFiniteNonEmpty: apply(frame, frame)
                 default: break
@@ -1308,6 +1362,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
 
     private func stopNotchMonitoring() {
         notchAnimation.take()?.stop()
+        notchDynamics = nil
         contentBox.notchBehavior?.presentationStateChanged = nil
         dragOverlayView?.finishDrag()
         notchKeyboardPin.take()?.invalidate()
@@ -1322,6 +1377,7 @@ private struct PanelDragModifier<Region: Shape>: ViewModifier {
             contentBox.notchOutline = nil
             contentBox.notchKeepsContentVisible = true
             notchRegion = nil
+            notchDynamics = nil
         case nil: break
         }
     }

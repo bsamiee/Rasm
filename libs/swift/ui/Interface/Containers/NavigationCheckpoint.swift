@@ -117,16 +117,17 @@ public struct NavigationCheckpoint<Value: Sendable>: Hashable, Sendable {
     let token = UUID()
     weak var registry: NavigationCheckpointRegistry?
     var address: [UUID]?
+    var handler: (@MainActor (any Sendable) -> Void)?
 
     isolated deinit { registry?.release(token) }
 
     func update(_ context: NavigationContext?) {
-        switch (address == context?.address, registry === context?.registry) {
-        case (true, true): break
-        default:
+        switch address == context?.address && registry === context?.registry ? nil as NavigationContext?? : Optional(context) {
+        case .some:
             registry?.release(token)
             registry = context?.registry
             address = context?.address
+        case nil: break
         }
     }
 }
@@ -137,11 +138,25 @@ extension EnvironmentValues { @Entry public var navigationContext: NavigationCon
 
 extension View {
     public func navigationCheckpoint<Value: Sendable>(_ checkpoint: NavigationCheckpoint<Value>, action: @escaping @MainActor (Value) -> Void) -> some View {
-        modifier(NavigationClaimModifier(revision: UUID()) { context, token in context.registry.register(checkpoint, token: token, context: context, handler: action) })
+        modifier(
+            NavigationClaimModifier(
+                revision: checkpoint,
+                sync: { claim in
+                    claim.handler = { value in
+                        switch value {
+                        case let typed as Value: action(typed)
+                        default: break
+                        }
+                    }
+                },
+                install: { context, claim in
+                    context.registry.register(checkpoint, token: claim.token, context: context) { [weak claim] value in claim?.handler?(value) }
+                }))
     }
 
     public func navigationLocked(_ isLocked: Bool) -> some View {
-        modifier(NavigationClaimModifier(revision: isLocked) { context, token in context.registry.lock(token, at: isLocked ? context.address : nil) })
+        modifier(
+            NavigationClaimModifier(revision: isLocked, sync: { _ in }, install: { context, claim in context.registry.lock(claim.token, at: isLocked ? context.address : nil) }))
     }
 }
 
@@ -149,17 +164,21 @@ extension View {
 
 private struct NavigationClaimModifier<Revision: Equatable>: ViewModifier {
     let revision: Revision
-    let install: @MainActor (NavigationContext, UUID) -> Void
+    let sync: @MainActor (NavigationClaim) -> Void
+    let install: @MainActor (NavigationContext, NavigationClaim) -> Void
 
     @Environment(\.navigationContext) private var context
     @State private var claim = NavigationClaim()
 
-    func body(content: Content) -> some View { content.onChange(of: context?.address, initial: true) { update() }.onChange(of: revision) { update() } }
+    func body(content: Content) -> some View {
+        sync(claim)
+        return content.onChange(of: context?.address, initial: true) { update() }.onChange(of: revision) { update() }
+    }
 
     private func update() {
         claim.update(context)
         switch context {
-        case let context?: install(context, claim.token)
+        case let context?: install(context, claim)
         case nil: break
         }
     }

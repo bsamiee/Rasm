@@ -36,11 +36,9 @@ public closed record CameraLens {
            select double.Atan2(radius, millimeters);
 
     public Fin<Option<UnitsNet.Length>> Focal(double aspect, SensorGate? gate = null)
-        => from valid in Valid
-           from focal in RadiansOf.Traverse(radians =>
-               from radius in (gate ?? SensorGate.FullFrame).Radius(aspect)
-               select UnitsNet.Length.FromMillimeters(radius / double.Tan(radians))).As()
-           select focal;
+        => Valid.Bind(_ => RadiansOf.Traverse(radians =>
+            from radius in (gate ?? SensorGate.FullFrame).Radius(aspect)
+            select UnitsNet.Length.FromMillimeters(radius / double.Tan(radians))).As());
 
     private Option<double> RadiansOf
         => this switch {
@@ -77,6 +75,13 @@ public closed record CameraLens {
                     .Map(_ => ignore(camera.CameraAngle = twoPoint.Radians)),
             });
 
+    internal CameraLens Framing(FrustumWindow window)
+        => this switch {
+            Parallel parallel => parallel with { Extent = double.Min(window.Width, window.Height) / 2d },
+            Perspective perspective => perspective with { Radians = double.Atan2(window.Radius, window.Near) },
+            TwoPoint twoPoint => twoPoint with { Radians = double.Atan2(window.Radius, window.Near) },
+        };
+
     // --- [INTERPOLATION]
 
     internal Option<T> Paired<T>(CameraLens other, Func<Parallel, Parallel, T> parallel, Func<Perspective, Perspective, T> perspective, Func<TwoPoint, TwoPoint, T> twoPoint)
@@ -104,9 +109,9 @@ public closed record CameraLens {
         Vector3d cross = Vector3d.CrossProduct(from, to);
         double angle = Vector3d.VectorAngle(from, to);
         Vector3d axis = cross.IsTiny() ? new Plane(Point3d.Origin, from).XAxis : cross;
-        return angle == RhinoMath.UnsetValue
-            ? static _ => Vector3d.Unset
-            : progress => Transform.Rotation(progress * angle, axis, Point3d.Origin) * from;
+        return RhinoMath.IsValidDouble(angle)
+            ? progress => Transform.Rotation(progress * angle, axis, Point3d.Origin) * from
+            : static _ => Vector3d.Unset;
     }
 }
 
@@ -119,9 +124,9 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
         && (Target - other.Target).SquareLength <= tolerances.Absolute * tolerances.Absolute
         && Lens.Paired(
                 other.Lens,
-                parallel: (near, far) => Math.Abs(near.Extent - far.Extent) <= tolerances.Absolute,
-                perspective: (near, far) => Math.Abs(near.Radians - far.Radians) <= tolerances.Angle,
-                twoPoint: (near, far) => Math.Abs(near.Radians - far.Radians) <= tolerances.Angle && near.Up.IsParallelTo(far.Up, tolerances.Angle) is 1)
+                parallel: (near, far) => double.Abs(near.Extent - far.Extent) <= tolerances.Absolute,
+                perspective: (near, far) => double.Abs(near.Radians - far.Radians) <= tolerances.Angle,
+                twoPoint: (near, far) => double.Abs(near.Radians - far.Radians) <= tolerances.Angle && near.Up.IsParallelTo(far.Up, tolerances.Angle) is 1)
             .IfNone(noneValue: false);
 
     // --- [INTERPOLATION]
@@ -161,6 +166,12 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
                 && up.IsValid && !up.IsTiny() && frame.IsValid, RhinoReason.Invalid, (location, target, up))
             .Map(_ => this with { Frame = frame, Target = target });
     }
+
+    internal CameraPose Rotated(Transform rotation)
+        => new(new Plane(rotation * Frame.Origin, rotation * Frame.XAxis, rotation * Frame.YAxis), rotation * Target, Lens switch {
+            CameraLens.TwoPoint twoPoint => twoPoint with { Up = rotation * twoPoint.Up },
+            CameraLens.Parallel or CameraLens.Perspective => Lens,
+        });
 
     public Fin<Unit> Write(RhinoViewport viewport) => Edit(viewport, Write);
 

@@ -121,6 +121,10 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
                         $"{dialect.TablePrefix}work_held",
                         IndexKind.Unique,
                         WorkRow.Reservation),
+                    new SchemaSpec<WorkRow>.Index($"{dialect.TablePrefix}work_updated", IndexKind.BTree, [
+                        ColumnRef.Of(static (WorkRow row) => row.Queue),
+                        ColumnRef.Of(static (WorkRow row) => row.UpdatedAt),
+                    ]),
                     new SchemaSpec<WorkRow>.Index(
                         $"{dialect.TablePrefix}work_live",
                         IndexKind.BTree,

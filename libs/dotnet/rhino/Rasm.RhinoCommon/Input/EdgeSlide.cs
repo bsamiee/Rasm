@@ -43,12 +43,10 @@ public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<Compone
             select result).Bracket().OnMainThread;
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)
-        => Within(doc, slider =>
-            from bounds in IO.lift(() => Conversions.Present(Geometry.GetBoundingBox(accurate: true)))
-            from answer in new Stages<EdgeSlide, T>(Slide, slide => Staged(asked.Bind(static value => Done(value)), slider, bounds, slide, answered)) {
+        => Within(doc, slider => IO.lift(() => Conversions.Present(Geometry.GetBoundingBox(accurate: true)))
+            .Bind(bounds => new Stages<EdgeSlide, T>(Slide, slide => Staged(asked.Bind(static value => Done(value)), slider, bounds, slide, answered)) {
                 Properties = Property.Derived<EdgeSlide>(),
-            }.Ask(doc)
-            select answer);
+            }.Ask(doc)));
 
     private Prompt<StageStep<EdgeSlide, T>> Staged<T>(
         Asked<StageStep<EdgeSlide, T>> asked, EdgeSlider<TGeometry> slider, Option<BoundingBox> bounds, EdgeSlide slide, Func<(TGeometry Geometry, EdgeSlide Slide), IO<T>> answered)

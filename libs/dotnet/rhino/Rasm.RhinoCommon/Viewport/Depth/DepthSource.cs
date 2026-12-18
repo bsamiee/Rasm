@@ -85,10 +85,10 @@ public closed record DepthSource {
         Rectangle area = frame.area;
         Transform world = frame.pixel_to_world;
         Size extent = new(frame.frame_width, frame.frame_height);
-        return from valid in Fault.Unless(Fits(area.Size) && world.IsValid && frame.bottom_up != null, RhinoReason.Invalid, area)
-               from matched in Fault.Unless(color.ForAll(size => size == extent) && color.IsSome == (frame.color != null), RhinoReason.Mismatched, extent)
+        return from valid in Fault.Unless(Fits(area.Size) && world.IsValid && frame.bottom_up is not null, RhinoReason.Invalid, area)
+               from matched in Fault.Unless(color.ForAll(size => size == extent) && color.IsSome == (frame.color is not null), RhinoReason.Mismatched, extent)
                let depths = Copied(frame.bottom_up, area.Width, area.Height)
-               from bitmap in frame.color == null ? Option<Bitmap>.None : PixelView.Read(*frame.color, ColorBitmap).Map(Some)
+               from bitmap in frame.color is null ? Option<Bitmap>.None : PixelView.Read(*frame.color, ColorBitmap).Map(Some)
                select new DepthReading(area, depths, DepthReading.DrawnHit,
                    (pixel, depth) => world * new Point3d(pixel.X + 0.5d, pixel.Y + 0.5d, depth), color: bitmap);
     }
@@ -105,6 +105,7 @@ public closed record DepthSource {
             } finally {
                 bitmap.UnlockBits(locked);
             }
+
             return bitmap;
         } catch {
             bitmap.Dispose();
@@ -120,6 +121,7 @@ public closed record DepthSource {
             for (int column = 0; column < width; column++)
                 output[column] = input[column];
         }
+
         return depths;
     }
 
@@ -133,10 +135,10 @@ public closed record DepthSource {
             fixed (rhino_mesh_parameters* meshing = computed.Objects.Map(static entry => entry.Mesh.Map(Native.Meshing).IfNone(default(rhino_mesh_parameters))).ToArray()) {
                 nint fields = (nint)meshing;
                 Seq<nint> offsets = regions.Scan((nint)planes, static (start, region) => start + (nint)region.Count * sizeof(Plane));
-                rhino_depth_region[] clipping = regions.Zip(offsets, static (region, start) => new rhino_depth_region {
+                rhino_depth_region[] clipping = [.. regions.Zip(offsets, static (region, start) => new rhino_depth_region {
                     planes = (Plane*)start,
                     plane_count = (nuint)region.Count,
-                }).ToArray();
+                })];
                 fixed (rhino_depth_object* objects = computed.Objects.Select((entry, index) => new rhino_depth_object {
                     geometry = (void*)Interop.NativeGeometryConstPointer(entry.Geometry),
                     mesh_parameters = entry.Mesh.IsSome ? (rhino_mesh_parameters*)fields + index : null,

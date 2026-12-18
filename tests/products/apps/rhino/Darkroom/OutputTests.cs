@@ -51,7 +51,7 @@ public sealed class OutputTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ADeletedOverrideFallsBackToTheActiveNameThenTheMatchingStackWithoutChangingTheViewToken() {
+    public async Task ADeletedOverrideKeepsNamingMetadataButFailsGradeResolution() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Effect film = EffectSamples.Entry(Posterize.Default) with { Mix = 0.375f };
         Look.Stack match = new(Guid.NewGuid(), "Ink", LookPlace.Document, EffectChain.Validated([film]).ThrowIfFail());
@@ -69,7 +69,7 @@ public sealed class OutputTests(Fixtures fixtures) {
         Assert.Equal(Seq(own.Name, active.Name, match.Name).Map(static name => new Stem.Literal(NamePart.From(name).ThrowIfFail())),
             files.Map(static file => Assert.IsType<Stem.Literal>(file.Stem)));
         Assert.All(files, static file => Assert.Equal(NamePart.Create("Roof"), Assert.Single(file.Scope)));
-        Assert.Equal(match.Effects.Effects, view.Stack(deleted, match.Effects).Effects);
+        Expect.FailedReason(view.Stack(deleted, match.Effects), DarkroomReason.MissingLook);
     }
 
     [Fact]
@@ -78,7 +78,7 @@ public sealed class OutputTests(Fixtures fixtures) {
         FilePath lens = print.Folder[NamePart.Create("Garden_lens"), FileExtension.Create(".exr")];
         FilePath earlier = FilePath.From(await fixtures.PathAsync("Garden_lens.exr")).ThrowIfFail();
         DeliveryPlan plan = new([
-            new PlannedFile.Print(new KeptGeneration(Guid.NewGuid(), SequenceNumber.MinValue, 1L, DateTime.UnixEpoch), 0, 1, print, 2048),
+            new PlannedFile.Print(new KeptGeneration(Guid.NewGuid(), SequenceNumber.MinValue, 1L, DateTime.UnixEpoch), 0, print, 2048),
             new PlannedFile.Auxiliary(new OutputExport.StMap(), lens, 1024),
         ], 8192, print.Folder) {
             Key = Guid.NewGuid(),

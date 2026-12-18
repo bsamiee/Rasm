@@ -13,7 +13,7 @@ using Rasm.Imaging.Warping;
 using Rasm.Metal;
 using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
@@ -52,18 +52,22 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public bool Rendering { get; init; }
     public Option<Denoise> SourceDenoise { get; init; }
     public Option<HashMap<Guid, ushort>> OwnerIds { get; init; }
+    public Option<PipelinePosition> Position { get; init; }
+
+    public Fin<EffectChain> Planned => Position.Map(position => position.Sliced(Stack)).IfNone(Stack);
 
     // --- [CONTEXT]
 
-    public IO<EffectContext> Context(PixelExtent extent) => Scene(extent, extent, Stack.Needs.Guides, None, Stack.Needs, None);
+    public IO<EffectContext> Context(PixelExtent extent) => IO.lift(Planned).Bind(chain => Scene(extent, extent, chain.Needs.Guides, None, chain.Needs, None));
 
     internal IO<EffectGraph> Graph(
         PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null,
-        Option<Rectangle> window = default, Option<PixelPass> input = default) {
-        EffectNeeds needs = additional is null ? Stack.Needs : Stack.Needs + additional;
-        return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window)
-            .Bind(context => Stack.Graph(Windowed(input.IfNone(static () => new PixelPass.Frame()), source, size, Sampling.Lanczos, window), context, Files));
-    }
+        Option<Rectangle> window = default, Option<PixelPass> input = default)
+        => from chain in IO.lift(Planned)
+           let needs = additional is null ? chain.Needs : chain.Needs + additional
+           from context in Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window)
+           from graph in chain.Graph(Windowed(input.IfNone(static () => new PixelPass.Frame()), source, size, Sampling.Lanczos, window), context, Files)
+           select graph;
 
     private IO<EffectContext> Scene(
         PixelExtent size, PixelExtent source, Seq<GuideRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window)
@@ -72,11 +76,9 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from previous in IO.lift(PreviousCamera.Traverse(chosen => Windowed(chosen, source, size, window).Bind(static windowed => windowed.Imaging)).As())
            let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, in LengthUnit.Meters))
            from lights in Document.Traverse(doc => Lit(doc, needs.Lights, view)).As()
-           from owners in IO.lift(() => toHashMap(needs.Owners.Choose(owner => OwnerIds.Match(
-               Some: captured => captured.Find(owner),
-               None: () => Document.Map(doc => FrameLayers.Channeled(doc, owner))).Map(id => (owner, id))))).OnMainThread
+           from owners in Owned(needs.Owners)
            from foreground in subject.Traverse(static read => read).As()
-           select Samples.Fold(new EffectContext(size, Working, Display) {
+           let started = Samples.Fold(new EffectContext(size, Working, Display) {
                Window = window.Map(area => (source, area.Location)),
                Depth = Depth,
                Camera = camera,
@@ -88,12 +90,23 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                Rendering = Rendering,
                Guides = toHashMap(needs.Guides.Filter(role => held.Exists(kept => kept == role))
                    .Map(role => (role, Windowed(role.Measured(new PixelPass.Guide(role), source, meters), source, size, Sampled(role), window)))),
-           }, static (context, samples) => context with { Samples = samples });
+           }, static (context, samples) => context with { Samples = samples })
+           select Position.Fold(started, static (entered, position) => position.Entered(entered));
+
+    private IO<HashMap<Guid, ushort>> Owned(Seq<Guid> owners)
+        => owners.IsEmpty
+            ? IO.pure(HashMap<Guid, ushort>())
+            : OwnerIds.Match(
+                Some: captured => IO.pure(toHashMap(owners.Choose(owner => captured.Find(owner).Map(id => (owner, id))))),
+                None: () => IO.lift(() => toHashMap(owners.Choose(owner => Document.Map(doc => (owner, FrameLayers.Channeled(doc, owner)))))).OnMainThread);
 
     private static Fin<CameraView> Windowed(CameraView camera, PixelExtent source, PixelExtent size, Option<Rectangle> window)
         => window.Match(
-            Some: crop => (camera with { Pixels = new Size(source.Width, source.Height) }).Cropped(crop),
-            None: () => camera.Sized(new Size(size.Width, size.Height)));
+            Some: crop => Sized(camera, source).Bind(full => full.Cropped(crop)),
+            None: () => Sized(camera, size));
+
+    private static Fin<CameraView> Sized(CameraView camera, PixelExtent extent)
+        => camera.Pixels.Width == extent.Width && camera.Pixels.Height == extent.Height ? camera : camera.Sized(new Size(extent.Width, extent.Height));
 
     private static PixelPass Windowed(PixelPass input, PixelExtent source, PixelExtent size, Sampling sampling, Option<Rectangle> window)
         => window.Match(
@@ -117,10 +130,10 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     private static Fin<Option<Vector4>> Located(RhinoObject? target, double meters, Lazy<Fin<Transform>> toWorld)
         => target switch {
             LightObject { LightGeometry: { IsEnabled: true, LightStyle: not (LightStyle.Ambient or LightStyle.None) } light } =>
-                (light.CoordinateSystem is CoordinateSystem.Camera ? toWorld.Value : Fin.Succ(Transform.Identity))
+                (light.CoordinateSystem is CoordinateSystem.Camera ? toWorld.Value : Transform.Identity)
                 .Bind(world => light.IsDirectionalLight
                     ? Numeric(world * -light.Direction, 0f)
-                    : Numeric((Vector3d)((world * light.Location) * meters), 1f)).Map(Some),
+                    : Numeric((Vector3d)(world * light.Location * meters), 1f)).Map(Some),
             PointObject { Visible: true, PointGeometry.Location: var location } => Numeric((Vector3d)(location * meters), 1f).Map(Some),
             InstanceObject { Visible: true, InsertionPoint: var location } => Numeric((Vector3d)(location * meters), 1f).Map(Some),
             _ => Option<Vector4>.None,
@@ -138,18 +151,31 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     // --- [PASSES]
 
     [SupportedOSPlatform("macos")]
-    public IO<IMTLCommandBuffer> Encoded(EffectFrame<IMTLTexture> frame)
+    public IO<Option<IMTLCommandBuffer>> Encoded(EffectFrame<IMTLTexture> frame)
+        => (this with {
+            Position = Some(frame.Position),
+            Camera = frame.Camera || Camera,
+            Time = frame.Time || Time,
+            Rendering = frame.Rendering,
+        }).Placed(frame);
+
+    [SupportedOSPlatform("macos")]
+    private IO<Option<IMTLCommandBuffer>> Placed(EffectFrame<IMTLTexture> frame)
         => from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
-           let held = Stack.Needs.Guides.Filter(role => frame.Guides.ContainsKey(role.Channel.Id)).Strict()
+           from chain in IO.lift(Planned)
+           let held = chain.Needs.Guides.Filter(role => frame.Guides.ContainsKey(role.Channel.Id)).Strict()
            from graph in Graph(extent, extent, held, ForegroundMask.Read(frame.Read))
-           from gamma in Document.Traverse(Lights.PostProcessGamma).Map(static found => found.Flatten())
-           from transfer in IO.lift(gamma.Traverse(static exponent => Transfer.Gamma.Of(exponent)).As())
-           from encoder in PassEncoder.For(frame.Write.Device)
+           from buffer in graph.Steps.IsEmpty ? IO.pure(Option<IMTLCommandBuffer>.None) : Pictured(frame, graph, held)
+           select buffer;
+
+    [SupportedOSPlatform("macos")]
+    private IO<Option<IMTLCommandBuffer>> Pictured(EffectFrame<IMTLTexture> frame, EffectGraph graph, Seq<GuideRole> held)
+        => from encoder in PassEncoder.For(frame.Write.Device)
            from buffer in encoder.Encode(
-               transfer.Filter(_ => graph.Context.Formed).Map(PixelPass (compensated) => new PixelPass.Point(graph.Root, compensated.Decode)).IfNone(graph.Root),
+               Position.Map(position => position.Left(graph)).IfNone(graph.Root),
                new FrameTextures(frame.Read, frame.Write, held.ToFrozenDictionary(static role => role, role => frame.Guides[role.Channel.Id])),
                Some<IProgress<double>>(new Reporting(frame.Report)))
-           select (IMTLCommandBuffer)buffer;
+           select Some<IMTLCommandBuffer>(buffer);
 
     public IO<PixelFrame> Rendered(IRenderedFrame frame, Option<PixelExtent> size = default)
         => Prepared(frame, size).Bind(static prepared => PassEncoder.Rendered(prepared.Graph.Root, prepared.Pixels));
@@ -160,8 +186,9 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from extent in IO.lift(PixelExtent.Validated(pixels.Width, pixels.Height))
            let target = size.Map(extent.Fitted).IfNone(extent)
            from channels in frame.Channels
+           from chain in IO.lift(Planned)
            from light in frame.Read(RenderWindow.StandardChannels.RGBA).Map(read => FrameLayers.Framed(read, FrameLayers.Light(Working), extent, extent))
-           let held = Stack.Needs.Guides.Filter(role => channels.Holds(role.Channel)).Strict()
+           let held = chain.Needs.Guides.Filter(role => channels.Holds(role.Channel)).Strict()
            from guides in held.MapM(role => frame.Read(role.Channel.Channel).Map(read => (role, FrameLayers.Framed(read, new PixelContent.Values(), extent, extent))))
            from graph in Graph(extent, target, held, ForegroundMask.Read(light))
            select (graph, new FramePixels(target) { Frame = light, Guides = toHashMap(guides) });

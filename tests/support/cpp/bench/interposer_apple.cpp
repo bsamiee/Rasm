@@ -3,12 +3,14 @@
 #include <os/lock.h>
 #include <pthread.h>
 
+#include <bit>
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <tuple>
 
-#include "bench/ledger.h"
+#include "bench/trace.hpp"
 
 __asm__(R"(
 .macro counted function, event
@@ -35,16 +37,16 @@ counted objc_storeStrong, objc_retain
 counted objc_release, objc_release
 counted objc_autorelease, objc_autorelease
 counted objc_autoreleaseReturnValue, objc_autorelease
+)"
+#if defined(__arm64e__)
+        R"(
 .irp register, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28
 counted objc_retain_x\register, objc_retain
 counted objc_release_x\register, objc_release
 .endr
-.text
-)");
-
-// --- [LINKAGE] -------------------------------------------------------------------------
-
-extern "C" auto system_realloc(void* block, std::size_t size) -> void* __asm__("_realloc");
+)"
+#endif
+        ".text\n");
 
 namespace {
 
@@ -57,6 +59,8 @@ struct Interposition {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::constructor]] auto register_interposer() noexcept -> void { bench_register_interposer(std::bit_cast<std::uintptr_t>(&register_interposer)); }
 
 template <auto Function>
 auto resize(auto... arguments) {

@@ -106,7 +106,7 @@ public sealed class MorningTests(Fixtures fixtures) {
             Stack = document,
             Looks = LookLibrary.Validated([.. StandardLooks.All, look, hover], hasStudioFolder: false).ThrowIfFail(),
             Queue = new RenderQueue([view], OutputCapture.Default),
-            View = new DarkroomView { Entry = Some(view.Id), Plain = true, Preview = Some<PicturePreview>(new PicturePreview.Look(hover.Id)) },
+            View = new DarkroomView { Entry = Some(view.Id), Plain = true, Preview = Some<PicturePreview>(new PicturePreview.Chain(hover.Effects)) },
         };
         SessionView session = new(new Stage(SKRect.Create(1280, 800), 1f), PanelState.Docked, DarkroomInterface.Picture, Hidden: false);
         DarkroomState released = room with { View = room.View with { Plain = false } };

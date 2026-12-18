@@ -144,7 +144,7 @@ struct MetalPipelineUnitTests {
     }
 }
 
-@Suite(.metal4, .serialized) struct MetalPipelineHardwareTests {
+@Suite(.tags(.metal), .metal4, .serialized) struct MetalPipelineHardwareTests {
     @Test func reflectsEveryVectorResolveBufferAtItsShaderIndex() async throws {
         let device = try MetalDevice.current
         let library = try PipelineLibrary.loadEffectsLibrary(device: device)
@@ -639,8 +639,9 @@ struct MetalPipelineUnitTests {
         acquired.forEach(pool.release)
     }
 
-    @Test func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
-        let device = try MetalDevice.supporting(MTLFXSpatialScalerDescriptor.supportsMetal4FX)
+    @Test(.metal4("MetalFX spatial scaling", supporting: { MTLFXSpatialScalerDescriptor.supportsMetal4FX($0) }))
+    func metalFXReadsNewInputAndMakesScaledPixelsVisibleToNextPass() async throws {
+        let device = try MetalDevice.current
         let ring = try FrameRing(device: device)
         let descriptor = MTLFXSpatialScalerDescriptor()
         descriptor.colorTextureFormat = .rgba8Unorm

@@ -161,10 +161,10 @@ public struct FinishingMotionBlur: ComputeEffect {
         try destination.validateWrite(inputs: [source, depth.texture], device: graph.commandQueue.device)
         let (width, height) = (destination.width, destination.height)
         let tiles = MTLSize(width: (width + tile - 1) / tile, height: (height + tile - 1) / tile, depth: 1)
-        let motion = try session.resources(of: Self.self, for: (width, height, tile), in: graph) { () throws(RenderingError) in
+        let motion = try session.resources(of: Self.self, for: (width, height, tile), in: graph) { allocator throws(RenderingError) in
             Motion(
-                velocity: try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.CameraVelocity"),
-                maxima: try session.makeTexture(width: tiles.width, height: tiles.height, pixelFormat: .rgba32Float, label: "Finishing.CameraVelocityMaxima"))
+                velocity: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Finishing.CameraVelocity"),
+                maxima: try allocator.texture(width: tiles.width, height: tiles.height, pixelFormat: .rgba32Float, label: "Finishing.CameraVelocityMaxima"))
         }
         let record = CameraBlurRecord(
             previous: previous.clipFromWorld, depth: depth.range, shutter: shutter, reach: min(maximumRadius, Float(max(width, height))) * 2, taps: UInt32(taps), tile: UInt32(tile))
@@ -221,11 +221,11 @@ public struct FinishingGuidedFilter: ComputeEffect {
         default:
             let width = (source.width + downsample - 1) / downsample
             let rows = (source.height + downsample - 1) / downsample
-            let fields = try session.resources(of: Self.self, for: (width, rows, channels), in: graph) { () throws(RenderingError) in
+            let fields = try session.resources(of: Self.self, for: (width, rows, channels), in: graph) { allocator throws(RenderingError) in
                 let height = rows * Int(channels.rawValue)
                 return Fields(
-                    first: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.GuideA"),
-                    second: try session.makeTexture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.GuideB"))
+                    first: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.GuideA"),
+                    second: try allocator.texture(width: width, height: height, pixelFormat: .rgba32Float, label: "Finishing.GuideB"))
             }
             let reach = UInt32((min(max(source.width, source.height), Int(radius)) + downsample - 1) / downsample)
             let record = Pass.Argument.value(GuidedFilterRecord(reach: reach, channels: channels.rawValue, tolerance: edgeTolerance * edgeTolerance))
@@ -302,11 +302,11 @@ public struct FinishingDehaze: ComputeEffect {
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
         let (width, height) = (destination.width, destination.height)
-        let fields = try session.resources(of: Self.self, for: (width, height), in: graph) { () throws(RenderingError) in
+        let fields = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
             Fields(
-                haze: try session.makeTexture(width: width, height: height, pixelFormat: .r16Float, label: "Finishing.Haze"),
-                reduced: try session.makeTexture(width: width, height: height, pixelFormat: .r16Float, label: "Finishing.DarkReduced"),
-                refined: try session.makeTexture(width: width, height: height, pixelFormat: .r16Float, label: "Finishing.HazeRefined"))
+                haze: try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Finishing.Haze"),
+                reduced: try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Finishing.DarkReduced"),
+                refined: try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Finishing.HazeRefined"))
         }
         let record = Pass.Argument.value(DehazeRecord(air: air, strength: strength, minimumTransmission: minimumTransmission))
         let estimate = try estimate(source, destination: destination, fields: fields, record: record, in: graph)

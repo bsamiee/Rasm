@@ -32,7 +32,7 @@ public sealed class DepthReading {
             _ => None,
         });
         Lazy<ReadOnlyMemory2D<double>> depths = new(() => new ReadOnlyMemory2D<double>(
-            [.. Enumerable.Range(0, size.Height).SelectMany(row => Enumerable.Range(0, size.Width).Select(column => (double)capture.ZValueAt(column, row)))],
+            [.. Enumerable.Range(0, size.Width * size.Height).Select(pixel => (double)capture.ZValueAt(pixel % size.Width, pixel / size.Width))],
             size.Height, size.Width));
         Depths = IO.lift(() => depths.Value).OnMainThread;
         Range = IO.lift(() => range.Value).OnMainThread;

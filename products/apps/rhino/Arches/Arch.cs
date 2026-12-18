@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
+using Arches.Commands;
 using Arches.Masonry;
 using Arches.Profiles;
 using BitFaster.Caching;
@@ -95,7 +96,7 @@ internal sealed partial class ArchSpan {
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class ArchRail {
-    private Fin<T> Read<T>(Func<Curve, Fin<T>> read) {
+    internal Fin<T> Read<T>(Func<Curve, Fin<T>> read) {
         using CommonObject? decoded = CommonObject.FromJSON(_value);
         return decoded is Curve { IsValid: true } curve ? read(curve) : Fault.Of(RhinoReason.Unreadable, nameof(ArchRail));
     }
@@ -104,7 +105,8 @@ internal sealed partial class ArchRail {
         => Read(curve => Fault.Unless(curve.Transform(motion), RhinoReason.Declined, motion).Bind(_ => Of(curve)));
 
     public static Fin<ArchRail> Of(Curve curve)
-        => Optional(curve.ToJSON(new SerializationOptions())).Filter(static text => text.Length > 0).Map(Create).ToFin(Fault.Of(RhinoReason.Unwritable, curve.ObjectType));
+        => Fault.Unless(curve.IsValid, RhinoReason.Invalid, curve.ObjectType).Bind(_ =>
+            Conversions.Present(curve.ToJSON(new SerializationOptions())).Map(Create).ToFin(Fault.Of(RhinoReason.Unwritable, curve.ObjectType)));
 
     // --- [ARCADE]
 
@@ -212,13 +214,15 @@ internal sealed record ArchRow(int Bays = 1) {
                        .Map(static span => span.Frame)).As()),
                None: () => toSeq(Enumerable.Range(0, Bays)).Map(bay => arch.Span.Frame with {
                    Origin = arch.Span.Frame.PointAt(bay * (arch.Length + arch.Pier), 0d),
-               }))
+               }).Traverse(frame => Fault.Unless(frame.IsValid, ArchReason.Degenerate, frame).Map(_ => frame)).As())
            select frames;
 }
 
 internal sealed record ArchWall(double Top, double Depth) {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public Guid Source { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Option<double> CrestElevation { get; init; }
 }
 
 internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
@@ -275,10 +279,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     internal Fin<Seq<Arch>> Bays
         => Row is { Bays: 1, Rail.IsNone: true } ? Seq(this)
-            : s_stood.GetValue(this, static arch => new(() => arch.Frames.Map(frames => frames.Map(frame => arch with {
-                Span = ArchSpan.Create(frame.PointAt(-arch.Length / 2d, 0d), frame.PointAt(arch.Length / 2d, 0d), frame.ZAxis),
-                Row = new(),
-            })))).Value;
+            : s_stood.GetValue(this, static arch => new(() => arch.Frames.Bind(frames => frames.Traverse(frame =>
+                ArchSpan.Validated(frame.PointAt(-arch.Length / 2d, 0d), frame.PointAt(arch.Length / 2d, 0d), frame.ZAxis)
+                    .Map(span => arch with { Span = span, Row = new() })).As()))).Value;
 
     internal Seq<Arch> Stood => Bays.IfFail(Seq(this));
 
@@ -324,18 +327,21 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     [JsonIgnore]
     public int RowCapacity => int.Max(1, ArchRing.MaximumStones * ArchRing.MaximumStones /
-        int.Max(int.Max(1, Shape.Profile.Arcs.Count), Ring.Map(static ring => ring.Count).IfNone(1)));
+        int.Max(int.Max(1, Shape.Profile.Arcs.Count), Ring.Map(ring => int.Clamp(ring.Count, 1, ArchRing.MaximumStones)
+            + (Stilt > 0d ? 2 * ArchRing.MaximumStones : 0)).IfNone(1)));
 
     // --- [ACCEPTANCE]
 
     public Fin<Arch> Accepted(double tolerance = RhinoMath.ZeroTolerance)
         => from span in Fault.Unless(Length > tolerance && double.IsFinite(Rise), ArchReason.SpanClosed, Length)
            from springing in Fault.Unless(Stilt is >= 0d and < double.PositiveInfinity, ArchReason.SpringingSunk, Stilt)
-           from wall in Fault.Unless(Wall.ForAll(static held => double.IsFinite(held.Top) && held.Depth is > 0d and < double.PositiveInfinity),
+           from wall in Fault.Unless(Wall.ForAll(static held => double.IsFinite(held.Top) && held.Depth is > 0d and < double.PositiveInfinity
+               && held.CrestElevation.ForAll(double.IsFinite)),
                ArchReason.Degenerate, Wall)
+           from pier in Fault.Unless(Pier is >= 0d and < double.PositiveInfinity, ArchReason.Degenerate, Pier)
            from ring in Ring.Traverse(held => Accepted(held, tolerance)).As()
            let accepted = Ring == ring ? this : this with { Ring = ring }
-           from bays in accepted.Frames
+           from bays in accepted.Bays
            select accepted;
 
     private Fin<ArchRing> Accepted(ArchRing ring, double tolerance) {
@@ -362,9 +368,10 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     // --- [CHANGES]
 
     public Fin<Arch> Deepened(double depth)
-        => Fault.Unless(double.IsFinite(depth) && double.Abs(depth) > RhinoMath.ZeroTolerance, ArchReason.DepthClosed, depth)
-            .Bind(_ => ArchSpan.Validated(Span.Start + Inward * double.Min(depth, 0d), Span.End + Inward * double.Min(depth, 0d), Span.Normal))
-            .Map(span => this with { Span = span, Ring = Ring.Map(ring => ring with { Depth = double.Abs(depth) }) });
+        => from valid in Fault.Unless(double.IsFinite(depth) && double.Abs(depth) > RhinoMath.ZeroTolerance, ArchReason.DepthClosed, depth)
+           from shifted in depth < 0d ? Moved(Transform.Translation(Inward * depth)) : Fin.Succ(this)
+           from accepted in (shifted with { Ring = shifted.Ring.Map(ring => ring with { Depth = double.Abs(depth) }) }).Accepted()
+           select accepted;
 
     public Fin<Arch> Rowed(ArchRow row) {
         Arch next = this with { Row = row };
@@ -374,12 +381,13 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
                           from bays in division.Span().Bind(division.Bays)
                           let first = bays[0]
                           from placed in ArchSpan.Validated(first.From, first.To, Vector3d.CrossProduct(first.Direction, Span.Frame.YAxis))
-                          select next with { Span = placed },
-            None: () => Fault.Unless(next.Pier is >= 0d and < double.PositiveInfinity, ArchReason.Degenerate, next.Pier).Map(_ => next)));
+                          select next with { Span = placed, Wall = placed.Frame.Equals(Span.Frame) ? Wall : None },
+            None: () => Fin.Succ(next))).Bind(static held => held.Accepted());
     }
 
     public Fin<Arch> Moved(Transform motion) => motion.IsIdentity ? this :
-        from frame in FrameChange.Of(Span.Frame, motion).MapFail(inner => Fault.Of(ArchReason.Degenerate, motion, inner: inner))
+        from frame in FrameChange.Of(Span.Frame, motion).MapFail(inner => Fault.Of(
+            inner is Fault<RhinoReason> fault && fault.Reason == RhinoReason.Unsupported ? ArchReason.ShapeChanged : ArchReason.Degenerate, motion, inner: inner))
         let scale = frame.Scale
         let through = double.Abs(scale.Z)
         from arcade in Fault.Unless(Row.Rail.IsNone || Row.Bays == 1 || (SameScale(scale.X, scale.Y) && SameScale(scale.X, through)),
@@ -402,13 +410,18 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         select accepted;
 
     private Fin<ArchShape> Stretched(double ratio)
-        => SameScale(ratio, 1d) ? Shape : (Ring.IsSome, Shape.Type) switch {
-            (false, var type) when type == ArchType.Flat || (type == ArchType.CamberedJack && Shape.Rise == 0d) => Shape,
-            (false, var type) when type == ArchType.Elliptical || type == ArchType.Parabolic || type == ArchType.Semicircular =>
-                new ArchShape(type == ArchType.Semicircular ? ArchType.Elliptical : type, Shape.Crown, Shape.Lobes, Shape.Rise * ratio) is var stretched
-                    && SameScale(double.Abs(Shape.Rise * ratio), stretched.Profile.Rise) ? stretched : Fault.Of(ArchReason.ShapeChanged, ratio),
+        => (SameScale(ratio, 1d), Ring.IsSome, Shape.Type) switch {
+            (true, _, _) => Shape,
+            (_, false, var type) when type == ArchType.Flat || (type == ArchType.CamberedJack && Shape.Rise == 0d) => Shape,
+            (_, false, var type) when type == ArchType.Elliptical || type == ArchType.Parabolic || type == ArchType.Semicircular =>
+                Conic(type == ArchType.Semicircular ? ArchType.Elliptical : type, Shape.Rise * ratio),
             _ => Fault.Of(ArchReason.ShapeChanged, ratio),
         };
+
+    private Fin<ArchShape> Conic(ArchType type, double rise)
+        => Fault.Unless(double.IsFinite(rise), ArchReason.ShapeChanged, rise)
+            .Map(_ => new ArchShape(type, Shape.Crown, Shape.Lobes, rise))
+            .Bind(stretched => Fault.Unless(SameScale(double.Abs(rise), stretched.Profile.Rise), ArchReason.ShapeChanged, rise).Map(_ => stretched));
 
     private static bool SameScale(double first, double second)
         => double.Abs(first - second) <= RhinoMath.ZeroTolerance * double.Max(first, second);
@@ -417,7 +430,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     public static CustomObjectDefinition<Arch> Definition { get; } = new(
         DictionaryCodec.Json<Arch>(nameof(Arch), version: 2),
-        static (conditions, arch) => ArchGeometry.Run(conditions, arch),
+        static (conditions, arch) => IO.lift(() => arch.Accepted(conditions.Tolerances.Absolute)).Bind(accepted => ArchGeometry.Run(conditions, accepted)),
         static (arch, motion) => arch.Moved(motion)) {
         Shell = static geometry => geometry switch {
             Curve curve => new ArchCurveObject(curve),
@@ -425,6 +438,9 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
             _ => Fault.Of(RhinoReason.Unsupported, geometry.ObjectType),
         },
         Accept = Some<Func<Conditions, Arch, Fin<Arch>>>(static (conditions, arch) => arch.Accepted(conditions.Tolerances.Absolute)),
+        Parts = Some<Func<Conditions, Arch, IO<Seq<GeometryBase>>>>(static (conditions, arch) => arch.Ring.IsSome
+            ? ArchGeometry.Run(conditions, arch).Map(static solid => Seq(solid))
+            : ArchGeometry.Soffits(conditions, arch).Map(static row => row.Values.Map(static GeometryBase (curve) => curve).Strict())),
         Description = ("arch", "arches"),
     };
 
@@ -433,7 +449,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     internal static IO<Seq<(RhinoObject Object, Arch Arch)>> Found(RhinoDoc doc, Func<RhinoObject, bool> offered)
         => IO.lift(() => toSeq(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { ObjectTypeFilter = ObjectType.Curve | ObjectType.Brep }))
-            .Filter(static found => found is ArchCurveObject or ArchSolidObject || found.Geometry.AttachedDictionary.ContainsKey(Definition.Codec.Name))
+            .Filter(Definition.HasState)
             .Filter(offered).Choose(static found => Definition.State(found).ToOption().Map(arch => (found, arch))).Strict()).OnMainThread;
 }
 
@@ -458,6 +474,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
     public Option<ArchFamily> Relatives { get; init; }
     public int MenuRow { get; init; }
     public Option<(Guid Owner, ArchFamily Family)> Primary { get; init; }
+    public ArchIncrements Increments { get; init; } = ArchIncrements.Current;
 
     // --- [VALUES]
 
@@ -492,7 +509,7 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
 
     public Fin<ArchState> Fitted(Arch arch)
         => (arch.Row.Rail.IsSome && (arch.Length, arch.Pier) != (Span, Pier) ? arch.Rowed(arch.Row) : Fin.Succ(arch))
-            .Bind(held => (Draft.IsNone && (held.Span.Frame.Origin != Arch.Span.Frame.Origin || held.Span.Normal != Arch.Span.Normal)
+            .Bind(held => (Draft.IsNone && (!held.Span.Frame.Equals(Arch.Span.Frame) || held.Up != Arch.Up)
                 ? held with { Wall = None } : held).Accepted()).Map(With);
 
     public Fin<ArchState> Shaped(ArchShape shape) => Fitted(Arch with { Shape = shape });
@@ -524,11 +541,11 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
     public static StateSource<ArchState> Selected(RhinoDoc doc, Option<Guid> touched = default) {
         Atom<HashSet<Guid>> pinned = Pinned(doc);
         StateSource<(Guid Owner, Arch State)> arches = Arch.Definition.Owned(doc, touched);
-        HostEvent<Unit> nearby = (DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
+        HostEvent<Unit> nearby = (ArchIncrements.Changed + DocumentEvents.PropertiesChanged.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal()
             + DocumentEvents.UnitsChanged.In(doc).Signal()
-            + DocumentEvents.ObjectAdded.In(doc).Choose(static args => Conversions.Present(args.TheObject is ArchCurveObject or ArchSolidObject, unit))
-            + DocumentEvents.ObjectDeleted.In(doc).Choose(static args => Conversions.Present(args.TheObject is ArchCurveObject or ArchSolidObject, unit))
-            + DocumentEvents.ObjectUndeleted.In(doc).Choose(static args => Conversions.Present(args.TheObject is ArchCurveObject or ArchSolidObject, unit))
+            + DocumentEvents.ObjectAdded.In(doc).Choose(static args => Conversions.Present(Arch.Definition.HasState(args.TheObject), unit))
+            + DocumentEvents.ObjectDeleted.In(doc).Choose(static args => Conversions.Present(Arch.Definition.HasState(args.TheObject), unit))
+            + DocumentEvents.ObjectUndeleted.In(doc).Choose(static args => Conversions.Present(Arch.Definition.HasState(args.TheObject), unit))
             + DocumentEvents.ObjectReplaced.In(doc).Signal()).PerTurn().Signal();
         IO<Seq<Guid>> scope = touched.Match(Some: static id => IO.pure(Seq(id)), None: () => arches.Read.Map(static rows => rows.Map(static row => row.Owner)));
         StateSource<bool> thrust = new(
@@ -544,23 +561,25 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
             new StateReading<(Seq<Arch> All, double Metres, Option<(Guid Owner, ArchFamily Family)> Primary)>(Read(doc), nearby.Feed),
             (one, read) => new ArchState(one.Owned.State, Nearest(one.Owned.State, read.All), read.Metres) {
                 Owner = one.Owned.Owner, Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Relatives = one.Menu.Family, MenuRow = one.Menu.Row,
-                Primary = read.Primary,
+                Primary = read.Primary, Increments = ArchIncrements.Current,
             },
             static state => ((state.Owner, state.Arch), state.Thrust, (state.Relatives, state.MenuRow)));
     }
 
     public static Seq<Arch> Nearest(Arch arch, Seq<Arch> all) {
         Point3d at = arch.Span.Frame.Origin;
-        return toSeq(all.AsEnumerable().OrderBy(other => {
+        double Distance(Arch other) {
             Line baseline = new(other.Span.Start, other.Span.End);
             return baseline.ClosestPoint(at, limitToFiniteSegment: true).DistanceToSquared(at);
-        }).Take(4)).Strict();
+        }
+        return toSeq(all.Choose(other => Optional(other.Stood.MinBy(Distance))).OrderBy(Distance).Take(4)).Strict();
     }
 
     public static IO<(Seq<Arch> All, double Metres, Option<(Guid Owner, ArchFamily Family)> Primary)> Read(RhinoDoc doc)
         => (from viewport in IO.lift(() => Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport))
            from all in Arch.Found(doc, found => found.IsSelected(checkSubObjects: false) is not 0
-               || viewport.ForAll(seen => seen.IsVisible(found.Geometry.GetBoundingBox(accurate: false))))
+               || viewport.ForAll(seen => seen.IsVisible(found.Geometry.GetBoundingBox(accurate: false))
+                   || Arch.Definition.ObjectIds(found).Tail.Exists(id => doc.Objects.FindId(id) is { } member && seen.IsVisible(member.Geometry.GetBoundingBox(accurate: false)))))
            select (
                All: all.Filter(static row => row.Object.IsSelected(checkSubObjects: false) is 0).Map(static row => row.Arch).Strict(),
                Metres: LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters),

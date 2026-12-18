@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport.Pages;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.Display;
@@ -68,5 +69,45 @@ public sealed class PageTests(Fixtures fixtures) {
                 Assert.Equivalent(new[] { first, second }, all.Tail.Map(static row => row.Viewport.Id).ToArray(), strict: true);
             })
             select unit).OnMainThread);
+    }
+
+    [Fact]
+    public async Task AFocusedDetailActivatesItsPageAndTheHoldReturnsThePriorFocus() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Preference<ViewportFocus> focus = Viewports.Focus(doc);
+        await RhinoHost.RunAsync((
+            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d, 210d, setActive: false)), static held => held.Close())
+            from detail in IO.lift(() => Assert.IsType<DetailViewObject>(page.AddDetailView("Top", new Point2d(20, 20), new Point2d(120, 120), DefinedViewportProjection.Top)))
+            let wanted = new ViewportFocus.Detail(page.MainViewport.Id, detail.Id)
+            let port = detail.DetailGeometry.Viewport.Id
+            from byObject in Viewports.With(doc, new ViewportTarget.Id(detail.Id), static row => IO.lift(() => (row.Viewport.Id, row.Focus)))
+            from byPort in Viewports.With(doc, new ViewportTarget.Id(port), static row => IO.lift(() => (row.Viewport.Id, row.Focus)))
+            from before in focus.Read
+            from during in (focus.Held(wanted) >> focus.Read.Map(read => (Focus: read, Active: Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewportID)))).Bracket()
+            from after in focus.Read
+            from observed in IO.lift(() => {
+                Assert.Equal(port, byObject.Id);
+                Assert.Equal<ViewportFocus>(wanted, byObject.Focus);
+                Assert.Equal(byObject, byPort);
+                Assert.Equal<ViewportFocus>(wanted, during.Focus);
+                Assert.Equal(Some(port), during.Active);
+                Assert.Equal(before, after);
+                Assert.NotEqual<ViewportFocus>(wanted, after);
+            })
+            select unit).OnMainThread);
+    }
+
+    [Fact]
+    public async Task AModelFocusOnAPageIsRefusedWithoutMovingTheActiveView() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Preference<ViewportFocus> focus = Viewports.Focus(doc);
+        (ViewportFocus Before, ViewportFocus After) result = await RhinoHost.RunAsync((
+            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d, 210d, setActive: false)), static held => held.Close())
+            from before in focus.Read
+            from refused in IO.liftVAsync(env => focus.Write(new ViewportFocus.Model(page.MainViewport.Id)).RunSafeAsync(env))
+            from refusal in IO.lift(() => Expect.FailedReason(refused, RhinoReason.Mismatched))
+            from after in focus.Read
+            select (before, after)).OnMainThread);
+        Assert.Equal(result.Before, result.After);
     }
 }

@@ -40,7 +40,7 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
     }
 
     internal static IO<Fixture<Seq<QueuedRender>>> Prints(Seq<QueuedRender> entries)
-        => IO.pure(new Fixture<Seq<QueuedRender>>(entries, _ => KeptFrames.Drop(entries.Map(static entry => entry.Id)).OnMainThread));
+        => IO.lift(() => RhinoHost.OwnedFixture(entries, _ => KeptFrames.Drop(entries.Map(static entry => entry.Id)).OnMainThread));
 
     internal static IO<Unit> DisableAutoSave => Scopes.Changed(SupportOptions.AutoSaveRenderings, SupportOptions.SetAutoSaveRenderings, value: false);
 

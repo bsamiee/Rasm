@@ -443,7 +443,7 @@ private struct MeterTrack<Fill: View>: View {
     @Environment(\.controlSize) private var controlSize
     @Environment(\.fontResolutionContext) private var fontContext
     @Environment(\.pixelLength) private var pixelLength
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.effectiveColorSchemeContrast) private var contrast
 
     private var natural: CGFloat {
         switch form {
@@ -495,10 +495,12 @@ private struct AmbientCycle<Content: View>: View {
 
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.renderActivity) private var renderActivity
+    @Environment(\.windowObserver) private var windowObserver
     @State private var start = ContinuousClock.now
 
     var body: some View {
-        let paused = renderActivity.isPaused || !motionPolicy.permitsAmbientMotion
+        let windowPaused = windowObserver.map { observer in !observer.isVisible || observer.isOccluded || observer.isMiniaturized } ?? false
+        let paused = renderActivity.isPaused || windowPaused || !motionPolicy.permitsAmbientMotion
         TimelineView(.animation(minimumInterval: renderActivity.frameInterval, paused: paused)) { _ in
             let elapsed = start.duration(to: .now) / .seconds(1)
             content(paused ? rest : (elapsed / period + rest).truncatingRemainder(dividingBy: 1))

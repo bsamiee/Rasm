@@ -400,6 +400,10 @@ private:
 
     auto library() const noexcept -> id<MTLLibrary> _Nonnull;
 
+    auto owns_pipeline(const Kernel& kernel, std::string_view key) const -> bool;
+
+    auto owns_pipeline(const Compiled_draw& draw, std::string_view key) const -> bool;
+
     template <Readback T>
     static auto readback(std::size_t byte_count, std::invocable<std::span<std::byte>> auto copy) -> std::expected<std::vector<T>, Compute_error> {
         const auto count = byte_count / sizeof(T);

@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdlib.h>
 
-#include "bench/ledger.h"
+#include "bench/trace.hpp"
 
 // --- [LINKAGE] -------------------------------------------------------------------------
 
@@ -28,6 +28,8 @@ __asm__(".symver system_mutex_lock, __pthread_mutex_lock@GLIBC_2.2.5");
 #error Unsupported glibc mutex ABI
 #endif
 
+[[gnu::constructor]] static void register_interposer(void) { bench_register_interposer((uintptr_t)&register_interposer); }
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static void record_movement(void* _Nullable taken, size_t released) {
@@ -44,13 +46,13 @@ static void* _Nullable allocated(void* _Nullable block) {
     return block;
 }
 
-[[gnu::visibility("default")]] void* _Nullable malloc(size_t size) { return allocated(system_malloc(size)); }
+void* _Nullable malloc(size_t size) { return allocated(system_malloc(size)); }
 
-[[gnu::visibility("default")]] void* _Nullable calloc(size_t count, size_t size) { return allocated(system_calloc(count, size)); }
+void* _Nullable calloc(size_t count, size_t size) { return allocated(system_calloc(count, size)); }
 
-[[gnu::visibility("default")]] void* _Nullable memalign(size_t alignment, size_t size) { return allocated(system_memalign(alignment, size)); }
+void* _Nullable memalign(size_t alignment, size_t size) { return allocated(system_memalign(alignment, size)); }
 
-[[gnu::visibility("default")]] void* _Nullable aligned_alloc(size_t alignment, size_t size) {
+void* _Nullable aligned_alloc(size_t alignment, size_t size) {
     if (!stdc_has_single_bit(alignment)) {
         errno = EINVAL;
         return nullptr;
@@ -58,11 +60,11 @@ static void* _Nullable allocated(void* _Nullable block) {
     return allocated(system_memalign(alignment, size));
 }
 
-[[gnu::visibility("default")]] void* _Nullable valloc(size_t size) { return allocated(system_valloc(size)); }
+void* _Nullable valloc(size_t size) { return allocated(system_valloc(size)); }
 
-[[gnu::visibility("default")]] void* _Nullable pvalloc(size_t size) { return allocated(system_pvalloc(size)); }
+void* _Nullable pvalloc(size_t size) { return allocated(system_pvalloc(size)); }
 
-[[gnu::visibility("default")]] int posix_memalign(void* _Nullable* _Nonnull block, size_t alignment, size_t size) {
+int posix_memalign(void* _Nullable* _Nonnull block, size_t alignment, size_t size) {
     if (alignment < sizeof(void*) || !stdc_has_single_bit(alignment)) {
         return EINVAL;
     }
@@ -74,21 +76,21 @@ static void* _Nullable allocated(void* _Nullable block) {
     return 0;
 }
 
-[[gnu::visibility("default")]] void* _Nullable realloc(void* _Nullable block, size_t size) {
+void* _Nullable realloc(void* _Nullable block, size_t size) {
     const size_t previous = block != nullptr ? malloc_usable_size(block) : 0U;
     void* const next = system_realloc(block, size);
     record_movement(next, next != nullptr || size == 0U ? previous : 0U);
     return next;
 }
 
-[[gnu::visibility("default")]] void free(void* _Nullable block) {
+void free(void* _Nullable block) {
     if (block != nullptr) {
         record_movement(nullptr, malloc_usable_size(block));
         system_free(block);
     }
 }
 
-[[gnu::visibility("default")]] int pthread_mutex_lock(pthread_mutex_t* mutex) {
+int pthread_mutex_lock(pthread_mutex_t* mutex) {
     constexpr unsigned int shared = 1U << 7U;
     const unsigned int kind = (unsigned int)__atomic_load_n(&mutex->__data.__kind, __ATOMIC_RELAXED);
     if ((kind & ~shared) > PTHREAD_MUTEX_ADAPTIVE_NP) {

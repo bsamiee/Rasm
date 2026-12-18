@@ -1,11 +1,13 @@
 internal import Algorithms
 internal import AppKit
 internal import ConcurrencyExtras
+private import Containers
 public import Foundation
 internal import IdentifiedCollections
 internal import OrderedCollections
 internal import Search
 public import SwiftUI
+private import Synchronization
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -40,16 +42,23 @@ public struct Command: Identifiable, Sendable {
     let action: @MainActor @Sendable () async throws(any Error) -> Void
     private(set) var target: ConcurrencyExtras.AnyHashableSendable?
 
+    private init(id: CommandID, presentation: Presentation, target: ConcurrencyExtras.AnyHashableSendable?, action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) {
+        self.id = id
+        self.presentation = presentation
+        self.target = target
+        self.action = action
+    }
+
     public init<Failure: Error>(
         _ id: CommandID, _ title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, systemImage: String? = nil, keywords: [String] = [], role: ButtonRole? = nil,
         shortcut: KeyboardShortcut? = nil, physicalShortcut: PhysicalShortcut? = nil, physicalAliases: [PhysicalShortcut] = [], isEnabled: Bool = true, recordsRecent: Bool = true,
         action: @escaping @MainActor @Sendable () async throws(Failure) -> Void
     ) {
-        self.id = id
-        presentation = Presentation(
-            title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcut: shortcut, physicalShortcut: physicalShortcut, physicalAliases: physicalAliases,
-            isEnabled: isEnabled, recordsRecent: recordsRecent)
-        self.action = { () async throws(any Error) in try await action() }
+        self.init(
+            id: id,
+            presentation: Presentation(
+                title: title, subtitle: subtitle, systemImage: systemImage, keywords: keywords, role: role, shortcut: shortcut, physicalShortcut: physicalShortcut, physicalAliases: physicalAliases,
+                isEnabled: isEnabled, recordsRecent: recordsRecent), target: nil, action: { () async throws(any Error) in try await action() })
     }
 
     // --- [EXECUTION]
@@ -58,6 +67,10 @@ public struct Command: Identifiable, Sendable {
         var command = self
         command.target = ConcurrencyExtras.AnyHashableSendable(target)
         return command
+    }
+
+    func replacingAction(_ action: @escaping @MainActor @Sendable () async throws(any Error) -> Void) -> Self {
+        Self(id: id, presentation: presentation, target: target, action: action)
     }
 
     @MainActor @discardableResult public func perform() async throws(any Error) -> Bool {
@@ -95,11 +108,33 @@ struct CommandInventory: Sendable {
         }
     }
 
+    private final class CandidateCache: Sendable {
+        private let storage = Mutex(BoundedCache<Locale, [CommandID: SearchableCandidate]>(capacity: 4))
+
+        func candidates(for commands: IdentifiedArrayOf<Command>, locale: Locale) -> [CommandID: SearchableCandidate] {
+            storage.withLock { cache in
+                cache.touch(locale)
+                    ?? {
+                        let built = Dictionary(
+                            uniqueKeysWithValues: commands.map { command in
+                                let display = command.presentation
+                                let title = CommandInventory.localized(display.title, in: locale)
+                                let subtitle = display.subtitle.map { CommandInventory.localized($0, in: locale) }
+                                return (command.id, SearchableCandidate(title: title, keywords: display.keywords, subtitle: subtitle))
+                            })
+                        cache[locale] = built
+                        return built
+                    }()
+            }
+        }
+    }
+
     let commands: IdentifiedArrayOf<Command>
     private let physical: [PhysicalShortcut: (id: CommandID, ordinal: Int)]
     private let aliases: [PhysicalShortcut: (id: CommandID, ordinal: Int)]
     private let logical: [LogicalChord: CommandID]
     let collisions: [ShortcutCollision]
+    private let candidateCache = CandidateCache()
 
     init(_ commands: [Command]) {
         let index = IdentifiedArray(commands, uniquingIDsWith: { _, latest in latest })
@@ -159,11 +194,14 @@ struct CommandInventory: Sendable {
             let preferred = OrderedSet(recent.lazy.filter { eligible[id: $0] != nil }.uniqued().prefix(budget))
             return Array(chain(preferred.lazy.compactMap { eligible[id: $0] }, eligible.lazy.filter { command in !preferred.contains(command.id) }).prefix(maximum))
         case (_, false):
+            let candidates = candidateCache.candidates(for: commands, locale: locale)
             return matcher.ranked(eligible, limit: maximum) { command in
-                let display = command.presentation
-                let title = Self.localized(display.title, in: locale)
-                let subtitle = display.subtitle.map { Self.localized($0, in: locale) }
-                return SearchableCandidate(title: title, keywords: display.keywords, subtitle: subtitle)
+                candidates[command.id]
+                    ?? {
+                        let display = command.presentation
+                        return SearchableCandidate(
+                            title: Self.localized(display.title, in: locale), keywords: display.keywords, subtitle: display.subtitle.map { Self.localized($0, in: locale) })
+                    }()
             }
         }
     }

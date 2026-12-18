@@ -35,7 +35,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Atom<HashMap<Guid, Seq<Guid>>> drafted = s_drafted.GetValue(doc, static _ => Atom(HashMap<Guid, Seq<Guid>>()));
         return drafted.ValueIO.Bind(held => (draft.IsSome, held.ContainsKey(owner)) switch {
             (true, false) => new ObjectTarget.Selected(GripTargets.Owners).In(doc)
-                .Map(static found => found.Filter(static selected => Arch.Definition.State(selected).IsSucc).Map(static selected => selected.Id).Strict())
+                .Map(static found => found.Filter(static selected => Arch.Definition.State(selected).IsSucc).Bind(Arch.Definition.ObjectIds).Strict())
                 .Bind(owners => drafted.SwapIO(pending => pending.AddOrUpdate(owner, owners))).Map(unit),
             (false, true) => drafted.SwapIO(pending => pending.Remove(owner)).Map(unit),
             _ => unitIO,
@@ -49,6 +49,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                let read = IO.lift(() => ReadLooks(doc, toHashSet(toSeq(drafted.Value.Values).Flatten()), pinned.Value)).Bind(next =>
                    looks.SwapMaybeIO(prior => prior == next ? None : Some(next))).Map(unit)
                from watched in (HostEvent.Of(drafted).Signal() + HostEvent.Of(pinned).Signal() + RhinoAppearance.Changed
+                   + HostEvent.Of(Standing.Updated).Choose(_ => Conversions.Present(!pinned.Value.IsEmpty, unit))
                    + DocumentEvents.ObjectReplaced.In(doc).Signal() + DocumentEvents.SelectionChanged.In(doc).Signal())
                    .PerTurn().Within(_ => read)
                from readied in read
@@ -69,7 +70,8 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
             })).Strict();
 
         Color ColorOf(Guid id) => Optional(doc.Objects.FindId(id)).Bind(owner => Arch.Definition.State(owner).ToOption())
-            .Bind(arch => toSeq(arch.Stood.Choose(Standing.Of).Map(static bay => bay.Limiting).OrderDescending()).Head)
+            .Bind(arch => toSeq(arch.Stood.Choose(static bay => Standing.Known(bay).Bind(static result => result.ToOption()))
+                .Map(static bay => bay.Limiting).OrderDescending()).Head)
             .Map(pressure => ThrustDrawing.WireColor(pressure, ground)).IfNone(AppearanceSettings.GridThickLineColor);
     }
 

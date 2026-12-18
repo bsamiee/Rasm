@@ -276,30 +276,51 @@ struct ProtocolTests {
     }
 
     @Test(.temporaryDirectory) func encodesAllInstanceEventChangesIncludingPriorities() throws {
-        let process = try #require(ProcessInstance(rawValue: "42@1700000000"))
+        let process = try #require(ProcessInstance(rawValue: "42@1735689600250000"))
         let date = Date(timeIntervalSince1970: 1_775_046_896.789)
         let sampleURL = URL(filePath: "/tmp/sample.txt")
         let window = InstanceState.Window(owner: 501, number: 43, frame: CGRect(x: 0, y: 0, width: 100, height: 100), layer: 0, onScreen: true, presented: true)
         let directory = try #require(TemporaryDirectory.current)
         let reportURL = directory.appending(component: "protocol.ips")
-        try CrashReportFixture(pid: process.pid, executable: "/Applications/Worker.app/Contents/MacOS/Worker").write(to: reportURL)
+        let executable = "/Applications/Worker.app/Contents/MacOS/Worker"
+        let bundleID = "com.example.worker"
+        try CrashReportFixture.write(
+            to: reportURL, pid: process.pid, captured: "2025-01-01 00:00:01.1250 +0000", launched: "2025-01-01 00:00:00.2500 +0000", executable: executable,
+            bundleIdentifier: bundleID, generated: "2025-01-01 00:00:04.00 +0000")
         let report = try #require(try CrashReport(reportURL))
         let termination = InstanceState.Termination(exit: .statusWithheld(detail: [.memory]), report: .pending)
         let changes: [InstanceEvent.Change] = buildInstanceChanges(sampleURL: sampleURL, window: window, report: report, termination: termination)
-        let pushedCount: Int = changes.count(where: { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change).isPushed })
-        expectNoDifference(pushedCount, 16)
-        let encoder = JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes])
+        let events = changes.map { change in InstanceEvent(instance: process, sequence: 1, at: date, change: change) }
+        let encoder = JSONEncoder(dateEncodingStrategy: .fractionalISO8601)
         let decoder = JSONDecoder()
-        let encoded = try changes.map { change in try decoder.decode([String: JSONValue].self, from: encoder.encode(InstanceEvent(instance: process, sequence: 1, at: date, change: change))) }
-        let encodedCount: Int = encoded.count
-        expectNoDifference(encodedCount, 21)
-        let announcedPriorities: [JSONValue] = encoded.compactMap { fields in
+        let encoded = try events.map { event in try decoder.decode([String: JSONValue].self, from: encoder.encode(event)) }
+        let localOnly: [JSONValue] = zip(events, encoded).compactMap { event, fields in
             switch fields["change"] {
-            case .object(let change) where change["_tag"] == .string("announced"): change["priority"]
+            case .object(let change) where !event.isPushed: change["_tag"]
             default: nil
             }
         }
+        expectNoDifference(localOnly, [.string("title"), .string("expanded"), .string("moved"), .string("window"), .string("frontmost")])
+        let pushed: [[String: JSONValue]] = zip(events, encoded).compactMap { event, fields in
+            switch fields["change"] {
+            case .object(let change) where event.isPushed: change
+            default: nil
+            }
+        }
+        let announcedPriorities = pushed.filter { $0["_tag"] == .string("announced") }.compactMap { $0["priority"] }
         expectNoDifference(announcedPriorities, [.string("low"), .string("medium"), .string("high")])
+        let notification = try #require(pushed.first { $0["_tag"] == .string("reported") })
+        let projection = try #require(notification["report"])
+        guard case .object(let fields) = projection else {
+            Issue.record("Expected a crash report object")
+            return
+        }
+        expectNoDifference(fields["kind"], .string("crash"))
+        expectNoDifference(fields["pid"], .integer(42))
+        expectNoDifference(fields["executable"], .string(executable))
+        expectNoDifference(fields["bundleIdentifier"], .string(bundleID))
+        expectNoDifference(fields["date"], .string("2025-01-01T00:00:01.125Z"))
+        expectNoDifference(fields["launched"], .string("2025-01-01T00:00:00.250Z"))
     }
 
     @Test func encodesAutomationErrorsApplicationsFailuresAndSearchErrorsToProtocolContract() throws {

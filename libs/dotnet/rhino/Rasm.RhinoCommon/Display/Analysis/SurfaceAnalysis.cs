@@ -1,6 +1,5 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 
@@ -19,7 +18,7 @@ public closed record SurfaceAnalysis {
 
     // --- [PREVIEWS]
 
-    internal Fin<Unit> Validate()
+    public Fin<Unit> Validate()
         => this switch {
             Zebra or EnvironmentMap => unit,
             Curvature { Settings: var settings } => Conversions.Known(settings.Style).Map(static _ => unit),
@@ -27,7 +26,7 @@ public closed record SurfaceAnalysis {
             IsoContours { Effect: var effect } => (
                     Conversions.Known(effect.DrawMode),
                     Fault.Unless(effect.UsedBandColorCount is >= 0 and <= MaximumIsoBandColors, RhinoReason.OutOfRange, effect.UsedBandColorCount),
-                    Fault.Unless(effect.Frequency > 0, RhinoReason.OutOfRange, effect.Frequency))
+                    Fault.Unless(effect.DrawMode is IsoDrawMode.None || effect.Frequency > 0, RhinoReason.OutOfRange, effect.Frequency))
                 .Apply(static (_, _, _) => unit).As(),
         };
 
@@ -75,8 +74,8 @@ public sealed partial class CurvatureFit {
     public IO<Unit> Adjust { get; }
 
     public IO<CurvatureAnalysisSettingsState> Fit(Seq<Mesh> meshes, Option<CurvatureAnalysisSettings.CurvatureStyle> style = default)
-        => IO.lift(Fault.Unless(!meshes.IsEmpty, RhinoReason.Missing, nameof(meshes)))
-            .Bind(_ => style.Traverse(static value => IO.lift(Conversions.Known(value))).As())
+        => IO.lift(Fault.Unless(!meshes.IsEmpty, RhinoReason.Missing, nameof(meshes))
+                .Bind(_ => style.Traverse(static value => Conversions.Known(value)).As()))
             .Bind(_ => AnalysisMode.CurvatureColor.Settings.Read)
             .Bind(state => IO.lift(() => {
                 style.Iter(value => state.Style = value);
@@ -85,12 +84,13 @@ public sealed partial class CurvatureFit {
 
     public static IO<Seq<Mesh>> Meshes(Brep brep, Option<CurvatureAnalysisSettingsState> state = default, Option<MeshingParameters> meshing = default)
         => Calls.OnGeometry([brep],
-            from resolved in state.Match(Some: IO.pure, None: static () => AnalysisMode.CurvatureColor.Settings.Read)
-            from built in Scopes.Acquired(Calls.Many(() => {
-                using MeshingParameters? fallback = meshing.IsNone ? MeshingParameters.DefaultAnalysisMesh : null;
-                return Brep.CreateCurvatureAnalysisMesh(brep, resolved, meshing.IfNone(() => fallback!));
-            }))
-            select built);
+            state.Match(Some: IO.pure, None: static () => AnalysisMode.CurvatureColor.Settings.Read)
+                .Bind(resolved => Scopes.Acquired(Calls.Many(() => meshing.Match(
+                    Some: active => Brep.CreateCurvatureAnalysisMesh(brep, resolved, active),
+                    None: () => {
+                        using MeshingParameters fallback = MeshingParameters.DefaultAnalysisMesh;
+                        return Brep.CreateCurvatureAnalysisMesh(brep, resolved, fallback);
+                    })))));
 
     public static Fin<CurvatureQuantity> QuantityOf(CurvatureAnalysisSettings.CurvatureStyle style) => CurvatureQuantity.FromSettings(style);
 

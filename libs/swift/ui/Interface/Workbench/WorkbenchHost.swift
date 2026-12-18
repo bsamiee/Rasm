@@ -310,6 +310,8 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
     private var motionPolicy: MotionPolicy = .system
     private var motion: MotionScale = .standard
     private var metrics: WorkbenchMetrics = .standard
+    private var renderActivity: RenderActivity = .active
+    private var staleHiddenHosts: Set<Pane> = []
     private var needsInitialLayout = false
     private var isPositioning = false
     private weak var attachedWindow: NSWindow?
@@ -374,8 +376,39 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
 
     func hostController(for pane: Pane) -> NSHostingController<Content> {
         switch liveHosts[pane] {
-        case let host?: host
-        case nil: createHost(for: pane)
+        case let host?:
+            switch staleHiddenHosts.remove(pane) {
+            case .some: host.rootView = contentBuilder(pane)
+            case nil: break
+            }
+            return host
+        case nil: return createHost(for: pane)
+        }
+    }
+
+    fileprivate func refreshVisibleHosts() {
+        let visible = Set(tree.visiblePanes)
+        liveHosts.forEach { pane, host in
+            switch visible.contains(pane) ? Optional(pane) : nil {
+            case let shown?:
+                staleHiddenHosts.remove(shown)
+                host.rootView = contentBuilder(shown)
+            case nil: staleHiddenHosts.insert(pane)
+            }
+        }
+    }
+
+    fileprivate func updateActivity(_ activity: RenderActivity) {
+        renderActivity = activity
+        switch activity {
+        case .paused:
+            switch animation {
+            case .some:
+                stopAnimation()
+                applySplitPositions()
+            case nil: break
+            }
+        case .active, .throttled: animation?.updateActivity(activity)
         }
     }
 
@@ -535,11 +568,17 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
 
     private func attach(to window: NSWindow?) {
         attachedWindow = window
+        switch window {
+        case nil: stopAnimation()
+        case .some: break
+        }
         responderObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in MainActor.assumeIsolated { self?.scheduleFocus() } }
         windowObservation = window.map { window in
-            WindowObservation(for: window) { [weak self] event, _ in
+            WindowObservation(for: window) { [weak self] event, state in
                 switch event {
                 case .becameKey, .didEndSheet: self?.scheduleFocus()
+                case .willClose, .miniaturized: self?.stopAnimation()
+                case .changedOcclusion where state.isOccluded: self?.stopAnimation()
                 default: break
                 }
             }
@@ -643,6 +682,7 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
             tree = next
             let retained = Set(next.leaves)
             liveHosts = liveHosts.filter { pane, _ in retained.contains(pane) }
+            staleHiddenHosts = staleHiddenHosts.intersection(retained)
             paneResponders = paneResponders.filter { pane, _ in retained.contains(pane) }
             switch (isViewLoaded, keepsHierarchy) {
             case (true, true): resolvePositions(from: previous, animated: animated)
@@ -665,10 +705,10 @@ private let workbenchLogger = Logger(label: "Interface.Workbench")
     private func resolvePositions(from previous: SplitTree<Pane>, animated: Bool) {
         let duration = motionPolicy == .reduced ? motion.reducedDuration : (metrics.splitResizeDuration ?? motion.panelOpenDuration)
         let curve = motion.decelerateCurve
-        let screen = animated && motionPolicy != .disabled && duration > 0 ? (unsafe view.window)?.screen : nil
+        let screen = animated && motionPolicy != .disabled && !renderActivity.isPaused && duration > 0 ? (unsafe view.window)?.screen : nil
         switch screen {
         case let screen?:
-            let pacer = FramePacer { [weak self] tick in
+            let pacer = FramePacer(activity: renderActivity) { [weak self] tick in
                 let progress = min(max(tick.elapsed / duration, 0), 1)
                 self?.applySplitPositions(from: previous, progress: curve.value(at: progress))
                 switch progress {
@@ -877,6 +917,7 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
 
     @Environment(OverlayController.self) private var overlays: OverlayController?
     @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.renderActivity) private var renderActivity
     @Environment(\.commandScopeDepth) private var commandScopeDepth
     @Environment(\.theme) private var theme
     @Environment(\.workbenchMetrics) private var metrics
@@ -1010,8 +1051,8 @@ public struct Workbench<Pane: Hashable & Sendable, Content: View>: View {
         let tree = input.apply(input.desired.tree)
         let active = current.replacingTree(tree, activating: input.desired.activePane).activePane
         let host = WorkbenchRepresentable(
-            tree: tree, activePane: active, motionPolicy: motionPolicy, motion: theme.motion, metrics: metrics, initialSize: theme.panels.fallbackSize, animated: animating == tree, sizes: sizes,
-            top: top, bottom: bottom, window: window, onTreeChanged: { next in commit(next) },
+            tree: tree, activePane: active, motionPolicy: motionPolicy, renderActivity: renderActivity, motion: theme.motion, metrics: metrics, initialSize: theme.panels.fallbackSize,
+            animated: animating == tree, sizes: sizes, top: top, bottom: bottom, window: window, onTreeChanged: { next in commit(next) },
             onFocusChanged: { pane in
                 let current = windowState?.wrappedValue.tree ?? layout?.wrappedValue ?? history.current
                 publish(history.committing(input.apply(current)), activating: pane)
@@ -1188,6 +1229,7 @@ private struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>:
     let tree: SplitTree<Pane>
     let activePane: Pane?
     let motionPolicy: MotionPolicy
+    let renderActivity: RenderActivity
     let motion: MotionScale
     let metrics: WorkbenchMetrics
     let initialSize: CGSize
@@ -1207,6 +1249,7 @@ private struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>:
         window.requestFocus = { [weak controller] pane in controller?.requestFocus(pane) }
         controller.onTreeChanged = onTreeChanged
         controller.onFocusChanged = onFocusChanged
+        controller.updateActivity(renderActivity)
         controller.configure(sizes: sizes, top: top, bottom: bottom, motion: motion, metrics: metrics)
         controller.requestFocus(activePane)
         return controller
@@ -1216,10 +1259,11 @@ private struct WorkbenchRepresentable<Pane: Hashable & Sendable, Content: View>:
         let environment = context.environment
         controller.onTreeChanged = onTreeChanged
         controller.onFocusChanged = onFocusChanged
+        controller.updateActivity(renderActivity)
         controller.contentBuilder = { pane in ScopedHostedContent(content: content(pane), environment: environment) }
         controller.applyTree(tree, motionPolicy: motionPolicy, animated: animated)
         controller.configure(sizes: sizes, top: top, bottom: bottom, motion: motion, metrics: metrics)
-        controller.liveHosts.forEach { pane, host in host.rootView = controller.contentBuilder(pane) }
+        controller.refreshVisibleHosts()
         let focusUpdate: Pane?? = activePane == controller.requestedFocus ? nil : .some(activePane)
         switch focusUpdate {
         case let target?: controller.requestFocus(target)

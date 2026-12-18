@@ -12,30 +12,28 @@ struct ContrastSolverTests {
         let minimum = 4.5
         let requirement = ContrastRequirement(wcag21: minimum)
         let solution = ink.withContrast(against: [.black, .white], requirement: requirement)
-        guard case .solved(let shade) = solution else {
-            Issue.record("Expected a shade that passes on both backdrops: \(solution)")
-            return
+        switch solution {
+        case .solved(let shade):
+            let onBlack = try #require(shade.contrast(against: .black))
+            let onWhite = try #require(shade.contrast(against: .white))
+            #expect(onBlack >= minimum)
+            #expect(onWhite >= minimum)
+            #expect(abs(onWhite - minimum) < 1e-5)
+        case .closest: Issue.record("Both backdrops admit a passing shade. The solver returned \(solution).")
         }
-
-        let onBlack = try #require(shade.contrast(against: .black))
-        let onWhite = try #require(shade.contrast(against: .white))
-        #expect(onBlack >= minimum)
-        #expect(onWhite >= minimum)
-        #expect(abs(onWhite - minimum) < 1e-5)
     }
 
     @Test func impossibleContrastTargetReportsTheBestMarginAcrossBothBackdrops() {
         let ink = PerceptualColor(gamut: .sRGB, linear: SIMD3(repeating: 0.26))
         let minimum = 4.6
         let solution = ink.withContrast(against: [.black, .white], requirement: ContrastRequirement(wcag21: minimum))
-        guard case .closest(let shade, let margin) = solution else {
-            Issue.record("Expected a best-effort shade: \(solution)")
-            return
+        switch solution {
+        case .closest(let shade, let margin):
+            let balancedRatio = sqrt(21.0)
+            #expect(abs(shade.luminance - (balancedRatio - 1) * 0.05) < 1e-5)
+            #expect(abs(margin - balancedRatio / minimum) < 1e-5)
+        case .solved: Issue.record("The solver returned \(solution) for an infeasible contrast ratio.")
         }
-
-        let balancedRatio = sqrt(21.0)
-        #expect(abs(shade.luminance - (balancedRatio - 1) * 0.05) < 1e-5)
-        #expect(abs(margin - balancedRatio / minimum) < 1e-5)
     }
 
     @Test func defaultSolvedSchemePassesAllVerificationChecks() throws {

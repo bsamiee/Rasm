@@ -8,13 +8,23 @@ namespace Rasm.Benchmarking;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal readonly record struct PerfCounts(ulong Instructions, ulong Cycles, ulong Energy) {
-    public static PerfCounts operator -(PerfCounts left, PerfCounts right) => new(left.Instructions - right.Instructions, left.Cycles - right.Cycles, left.Energy - right.Energy);
+    public static PerfCounts operator -(PerfCounts stop, PerfCounts start)
+        => start.FitsWithin(stop)
+            ? new(stop.Instructions - start.Instructions, stop.Cycles - start.Cycles, stop.Energy - start.Energy)
+            : throw new InvalidDataException("Apple CPU counters moved backwards during an actual iteration.");
 
-    public static PerfCounts operator +(PerfCounts left, PerfCounts right) => new(left.Instructions + right.Instructions, left.Cycles + right.Cycles, left.Energy + right.Energy);
+    public static PerfCounts operator +(PerfCounts left, PerfCounts right)
+        => checked(new(left.Instructions + right.Instructions, left.Cycles + right.Cycles, left.Energy + right.Energy));
+
+    internal bool FitsWithin(PerfCounts total) => Instructions <= total.Instructions && Cycles <= total.Cycles && Energy <= total.Energy;
 }
 
 internal readonly record struct LevelCounts(PerfCounts Performance, PerfCounts Total) {
-    public static LevelCounts operator -(LevelCounts left, LevelCounts right) => new(left.Performance - right.Performance, left.Total - right.Total);
+    public static LevelCounts operator -(LevelCounts stop, LevelCounts start)
+        => (stop.Performance - start.Performance, stop.Total - start.Total) switch {
+            (var performance, var total) when performance.FitsWithin(total) => new(performance, total),
+            _ => throw new InvalidDataException("Apple performance-core counts advanced beyond the total CPU counts during an actual iteration."),
+        };
 }
 
 internal readonly record struct Footprint(long CurrentBytes, long IntervalPeakBytes);
@@ -100,15 +110,24 @@ internal static partial class DarwinKernel {
 
     // --- [QOS]
 
-    public static Fin<Unit> Interactive()
+    public static IDisposable? OverrideThreadQos()
         => QosClassSelf() switch {
-            QosClassUserInteractive => unit,
-            0u when Thread.CurrentThread.Priority is ThreadPriority.Highest => unit,
-            _ => PthreadSetQosClassSelf(QosClassUserInteractive, 0) switch {
-                0 => unit,
-                var status => Error.New(status, $"pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE) failed: {Marshal.GetPInvokeErrorMessage(status)}"),
-            },
+            QosClassUserInteractive => null,
+            0u when Thread.CurrentThread.Priority is ThreadPriority.Highest => null,
+            _ => new ThreadQosOverride(),
         };
+
+    private sealed class ThreadQosOverride : SafeHandle {
+        internal ThreadQosOverride() : base(nint.Zero, ownsHandle: true) {
+            SetHandle(PthreadOverrideQosClassStart(PthreadSelf(), QosClassUserInteractive, 0));
+            if (IsInvalid)
+                throw Failed("pthread_override_qos_class_start_np(QOS_CLASS_USER_INTERACTIVE)").ToException();
+        }
+
+        public override bool IsInvalid => handle == nint.Zero;
+
+        protected override bool ReleaseHandle() => PthreadOverrideQosClassEnd(handle) == 0;
+    }
 
     // --- [NATIVES]
 
@@ -135,6 +154,12 @@ internal static partial class DarwinKernel {
     [LibraryImport(System, EntryPoint = "qos_class_self")]
     private static partial uint QosClassSelf();
 
-    [LibraryImport(System, EntryPoint = "pthread_set_qos_class_self_np")]
-    private static partial int PthreadSetQosClassSelf(uint qosClass, int relativePriority);
+    [LibraryImport(System, EntryPoint = "pthread_self")]
+    private static partial nint PthreadSelf();
+
+    [LibraryImport(System, EntryPoint = "pthread_override_qos_class_start_np", SetLastError = true)]
+    private static partial nint PthreadOverrideQosClassStart(nint thread, uint qosClass, int relativePriority);
+
+    [LibraryImport(System, EntryPoint = "pthread_override_qos_class_end_np")]
+    private static partial int PthreadOverrideQosClassEnd(nint qosOverride);
 }

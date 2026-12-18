@@ -357,8 +357,8 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
             let record = Self.sortRecord(
                 low: low, high: high, spanLength: spanLength, vertical: vertical, descending: descending, jitter: jitter, seed: seed, metric: metric, scale: Float(budget.sampleScale), pixel: pixel)
             let padded = max(DescendingKeySort.minimumLength, 1 << (Int.bitWidth - max(0, lineLength - 1).leadingZeroBitCount))
-            let keys = try session.resources(of: Self.self, for: (lineCount, padded), in: graph) { () throws(RenderingError) in
-                try device.buffer(of: SIMD2<UInt32>.self, count: lineCount * padded, label: "Warp.SortKeys")
+            let keys = try session.resources(of: Self.self, for: (lineCount, padded), in: graph) { allocator throws(RenderingError) in
+                try allocator.buffer(of: SIMD2<UInt32>.self, count: lineCount * padded, label: "Warp.SortKeys")
             }
             graph.residency.retain(keys)
             let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: MemoryLayout<PixelSortRecord>.size)

@@ -25,11 +25,11 @@ public struct SpatialCellIndex: Sendable {
         try RenderingError.require(points.device === graph.commandQueue.device, .sameDevice)
         try RenderingError.require(product < UInt64(maximum), .capacity(Int(clamping: product), limit: maximum))
         try RenderingError.require(cellSize.isFinite && cellSize > 0 && product > 0 && count > 0 && count <= min(maximum, points.length / MemoryLayout<SIMD2<Float>>.stride), .parameters)
-        let allocator = session ?? ComputeEffectSession(device: points.device)
-        let (levels, slots, indices) = try allocator.resources(of: Self.self, for: (product, count), in: graph) { () throws(RenderingError) in
+        let session = session ?? ComputeEffectSession(device: points.device)
+        let (levels, slots, indices) = try session.resources(of: Self.self, for: (product, count), in: graph) { allocator throws(RenderingError) in
             let blocks = Array(sequence(first: blockCount(covering: Int(product) + 1)) { lower in lower > 1 ? blockCount(covering: lower) : nil })
-            let levels = try blocks.map { blocks throws(RenderingError) in (blocks: blocks, sums: try allocator.device.buffer(of: UInt32.self, count: blocks * blockLength, label: "Cells.Offsets")) }
-            return (levels, try allocator.device.buffer(of: SIMD2<UInt32>.self, count: count, label: "Cells.Slots"), try allocator.device.buffer(of: UInt32.self, count: count, label: "Cells.Indices"))
+            let levels = try blocks.map { blocks throws(RenderingError) in (blocks: blocks, sums: try allocator.buffer(of: UInt32.self, count: blocks * blockLength, label: "Cells.Offsets")) }
+            return (levels, try allocator.buffer(of: SIMD2<UInt32>.self, count: count, label: "Cells.Slots"), try allocator.buffer(of: UInt32.self, count: count, label: "Cells.Indices"))
         }
         let offsets = levels[0].sums
         let pointGrid = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))

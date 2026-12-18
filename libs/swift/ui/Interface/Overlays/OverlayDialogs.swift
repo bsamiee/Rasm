@@ -4,7 +4,7 @@ internal import SwiftUI
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct OverlayEntryHostView: View {
-    @Environment(\.windowState) private var windowState
+    @Environment(\.windowObserver) private var windowObserver
     @Environment(\.renderActivity) private var renderActivity
     @State private var isHovered = false
 
@@ -13,7 +13,7 @@ struct OverlayEntryHostView: View {
     let generation: UUID
 
     var body: some View {
-        let isVisible = windowState.isVisible && !windowState.isOccluded
+        let isVisible = windowObserver.map { observer in observer.isVisible && !observer.isOccluded } ?? false
         let interactive = isVisible && entry.interaction.acceptsInput && entry.context.phase.isLive
         let canDismiss = interactive && entry.allowsInteractiveDismissal
         let exposure: OverlayPanelExposure = isVisible ? .visible(acceptsInput: entry.interaction.acceptsInput, activity: renderActivity) : .hidden

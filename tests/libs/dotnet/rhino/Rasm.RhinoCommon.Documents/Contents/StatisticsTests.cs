@@ -2,6 +2,7 @@ using CsCheck;
 using Rasm.RhinoCommon.Documents.Contents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
+using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -12,13 +13,13 @@ namespace Rasm.RhinoCommon.Documents.Tests.Contents;
 public sealed class StatisticsTests {
     [Theory]
     [InlineData(0)]
-    [InlineData(2)]
+    [InlineData(3)]
     public Task FixtureBoundsCoverPlacedBlockMembersAndExcludeExistingObjects(int placements)
         => RhinoHost.RunAsync(RhinoHost.Headless(doc => IO.lift(() => {
             Guid existing = doc.Objects.AddPoint(new Point3d(10_000d, -20_000d, 30_000d));
             Assert.NotEqual(Guid.Empty, existing);
             SceneSpec spec = new(LayerCount: 0, CurveCount: 0, SurfaceCount: 0, BrepCount: 0,
-                MeshResolution: 0, BlockDefinitionCount: 1, InstancesPerBlock: placements);
+                MeshResolution: 0, BlockDefinitionCount: 2, InstancesPerBlock: placements, ObjectsPerBlock: 4);
             SceneSummary summary = DeterministicFixtures.PopulateScene(doc, spec);
             InstanceObject[] instances = [.. doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>()];
             BoundingBox expected = new(instances.SelectMany(instance => instance.InstanceDefinition.GetObjects().SelectMany(member => {
@@ -27,8 +28,9 @@ public sealed class StatisticsTests {
             })));
 
             Assert.NotNull(doc.Objects.FindId(existing));
-            Assert.Equal(placements, instances.Length);
-            Assert.Equal(placements, summary.ObjectCount);
+            Assert.Equal(2, doc.InstanceDefinitions.ActiveCount);
+            Assert.Equal(2 * placements, instances.Length);
+            Assert.Equal(instances.Length, summary.ObjectCount);
             Assert.Equal(expected.IsValid, summary.Bounds.IsValid);
             if (placements > 0) {
                 const double Tolerance = 1e-9d;
@@ -47,6 +49,11 @@ public sealed class StatisticsTests {
 
             Assert.Throws<ArgumentOutOfRangeException>(nameof(SceneSpec.SurfaceCount),
                 () => DeterministicFixtures.PopulateScene(doc, spec));
+            Assert.Throws<ArgumentOutOfRangeException>(nameof(SceneSpec.ObjectsPerBlock),
+                () => DeterministicFixtures.PopulateScene(doc, spec with { SurfaceCount = 0, ObjectsPerBlock = 0 }));
+            Assert.Throws<OverflowException>(() => DeterministicFixtures.PopulateScene(doc,
+                spec with { SurfaceCount = 0, CurveCount = int.MaxValue - 1, BrepCount = 0, MeshResolution = 0,
+                    BlockDefinitionCount = 1, InstancesPerBlock = 1, ObjectsPerBlock = 1 }));
 
             Assert.Equal(layers, doc.Layers.Count);
             Assert.Equal(definitions, doc.InstanceDefinitions.Count);
@@ -55,21 +62,76 @@ public sealed class StatisticsTests {
         })));
 
     [Fact]
+    public Task EmptyFixtureCanOmitBlockMembersWhenThereAreNoDefinitions()
+        => RhinoHost.RunAsync(RhinoHost.Headless(doc => IO.lift(() => {
+            SceneSummary summary = DeterministicFixtures.PopulateScene(doc, new SceneSpec(LayerCount: 0, CurveCount: 0, SurfaceCount: 0,
+                BrepCount: 0, MeshResolution: 0, BlockDefinitionCount: 0, InstancesPerBlock: 0, ObjectsPerBlock: 0));
+
+            Assert.Equal(0, summary.ObjectCount);
+            Assert.False(summary.Bounds.IsValid);
+            Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject));
+            return unit;
+        })));
+
+    [Fact]
+    public Task CancellationAfterPlacingAnInstanceRemovesOnlyFixtureObjectsDefinitionsAndLayers()
+        => RhinoHost.RunAsync(RhinoHost.Headless(doc => IO.lift(() => {
+            Guid existing = doc.Objects.AddPoint(new Point3d(5d, -12d, 13d));
+            Assert.NotEqual(Guid.Empty, existing);
+            int layers = doc.Layers.ActiveCount;
+            int definitions = doc.InstanceDefinitions.ActiveCount;
+            uint serial = doc.RuntimeSerialNumber;
+            int placements = 0;
+            using CancellationTokenSource cancellation = new();
+            using EventWatcher watcher = new(includeHeadlessDocuments: true);
+            watcher.AddRhinoObject += (_, args) => {
+                if (args.TheObject is InstanceObject instance && instance.Document?.RuntimeSerialNumber == serial) {
+                    _ = Interlocked.Increment(ref placements);
+                    cancellation.Cancel();
+                }
+            };
+
+            OperationCanceledException stopped = Assert.Throws<OperationCanceledException>(() => DeterministicFixtures.PopulateScene(doc,
+                new SceneSpec(LayerCount: 3, CurveCount: 2, SurfaceCount: 0, BrepCount: 0, MeshResolution: 0,
+                    BlockDefinitionCount: 1, InstancesPerBlock: 2, ObjectsPerBlock: 2), cancellation.Token));
+
+            Assert.Equal(cancellation.Token, stopped.CancellationToken);
+            Assert.Equal(1, placements);
+            Assert.Equal(layers, doc.Layers.ActiveCount);
+            Assert.Equal(definitions, doc.InstanceDefinitions.ActiveCount);
+            Assert.Equal(existing, Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id);
+            return unit;
+        })));
+
+    [Fact]
     public Task RepeatedFixtureAddsNewDefinitionsAndKeepsEarlierInstances()
         => RhinoHost.RunAsync(RhinoHost.Headless(doc => IO.lift(() => {
-            SceneSpec spec = new(LayerCount: 4, CurveCount: 0, SurfaceCount: 0, BrepCount: 0,
-                MeshResolution: 0, BlockDefinitionCount: 1, InstancesPerBlock: 1, ObjectsPerBlock: 2);
-            int layers = doc.Layers.ActiveCount;
+            SceneSpec spec = new(LayerCount: 4, CurveCount: 3, SurfaceCount: 1, BrepCount: 1,
+                MeshResolution: 3, BlockDefinitionCount: 1, InstancesPerBlock: 1, ObjectsPerBlock: 2);
+            Guid[] existing = [.. doc.Layers.Select(static layer => layer.Id)];
             SceneSummary first = DeterministicFixtures.PopulateScene(doc, spec);
             InstanceObject before = Assert.Single(doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>());
             Guid firstId = before.Id;
             Guid definitionId = before.InstanceDefinition.Id;
+            Layer[] firstLayers = [.. doc.Layers.Where(layer => !existing.Contains(layer.Id)).OrderBy(static layer => layer.Index)];
 
             SceneSummary second = DeterministicFixtures.PopulateScene(doc, spec);
             InstanceObject[] instances = [.. doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>()];
 
             Assert.Equal(first.Bounds, second.Bounds);
-            Assert.Equal(layers + 2 * spec.LayerCount, doc.Layers.ActiveCount);
+            Assert.Equal(7, first.ObjectCount);
+            Assert.Equal(first.ObjectCount, second.ObjectCount);
+            Assert.Equal(existing.Length + 2 * spec.LayerCount, doc.Layers.ActiveCount);
+            Assert.Collection(firstLayers,
+                layer => Assert.Equal(Guid.Empty, layer.ParentLayerId),
+                layer => Assert.Equal(firstLayers[0].Id, layer.ParentLayerId),
+                layer => Assert.Equal(firstLayers[1].Id, layer.ParentLayerId),
+                layer => Assert.Equal(Guid.Empty, layer.ParentLayerId));
+            ILookup<int, RhinoObject> placedByLayer = doc.Objects.GetObjectList(ObjectType.AnyObject)
+                .Where(static found => !found.IsInstanceDefinitionGeometry)
+                .ToLookup(static found => found.Attributes.LayerIndex);
+            Assert.Equal([2, 2, 2, 1], firstLayers.Select(layer => placedByLayer[layer.Index].Count()));
+            Assert.Equal(firstLayers[2].Index, before.Attributes.LayerIndex);
             Assert.Equal(2, instances.Length);
             Assert.Equal(definitionId, Assert.IsType<InstanceObject>(doc.Objects.FindId(firstId)).InstanceDefinition.Id);
             Assert.Equal(2, instances.Select(static instance => instance.InstanceDefinition.Id).Distinct().Count());
@@ -80,16 +142,61 @@ public sealed class StatisticsTests {
     [Fact]
     public Task PerturbedFixtureMeshStaysClosedAndReplaysTheSameVertices()
         => RhinoHost.RunAsync(RhinoHost.Native(IO.lift(static () => {
-            using Mesh baseline = DeterministicFixtures.CreateClosedMeshBoxes(1, subdivisions: 3, perturbation: 0d)[0];
-            using Mesh first = DeterministicFixtures.CreateClosedMeshBoxes(1, subdivisions: 3, perturbation: 0.25d)[0];
-            using Mesh replay = DeterministicFixtures.CreateClosedMeshBoxes(1, subdivisions: 3, perturbation: 0.25d)[0];
+            const int Subdivision = 3;
+            const double Amplitude = 0.25d;
+            List<Mesh> owned = [];
+            ImmutableArray<Mesh> Boxes(double perturbation, uint seed = 57u) {
+                ImmutableArray<Mesh> meshes = DeterministicFixtures.CreateClosedMeshBoxes(3, subdivisions: Subdivision, perturbation: perturbation, seed: seed);
+                owned.AddRange(meshes);
+                return meshes;
+            }
 
-            Assert.True(first.IsClosed);
-            Assert.Equal(baseline.Faces.Count, first.Faces.Count);
-            Assert.NotEqual(baseline.GetBoundingBox(false), first.GetBoundingBox(false));
-            Assert.Equal(first.Vertices.ToPoint3dArray(), replay.Vertices.ToPoint3dArray());
+            try {
+                ImmutableArray<Mesh> baseline = Boxes(0d);
+                ImmutableArray<Mesh> first = Boxes(Amplitude);
+                ImmutableArray<Mesh> replay = Boxes(Amplitude);
+                ImmutableArray<Mesh> otherSeed = Boxes(Amplitude, 91u);
+                Assert.All(first, mesh => {
+                    Assert.True(mesh.IsSolid);
+                    Assert.Equal(6 * Subdivision * Subdivision, mesh.Faces.Count);
+                    Assert.All(Enumerable.Range(0, mesh.TopologyEdges.Count),
+                        edge => Assert.Equal(2, mesh.TopologyEdges.GetConnectedFaces(edge).Length));
+                });
+                Assert.All(first.Zip(replay), pair =>
+                    Assert.Equal(pair.First.Vertices.ToPoint3dArray(), pair.Second.Vertices.ToPoint3dArray()));
+                Assert.All(first.Zip(otherSeed), pair =>
+                    Assert.False(pair.First.Vertices.ToPoint3dArray().SequenceEqual(pair.Second.Vertices.ToPoint3dArray())));
+                Assert.All(first.Zip(baseline), pair => {
+                    Point3d[] original = pair.Second.Vertices.ToPoint3dArray();
+                    Point3d[] perturbed = pair.First.Vertices.ToPoint3dArray();
+                    Assert.False(original.SequenceEqual(perturbed));
+                    Assert.All(perturbed, vertex => Assert.Contains(original, source =>
+                        double.Abs(vertex.X - source.X) <= Amplitude
+                        && double.Abs(vertex.Y - source.Y) <= Amplitude
+                        && double.Abs(vertex.Z - source.Z) <= Amplitude));
+                });
+            } finally {
+                foreach (Mesh mesh in owned)
+                    mesh.Dispose();
+            }
             return unit;
         })));
+
+    [Fact]
+    public void BoundingBoxFixtureRejectsCollapsedOrOverflowingCoordinates() {
+        Assert.Throws<ArgumentOutOfRangeException>("spread",
+            () => DeterministicFixtures.CreateBoundingBoxes(1, spread: 1e100d, minSize: 1d, maxSize: 1d));
+        Assert.Throws<ArgumentOutOfRangeException>("spread",
+            () => DeterministicFixtures.CreateBoundingBoxes(1, spread: double.MaxValue, minSize: double.MaxValue, maxSize: double.MaxValue));
+    }
+
+    [Theory]
+    [InlineData(0d, 0d, "extent")]
+    [InlineData(double.Epsilon, 0d, "extent")]
+    [InlineData(double.MaxValue, 0d, "extent")]
+    [InlineData(10d, double.MaxValue, "perturbation")]
+    public void GridFixtureRejectsUnrepresentableCoordinatesBeforeCallingRhino(double extent, double perturbation, string parameter)
+        => Assert.Throws<ArgumentOutOfRangeException>(parameter, () => DeterministicFixtures.CreateGridMesh(3, 2, extent, perturbation));
 
     [Fact]
     public Task HiddenAndLockedObjectsCountOnTheirOwnLayerWhileDeletedObjectsAndEmptyAncestorsDoNot()

@@ -6,6 +6,7 @@ using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Styling;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -52,20 +53,26 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
     public ScaleCurve Scaling { get; init; } = new ScaleCurve.Linear();
     public bool ByLength { get; init; } = true;
 
-    public static Rail Around(Circle circle) => new(new ArcCurve(circle), 0d, double.Tau);
+    public static Rail Around(Circle circle)
+        => Interned.Of((circle.Plane, circle.Radius), static held => new Rail(new ArcCurve(new Circle(held.Plane, held.Radius)), 0d, double.Tau));
+
+    public static Rail Along(Arc arc)
+        => Interned.Of(arc, static held => new Rail(new ArcCurve(held), 0d, held.Angle));
 
     public static Option<Rail> Through(Seq<(double At, Point3d Point)> stations)
-        => from ends in stations is [var first, .., var last] && first.At != last.At
+        => stations is [var first, .., var last] && first.At != last.At
                && double.IsFinite(last.At - first.At)
                && stations.ForAll(static station => station.Point.IsValid)
                && stations.Zip(stations.Tail).ForAll(pair =>
                    pair.First.Point != pair.Second.Point && (last.At > first.At ? pair.Second.At > pair.First.At : pair.Second.At < pair.First.At))
-               ? Some((First: first.At, Last: last.At))
-               : None
-           let curve = new PolylineCurve(stations.Map(static station => station.Point))
-           select stations.ToIterable()
-               .Iter((station, index) => curve.SetParameter(index, (station.At - ends.First) / (ends.Last - ends.First)))
-               .Return(new Rail(curve, ends.First, ends.Last) { ByLength = false });
+            ? Interned.Of((Stations: stations.Strict(), First: first.At, Last: last.At),
+                static held => new Rail(Stationed(held.Stations, held.First, held.Last), held.First, held.Last) { ByLength = false })
+            : None;
+
+    private static PolylineCurve Stationed(Seq<(double At, Point3d Point)> stations, double first, double last) {
+        PolylineCurve curve = new(stations.Map(static station => station.Point));
+        return stations.ToIterable().Iter((station, index) => curve.SetParameter(index, (station.At - first) / (last - first))).Return(curve);
+    }
 
     // --- [PLACES]
 
@@ -74,8 +81,10 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
             Left: static curve => curve,
             Right: path => path.Through.Map(place => place.Value(scope)).Strict() switch {
                 { Count: < 2 } through => Fault.Of(RhinoReason.Missing, through.Count),
-                var through when path.Degree > 1 => Optional(Curve.CreateInterpolatedCurve(through, path.Degree)).ToFin(Fault.Of(RhinoReason.Declined, path.Degree)),
-                var through => new PolylineCurve(through),
+                var through => Interned.Of((Points: through, path.Degree), static held => held.Degree > 1
+                        ? Optional<Curve>(Curve.CreateInterpolatedCurve(held.Points, held.Degree))
+                        : new PolylineCurve(held.Points))
+                    .ToFin(Fault.Of(RhinoReason.Declined, path.Degree)),
             });
 
     private (double From, double To) Warped(ScalarScope scope) => (Scaling.Warped(From.Value(scope)), Scaling.Warped(To.Value(scope)));
@@ -94,11 +103,7 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
             var range => Fault.Of(RhinoReason.OutOfRange, (range, share)),
         };
 
-    internal Fin<T> OnCurve<T>(ScalarScope scope, Func<Curve, Fin<T>> read)
-        => Shape.Match(Left: read, Right: _ => Shaped(scope).Bind(shape => {
-            using Curve curve = shape;
-            return read(curve);
-        }));
+    internal Fin<T> OnCurve<T>(ScalarScope scope, Func<Curve, Fin<T>> read) => Shaped(scope).Bind(read);
 
     internal Fin<Plane> At(ScalarScope scope, double value)
         => OnCurve(scope, curve => Located(scope, curve, value));
@@ -116,12 +121,12 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
            let fraction = ByLength && curve.GetLength() is > 0d and var whole
                ? parameter > curve.Domain.T0 ? curve.GetLength(new Interval(curve.Domain.T0, parameter)) / whole : 0d
                : curve.Domain.NormalizedParameterAt(parameter)
-           from near in curve.IsClosed ? Share(scope, current) : Fin.Succ(fraction)
-           from value in Valued(scope, fraction + double.Round(near - fraction))
+           from near in curve.IsClosed ? Share(scope, current) : fraction
+           from value in Valued(scope, fraction + double.Round(near - fraction, MidpointRounding.ToEven))
            select value;
 
     internal Fin<double> Moved(ScalarScope scope, double value, Point3d start, Point3d end, bool snapped)
-        => OnCurve(scope, curve => (snapped ? Fin.Succ(end) : Located(scope, curve, value).Map(frame => frame.Origin + (end - start)))
+        => OnCurve(scope, curve => (snapped ? end : Located(scope, curve, value).Map(frame => frame.Origin + (end - start)))
             .Bind(at => Closest(scope, curve, at, value)));
 
     internal Option<Func<Scalar, ScalarPoint>> Place
@@ -179,8 +184,8 @@ public closed record Motion {
 
     public Motion Times(Scalar factor)
         => factor is Scalar.Constant { Amount: 1d } ? this : this with {
-            Spans = (Spans + By.Rows.Map(rows => rows.Skip(Spans.Count).Map(static row => ((Scalar)row.Range.T0, (Scalar)row.Range.T1))).IfFail([]))
-                .Map(span => (factor * span.Item1, factor * span.Item2)).Strict(),
+            Spans = (Spans + By.Rows.Map(rows => rows.Skip(Spans.Count).Map(static row => (From: (Scalar)row.Range.T0, To: (Scalar)row.Range.T1))).IfFail([]))
+                .Map(span => (From: factor * span.From, To: factor * span.To)).Strict(),
         };
 
     internal Plane Frame
@@ -326,9 +331,12 @@ public closed record Motion {
         (Easing.EaseInOut, rhino_easing.ease_in_out),
     ];
 
+    private static readonly TimingCurve s_reduced = new Timing().At(MotionLevel.Less).Move;
+
     internal static Fin<rhino_transition> Timed(TimingCurve timing, bool lessMotion)
         => (timing, lessMotion) switch {
-            (_, true) or (TimingCurve.Instant, _) => new rhino_transition(),
+            (TimingCurve.Instant, _) => new rhino_transition(),
+            (TimingCurve.Spring or TimingCurve.Decay, true) => Timed(s_reduced, lessMotion: false),
             (TimingCurve.Eased { Length: var length, Easing: var easing }, _) => new rhino_transition {
                 seconds = length.TotalSeconds,
                 easing = s_easings.Find(row => row.Easing == easing).Map(static row => row.Lowered).IfNone(rhino_easing.bezier),
@@ -453,15 +461,23 @@ public sealed record Drag(params Seq<Motion> Motions) {
             GuideConstraint.OnArc or GuideConstraint.OnCircle or GuideConstraint.OnPlane or GuideConstraint.OnSphere or GuideConstraint.OnCylinder
                 or GuideConstraint.OnGeometry or GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane or GuideConstraint.OnVirtualPlane => None,
         });
-        Option<Line> grid = GridSnap && Motions is [Motion.Translate or Motion.Along]
-                && !path.Exists(static constraint => constraint is GuideConstraint.OnGeometry { Geometry: Curve curve } && !curve.IsLinear())
-            ? view.Bind(active => along.Bind(DraftingAids.Current(active.ActiveViewport).Lattice))
-            : None;
-        Point3d Snapped(Point3d point)
-            => grid.Map(line => {
+        Option<DraftingAids> aids = GridSnap ? view.Map(static active => DraftingAids.Current(active.ActiveViewport)) : None;
+        Option<Func<Point3d, Point3d>> grid = aids.Bind(held => path.Bind(constraint => constraint switch {
+            GuideConstraint.OnPlane { Plane: var plane } => held.Lattice(plane).Map<Func<Point3d, Point3d>>(lattice => point => {
+                Vector3d offset = point - lattice.Plane.Origin;
+                double x = offset * lattice.Plane.XAxis;
+                double y = offset * lattice.Plane.YAxis;
+                return point + (Rounded(x / lattice.Spacing) * lattice.Spacing - x) * lattice.Plane.XAxis
+                    + (Rounded(y / lattice.Spacing) * lattice.Spacing - y) * lattice.Plane.YAxis;
+            }),
+            GuideConstraint.OnLine or GuideConstraint.OnGeometry { Geometry: Curve } when Motions is [Motion.Translate or Motion.Along]
+                && (constraint is not GuideConstraint.OnGeometry { Geometry: Curve curve } || curve.IsLinear()) => along.Bind(held.Lattice).Map<Func<Point3d, Point3d>>(line => point => {
                 double projected = line.ClosestParameter(point);
-                return point + (double.Round(projected, MidpointRounding.AwayFromZero) - projected) * line.Direction;
-            }).IfNone(point);
+                return point + (Rounded(projected) - projected) * line.Direction;
+            }),
+            _ => None,
+        }));
+        static double Rounded(double value) => double.Round(value, MidpointRounding.AwayFromZero);
         Option<Func<System.Drawing.Point, EditPhase, IO<Unit>>> lanes =
             from settings in Scrub
             from active in view
@@ -482,13 +498,13 @@ public sealed record Drag(params Seq<Motion> Motions) {
                 return IO.lift(write).Flatten();
             });
         IO<Unit> Follow(Point3d point, Option<System.Drawing.Point> window, Option<PointSnap> snap, HeldKey keys, bool typed, EditPhase phase) {
-            bool exact = typed || snap.IsSome;
+            bool exact = typed || snap.Exists(static held => held.At.IsSome);
             bool gridded = !exact && !keys.HasFlag(HeldKey.Option) && grid.IsSome;
             Option<(Rhino.Display.RhinoViewport Viewport, HeldKey Keys)> ruler = Ruling.IsSome && !exact && !gridded
                 ? view.Map(active => (active.ActiveViewport, keys)) : None;
             return together(exact ? Moved(scope, anchor, point, phase, snapped: true)
                 : lanes.Bind(scrub => window.Map(at => scrub(at, phase))).IfNone(() => Moved(scope, anchor,
-                    gridded ? Snapped(point) : point, phase, snapped: gridded, ruling: ruler)));
+                    gridded ? grid.Map(project => project(point)).IfNone(point) : point, phase, snapped: gridded, ruling: ruler)));
         }
         return (new PointRequest {
             Guide = Guide with { Constraint = path },
@@ -536,13 +552,14 @@ public sealed record Drag(params Seq<Motion> Motions) {
         if (bypass || inside != asked)
             return inside;
 
-        Option<Transform> frame = motion.Placed(scope, held).ToOption().Filter(static original => original.IsValid);
-        Point2d Project(double value) => (from original in frame
-                                         where original.TryGetInverse(out Transform inverse)
+        Option<Point3d> startLocal = from original in motion.Placed(scope, held).ToOption()
+                                     from local in Conversions.Present(original.TryGetInverse(out Transform inverse), inverse * start)
+                                     select local;
+        Point2d Project(double value) => (from local in startLocal
                                          from trial in motion.Placed(scope, [(held[0].Range, value)]).ToOption()
-                                         select active.Viewport.WorldToClient(trial * (inverse * start))).IfNone(Point2d.Unset);
+                                         select active.Viewport.WorldToClient(trial * local)).IfNone(Point2d.Unset);
         Point2d cursor = Project(inside);
-        double dpi = active.Viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
+        double dpi = active.Viewport.ParentView?.DisplayPipeline.DpiScale ?? 1f;
         double Distance(double value) => cursor.IsValid && Project(value) is { IsValid: true } projected ? cursor.DistanceTo(projected) / dpi : double.PositiveInfinity;
         Option<double> landmark = coarse ? None : toSeq(scale.Landmarks
             .Map(mark => scale.Signed ? double.CopySign(mark.At, inside) : mark.At)
@@ -572,6 +589,23 @@ internal static class ScaleCurves {
                 ScaleCurve.Periodic { Period: var period } => new rhino_scale_curve { kind = rhino_scale_curve_kind.periodic, parameter = period },
             };
     }
+}
+
+internal static class Interned {
+    private static readonly Atom<HashMap<object, WeakReference<object>>> s_held = Atom(HashMap<object, WeakReference<object>>());
+
+    internal static T Of<TKey, T>(TKey key, Func<TKey, T> make) where TKey : notnull where T : class
+        => Live<T>(s_held.Value, key).IfNone(() => Kept(key, make(key)));
+
+    internal static Option<T> Of<TKey, T>(TKey key, Func<TKey, Option<T>> make) where TKey : notnull where T : class
+        => Live<T>(s_held.Value, key).Match(Some: static live => Some(live), None: () => make(key).Map(made => Kept(key, made)));
+
+    private static T Kept<T>(object key, T made) where T : class
+        => Live<T>(s_held.Swap(held => Live<T>(held, key).IsSome ? held
+            : held.Filter(static entry => entry.TryGetTarget(out _)).AddOrUpdate(key, new WeakReference<object>(made))), key).IfNone(made);
+
+    private static Option<T> Live<T>(HashMap<object, WeakReference<object>> held, object key) where T : class
+        => held.Find(key).Bind(static entry => entry.TryGetTarget(out object? live) && live is T typed and not CommonObject { Disposed: true } ? Some(typed) : None);
 }
 
 public sealed record SnapCurve(Rail Rail) {
