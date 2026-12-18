@@ -37,8 +37,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     // --- [CONSTRUCTION]
 
-    public ParameterHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")), s_definition.Access)
-        => AttachDefinition();
+    public ParameterHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")), s_definition.Access) => AttachDefinition();
 
     public ParameterHost(Nomen nomen, Access access) : base(nomen, access) => AttachDefinition();
 
@@ -96,8 +95,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
             from value in pick
             select value).ToOption();
 
-    private static ITree? Listed(IO<Seq<T>> pick)
-        => Picked(pick).Filter(static items => !items.IsEmpty).Match(Some: static items => (ITree?)Garden.TreeFromList(items), None: static () => null);
+    private static ITree? Listed(IO<Seq<T>> pick) => Picked(pick).Filter(static items => !items.IsEmpty).Match(Some: static items => (ITree?)Garden.TreeFromList(items), None: static () => null);
 
     public override void AppendToInputPanel(InputPanel panel) {
         base.AppendToInputPanel(panel);
@@ -158,8 +156,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     // --- [BAKING]
 
-    public override bool BakeCapable
-        => Optional(State?.Data?.Tree()).Filter(static tree => tree.ItemCount > 0).Bind(tree => s_definition.Bakes(new Bake(Nomen.Name, InstanceId, tree))).IsSome;
+    public override bool BakeCapable => Optional(State?.Data?.Tree()).Filter(static tree => tree.ItemCount > 0).Bind(tree => s_definition.Bakes(new Bake(Nomen.Name, InstanceId, tree))).IsSome;
 
     string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode)
         => Optional(State?.Data?.Tree()).Map(tree => Bake.Shapes(s_definition.Bakes, context, mode, (context.ProcessGuid, tree))).IfNone([]);

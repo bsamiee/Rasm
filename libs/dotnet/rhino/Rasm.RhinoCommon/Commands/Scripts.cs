@@ -87,8 +87,7 @@ public closed record MacroStep {
             Enter => $"_{nameof(Enter)}",
         };
 
-    public static Assign Of<TState, T>(Property<TState, T> property, T value) where TState : notnull where T : notnull
-        => new(ScriptValue.OptionName(property), ScriptValue.Of(value));
+    public static Assign Of<TState, T>(Property<TState, T> property, T value) where TState : notnull where T : notnull => new(ScriptValue.OptionName(property), ScriptValue.Of(value));
 
     public sealed record Assign(string Option, ScriptValue Value) : MacroStep;
 

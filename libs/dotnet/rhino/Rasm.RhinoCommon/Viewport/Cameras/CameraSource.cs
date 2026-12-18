@@ -74,8 +74,7 @@ public closed record CameraFit {
 
     public sealed record Photograph(Seq<(Point3d World, System.Drawing.Point Screen)> Pairs) : CameraFit;
 
-    public IO<CameraPose> Pose(RhinoDoc doc, ViewportTarget target)
-        => Viewports.With(doc, target, row => Fit(row).Bind(static camera => IO.lift(CameraPose.Of(camera)))).OnMainThread;
+    public IO<CameraPose> Pose(RhinoDoc doc, ViewportTarget target) => Viewports.With(doc, target, row => Fit(row).Bind(static camera => IO.lift(CameraPose.Of(camera)))).OnMainThread;
 
     private IO<ViewportInfo> Fit(ViewportRef row)
         => this switch {

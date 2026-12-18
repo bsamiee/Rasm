@@ -67,8 +67,7 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
             (Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File, _, _) => IO.fail<TOut>(Fault.Of(RhinoReason.Mismatched, (typeof(T), Allowed))),
         };
 
-    private IO<Entered<T>> Numbered(RhinoDoc doc, double based, bool gotDefault)
-        => IO.lift(() => Allowed.Entered(Default, based, doc)).Map(value => new Entered<T>(value, gotDefault));
+    private IO<Entered<T>> Numbered(RhinoDoc doc, double based, bool gotDefault) => IO.lift(() => Allowed.Entered(Default, based, doc)).Map(value => new Entered<T>(value, gotDefault));
 
     private IO<TOut> Counted<TOut>(RhinoDoc doc, Asked<TOut> asked, Scale scale, Func<Entered<T>, IO<TOut>> answered)
         => PromptOptions.FitsInteger<T>(scale)

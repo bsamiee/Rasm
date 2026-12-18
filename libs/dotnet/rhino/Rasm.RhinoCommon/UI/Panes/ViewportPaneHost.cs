@@ -70,8 +70,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     // --- [KEYBOARD]
 
-    internal static Option<Func<KeyGuardContext, bool>> InterceptsKey(RhinoDoc document)
-        => OperatingSystem.IsMacOS() ? Some<Func<KeyGuardContext, bool>>(context => Allowed(document, context)) : None;
+    internal static Option<Func<KeyGuardContext, bool>> InterceptsKey(RhinoDoc document) => OperatingSystem.IsMacOS() ? Some<Func<KeyGuardContext, bool>>(context => Allowed(document, context)) : None;
 
     [SupportedOSPlatform("macos")]
     private static unsafe bool Allowed(RhinoDoc document, KeyGuardContext context) {

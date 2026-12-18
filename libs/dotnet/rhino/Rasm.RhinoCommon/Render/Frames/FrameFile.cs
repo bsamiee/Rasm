@@ -137,6 +137,5 @@ public sealed record FrameFile(FilePath Path, Size Size, Seq<EffectEntry> Effect
 
     private static Option<string> Text(XElement parent, XName part) => Optional((string?)parent.Attribute(part) ?? (string?)parent.Element(part));
 
-    private static Fin<T> Parsed<T>(string text) where T : IParsable<T>
-        => T.TryParse(text, CultureInfo.InvariantCulture, out T? value) ? value : Fault.Of(RhinoReason.Unqualified, text);
+    private static Fin<T> Parsed<T>(string text) where T : IParsable<T> => T.TryParse(text, CultureInfo.InvariantCulture, out T? value) ? value : Fault.Of(RhinoReason.Unqualified, text);
 }

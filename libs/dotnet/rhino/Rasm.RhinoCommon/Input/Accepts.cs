@@ -37,8 +37,7 @@ public sealed record Accepts<T> {
 }
 
 public sealed record AcceptedValue<T> {
-    internal AcceptedValue(GetResult result, Func<GetBaseClass, RhinoDoc, IO<Unit>> enable, Func<GetBaseClass, RhinoDoc, IO<T>> read)
-        => (Result, Enable, Read) = (result, enable, read);
+    internal AcceptedValue(GetResult result, Func<GetBaseClass, RhinoDoc, IO<Unit>> enable, Func<GetBaseClass, RhinoDoc, IO<T>> read) => (Result, Enable, Read) = (result, enable, read);
 
     internal GetResult Result { get; }
     internal Func<GetBaseClass, RhinoDoc, IO<Unit>> Enable { get; }

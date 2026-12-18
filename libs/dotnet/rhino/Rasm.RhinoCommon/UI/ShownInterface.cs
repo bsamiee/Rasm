@@ -28,8 +28,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     private EnvIO? _scope;
 
     private ShownInterface(InterfaceSession<TState> session,
-        ShownWidget model, InterfaceControl control, ViewportArea area, DockedPane dock, EnvIO scope)
-        => (Session, Model, Control, _area, Dock, _scope) = (session, model, control, area, dock, scope);
+        ShownWidget model, InterfaceControl control, ViewportArea area, DockedPane dock, EnvIO scope) => (Session, Model, Control, _area, Dock, _scope) = (session, model, control, area, dock, scope);
 
     internal DockedPane Dock { get; }
 

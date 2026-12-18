@@ -74,8 +74,7 @@ internal static class SettingOut {
 
     public static Seq<Mark> Returned(PlanarCircle circle) => [new Mark.Measure(-Strokes.Foot, new(0.5, circle.Center.Imaginary)) { Caption = "Returns", Away = 18d, Whole = true }];
 
-    private static Mark.Trace Widest(PlanarCircle circle)
-        => new(circle.Center - circle.Radius, -Complex.Conjugate(circle.Center) + circle.Radius) { Dash = Mark.Drawn, Whole = true };
+    private static Mark.Trace Widest(PlanarCircle circle) => new(circle.Center - circle.Radius, -Complex.Conjugate(circle.Center) + circle.Radius) { Dash = Mark.Drawn, Whole = true };
 
     // --- [GOTHIC]
 

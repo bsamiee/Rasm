@@ -75,8 +75,7 @@ public static class Icons {
 
     // --- [ETO]
 
-    public static IO<Eto.Drawing.Icon> Frames(IconResource icon, IconSlot slot)
-        => slot.Extent.Bind(extent => Found(icon, static assets => assets.Eto.Icons, new Eto.Drawing.Size(extent, extent)));
+    public static IO<Eto.Drawing.Icon> Frames(IconResource icon, IconSlot slot) => slot.Extent.Bind(extent => Found(icon, static assets => assets.Eto.Icons, new Eto.Drawing.Size(extent, extent)));
 
     public static IO<Unit> Themed(IconResource icon, IconSlot slot, Option<Control> owner, Action<Eto.Drawing.Icon> write)
         => RhinoAppearance.Applied(owner, Frames(icon, slot).Bind(frames => IO.lift(() => write(frames))));

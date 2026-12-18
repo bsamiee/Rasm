@@ -70,8 +70,7 @@ public record AnalysisMode(Guid Id) {
 }
 
 public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : class {
-    public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write) : base(id)
-        => Settings = Preference.Of(Calls.Of(read).OnMainThread, state => IO.lift(() => write(state)).OnMainThread);
+    public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write) : base(id) => Settings = Preference.Of(Calls.Of(read).OnMainThread, state => IO.lift(() => write(state)).OnMainThread);
 
     public Preference<TSettings> Settings { get; }
 }

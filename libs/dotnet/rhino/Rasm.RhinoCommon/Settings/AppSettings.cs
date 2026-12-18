@@ -48,7 +48,8 @@ public static class AppSettings {
     // --- [SIGNALS]
 
     public static HostEvent<Unit> Changed { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(static handler => RhinoApp.AppSettingsChanged += handler, static handler => RhinoApp.AppSettingsChanged -= handler, static react => (_, args) => react(args))
+        HostEvent.Of<EventHandler, EventArgs>(
+            static handler => RhinoApp.AppSettingsChanged += handler, static handler => RhinoApp.AppSettingsChanged -= handler, static react => (_, args) => react(args))
             .Signal;
 
     // --- [COMMANDS]
@@ -99,7 +100,8 @@ public static class AppSettings {
 
     public static Preference<bool> SearchPath(FolderPath folder)
         => Of(
-            IO.lift(() => toSeq(FileSettings.GetSearchPaths()).Exists(path => FolderPath.From(path).ToOption().Exists(listed => string.Equals(listed.To(), folder.To(), StringComparison.OrdinalIgnoreCase)))),
+            IO.lift(() => toSeq(FileSettings.GetSearchPaths())
+                .Exists(path => FolderPath.From(path).ToOption().Exists(listed => string.Equals(listed.To(), folder.To(), StringComparison.OrdinalIgnoreCase)))),
             listed => Calls.Accepted(() => listed
                 ? FileSettings.AddSearchPath(folder.To(), Conversions.Unset(Option<int>.None)) >= 0
                 : FileSettings.DeleteSearchPath(folder.To())));
@@ -141,6 +143,5 @@ public static class AppSettings {
 
     private static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull => Of(IO.lift(read), value => IO.lift(() => write(value)));
 
-    private static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull
-        => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));
+    private static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));
 }

@@ -121,8 +121,7 @@ internal static class ArchMenu {
     private static StripRow Options(WidgetState<ArchState> state) {
         ArchState current = state.Value;
         ArchFamily family = current.Family;
-        StateEdit Kept(string name, Func<ArchState, Fin<ArchState>> change)
-            => state.Press(name, held => held.Touched ? change(held).Map(next => next with { Relatives = Some(family) }) : held);
+        StateEdit Kept(string name, Func<ArchState, Fin<ArchState>> change) => state.Press(name, held => held.Touched ? change(held).Map(next => next with { Relatives = Some(family) }) : held);
         Seq<(string Name, string Help, Option<StateEdit> Edit, Widget Preview, bool Pressable)> crowns = current.Type.Crowns.Filter(crown => crown != current.Crown)
             .Map(crown => {
                 string name = $"{Item.Named(unit, crown).Name} crown";

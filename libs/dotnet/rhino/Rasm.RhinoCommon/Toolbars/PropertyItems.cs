@@ -96,6 +96,5 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class PropertyItems {
-    public static PropertyItems<TState, T> Of<TState, T>(CommandDefinition command, Property<TState, T> property) where TState : notnull where T : notnull
-        => new(command, property);
+    public static PropertyItems<TState, T> Of<TState, T>(CommandDefinition command, Property<TState, T> property) where TState : notnull where T : notnull => new(command, property);
 }

@@ -57,12 +57,10 @@ public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, Tim
 }
 
 public static class WidgetLink {
-    public static Seq<WidgetLink<TState>> Derived<TState>() where TState : notnull
-        => Property.Derived<TState>().Choose(static property => property.Open(new Opened<TState>(property))).Strict();
+    public static Seq<WidgetLink<TState>> Derived<TState>() where TState : notnull => Property.Derived<TState>().Choose(static property => property.Open(new Opened<TState>(property))).Strict();
 
     private sealed record Opened<TState>(Property<TState> Member) : IShapeReader<Option<WidgetLink<TState>>> where TState : notnull {
-        public Option<WidgetLink<TState>> Read<T>() where T : notnull
-            => Member is Property<TState, T> { Write.IsSome: true } typed ? Some<WidgetLink<TState>>(new WidgetLink<TState, T>(typed)) : None;
+        public Option<WidgetLink<TState>> Read<T>() where T : notnull => Member is Property<TState, T> { Write.IsSome: true } typed ? Some<WidgetLink<TState>>(new WidgetLink<TState, T>(typed)) : None;
     }
 }
 

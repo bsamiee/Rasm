@@ -132,8 +132,7 @@ public sealed class MotionTests(Fixtures fixtures) {
             Assert.Equal((1d - t) * Math.PI, Vector3d.VectorAngle(shown.Up, -near.Up), s_close.Angle);
         });
 
-    private static CameraPose Shift(CameraPose pose, Vector3d offset)
-        => pose with { Frame = pose.Frame with { Origin = pose.Frame.Origin + offset }, Target = pose.Target + offset };
+    private static CameraPose Shift(CameraPose pose, Vector3d offset) => pose with { Frame = pose.Frame with { Origin = pose.Frame.Origin + offset }, Target = pose.Target + offset };
 
     private static readonly Tolerances s_close = Tolerances.Validated(1e-6, 0.01, 1e-6).ThrowIfFail();
 }

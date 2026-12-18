@@ -70,8 +70,7 @@ public static class Details {
 
     private static Seq<Layer> Live(RhinoDoc doc) => Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Strict();
 
-    private static HashMap<Guid, bool> Hidden(Seq<Layer> layers, Guid viewport)
-        => toHashMap(layers.Filter(layer => !layer.PerViewportIsVisible(viewport)).Map(static layer => (layer.Id, false)));
+    private static HashMap<Guid, bool> Hidden(Seq<Layer> layers, Guid viewport) => toHashMap(layers.Filter(layer => !layer.PerViewportIsVisible(viewport)).Map(static layer => (layer.Id, false)));
 
     // --- [WRITES]
 

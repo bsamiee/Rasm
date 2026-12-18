@@ -147,8 +147,7 @@ public static class DisplayModes {
            from redrawn in Redrawn
            select unit;
 
-    public static IO<T> With<T>(Guid mode, Func<DisplayModeDescription, IO<T>> body)
-        => use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(mode))).Bind(body).Bracket().OnMainThread;
+    public static IO<T> With<T>(Guid mode, Func<DisplayModeDescription, IO<T>> body) => use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(mode))).Bind(body).Bracket().OnMainThread;
 
     public static IO<T> Temporary<T>(DisplayModeDefinition mode, Func<Guid, IO<T>> body)
         => (from patch in IO.lift(() => ModePatch.Of(mode.Requested))
@@ -179,8 +178,7 @@ public static class DisplayModes {
     private static Fin<Preference<Option<string>>> Stored(Guid id)
         => SettingsNode.Current.Map(node => Preference.Stored<string>(new PreferenceSource.Node(node.Child(nameof(DisplayModes)), Hidden: true), new Key.Named(id.ToString("D"))));
 
-    private static IO<Option<ModeTable>> Recorded(Guid id)
-        => IO.lift(Stored(id)).Bind(static stored => stored.Read).Bind(static text => IO.lift(text.Traverse(ModeTable.Read).As()));
+    private static IO<Option<ModeTable>> Recorded(Guid id) => IO.lift(Stored(id)).Bind(static stored => stored.Read).Bind(static text => IO.lift(text.Traverse(ModeTable.Read).As()));
 
     private static IO<Unit> Record(Guid id, ModeTable live, ModeTable owned) => IO.lift(Stored(id)).Bind(stored => stored.Write(Some(live.Restricted(owned).Owned.Serialized)));
 

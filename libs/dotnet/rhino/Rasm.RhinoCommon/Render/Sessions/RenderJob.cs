@@ -183,8 +183,7 @@ public sealed unsafe record RenderJob {
 
         internal IO<Unit> Finished(RenderingEvent.Finished ended) => _changes.SwapIO(held => (held.Ended.TryAdd(ended.Session), held.Moved)).Bind(_ => IO.lift(_turns.Set));
 
-        internal IO<Unit> Cloned(RenderingEvent.Cloned cloned)
-            => _changes.SwapIO(held => (held.Ended, held.Moved.AddOrUpdate(cloned.From, cloned.To))).Bind(_ => IO.lift(_turns.Set));
+        internal IO<Unit> Cloned(RenderingEvent.Cloned cloned) => _changes.SwapIO(held => (held.Ended, held.Moved.AddOrUpdate(cloned.From, cloned.To))).Bind(_ => IO.lift(_turns.Set));
 
         internal IO<Guid> Follow(Guid session)
             => _changes.ValueIO.Map(held => Traced(held, session))

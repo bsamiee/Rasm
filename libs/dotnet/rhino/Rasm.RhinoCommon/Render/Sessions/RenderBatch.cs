@@ -305,8 +305,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
             FinishedAt = moment.Position >= take.Shots[^1].Position ? Some(Clock.GetCurrentInstant()) : None,
         };
 
-    private static BatchProgress Placed(BatchProgress progress, int index, TakeProgress next)
-        => progress with { Takes = [.. progress.Takes.Take(index), next, .. progress.Takes.Skip(index + 1)] };
+    private static BatchProgress Placed(BatchProgress progress, int index, TakeProgress next) => progress with { Takes = [.. progress.Takes.Take(index), next, .. progress.Takes.Skip(index + 1)] };
 
     private NodaTime.Duration Elapsed(long start, long end) => NodaTime.Duration.FromTimeSpan(Clock.GetElapsedTime(start, end));
 }

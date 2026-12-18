@@ -32,8 +32,7 @@ public static class HostedGroups {
                 Command<TState>("Next", presets.Stepped(1).Map(unit), IconResource.Presets))
             + shelf.Listed.Map(preset => Command<TState>((string)preset.Name, presets.Apply(preset).Map(unit), IconResource.Presets)));
 
-    private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull
-        => Row.Run<TState>(name, _ => run) with { Icon = icon.Drawn.ToOption() };
+    private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull => Row.Run<TState>(name, _ => run) with { Icon = icon.Drawn.ToOption() };
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

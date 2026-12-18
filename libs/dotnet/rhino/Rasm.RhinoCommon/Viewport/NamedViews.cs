@@ -83,8 +83,7 @@ public sealed class NamedViews : NamedTable {
 
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc) => Rows(doc, static view => IO.pure(Entry(view)));
 
-    public override IO<Seq<NamedEntry>> Entries(File3dm file)
-        => Scopes.Acquired(IO.lift(() => Conversions.Rows(file.AllNamedViews))).Map(static views => views.Map(Entry).Strict()).Bracket();
+    public override IO<Seq<NamedEntry>> Entries(File3dm file) => Scopes.Acquired(IO.lift(() => Conversions.Rows(file.AllNamedViews))).Map(static views => views.Map(Entry).Strict()).Bracket();
 
     protected override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
         => Reversible(doc, entry, name, static (host, from, to) => Calls.Accepted(() => host.NamedViews.Rename(from, to)));
@@ -105,8 +104,7 @@ public sealed class NamedViews : NamedTable {
 
     public override Option<Func<RhinoDoc, Guid, IO<Option<NamedEntry>>>> Current => Some(Shown);
 
-    public static IO<TValue> Read<TValue>(RhinoDoc doc, string name, Func<ViewInfo, IO<TValue>> read)
-        => Find(doc, name).Bind(index => use(Calls.Of(() => doc.NamedViews[index])).Bind(read).Bracket());
+    public static IO<TValue> Read<TValue>(RhinoDoc doc, string name, Func<ViewInfo, IO<TValue>> read) => Find(doc, name).Bind(index => use(Calls.Of(() => doc.NamedViews[index])).Bind(read).Bracket());
 
     internal static IO<int> Find(RhinoDoc doc, string name) => IO.lift(() => Conversions.Present(doc.NamedViews.FindByName(name)).ToFin(Table.Missing(name)));
 

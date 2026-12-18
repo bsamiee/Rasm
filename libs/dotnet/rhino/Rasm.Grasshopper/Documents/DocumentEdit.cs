@@ -361,7 +361,7 @@ public closed record SideEdit {
                 Side.Output => fun(() => parameters.AddOutput(add.Parameter, add.At, actions))(),
             },
             Remove { Parameter: var parameter } => (parameters.IndexOfInput(parameter), parameters.IndexOfOutput(parameter)) switch {
-                (>= 0 and var index, _) => RemoveAt(Side.Input, index),
+                ( >= 0 and var index, _) => RemoveAt(Side.Input, index),
                 (_, >= 0 and var index) => RemoveAt(Side.Output, index),
                 _ => Fault.Of(RhinoReason.OutOfRange, (component.InstanceId, parameter.InstanceId)),
             },
@@ -420,6 +420,5 @@ public static class DocumentHistory {
             })
             select unit).OnMainThread;
 
-    public static IO<Unit> Withdraw(History history, Node node)
-        => IO.lift(() => history.Root.IsDescendantNode(node)).Bind(held => when(held, IO.lift(() => history.Remove(node))).As()).OnMainThread;
+    public static IO<Unit> Withdraw(History history, Node node) => IO.lift(() => history.Root.IsDescendantNode(node)).Bind(held => when(held, IO.lift(() => history.Remove(node))).As()).OnMainThread;
 }

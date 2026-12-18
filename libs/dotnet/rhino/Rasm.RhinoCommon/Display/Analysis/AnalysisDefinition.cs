@@ -74,8 +74,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     public sealed override void EnableUserInterface(bool on) => _definition.UserInterface.Iter(show => Session.Run(show(on), nameof(EnableUserInterface)));
 
-    public sealed override bool ObjectSupportsAnalysisMode(RhinoObject obj)
-        => _definition.Supports.Match(Some: supports => supports(obj), None: () => base.ObjectSupportsAnalysisMode(obj));
+    public sealed override bool ObjectSupportsAnalysisMode(RhinoObject obj) => _definition.Supports.Match(Some: supports => supports(obj), None: () => base.ObjectSupportsAnalysisMode(obj));
 
     // --- [APPEARANCE]
 

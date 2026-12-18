@@ -50,8 +50,7 @@ public sealed record GrasshopperTheme(string Name) {
            from dim in Rendered(host, PropertyId.Dim)
            select (host, lit, dim);
 
-    private Fin<Skin> Rendered(SkinDefinition host, PropertyId mode)
-        => Try.lift(() => host.ToSkin(mode)).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, mode), inner: error));
+    private Fin<Skin> Rendered(SkinDefinition host, PropertyId mode) => Try.lift(() => host.ToSkin(mode)).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, mode), inner: error));
 
     internal IO<Unit> Scoped(Canvas canvas)
         => IO.lift(() => Resolved).Bind(skins => Scopes.Changed<(Skin? Lit, Skin? Dim)>(
@@ -140,9 +139,9 @@ public sealed record GrasshopperTheme(string Name) {
                    static _ => IO.pure(Option<byte[]>.None))
                let digest = present.Map(Digest)
                from saved in (present, prior) switch {
-                   ({ IsSome: true }, { IsSome: true }) when digest != prior => unitIO,
+                   ( { IsSome: true }, { IsSome: true }) when digest != prior => unitIO,
                    _ when present.Exists(same) => digest == prior ? unitIO : stamp.Write(digest),
-                   ({ IsSome: true }, { IsNone: true }) => unitIO,
+                   ( { IsSome: true }, { IsNone: true }) => unitIO,
                    _ => write.Bind(_ => read).Bind(bytes => stamp.Write(Some(Digest(bytes)))),
                }
                select unit;
@@ -197,8 +196,7 @@ public sealed record GrasshopperTheme(string Name) {
                     .Map(static setting => HostEvent.Of<EventArgs>(handler => setting.Changed += handler, handler => setting.Changed -= handler).Signal));
             return IO.lift(() => deliver(SkinServer.CurrentSkin)).Bind(_ => changes.Subscribe(_ => deliver(SkinServer.CurrentSkin)));
 
-            static HostEvent<Unit> Signal(Action<EventHandler> add, Action<EventHandler> remove)
-                => HostEvent.Of<EventHandler, EventArgs>(add, remove, static react => (_, args) => react(args)).Signal;
+            static HostEvent<Unit> Signal(Action<EventHandler> add, Action<EventHandler> remove) => HostEvent.Of<EventHandler, EventArgs>(add, remove, static react => (_, args) => react(args)).Signal;
         });
 }
 

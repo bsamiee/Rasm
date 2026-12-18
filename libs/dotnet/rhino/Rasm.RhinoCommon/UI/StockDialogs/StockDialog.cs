@@ -56,8 +56,7 @@ public sealed record MenuDialog(Seq<Seq<CommandItem<IO<Unit>>>> Groups, System.D
 internal static class StockDialog {
     internal static IO<Unit> Attended => IO.lift(static () => guard(!RhinoApp.IsRunningUnattended, Errors.Cancelled).ToFin());
 
-    internal static Eto.Forms.Window Parent(Option<RhinoDoc> owner)
-        => owner.Bind(static doc => Optional(RhinoEtoApp.MainWindowForDocument(doc))).IfNone(static () => RhinoEtoApp.MainWindow);
+    internal static Eto.Forms.Window Parent(Option<RhinoDoc> owner) => owner.Bind(static doc => Optional(RhinoEtoApp.MainWindowForDocument(doc))).IfNone(static () => RhinoEtoApp.MainWindow);
 
     internal static IO<T> Answered<T>(Func<Option<T>> show) => IO.lift(() => show().ToFin(Errors.Cancelled));
 

@@ -211,8 +211,7 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind)
 public static class ValueKind {
     public static ValueKind<FilePath> File(FileRules rules) => new ValueKind<FilePath>.File(rules, static path => Some(path), static paths => paths.Head.ToFin(Errors.Cancelled));
 
-    public static ValueKind<Seq<FilePath>> Files(FileRules rules)
-        => new ValueKind<Seq<FilePath>>.File(rules, static paths => paths.Head, static paths => paths) { MultiSelect = true };
+    public static ValueKind<Seq<FilePath>> Files(FileRules rules) => new ValueKind<Seq<FilePath>>.File(rules, static paths => paths.Head, static paths => paths) { MultiSelect = true };
 
     public static ValueKind<string> Path(FileRules rules)
         => new ValueKind<string>.File(rules, static text => FilePath.From(text).ToOption(), static paths => paths.Head.Map(static path => path.To()).ToFin(Errors.Cancelled));

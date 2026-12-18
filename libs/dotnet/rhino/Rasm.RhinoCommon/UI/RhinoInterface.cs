@@ -53,8 +53,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
             from placed in when(expand, shown.Dock.Change(static _ => PanelState.Docked)).As()
             select shown).OnMainThread;
 
-    public IO<Unit> Toggle(RhinoDoc doc, PanelState hidden)
-        => Show(doc).Bind(shown => shown.Dock.Change(panel => panel == PanelState.Docked ? hidden : PanelState.Docked)).OnMainThread;
+    public IO<Unit> Toggle(RhinoDoc doc, PanelState hidden) => Show(doc).Bind(shown => shown.Dock.Change(panel => panel == PanelState.Docked ? hidden : PanelState.Docked)).OnMainThread;
 
     private (Type Session, Type Panel) Registration => (typeof(ShownInterface<TState>), Identity);
 
@@ -110,8 +109,7 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
 
     internal IO<Unit> Closed => presence.SwapMaybeIO(current => current == PanelState.Docked ? Some(PanelState.Closed) : None).Map(unit);
 
-    internal IO<Unit> Change(Func<PanelState, PanelState> change)
-        => Layout.Write(new Commit<SessionLayout>(nameof(SessionLayout.Panel), layout => layout with { Panel = change(layout.Panel) }));
+    internal IO<Unit> Change(Func<PanelState, PanelState> change) => Layout.Write(new Commit<SessionLayout>(nameof(SessionLayout.Panel), layout => layout with { Panel = change(layout.Panel) }));
 
     internal IO<Unit> Apply(PanelState next)
         => from prior in presence.ValueIO

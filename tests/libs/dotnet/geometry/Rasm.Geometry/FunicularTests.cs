@@ -12,12 +12,10 @@ public sealed class FunicularTests {
     // --- [LOADS]
 
     [Fact]
-    public void AClosedOutlineOfTwoPointsCannotSupplyTheWeightOfAVoussoir()
-        => Load.Region([new(1, 2), new(4, 6), new(1, 2)], 1d).RequireFailure().Single<GeometryError.Cardinality<int>>();
+    public void AClosedOutlineOfTwoPointsCannotSupplyTheWeightOfAVoussoir() => Load.Region([new(1, 2), new(4, 6), new(1, 2)], 1d).RequireFailure().Single<GeometryError.Cardinality<int>>();
 
     [Fact]
-    public void AFiniteAreaAndDensityCannotAuthorizeAnInfiniteForce()
-        => Load.Weight(double.MaxValue, Complex.Zero, 2).RequireFailure().Single<GeometryError.Range<(double, Complex, double)>>();
+    public void AFiniteAreaAndDensityCannotAuthorizeAnInfiniteForce() => Load.Weight(double.MaxValue, Complex.Zero, 2).RequireFailure().Single<GeometryError.Range<(double, Complex, double)>>();
 
     [Fact]
     public void ReversingATriangularVoussoirLeavesItsWeightAtTheIntersectionOfItsMedians()
@@ -45,8 +43,7 @@ public sealed class FunicularTests {
     public void EachThrustSegmentRunsAlongItsForceAndBendsOnlyOnTheLineOfActionOfALoad()
         => Gen.Double[1d, 9d].Select(Gen.Double[-2d, 2d], Gen.Double[-1d, 1d], Gen.Double[-10d, -4d], static (x, y, push, weight) => new Load(new(x, y), new(push, weight)))
             .Array[1, 5].Select(Gen.Double[-1d, 1d], Gen.Double[100d, 200d]).Sample(static (applied, rise, thrust) => {
-                static double Offline(Complex point, Complex through, Complex direction)
-                    => double.Abs((Complex.Conjugate(point - through) * direction).Imaginary) / Complex.Abs(direction);
+                static double Offline(Complex point, Complex through, Complex direction) => double.Abs((Complex.Conjugate(point - through) * direction).Imaginary) / Complex.Abs(direction);
                 Seq<Load> loads = toSeq(applied);
 
                 Funicular polygon = Funicular.Through(loads, Complex.Zero, new(10d, rise), thrust).ThrowIfFail();

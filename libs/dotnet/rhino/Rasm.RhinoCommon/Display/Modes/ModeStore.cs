@@ -50,8 +50,7 @@ internal static class ModeStore {
                 select unit)
             .OnMainThread.Bind(_ => Keys(id));
 
-    private static IO<Guid> Copy(Guid id, string name)
-        => IO.lift(() => Conversions.Present(DisplayModeDescription.CopyDisplayMode(id, name)).ToFin(Fault.Of(RhinoReason.Declined, id)));
+    private static IO<Guid> Copy(Guid id, string name) => IO.lift(() => Conversions.Present(DisplayModeDescription.CopyDisplayMode(id, name)).ToFin(Fault.Of(RhinoReason.Declined, id)));
 
     internal static IO<Unit> Delete(Guid id) => IO.lift(() => Fault.Unless(DisplayModeDescription.DeleteDisplayMode(id), RhinoReason.Declined, id)).OnMainThread;
 
@@ -197,8 +196,7 @@ internal static class ModeStore {
         }
     }
 
-    private static unsafe IO<Guid> Pipeline(Guid mode)
-        => IO.lift(() => Native.Value<Guid>(mode, pipeline => HostNative.rhino_display_mode_pipeline_read(mode, pipeline))).OnMainThread;
+    private static unsafe IO<Guid> Pipeline(Guid mode) => IO.lift(() => Native.Value<Guid>(mode, pipeline => HostNative.rhino_display_mode_pipeline_read(mode, pipeline))).OnMainThread;
 
     // --- [HOLDERS]
 

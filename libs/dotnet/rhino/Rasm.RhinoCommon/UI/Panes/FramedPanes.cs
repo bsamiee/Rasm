@@ -146,8 +146,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
            let origin = mouse.View.ActiveViewport.WorldToClient(target)
            select (held, new SKPoint((float)((mouse.Location.X - origin.X) / per) - held.Frame.Left, (float)((mouse.Location.Y - origin.Y) / per) - held.Frame.Top));
 
-    private bool Over(Key pane, MouseState mouse)
-        => Placed(pane, mouse).Exists(hit => hit.Item.Clip.Contains(hit.At.X, hit.At.Y) && hit.Item.Touches.Exists(shape => shape.Holds(hit.At)));
+    private bool Over(Key pane, MouseState mouse) => Placed(pane, mouse).Exists(hit => hit.Item.Clip.Contains(hit.At.X, hit.At.Y) && hit.Item.Touches.Exists(shape => shape.Holds(hit.At)));
 
     private Unit Pointed(Key pane, MouseState mouse, EditPhase phase, int clicks)
         => Received(pane, Placed(pane, mouse).Map(hit => mouse.Button switch {

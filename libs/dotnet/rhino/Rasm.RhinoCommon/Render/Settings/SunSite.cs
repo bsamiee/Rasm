@@ -45,8 +45,7 @@ public sealed partial class ClockZone {
     [UseDelegateFromConstructor]
     public partial LocalTime TimeOf(OffsetDateTime at);
 
-    public IO<string> Text(OffsetDateTime at)
-        => Format.Read.Map(format => LocalText.Of(Template, LocalTimePattern.Create(format.Pattern, LocalText.Culture).Format(TimeOf(at))).Local);
+    public IO<string> Text(OffsetDateTime at) => Format.Read.Map(format => LocalText.Of(Template, LocalTimePattern.Create(format.Pattern, LocalText.Culture).Format(TimeOf(at))).Local);
 }
 
 public sealed record SunSite {

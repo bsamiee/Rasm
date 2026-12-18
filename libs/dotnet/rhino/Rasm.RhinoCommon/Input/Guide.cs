@@ -132,8 +132,7 @@ public sealed record Guide {
 
     internal rhino_object ExcludedObject => Excluded.Map(static held => SnapReference.Of(held).Lowered.@object).IfNone(default(rhino_object));
 
-    internal rhino_constraint LowerConstraint(Func<GeometryBase, uint> register)
-        => Constraint.Map(held => held.Lowered(register)).IfNone(new rhino_constraint { kind = rhino_constraint_kind.none });
+    internal rhino_constraint LowerConstraint(Func<GeometryBase, uint> register) => Constraint.Map(held => held.Lowered(register)).IfNone(new rhino_constraint { kind = rhino_constraint_kind.none });
 }
 
 public closed record GuideConstraint {

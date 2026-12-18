@@ -38,8 +38,7 @@ public sealed partial class SunWindow {
     public static Fin<SunWindow> Season(LocalDate from, LocalDate until, LocalTime at, Period step) => Validated(from.At(at), until.At(at), step);
 
     [MethodShape]
-    public static Fin<SunWindow> Validated(LocalDateTime start, LocalDateTime end, Period step)
-        => TryCreate(start, end, step, out SunWindow? window, out Fault<RhinoReason>? fault) ? window : fault;
+    public static Fin<SunWindow> Validated(LocalDateTime start, LocalDateTime end, Period step) => TryCreate(start, end, step, out SunWindow? window, out Fault<RhinoReason>? fault) ? window : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref LocalDateTime start, ref LocalDateTime end, ref Period step)
         => validationError = Fault.Rejection(Rule(start, end, step), RhinoReason.Invalid);

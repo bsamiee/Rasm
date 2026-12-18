@@ -195,8 +195,7 @@ internal closed record FrameRatio {
         => Seq(2160, 4320, 5760).Map(width => new RenderSize.Fixed(
             new Size(width, int.Max(1, int.CreateSaturating(double.Round(width / aspect, MidpointRounding.AwayFromZero))))));
 
-    public static RegionInfo RegionOf(CultureInfo culture)
-        => culture.IsNeutralCulture || culture.Equals(CultureInfo.InvariantCulture) ? RegionInfo.CurrentRegion : new(culture.Name);
+    public static RegionInfo RegionOf(CultureInfo culture) => culture.IsNeutralCulture || culture.Equals(CultureInfo.InvariantCulture) ? RegionInfo.CurrentRegion : new(culture.Name);
 
     public static Seq<Paper> Regional(RegionInfo region, double dpi = 300d)
         => (region.IsMetric

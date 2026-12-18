@@ -119,8 +119,7 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public Bound<T> Of<T>(Property<TState, T> property) where T : notnull => _scope.Of(property).Rescaled(LengthUnit.Scale(in LengthUnit.Meters, Units.Length));
 
-    public Bound<T> Of<TInner, T>(Expression<Func<TState, Option<TInner>>> outer, Expression<Func<TInner, T>> member) where TInner : notnull where T : notnull
-        => Of(Property.Of(outer, member));
+    public Bound<T> Of<TInner, T>(Expression<Func<TState, Option<TInner>>> outer, Expression<Func<TInner, T>> member) where TInner : notnull where T : notnull => Of(Property.Of(outer, member));
 
     public Seq<Bound> Derived => Property.Derived<TState>().Map(property => property.Open(new Bounding(this, property)));
 

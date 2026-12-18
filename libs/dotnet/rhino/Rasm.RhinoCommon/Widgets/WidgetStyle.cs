@@ -301,8 +301,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
         (Axes.Z, Setting(static () => GumballSettings.ZAxisColor, Legible(3d))),
     ];
 
-    private static ColorBinding.Inherit Text(ColorModifier legible)
-        => new(new ThemeKey.Entry(Zone.Content, $"{nameof(ThemeZone.Text)}.{nameof(TextThemeElement.Enabled)}"), [legible]);
+    private static ColorBinding.Inherit Text(ColorModifier legible) => new(new ThemeKey.Entry(Zone.Content, $"{nameof(ThemeZone.Text)}.{nameof(TextThemeElement.Enabled)}"), [legible]);
 
     private static ColorModifier.Legible Legible(double ratio) => new(new ThemeKey.Ground(), ratio);
 
@@ -392,8 +391,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     private static readonly ConditionalWeakTable<WidgetStyleSheet, ConditionalWeakTable<WidgetStyleSheet, WidgetStyleSheet>> s_combined = [];
 
-    internal WidgetStyle this[WidgetRole role, Option<uint> series]
-        => s_rows.GetOrAdd(this, static _ => []).GetOrAdd((role, series), static (key, sheet) => sheet.Styled(key.Role, key.Series), this);
+    internal WidgetStyle this[WidgetRole role, Option<uint> series] => s_rows.GetOrAdd(this, static _ => []).GetOrAdd((role, series), static (key, sheet) => sheet.Styled(key.Role, key.Series), this);
 
     private WidgetStyle Styled(WidgetRole role, Option<uint> series)
         => new WidgetStyle { Preview = Styles.Find((WidgetRole.Preview, Option<uint>.None)).Bind(static preview => preview.Stroke) }
@@ -413,8 +411,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
                 .Map(role => Row(role, Stroked(paint.With(Legible(3d)))))
             + Seq(Row(WidgetRole.TickLabel, new WidgetStyle { Ink = Some<WidgetPaint>(paint.With(Legible(4.5d))) })))));
 
-    private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, WidgetStyle style, Option<uint> series = default)
-        => ((role, series), style);
+    private static ((WidgetRole Role, Option<uint> Series) Key, WidgetStyle Style) Row(WidgetRole role, WidgetStyle style, Option<uint> series = default) => ((role, series), style);
 
     private static WidgetStyle Stroked(ColorBinding paint) => new() { Stroke = Some<WidgetPaint>(paint) };
 

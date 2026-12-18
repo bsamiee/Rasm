@@ -90,7 +90,8 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
     public override void Draw(Pear<T> pear, DisplayBag bag)
         => definition.Geometry.Iter(role => role.Draw.Match(
             Some: draw => draw(pear, bag),
-            None: () => role.Parts(pear.Item).Iter(part => Optional(TypeAssistantServer.FindByValue(part)).Filter(assistant => !ReferenceEquals(assistant, this)).Iter(assistant => assistant.Draw(Garden.IPear(part, pear.Meta), bag)))));
+            None: () => role.Parts(pear.Item).Iter(part => Optional(TypeAssistantServer.FindByValue(part)).Filter(assistant => !ReferenceEquals(assistant, this))
+                .Iter(assistant => assistant.Draw(Garden.IPear(part, pear.Meta), bag)))));
 
     public override IEnumerable<GeometryBase> ToGeometry(Pear<T> pear) => Parts(pear.Item);
 
@@ -98,8 +99,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     public override ObjectAttributes ModifyBakeAttributes(Pear<T> pear, File3dm file, ObjectAttributes initial) => Attributed(pear, initial);
 
-    public override object Transform(T instance, Transform matrix)
-        => definition.Geometry.Map(object (role) => role.Transformed(instance, matrix)).IfNone(() => base.Transform(instance, matrix));
+    public override object Transform(T instance, Transform matrix) => definition.Geometry.Map(object (role) => role.Transformed(instance, matrix)).IfNone(() => base.Transform(instance, matrix));
 
     public override object? Deform(T instance, SpaceMorph morph)
         => definition.Geometry.Match(
@@ -108,14 +108,15 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     public override BoundingBox BoundingBox(T instance) => GeometryRole<T>.Bounds(definition.Geometry, instance, static part => part.GetBoundingBox(accurate: true));
 
-    public override BoundingBox TransformBox(T instance, Transform transformation)
-        => GeometryRole<T>.Bounds(definition.Geometry, instance, part => part.GetBoundingBox(transformation));
+    public override BoundingBox TransformBox(T instance, Transform transformation) => GeometryRole<T>.Bounds(definition.Geometry, instance, part => part.GetBoundingBox(transformation));
 
     public override bool ClosestPoint(T instance, Point3d locus, out Point3d site)
-        => Answered(Reached(instance, locus, static (assistant, part, at) => (assistant.ClosestPoint(part, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach)), locus, out site);
+        => Answered(
+            Reached(instance, locus, static (assistant, part, at) => (assistant.ClosestPoint(part, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach)), locus, out site);
 
     public override bool FurthestPoint(T instance, Point3d locus, out Point3d site)
-        => Answered(Reached(instance, locus, static (assistant, part, at) => (assistant.FurthestPoint(part, at, out Point3d found), found), static (sites, reach) => sites.MaxBy(reach)), locus, out site);
+        => Answered(
+            Reached(instance, locus, static (assistant, part, at) => (assistant.FurthestPoint(part, at, out Point3d found), found), static (sites, reach) => sites.MaxBy(reach)), locus, out site);
 
     // --- [MEASURES]
 
@@ -214,8 +215,7 @@ internal sealed class DeclaredSurfaceAssistant<T>(Func<T, Brep> surface) : Surfa
 
     public override bool EvaluateUV(T instance, SurfaceLocus parameter, out Vector3d u, out Vector3d v) => Host.EvaluateUV(surface(instance), parameter, out u, out v);
 
-    public override bool EvaluateCurvature(T instance, SurfaceLocus parameter, out SurfaceCurvature curvature)
-        => Host.EvaluateCurvature(surface(instance), parameter, out curvature);
+    public override bool EvaluateCurvature(T instance, SurfaceLocus parameter, out SurfaceCurvature curvature) => Host.EvaluateCurvature(surface(instance), parameter, out curvature);
 
     public override object[] Explode(T instance) => Host.Explode(surface(instance));
 

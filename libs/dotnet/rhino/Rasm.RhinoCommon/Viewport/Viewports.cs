@@ -306,8 +306,7 @@ public static class Viewports {
            from framed in Try.lift(fun(() => window.SetFrame(target, display: true))).Run()
            select framed;
 
-    internal static unsafe Option<nint> Content(RhinoView view)
-        => Native.Value<nint>(view, content => HostNative.rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();
+    internal static unsafe Option<nint> Content(RhinoView view) => Native.Value<nint>(view, content => HostNative.rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();
 
     [SupportedOSPlatform("macos")]
     internal static Option<NSView> Viewed(nint content) => Optional(Runtime.GetNSObject<NSView>(content, owns: false));

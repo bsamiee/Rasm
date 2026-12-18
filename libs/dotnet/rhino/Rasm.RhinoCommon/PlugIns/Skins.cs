@@ -243,6 +243,5 @@ public sealed class SkinBody {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static partial class PlugInShell {
-    public static SkinBody Skin<TDefinition>(Skin host, SkinMembers members) where TDefinition : IDefined<SkinDefinition>
-        => new(host, typeof(TDefinition).Assembly, TDefinition.Definition, members);
+    public static SkinBody Skin<TDefinition>(Skin host, SkinMembers members) where TDefinition : IDefined<SkinDefinition> => new(host, typeof(TDefinition).Assembly, TDefinition.Definition, members);
 }

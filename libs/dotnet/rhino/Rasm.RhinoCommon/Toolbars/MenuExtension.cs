@@ -52,8 +52,7 @@ public closed record MenuEntry<TAction>(Guid Id) where TAction : notnull {
 public static class MenuEntry {
     public static Seq<MenuEntry<Macro>> Of(Guid file, MenuExtension extension) => Walked(RuiFile.ExtensionsId(file), extension.Groups, static run => run, extension.Text);
 
-    public static Seq<MenuEntry<Macro>> Of(Guid file, CommandItem<Macro>.Menu menu)
-        => Walked(RuiFile.MenuId(file, menu), menu.Groups, run => run.Within(menu.Enabled), "menu_item");
+    public static Seq<MenuEntry<Macro>> Of(Guid file, CommandItem<Macro>.Menu menu) => Walked(RuiFile.MenuId(file, menu), menu.Groups, run => run.Within(menu.Enabled), "menu_item");
 
     internal static Seq<MenuEntry<TAction>> Walked<TAction>(
         Guid menu, Seq<Seq<CommandItem<TAction>>> groups, Func<CommandItem<TAction>.Run, CommandItem<TAction>.Run> within, string scope) where TAction : notnull

@@ -43,8 +43,7 @@ public sealed class CurvesTests {
         => AnalyticCurve.Trochoid.Validated(new Roll.Inside(teeth, wheel), 1, 1).RequireFailure().Single<GeometryError.Degenerate<Roll>>();
 
     [Fact]
-    public void TheLastCuspMustFitAlongsideAllTheArchStarts()
-        => AnalyticCurve.Trochoid.Validated(new Roll.Line(int.MaxValue), 1, 1).RequireFailure().Single<GeometryError.Cardinality<Roll>>();
+    public void TheLastCuspMustFitAlongsideAllTheArchStarts() => AnalyticCurve.Trochoid.Validated(new Roll.Line(int.MaxValue), 1, 1).RequireFailure().Single<GeometryError.Cardinality<Roll>>();
 
     [Fact]
     public void AFiniteRollingRadiusCannotAuthorizeAnInfiniteOrbit()

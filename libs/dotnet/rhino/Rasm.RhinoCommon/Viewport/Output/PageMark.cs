@@ -84,6 +84,5 @@ internal sealed record PdfPage(FilePdf Pdf, int Number, double Dpi, int Height, 
 
     internal float Dots(UnitsNet.Length length) => (float)(length.Inches.ToDouble() * Dpi);
 
-    internal IO<Unit> Draw(Seq<PageMark> marks)
-        => IO.lift(Fault.Unless(Number >= 0, RhinoReason.Declined, nameof(FilePdf.AddPage))).Bind(_ => marks.MapM(mark => mark.Draw(this))).Map(unit);
+    internal IO<Unit> Draw(Seq<PageMark> marks) => IO.lift(Fault.Unless(Number >= 0, RhinoReason.Declined, nameof(FilePdf.AddPage))).Bind(_ => marks.MapM(mark => mark.Draw(this))).Map(unit);
 }

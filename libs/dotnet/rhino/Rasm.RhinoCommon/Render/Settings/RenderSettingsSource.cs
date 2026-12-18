@@ -74,8 +74,7 @@ public closed record RenderSettingsSource {
     public static Step<RenderSettings> Part<T>(Func<RenderSettings, T> part, params Seq<Step<T>> steps) where T : class, IDisposable
         => Step.Then<RenderSettings>(settings => use(() => part(settings)).Bind(held => EditStage.InPlace<T>().Apply(held, steps)).Map(_ => settings).Bracket());
 
-    private static IO<Unit> Assigned(RhinoDoc doc, RenderSettings settings)
-        => IO.lift(() => ignore(doc.RenderSettings = settings)) >> Opened(doc, live => EffectList.OrderedLike(live, settings));
+    private static IO<Unit> Assigned(RhinoDoc doc, RenderSettings settings) => IO.lift(() => ignore(doc.RenderSettings = settings)) >> Opened(doc, live => EffectList.OrderedLike(live, settings));
 
     // --- [DICTIONARY]
 

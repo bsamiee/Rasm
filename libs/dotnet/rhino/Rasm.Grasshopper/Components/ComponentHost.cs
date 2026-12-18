@@ -69,8 +69,7 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     protected override void Process(IDataAccess access) => _ = Host.Ran(access);
 
-    protected override void Process(IDataAccess[] iterations, CancellationToken token)
-        => _ = s_ports.IsWhole ? Host.Whole(iterations, token) : fun(() => base.Process(iterations, token))();
+    protected override void Process(IDataAccess[] iterations, CancellationToken token) => _ = s_ports.IsWhole ? Host.Whole(iterations, token) : fun(() => base.Process(iterations, token))();
 
     protected override void BeforeProcess(Solution solution) => _ = Host.Collecting(solution);
 
@@ -118,8 +117,7 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
     protected override IAttributes CreateAttributes()
         => (s_definition.Body || ViewportWidget.Body(s_ports.Inputs)).Map(body => (IAttributes)new VariableBodyAttributes(this, body)).IfNone(base.CreateAttributes);
 
-    protected override void AddInputs(InputAdder inputs)
-        => _ = ComponentHost.Added(this, s_ports.Parameters, (port, parameter) => fun(() => inputs.Add(parameter, port.Requirement))());
+    protected override void AddInputs(InputAdder inputs) => _ = ComponentHost.Added(this, s_ports.Parameters, (port, parameter) => fun(() => inputs.Add(parameter, port.Requirement))());
 
     protected override void AddOutputs(OutputAdder outputs) => _ = ComponentHost.Added(this, s_ports.Outputs, (_, parameter) => fun(() => outputs.Add(parameter))());
 
@@ -130,9 +128,9 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 
     public override void DoCreateParameter(Side side, int index, ActionList undo)
         => _ = (side switch {
-                Side.Input => Host.Insertion(index),
-                Side.Output => None,
-            })
+            Side.Input => Host.Insertion(index),
+            Side.Output => None,
+        })
             .ToFin(Fault.Of(RhinoReason.OutOfRange, (side, index)))
             .Bind(port => port.Wire.Parameter(port))
             .Map(parameter => fun(() => Parameters.AddInput(parameter, index, undo))())
@@ -146,8 +144,7 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 
     protected override void Process(IDataAccess access) => _ = Host.Ran(access);
 
-    protected override void Process(IDataAccess[] iterations, CancellationToken token)
-        => _ = s_ports.IsWhole ? Host.Whole(iterations, token) : fun(() => base.Process(iterations, token))();
+    protected override void Process(IDataAccess[] iterations, CancellationToken token) => _ = s_ports.IsWhole ? Host.Whole(iterations, token) : fun(() => base.Process(iterations, token))();
 
     protected override void BeforeProcess(Solution solution) => _ = Host.Collecting(solution);
 
@@ -223,8 +220,7 @@ internal sealed class ComponentHost {
             (parameter, category, colour) => inputs.Add(parameter, category, colour),
             (parameter, category, colour) => inputs.AddHidden(parameter, category, colour));
 
-    internal static Func<Port, IParameter, Unit> Outputs(ModularOutputAdder outputs)
-        => Modular((_, parameter) => outputs.RegularAdder.Add(parameter), outputs.Add, outputs.AddHidden);
+    internal static Func<Port, IParameter, Unit> Outputs(ModularOutputAdder outputs) => Modular((_, parameter) => outputs.RegularAdder.Add(parameter), outputs.Add, outputs.AddHidden);
 
     private static Func<Port, IParameter, Unit> Modular(Action<Port, IParameter> regular, Action<IParameter, string, Eto.Drawing.Color> shown,
         Action<IParameter, string, Eto.Drawing.Color> hidden)
@@ -325,7 +321,7 @@ internal sealed class ComponentHost {
             .Iter(owner.AddUndoRecord);
     }
 
-    // --- [VARIABLE INPUTS]
+    // --- [VARIABLE_INPUTS]
 
     internal Seq<(Port Port, Placement.Repeated Repeat, Seq<int> Indices, int Start)> Groups {
         get {
@@ -389,8 +385,7 @@ internal sealed class ComponentHost {
         return ignore(Session.Run(_definition.Phases.Starting(solution)));
     }
 
-    internal string Finished(Solution solution, FleetingCustomData data)
-        => Session.Run(_definition.Phases.Finished(solution, data)).Map(_ => string.Join(", ", Labels.Value)).IfFail("");
+    internal string Finished(Solution solution, FleetingCustomData data) => Session.Run(_definition.Phases.Finished(solution, data)).Map(_ => string.Join(", ", Labels.Value)).IfFail("");
 
     internal ITree Tree(ITree tree, int index)
         => Ports.Outputs.Find(port => Indices.Find((Side.Output, port.Key)).Exists(at => at == index))
@@ -442,7 +437,8 @@ internal sealed class ComponentHost {
     // --- [BAKES]
 
     internal string[] Baked(BakeContext context, BakeUpdateMode mode)
-        => Bake.Shapes(_definition.Bakes, context, mode, toSeq(Owner.Parameters.Outputs).Choose(static parameter => Optional(parameter.State?.Data?.Tree()).Map(tree => (parameter.InstanceId, tree))).Strict());
+        => Bake.Shapes(_definition.Bakes, context, mode, toSeq(Owner.Parameters.Outputs)
+            .Choose(static parameter => Optional(parameter.State?.Data?.Tree()).Map(tree => (parameter.InstanceId, tree))).Strict());
 
     // --- [PANELS]
 

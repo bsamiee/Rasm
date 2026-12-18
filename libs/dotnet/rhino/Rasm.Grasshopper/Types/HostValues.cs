@@ -66,7 +66,8 @@ internal static class HostValues {
         (typeof(Func<double, double>), Reading<Function, Func<double, double>>(static (_, function) => Fin.Succ(function.Y))),
         (typeof(Law), Reading<Function, Law>(static (_, function) => new Law.Function(function.Y))),
         (typeof(Func<Point3d, double>), Reading<Field, Func<Point3d, double>>(static (_, field) => Capable(field, FieldType.Scalar).Map(static held => new Func<Point3d, double>(held.ScalarAt)))),
-        (typeof(Func<Point3d, Vector3d>), Reading<Field, Func<Point3d, Vector3d>>(static (_, field) => Capable(field, FieldType.Vector).Map(static held => new Func<Point3d, Vector3d>(held.VectorAt)))),
+        (typeof(Func<Point3d, Vector3d>),
+            Reading<Field, Func<Point3d, Vector3d>>(static (_, field) => Capable(field, FieldType.Vector).Map(static held => new Func<Point3d, Vector3d>(held.VectorAt)))),
         (typeof(Geometry.ScalarField), Reading<Field, Geometry.ScalarField>(static (_, field) => Capable(field, FieldType.Scalar)
             .Map(static Geometry.ScalarField (held) => new Geometry.ScalarField.Measured(point => held.ScalarAt(point.ToPoint3d()), None)))),
         (typeof(SpaceMorph), Reading<Deform, SpaceMorph>(static (_, deform) => Morphed(deform))),
@@ -92,8 +93,7 @@ internal static class HostValues {
             (at, number) => made(Quantities.Exact(number * double.Pow(LengthUnit.Scale(at.Length, in LengthUnit.Meters), power))),
             (at, quantity) => (based(quantity) * double.Pow(LengthUnit.Scale(in LengthUnit.Meters, at.Length), power)).ToDouble());
 
-    private static Fin<Field> Capable(Field field, FieldType required)
-        => Fault.Unless(field.Type.HasFlag(required), RhinoReason.Mismatched, (field.Type, required)).Map(_ => field);
+    private static Fin<Field> Capable(Field field, FieldType required) => Fault.Unless(field.Type.HasFlag(required), RhinoReason.Mismatched, (field.Type, required)).Map(_ => field);
 
     private static Fin<SpaceMorph> Morphed(Deform deform) => Optional(deform.CreateMorph()).ToFin(Fault.Of(RhinoReason.Missing, deform));
 }

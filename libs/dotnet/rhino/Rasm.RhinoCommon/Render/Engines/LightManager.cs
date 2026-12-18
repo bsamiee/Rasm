@@ -71,8 +71,7 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
     private static IO<Option<(LightState Light, Option<uint> ObjectSerial)>> Held(RhinoDoc doc, Guid id)
         => TSelf.Definition.Find.Map(find => find(doc, id)).IfNone(() => TSelf.Definition.Read(doc).Map(held => held.Find(engine => engine.Light.Id == id)));
 
-    private static IO<Light> Staged(Light target, LightState state, float gamma)
-        => state.Spec.Written(gamma).Run(target).Bind(written => IO.lift(() => written.Id = state.Id).Map(_ => written));
+    private static IO<Light> Staged(Light target, LightState state, float gamma) => state.Spec.Written(gamma).Run(target).Bind(written => IO.lift(() => written.Id = state.Id).Map(_ => written));
 
     // --- [EDITS]
 
@@ -94,11 +93,9 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
     public sealed override bool OnEditLight(RhinoDoc doc, ref LightArray light_array)
         => Session.Run(Requested(light_array, TSelf.Definition.Edit.Map(edit => par(edit, doc)))).IfFail(alternative: false);
 
-    public sealed override void GroupLights(RhinoDoc doc, ref LightArray light_array)
-        => ignore(Session.Run(Requested(light_array, TSelf.Definition.Group.Map(group => par(group, doc)))));
+    public sealed override void GroupLights(RhinoDoc doc, ref LightArray light_array) => ignore(Session.Run(Requested(light_array, TSelf.Definition.Group.Map(group => par(group, doc)))));
 
-    public sealed override void UnGroup(RhinoDoc doc, ref LightArray light_array)
-        => ignore(Session.Run(Requested(light_array, TSelf.Definition.Ungroup.Map(ungroup => par(ungroup, doc)))));
+    public sealed override void UnGroup(RhinoDoc doc, ref LightArray light_array) => ignore(Session.Run(Requested(light_array, TSelf.Definition.Ungroup.Map(ungroup => par(ungroup, doc)))));
 
     private static IO<bool> Requested(LightArray lights, Option<Func<Seq<Guid>, IO<Unit>>> request)
         => request.Traverse(apply => IO.lift(() => toSeq(Range(0, lights.Count())).Map(index => lights.ElementAt(index).Id).Strict()).Bind(apply)).As()

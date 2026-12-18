@@ -124,8 +124,7 @@ public static class EffectList {
            from applied in expected == actual ? IO.pure(unit) : Ordered(target, expected)
            select unit;
 
-    private static IO<Seq<Guid>> Order(PostEffectCollection effects)
-        => Scopes.Acquired(Calls.Many(() => effects, minimum: 0)).Map(static rows => rows.Map(static row => row.Id).Strict()).Bracket();
+    private static IO<Seq<Guid>> Order(PostEffectCollection effects) => Scopes.Acquired(Calls.Many(() => effects, minimum: 0)).Map(static rows => rows.Map(static row => row.Id).Strict()).Bracket();
 
     private static IO<Unit> Ordered(PostEffectCollection effects, Seq<Guid> ids)
         => IO.lift(() => Calls.Each(ids, (id, index) => Fault.Unless(effects.MovePostEffectBefore(id, Guid.Empty), RhinoReason.Declined, id, index)).Map(static _ => unit));
@@ -141,8 +140,7 @@ public static class EffectList {
 
     internal static string Encoded<T>(T state, JsonTypeInfo<T> codec) where T : notnull => JsonSerializer.Serialize(state, codec);
 
-    internal static Fin<T> Decoded<T>(string text, JsonTypeInfo<T> codec) where T : notnull
-        => DictionaryCodec.Decoded(typeof(T).Name, () => JsonSerializer.Deserialize(text, codec));
+    internal static Fin<T> Decoded<T>(string text, JsonTypeInfo<T> codec) where T : notnull => DictionaryCodec.Decoded(typeof(T).Name, () => JsonSerializer.Deserialize(text, codec));
 
     internal static Guid ToneMapper(Option<Guid> chosen) => chosen.Bind(Conversions.Present).IfNone(static () => PostEffectUuids.ToneMapper_Clamp);
 
@@ -186,8 +184,7 @@ public static class EffectList {
 
     private static Seq<PostEffect> Listed(EtoPostEffectCollapsibleSection host) => s_stages.Bind(type => toSeq(host.GetPostEffects(type))).Strict();
 
-    private static IO<PostEffect> Running(EtoPostEffectCollapsibleSection host, Guid id)
-        => IO.lift(() => Conversions.Required(Listed(host).Find(listed => listed.Id == id), subject: id));
+    private static IO<PostEffect> Running(EtoPostEffectCollapsibleSection host, Guid id) => IO.lift(() => Conversions.Required(Listed(host).Find(listed => listed.Id == id), subject: id));
 
     private static Option<object> Param(PostEffect effect, string name) {
         object? value = null;
@@ -196,7 +193,6 @@ public static class EffectList {
 
     private static IO<T> Collected<T>(RenderSettings settings, Func<PostEffectCollection, IO<T>> body) => use(Calls.Of(() => settings.PostEffects)).Bind(body).Bracket();
 
-    private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id)
-        => Scopes.Acquired(Calls.Many(() => effects, minimum: 0)).Map(held => held.Find(data => data.Id == id));
+    private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id) => Scopes.Acquired(Calls.Many(() => effects, minimum: 0)).Map(held => held.Find(data => data.Id == id));
     private static IO<PostEffectData> Data(PostEffectCollection effects, Guid id) => Found(effects, id).Bind(found => IO.lift(Conversions.Required(found, subject: id)));
 }

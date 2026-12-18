@@ -93,6 +93,5 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
             LoadMultipleFlags.Preload => ReportDeferredContentAndFile,
         });
 
-    private static IO<T> OnFile<T>(string path, RhinoReason reason, Func<FilePath, IO<T>> run)
-        => IO.lift(FilePath.From(path)).Bind(run).MapFail(error => Fault.Of(reason, path, inner: error));
+    private static IO<T> OnFile<T>(string path, RhinoReason reason, Func<FilePath, IO<T>> run) => IO.lift(FilePath.From(path)).Bind(run).MapFail(error => Fault.Of(reason, path, inner: error));
 }

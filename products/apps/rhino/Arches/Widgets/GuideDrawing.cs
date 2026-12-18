@@ -65,8 +65,7 @@ internal static class GuideDrawing {
             ? Widget.Empty
             : TracedProfile(arch, s_struck with { Width = Some<Scalar>(2d), Opacity = Some<Scalar>(0.7d) });
 
-    private static Widget TracedProfile(Arch arch, WidgetStyle style)
-        => Trace(new Primitive.Path(arch.Shape.Profile.Line.Sampled().Map(at => (ScalarPoint)arch.At(at)).Strict()), style);
+    private static Widget TracedProfile(Arch arch, WidgetStyle style) => Trace(new Primitive.Path(arch.Shape.Profile.Line.Sampled().Map(at => (ScalarPoint)arch.At(at)).Strict()), style);
 
     private static Widget Sided(Arch arch, Mark mark, double side) {
         WidgetStyle style = s_ink with {

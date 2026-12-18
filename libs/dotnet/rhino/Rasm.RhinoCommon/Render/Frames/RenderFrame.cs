@@ -142,8 +142,7 @@ public sealed class RenderFrame : IRenderedFrame {
             from method in when(dithered, IO.lift(() => ignore(dithering.Method = next.Dither))).As()
             select unit).Bracket();
 
-    private static FrameAdjustment Current(LinearWorkflow workflow, Dithering dithering)
-        => new(workflow.PostProcessGamma, dithering.Enabled ? dithering.Method : Dithering.Methods.None);
+    private static FrameAdjustment Current(LinearWorkflow workflow, Dithering dithering) => new(workflow.PostProcessGamma, dithering.Enabled ? dithering.Method : Dithering.Methods.None);
 
     public IO<Unit> Rendering(bool on) => Use((window, _) => Try.lift(fun(() => window.SetIsRendering(on))).Run());
 
@@ -178,8 +177,7 @@ public sealed class RenderFrame : IRenderedFrame {
     public IO<Unit> Write(RenderWindow.StandardChannels channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
         => Use((window, _) => Opened(window, channel, opened => RenderChannel.Written(opened, region, pixels)));
 
-    public IO<Unit> Write(RenderChannel.Custom channel, Rectangle region, ReadOnlyMemory2D<byte> pixels)
-        => Use((window, _) => RenderChannel.Pixels(channel, Source(window, channel), region, pixels));
+    public IO<Unit> Write(RenderChannel.Custom channel, Rectangle region, ReadOnlyMemory2D<byte> pixels) => Use((window, _) => RenderChannel.Pixels(channel, Source(window, channel), region, pixels));
 
     public unsafe IO<Memory2D<byte>> Run(EffectRun run)
         => Use((window, _) => RenderChannel.Block(run, run.Region, run.Output.PixelBytes, None, pixels => Ran(window, run, pixels), window)).OnMainThread;
@@ -271,8 +269,7 @@ public sealed class RenderFrame : IRenderedFrame {
     private static rhino_channel_source Source(RenderWindow window, RenderChannel.Custom channel)
         => new() { session = window.SessionId, channel = channel.Id, kind = rhino_channel_source_kind.window };
 
-    private static IO<Unit> Destroy(Guid session)
-        => unitIO.Bind(_ => Native.Available ? IO.lift(() => HostNative.rhino_render_window_destroy(session)) : IO.fail<Unit>(Native.Unavailable));
+    private static IO<Unit> Destroy(Guid session) => unitIO.Bind(_ => Native.Available ? IO.lift(() => HostNative.rhino_render_window_destroy(session)) : IO.fail<Unit>(Native.Unavailable));
 
     private static unsafe rhino_status Created(RhinoDoc doc, ViewInfo view, Size pixels, Guid* session) {
         rhino_render_view held = Viewed(view);

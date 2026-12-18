@@ -51,8 +51,7 @@ public static class PluginShell {
 
     // --- [KINDS]
 
-    public static PluginMembers Plugin<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<PlugInDefinition>
-        => Members(host, typeof(TDefinition).Assembly, hosted);
+    public static PluginMembers Plugin<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<PlugInDefinition> => Members(host, typeof(TDefinition).Assembly, hosted);
 
     public static PluginMembers Import<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<FileDefinition<FileReadOptions>>
         => Members(host, typeof(TDefinition).Assembly, hosted);
@@ -60,14 +59,13 @@ public static class PluginShell {
     public static PluginMembers Export<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<FileDefinition<FileWriteOptions>>
         => Members(host, typeof(TDefinition).Assembly, hosted);
 
-    public static PluginMembers Render<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<RendererDefinition>
-        => Members(host, typeof(TDefinition).Assembly, hosted);
+    public static PluginMembers Render<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<RendererDefinition> => Members(host, typeof(TDefinition).Assembly, hosted);
 
     private static PluginMembers Members(Plugin host, Assembly body, Seq<Hosted> hosted) {
         Fin<GrasshopperDefinition> declared = hosted.Choose(static row => row switch {
-                Hosted.Plugin plugin => Some(plugin),
-                Hosted.Data or Hosted.Object => Option<Hosted.Plugin>.None,
-            }) switch {
+            Hosted.Plugin plugin => Some(plugin),
+            Hosted.Data or Hosted.Object => Option<Hosted.Plugin>.None,
+        }) switch {
             [] => new GrasshopperDefinition(),
             [var plugin] => Try.lift(plugin.Definition).Run(),
             var plugins => Fault.Of(RhinoReason.Taken, plugins.Map(static plugin => plugin.Marker)),
