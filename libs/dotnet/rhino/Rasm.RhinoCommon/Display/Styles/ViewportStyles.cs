@@ -10,7 +10,7 @@ namespace Rasm.RhinoCommon.Display.Styles;
 public static class ViewportStyles {
     public static DisplayModeDefinition PaleGum
         => Mode("Pale Gum", DisplayModeDescription.RenderedId, Paper("#f7edef", "#ede3e6"),
-            Pigment("#f2cbd2", shine: 0.05d), WithoutEdges, GroundShadows, Shadows(36, quality: 8, blur: 8d),
+            Pigment(ColorTranslator.FromHtml("#f2cbd2"), shine: 0.05d), WithoutEdges, GroundShadows, Shadows(36, quality: 8, blur: 8d),
             DisplayModes.Attributes(static attributes => {
                 attributes.UseCustomObjectColor = false;
                 attributes.UseCustomObjectMaterial = true;
@@ -27,18 +27,22 @@ public static class ViewportStyles {
             Color paper = ColorTranslator.FromHtml("#f7f5ef");
             Color ink = ColorTranslator.FromHtml("#282d34");
             Color fine = ColorTranslator.FromHtml("#777d83");
-            Color hidden = ColorTranslator.FromHtml("#b1b7bd");
+            Color hidden = ColorTranslator.FromHtml("#a6b0b9");
             Color coolPaper = ColorTranslator.FromHtml("#edf2f5");
-            Color lineBlue = ColorTranslator.FromHtml("#c7dce6");
-            DisplayModeDefinition etched = Drawing("Etched Plate", DisplayModeDescription.MonochromeId, Paper(paper),
-                [new(TechnicalLine.Silhouettes, Some(ink), 2), new(TechnicalLine.Edges, Some(fine), 1)]);
+            Color blueprintPaper = ColorTranslator.FromHtml("#193248");
+            Color blueprintFill = ColorTranslator.FromHtml("#203b53");
+            Color blueprintProfile = ColorTranslator.FromHtml("#deeff7");
+            Color blueprintEdge = ColorTranslator.FromHtml("#9dbed1");
+            Color blueprintDetail = ColorTranslator.FromHtml("#759bb1");
+            Seq<TechnicalStyle> inkLines = [new(TechnicalLine.Silhouettes, Some(ink), 2), new(TechnicalLine.Edges, Some(fine), 1)];
             return [
                 PaleGum,
-                Mode("Chalk Maquette", DisplayModeDescription.AmbientOcclusionId, Paper("#eeefeb", "#f8f7f2"), Pigment("#f7f3e8"),
+                Mode("Chalk Maquette", DisplayModeDescription.AmbientOcclusionId, Paper("#eeefeb", "#f8f7f2"), Pigment(ColorTranslator.FromHtml("#f7f3e8")),
                     WithoutEdges, GroundShadows, Shadows(48, quality: 10, blur: 11d)),
-                Mode("Faceted Card", DisplayModeDescription.ShadedId, Paper(paper), Pigment("#e5d9c5"), WithoutEdges,
+                Mode("Faceted Card", DisplayModeDescription.ShadedId, Paper(paper), Pigment(ColorTranslator.FromHtml("#e5d9c5")), WithoutEdges,
                     DisplayModes.Attributes(static attributes => attributes.FrontMaterial.FlatShaded = true)),
-                Mode("Glazed Ceramic", DisplayModeDescription.ShadedId, Paper("#e9eceb", "#adbac0"), Pigment("#dcddd3", shine: 0.44d), WithoutEdges,
+                Mode("Glazed Ceramic", DisplayModeDescription.ShadedId, Paper("#e9eceb", "#adbac0"),
+                    Pigment(ColorTranslator.FromHtml("#dcddd3"), shine: 0.44d), WithoutEdges,
                     DisplayModes.Attributes(static attributes => attributes.FrontMaterial.ShineIntensity = 68)),
                 Mode("Layer Diagram", DisplayModeDescription.ShadedId, Paper(paper), Edges(ink),
                     DisplayModes.Attributes(static attributes => attributes.LightingScheme = DisplayPipelineAttributes.LightingSchema.None)),
@@ -49,35 +53,35 @@ public static class ViewportStyles {
                         attributes.UseAssignedObjectMaterial = true;
                         attributes.LightingScheme = DisplayPipelineAttributes.LightingSchema.DefaultLighting;
                     })),
-                Mode("Sun Shadows", DisplayModeDescription.RenderedId, Paper(paper), Pigment("#f0e8d9"), WithoutEdges, GroundShadows,
+                Mode("Sun Shadows", DisplayModeDescription.RenderedId, Paper(paper), Pigment(ColorTranslator.FromHtml("#f0e8d9")), WithoutEdges, GroundShadows,
                     Shadows(68, quality: 2, blur: 1d), DisplayModes.Attributes(static attributes => {
                         attributes.LightingScheme = DisplayPipelineAttributes.LightingSchema.SceneLighting;
                         attributes.ShadowColor = ColorTranslator.FromHtml("#56687b");
                     })),
-                Mode("Silhouette", DisplayModeDescription.ShadedId, Paper(paper), Pigment("#242b30"), WithoutEdges,
-                    DisplayModes.Attributes(static attributes => {
-                        attributes.LightingScheme = DisplayPipelineAttributes.LightingSchema.None;
-                        attributes.ShowCurves = false;
-                    })),
-                Drawing("Ink Elevation", DisplayModeDescription.PenId, Paper(paper),
-                    [new(TechnicalLine.Silhouettes, Some(ink), 2), new(TechnicalLine.Edges, Some(fine), 1)]),
-                Drawing("Construction Axon", DisplayModeDescription.TechId, Paper(coolPaper), [
-                    new(TechnicalLine.Silhouettes, Some(ink), 2), new(TechnicalLine.Edges, Some(fine), 1),
-                    new(TechnicalLine.Hidden, Some(hidden), 1), new(TechnicalLine.Intersections, Some(ink), 1),
-                ]),
-                Drawing("Blueprint", DisplayModeDescription.TechId, Paper("#23384b", "#182738"), [
-                    new(TechnicalLine.Silhouettes, Some(lineBlue), 2),
-                    new(TechnicalLine.Edges, Some(ColorTranslator.FromHtml("#a0bece")), 1),
-                    new(TechnicalLine.Creases, Some(ColorTranslator.FromHtml("#7896ad")), 1),
-                ], DisplayModes.Attributes(static attributes => attributes.ShadingEnabled = false)),
-                Drawing("Contour Drawing", DisplayModeDescription.PenId, Paper(paper),
-                    [new(TechnicalLine.Silhouettes, Some(ink), 2)], DisplayModes.Attributes(static attributes => attributes.ShowCurves = false)),
-                Drawing("Shaded Ink", DisplayModeDescription.MonochromeId, Paper("#f4efe8", "#dcdedb"), [
-                    new(TechnicalLine.Silhouettes, Some(ink), 2), new(TechnicalLine.Edges, Some(fine), 1),
-                    new(TechnicalLine.Intersections, Some(fine), 1),
-                ], Shadows(32, quality: 7, blur: 6d)),
-                etched.Styled(new ParallelLineShading(WidthInPixels: 1, SeparationInLines: 4, RotationInDegrees: 23).Appearance),
-                Mode("Drawing Underlay", DisplayModeDescription.GhostedId, Paper("#f9f8f4", "#e4e9ec"), Pigment("#dfe4e5"), WithoutEdges,
+                Mode("Silhouette", DisplayModeDescription.ShadedId, Paper(paper), Pigment(ink), WithoutEdges,
+                    DrawingSurfaces(DisplayPipelineAttributes.LightingSchema.None), DrawingObjects(None)),
+                Mode("Ink Elevation", DisplayModeDescription.PenId, Paper(paper))
+                    .Styled(TechnicalDrawing(paper, inkLines, Some((fine, 1)))),
+                Mode("Construction Axon", DisplayModeDescription.TechId, Paper(coolPaper))
+                    .Styled(TechnicalDrawing(coolPaper, inkLines.Add(new(TechnicalLine.Hidden, Some(hidden), 1)), Some((fine, 1)))),
+                Mode("Blueprint", DisplayModeDescription.TechId, Paper(blueprintPaper))
+                    .Styled(TechnicalDrawing(blueprintFill, [
+                        new(TechnicalLine.Silhouettes, Some(blueprintProfile), 2),
+                        new(TechnicalLine.Edges, Some(blueprintEdge), 1),
+                        new(TechnicalLine.Creases, Some(blueprintDetail), 1),
+                    ], Some((blueprintDetail, 1)))),
+                Mode("Contour Drawing", DisplayModeDescription.PenId, Paper(paper))
+                    .Styled(TechnicalDrawing(paper, [new(TechnicalLine.Silhouettes, Some(ink), 2)])),
+                Mode("Shaded Ink", DisplayModeDescription.MonochromeId, Paper("#f4efe8", "#dcdedb"))
+                    .Styled(TechnicalDrawing(ColorTranslator.FromHtml("#e9e5dc"), inkLines.Add(new(TechnicalLine.Intersections, Some(fine), 1)),
+                        Some((fine, 1)), DisplayPipelineAttributes.LightingSchema.DefaultLighting)
+                        + new DisplayModeAppearance([Shadows(32, quality: 7, blur: 6d)], default)),
+                Mode("Etched Plate", DisplayModeDescription.MonochromeId, Paper(paper))
+                    .Styled(TechnicalDrawing(ColorTranslator.FromHtml("#eae4d7"), inkLines, Some((fine, 1)),
+                        DisplayPipelineAttributes.LightingSchema.DefaultLighting)
+                        + new DisplayModeAppearance([GroundShadows, Shadows(42, quality: 4, blur: 2d)], default)
+                        + new ParallelLineShading(WidthInPixels: 1, SeparationInLines: 5, RotationInDegrees: 23).Appearance),
+                Mode("Drawing Underlay", DisplayModeDescription.GhostedId, Paper("#f9f8f4", "#e4e9ec"), Pigment(ColorTranslator.FromHtml("#dfe4e5")), WithoutEdges,
                     DisplayModes.Attributes(static attributes => {
                         attributes.FrontMaterial.Transparency = 0.6d;
                         attributes.BackMaterial.Transparency = 0.6d;
@@ -85,7 +89,7 @@ public static class ViewportStyles {
                         attributes.UseSingleCurveColor = false;
                         attributes.SetCurveThicknessUsage(DisplayPipelineAttributes.CurveThicknessUse.ObjectWidth);
                     })),
-                Mode("Section Poché", DisplayModeDescription.ShadedId, Paper(paper), Pigment("#eeeae3"), Edges(fine),
+                Mode("Section Poché", DisplayModeDescription.ShadedId, Paper(paper), Pigment(ColorTranslator.FromHtml("#eeeae3")), Edges(fine),
                     Section(caps: true, documentStyles: false), DisplayModes.Attributes(attributes => {
                         attributes.ClippingPlaneFillColorUsage = DisplayPipelineAttributes.ClippingPlaneFillColorUse.SolidColor;
                         attributes.ClippingFillColor = ink;
@@ -95,9 +99,9 @@ public static class ViewportStyles {
                     })),
                 Mode("Section Materials", DisplayModeDescription.RenderedId, Paper(paper), WithoutEdges,
                     Section(caps: true, documentStyles: true)),
-                Mode("Open Cutaway", DisplayModeDescription.ShadedId, Paper("#edf0ed", "#cfd9d9"), Pigment("#e6e5dd"), Edges(fine),
+                Mode("Open Cutaway", DisplayModeDescription.ShadedId, Paper("#edf0ed", "#cfd9d9"), Pigment(ColorTranslator.FromHtml("#e6e5dd")), Edges(fine),
                     Section(caps: false, documentStyles: false)),
-                Mode("Backface Review", DisplayModeDescription.ShadedId, Paper(coolPaper), Pigment("#cddadd"), Edges(fine),
+                Mode("Backface Review", DisplayModeDescription.ShadedId, Paper(coolPaper), Pigment(ColorTranslator.FromHtml("#cddadd")), Edges(fine),
                     DisplayModes.Attributes(static attributes => {
                         attributes.BackfaceDisplayStyle = DisplayPipelineAttributes.BackfaceStyle.SingleColorAllBackfaces;
                         attributes.BackMaterialDiffuseColor = ColorTranslator.FromHtml("#ae5552");
@@ -107,9 +111,10 @@ public static class ViewportStyles {
                         attributes.FrontMaterial.Transparency = 0.67d;
                         attributes.BackMaterial.Transparency = 0.67d;
                     })),
-                Mode("Dithered Massing", DisplayModeDescription.ShadedId, Paper(paper), Pigment("#7c9b9e"), Edges(ink),
+                Mode("Dithered Massing", DisplayModeDescription.ShadedId, Paper(paper), Pigment(ColorTranslator.FromHtml("#7c9b9e")), Edges(ink),
                     DisplayModes.Attributes(static attributes => attributes.SetDitherTransparencyEffect(0.34f))),
-                Mode("Glazing Study", DisplayModeDescription.RenderedId, Paper("#ecf0ed", "#b7c8cc"), Pigment("#c0d7d8", shine: 0.57d), WithoutEdges,
+                Mode("Glazing Study", DisplayModeDescription.RenderedId, Paper("#ecf0ed", "#b7c8cc"),
+                    Pigment(ColorTranslator.FromHtml("#c0d7d8"), shine: 0.57d), WithoutEdges,
                     DisplayModes.Attributes(static attributes => {
                         attributes.UseCustomObjectColor = false;
                         attributes.UseAssignedObjectMaterial = false;
@@ -117,7 +122,7 @@ public static class ViewportStyles {
                         MaterialEffects(attributes.FrontMaterial, transparency: 0.83d, refraction: 1.44d, reflectivity: 0.13d);
                         attributes.ShadowTransparencyTolerance = 0;
                     })),
-                Mode("Structure Through Cladding", DisplayModeDescription.XRayId, Paper(coolPaper), Pigment("#e0e7ea"), Edges(fine),
+                Mode("Structure Through Cladding", DisplayModeDescription.XRayId, Paper(coolPaper), Pigment(ColorTranslator.FromHtml("#e0e7ea")), Edges(fine),
                     DisplayModes.Attributes(attributes => {
                         attributes.XrayAllObjects = true;
                         attributes.ShowCurves = true;
@@ -142,6 +147,13 @@ public static class ViewportStyles {
 
     // --- [COMPOSITION]
 
+    /// <summary>Composes opaque faces and technical strokes for a Rhino technical display mode.</summary>
+    public static DisplayModeAppearance TechnicalDrawing(Color surfaceColor, Seq<TechnicalStyle> lines, Option<(Color Color, int Thickness)> curves = default,
+        DisplayPipelineAttributes.LightingSchema lighting = DisplayPipelineAttributes.LightingSchema.None) {
+        (Seq<Step<DisplayModeDescription>> strokes, HashMap<ModeKey, ModeValue> keys) = TechnicalStyle.Edits(lines);
+        return new([WithoutEdges, Pigment(surfaceColor), DrawingSurfaces(lighting), DrawingObjects(curves), .. strokes], keys);
+    }
+
     private static DisplayModeDefinition Mode(string name, Guid basis, params Seq<Step<DisplayModeDescription>> steps)
         => new(name, basis) {
             Steps = [
@@ -160,29 +172,52 @@ public static class ViewportStyles {
             ],
         };
 
-    private static DisplayModeDefinition Drawing(string name, Guid basis, Step<DisplayModeDescription> paper, Seq<TechnicalStyle> lines,
-        params Seq<Step<DisplayModeDescription>> steps) {
-        (Seq<Step<DisplayModeDescription>> strokes, HashMap<ModeKey, ModeValue> keys) = TechnicalStyle.Edits(lines);
-        return Mode(name, basis, paper).Styled(new(strokes + steps, keys));
-    }
-
     private static Step<DisplayModeDescription> Paper(Color color)
         => DisplayModes.Attributes(attributes => attributes.SetFill(color));
 
     private static Step<DisplayModeDescription> Paper(string top, string bottom)
         => DisplayModes.Attributes(attributes => attributes.SetFill(ColorTranslator.FromHtml(top), ColorTranslator.FromHtml(bottom)));
 
-    private static Step<DisplayModeDescription> Pigment(string color, double shine = 0d)
+    private static Step<DisplayModeDescription> Pigment(Color color, double shine = 0d)
         => DisplayModes.Attributes(attributes => {
-            Color diffuse = ColorTranslator.FromHtml(color);
             attributes.UseAssignedObjectMaterial = false;
             attributes.UseCustomObjectMaterial = false;
             attributes.UseCustomObjectColor = true;
-            attributes.ObjectColor = diffuse;
-            attributes.FrontMaterial.Diffuse = diffuse;
+            attributes.ObjectColor = color;
+            attributes.FrontMaterial.Diffuse = color;
             attributes.FrontMaterial.Shine = Rhino.DocObjects.Material.MaxShine * shine;
             attributes.FrontMaterial.Transparency = 0d;
             attributes.FrontMaterial.Reflectivity = 0d;
+        });
+
+    private static Step<DisplayModeDescription> DrawingSurfaces(DisplayPipelineAttributes.LightingSchema lighting)
+        => DisplayModes.Attributes(attributes => {
+            // Opaque faces give Rhino depth for occlusion even when their color matches the paper.
+            attributes.ShadingEnabled = true;
+            attributes.ShadeVertexColors = false;
+            attributes.DisableTransparency = true;
+            attributes.XrayAllObjects = false;
+            attributes.BackfaceDisplayStyle = DisplayPipelineAttributes.BackfaceStyle.UseFrontFaceSettings;
+            attributes.LightingScheme = lighting;
+            attributes.GroundPlaneUsage = DisplayPipelineAttributes.GroundPlaneUsages.Custom;
+            attributes.CustomGroundPlaneOn = false;
+            attributes.ShadowsOn = false;
+            attributes.CastShadows = false;
+        });
+
+    private static Step<DisplayModeDescription> DrawingObjects(Option<(Color Color, int Thickness)> curves)
+        => DisplayModes.Attributes(attributes => {
+            attributes.ShowCurves = curves.IsSome;
+            curves.Iter(stroke => {
+                attributes.UseSingleCurveColor = true;
+                attributes.CurveColor = stroke.Color;
+                attributes.SetCurveThicknessUsage(DisplayPipelineAttributes.CurveThicknessUse.Pixels);
+                attributes.CurveThickness = stroke.Thickness;
+            });
+            attributes.ShowLights = false;
+            attributes.ShowClippingPlanes = false;
+            attributes.ShowPoints = false;
+            attributes.ShowPointClouds = false;
         });
 
     private static void MaterialEffects(DisplayAttributeMaterial material, double transparency, double refraction, double reflectivity) {
@@ -213,15 +248,21 @@ public static class ViewportStyles {
 
     private static Step<DisplayModeDescription> WithoutEdges
         => DisplayModes.Attributes(static attributes => {
+            attributes.ShowIsoCurves = false;
             attributes.ShowSurfaceEdges = false;
             attributes.ShowSurfaceEdge = false;
             attributes.ShowSurfaceNakedEdge = false;
+            attributes.ShowTangentEdges = false;
+            attributes.ShowTangentSeams = false;
             attributes.ShowMeshEdges = false;
             attributes.ShowMeshNakedEdges = false;
             attributes.ShowMeshNonmanifoldEdges = false;
+            attributes.MeshSpecificAttributes.ShowMeshWires = false;
+            attributes.MeshSpecificAttributes.ShowMeshVertices = false;
             attributes.ShowSubDEdges = false;
             attributes.ShowSubDCreases = false;
             attributes.ShowSubDBoundary = false;
+            attributes.ShowSubDNonmanifoldEdges = false;
         });
 
     private static Step<DisplayModeDescription> Edges(Color color)
