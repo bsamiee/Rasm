@@ -111,10 +111,20 @@ _FINDINGS: frozendict[str, tuple[str, _Sev, str, str]] = frozendict({
     "tailscale_hard_nat_no_ipv6": ("tailscale", "medium", "Symmetric NAT without IPv6 blocks direct UDP", "Enable IPv6, forward UDP 41641, or use Peer Relay; see `references/tailscale.md`."),
     "tailscale_derp_relay": ("tailscale", "medium", "Active or probed Tailscale peers remain on DERP", "Verify UDP 41641 and IPv6 or use Peer Relay; see `references/tailscale.md`."),
     "tailscale_funnel_exposed": ("tailscale", "high", "Tailscale Funnel exposes local services publicly", "Confirm exposure or run `tailscale funnel reset`; see `references/tailscale.md`."),
-    "tailscale_ssh_enabled": ("tailscale", "medium", "A node runs Tailscale SSH despite Forge's OpenSSH setup", "Redeploy the node from Forge; the policy has no `ssh` rule. See `references/tailscale.md`."),
+    "tailscale_ssh_enabled": (
+        "tailscale",
+        "medium",
+        "A node runs Tailscale SSH despite its host configuration's OpenSSH setup",
+        "Redeploy the node's host configuration; the policy has no `ssh` rule. See `references/tailscale.md`.",
+    ),
     "tailscale_health_warning": ("tailscale", "medium", "Tailscale daemon reported active health warnings", "Inspect `tailscale status` warnings and NAT path; see `references/tailscale.md`."),
     "tailscale_packet_drops": ("tailscale", "medium", "Tailscale metrics report drops or send errors", "Inspect `tailscale metrics print`, buffers, and MSS; see `references/tailscale.md`."),
-    "tailscale_key_expiring": ("tailscale", "medium", "Tailscale node keys expired or expire in 30 days", "Renew expired logins and reconcile device keys through Pulumi. See `references/tailscale.md`."),
+    "tailscale_key_expiring": (
+        "tailscale",
+        "medium",
+        "Tailscale node keys expired or expire in 30 days",
+        "Renew expired logins and reconcile device keys through Pulumi. See `references/tailscale.md`.",
+    ),
     "tailscale_unapproved_routes": ("tailscale", "info", "Advertised Tailscale routes await approval", "Approve routes or add `autoApprovers.routes`; see `references/tailscale.md`."),
     "tailscale_legacy_acls": ("tailscale", "info", "Tailnet policy uses legacy `acls` syntax", "Migrate legacy `acls` to `grants` via `tscli`; see `references/tailscale.md`."),
     "tailscale_permissive_policy": ("tailscale", "info", "Tailnet policy holds wildcard or `danger-all`", "Scope `grants` to `autogroup:member` and `tag:*`; see `references/tailscale.md`."),
@@ -612,7 +622,6 @@ def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool
 def _classify_tailscale(ts: _Obj, /, *, probes: Sequence[_Obj] = (), api: _Obj | None = None) -> tuple[_Finding, ...]:
     nc, cfg, pc, met, pol = _map(ts, "netcheck"), _map(ts, "prefs"), _map(ts, "peers", "counts"), _map(ts, "metrics"), _map(api, "policy")
     fn, hw, p_derp = _seq(ts, "exposure", "funnel"), _seq(ts, "warnings"), tuple(str(p["peer"]) for p in probes if p.get("ok") is True and p.get("path") == "derp")
-    # The control plane reports whether key expiry is disabled, even when an old date remains.
     devices = _map(api, "devices")
     exp = tuple(map(str, _seq(devices or _map(ts, "peers"), "expiring")))
     ssh = tuple(map(str, _seq(devices, "tailscale_ssh"))) or (("self",) if cfg.get("ssh") is True else ())

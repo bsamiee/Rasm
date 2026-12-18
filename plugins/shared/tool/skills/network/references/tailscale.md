@@ -119,26 +119,32 @@ MagicDNS and Split DNS (`100.100.100.100` and `fd7a:115c:a1e0::53`):
 
 ## [04]-[FLEET_ACCESS]
 
-Forge generates client settings and host keys for OpenSSH, including Win32-OpenSSH. Use the short name from the host row. A direct alias selects the public address for installation and recovery.
+Host configuration generates client settings and host keys for OpenSSH, including Win32-OpenSSH. Use the short name from the host row. A direct alias selects the public address for installation and recovery.
 
-| [INDEX] | [DESTINATION] | [COMMAND] | [ROUTE] |
-| :-----: | :------------ | :-------- | :------ |
-| [01] | Mac or server | `ssh <name>` | Login user over MagicDNS |
-| [02] | Windows | `ssh -T windows 'Get-Location | ConvertTo-Json -Depth 3'` | PowerShell over the guest's own tailnet address |
-| [03] | Linux builder | `ssh linux-builder` | Mac loopback, with ProxyJump through the Mac from peers |
-| [04] | Container | `docker --context <name> exec -i <container> <command>` | Engine on the named server or the Mac's builder |
-| [05] | Files | `rclone ls <name>:` | SFTP from a Mac or server to a peer, including Windows |
-| [06] | Server recovery | `ssh <name>-direct` | Public OpenSSH as root |
+| [INDEX] | [DESTINATION]   | [COMMAND]                                                  | [ROUTE]                                                 |
+| :-----: | :-------------- | :--------------------------------------------------------- | :------------------------------------------------------ |
+|  [01]   | Mac or server   | `ssh <name>`                                               | Login user over MagicDNS                                |
+|  [02]   | Windows         | `ssh -T windows 'Get-Location \| ConvertTo-Json -Depth 3'` | PowerShell over the guest's own tailnet address         |
+|  [03]   | Linux builder   | `ssh linux-builder`                                        | Mac loopback, with ProxyJump through the Mac from peers |
+|  [04]   | Container       | `docker --context <name> exec -i <container> <command>`    | Engine on the named server or the Mac's builder         |
+|  [05]   | Files           | `rclone ls <name>:`                                        | SFTP from a Mac or server to a peer, including Windows  |
+|  [06]   | Server recovery | `ssh <name>-direct`                                        | Public OpenSSH as root                                  |
 
-- With several Macs, use `<mac>-builder` for a remote guest. The Mac's own `linux-builder` alias wakes its guest. Use `docker context ls` for the engine names.
-- The Windows VM must be running. Quote the remote PowerShell expression on the calling shell, request JSON for structured results and keep the native command's exit code. For a script from Bash, use `ssh -T windows "pwsh -NoProfile -EncodedCommand $(iconv -f UTF-8 -t UTF-16LE <script.ps1 | base64 -w0)"`.
-- Shells share a connection on Unix. SFTP, rsync, Docker, Nix store transfers and forwarding-only sessions use separate connections. For a tunnel tied to a command's lifetime use `ssh -S none -L <port>:127.0.0.1:<port> <name> <command>`.
-- For work that survives logout on a server use `ssh <name> systemd-run --user --collect --unit=<job> <command>`. Read output with `ssh <name> journalctl --user -u <job>`.
-- Nix reads the declared build machines and keys as root. A normal shell uses the host's login account. The remote `nix-ssh` account runs only the Nix daemon command.
+- With 2 or more Macs, `<mac>-builder` names a remote guest, and the Mac's own `linux-builder` alias wakes its guest
+- `docker context ls` lists the engine names
+- Windows commands need a running VM, a remote PowerShell expression quoted on the calling shell, and JSON for structured results
+- Remote PowerShell keeps the native command's exit code
+- Scripts from Bash run as `ssh -T windows "pwsh -NoProfile -EncodedCommand $(iconv -f UTF-8 -t UTF-16LE <script.ps1 | base64 -w0)"`
+- Shells share one connection on Unix, while SFTP, rsync, Docker, Nix store transfers and forwarding-only sessions open their own
+- Tunnels tied to a command's lifetime use `ssh -S none -L <port>:127.0.0.1:<port> <name> <command>`
+- Server work surviving logout runs as `ssh <name> systemd-run --user --collect --unit=<job> <command>`
+- Its output reads with `ssh <name> journalctl --user -u <job>`
+- Nix reads the declared build machines and keys as root, and a normal shell uses the host's login account
+- Remote `nix-ssh` accounts run only the Nix daemon command
 
 ### [04.1]-[AGENT_TOOLS]
 
-Select a peer by host name in a Codex thread. Forge writes `~/.codex/environments.toml` for the CLI and the Windows guest. The calling host owns the model login. The peer runs `codex exec-server --listen stdio` over SSH for files and commands. Running a separate Codex conversation on the peer still needs that host's own login.
+Select a peer by host name in a Codex thread. Host configuration writes `~/.codex/environments.toml` for the CLI and the Windows guest. The calling host owns the model login. The peer runs `codex exec-server --listen stdio` over SSH for files and commands. Running a separate Codex conversation on the peer still needs that host's own login.
 
 For Windows GUI work, sign in to the desktop once. The vendor's `cua-driver-serve` task runs there. SSH uses Session 0, so a [Windows MCP client](https://github.com/trycua/cua/blob/main/libs/cua-driver/rust/Skills/cua-driver/WINDOWS.md) must select the running daemon's named pipe. Use the following command as the MCP transport.
 
@@ -150,21 +156,26 @@ Inspect the interactive daemon with `ssh -T windows 'Get-Process cua-driver | Se
 
 ### [04.2]-[PHONE_AND_HTTPS]
 
-The iPhone connects as a personal device. A phone SSH app keeps its own key. Put its public half in the owner's `sshClients.iphone` in `modules/system/users.nix` and apply the hosts and guest. The phone accepts no inbound SSH. Use `tailscale file cp <file> <name>:` for Taildrop between personal devices. Tagged servers use SFTP or rsync.
+iPhones connect as personal devices. A phone SSH app keeps its own key. Put its public half in the owner's `sshClients.iphone` in the host configuration's user module and apply the hosts and guest. The phone accepts no inbound SSH. Use `tailscale file cp <file> <name>:` for Taildrop between personal devices. Tagged servers use SFTP or rsync.
 
-T3 owns its private HTTPS listener on each agent host. Use **Connect to interact** from a linked thread or `ssh <name> t3 pair --tailscale` to pair a client on the tailnet. Inspect the URL with `tailscale serve status`. The Mac Standalone client needs a TCP backend. Leave the T3 port in place when serving another app.
+T3 owns its private HTTPS listener on each agent host. Use Connect to interact from a linked thread or `ssh <name> t3 pair --tailscale` to pair a client on the tailnet. Inspect the URL with `tailscale serve status`. The Mac Standalone client needs a TCP backend. Leave the T3 port in place when serving another app.
 
 `tailscale serve --bg --https=<free-port> http://127.0.0.1:<port>` publishes a private endpoint. Funnel publishes to the internet. The policy grants permission to use it on personal devices and tagged servers. Only start a Funnel for an explicitly public endpoint. Inspect `tailscale funnel status` and remove just that listener with `tailscale funnel --https=<port> off`.
 
 ## [05]-[POLICY_AND_ROLLOUT]
 
-Rasm's `infra/tailnet.ts` owns the policy, global DNS, HTTPS and device keys. Pulumi replaces console edits. Forge's `modules/system/tailscale.nix` supplies the client policies, server routing and relay ports.
+Pulumi owns the policy, global DNS, HTTPS and device keys, replacing console edits. The host configuration's Tailscale module supplies the client policies, server routing and relay ports.
 
-- Personal devices enroll through native login and stay untagged. The Forge installer supplies server tags. Pulumi disables key expiry on the owner's devices and declared server tags, excluding shared devices.
-- Both groups reach each other and can use the tagged servers as peer relays. Exit routes are auto-approved for the server tags. Clients select an exit node only when they need one.
-- On Linux the daemon reads `/etc/tailscale/tailscaled.json` and `/etc/tailscale/syspolicy.json`. `tailscale syspolicy list` shows incoming connections, DNS and posture preferences.
-- Every server answers OpenSSH on TCP 22. Forge sets `RunSSHServer = false`, and the policy holds no `ssh` rule or `sshTests`. The IP grant for TCP 22 carries the logins. A new host gets its login keys from `nix run .#identity -- <name>`.
-- `network.py tailscale --api` reports `devices.tailscale_ssh`, `incoming_blocked`, `exit_nodes` and `pending_routes`. Any node in `devices.tailscale_ssh` has drifted from Forge.
+- Personal devices enroll through native login and stay untagged, and the host installer supplies server tags
+- Pulumi disables key expiry on the owner's devices and declared server tags, excluding shared devices
+- Both groups reach each other and can use the tagged servers as peer relays, and exit routes are auto-approved for the server tags
+- Clients select an exit node only when they need one
+- Linux daemons read `/etc/tailscale/tailscaled.json` and `/etc/tailscale/syspolicy.json`
+- `tailscale syspolicy list` shows incoming connections, DNS and posture preferences
+- Every server answers OpenSSH on TCP 22, as host configuration sets `RunSSHServer = false` and the policy holds no `ssh` rule or `sshTests`
+- IP grants for TCP 22 carry the logins, and a new host gets its login keys from the host configuration's identity step
+- `network.py tailscale --api` reports `devices.tailscale_ssh`, `incoming_blocked`, `exit_nodes` and `pending_routes`
+- Nodes in `devices.tailscale_ssh` have drifted from the host configuration
 
 Read the current state and preview proposed policy changes with the following commands.
 
@@ -189,10 +200,10 @@ Finding codes from `network.py tailscale`, `diagnose`, and `audit`:
 |  [02]   | `tailscale_hard_nat_no_ipv6`  | Symmetric NAT with no IPv6 bypass        | Enable IPv6, static UDP `41641`, or Peer Relay   |
 |  [03]   | `tailscale_derp_relay`        | Active or probed peer stuck on DERP      | Run `tailscale ping`, fix UDP path or Peer Relay |
 |  [04]   | `tailscale_funnel_exposed`    | Local service published to internet      | Confirm exposure or run `tailscale funnel reset` |
-|  [05]   | `tailscale_ssh_enabled`       | A node runs Tailscale SSH again          | Redeploy it from Forge to restore OpenSSH       |
+|  [05]   | `tailscale_ssh_enabled`       | Tailscale SSH running again on a node    | Redeploy its host configuration for OpenSSH      |
 |  [06]   | `tailscale_health_warning`    | Daemon reports active health warnings    | Read `tailscale status`, fix UDP buffers or NAT  |
 |  [07]   | `tailscale_packet_drops`      | Inbound drops or outbound send errors    | Check `tailscale metrics print`, buffers, MSS    |
-|  [08]   | `tailscale_key_expiring`      | Node key expired or near expiry          | Renew the login and reconcile with Pulumi       |
+|  [08]   | `tailscale_key_expiring`      | Node key expired or near expiry          | Renew the login and reconcile with Pulumi        |
 |  [09]   | `tailscale_unapproved_routes` | Advertised routes pending approval       | Approve route or add `autoApprovers.routes`      |
 |  [10]   | `tailscale_legacy_acls`       | Policy uses deprecated `acls` syntax     | Replace `acls` with `grants` and validate policy |
 |  [11]   | `tailscale_permissive_policy` | Wildcard grant or `autogroup:danger-all` | Scope `grants` to `autogroup:member` and tags    |

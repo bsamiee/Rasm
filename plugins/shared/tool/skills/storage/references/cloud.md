@@ -58,7 +58,7 @@ OneDrive cleans need `Files.ReadWrite.All` in the `access_scopes` that `rclone c
 - OneDrive keeps each deleted copy in its recycle bin
 - Drive canceled uploads -> deletion only where `gog drive search` matches each by name and size, as one can be the only copy
 - Downloads in iCloud Drive -> Foundation's `evictUbiquitousItemAtURL` through the call below, each `true` one evicted file
-- Other File Provider downloads -> Finder `Remove Download` through Rasad, as deleting a File Provider file deletes it in the cloud
+- Other File Provider downloads -> Finder's `Remove Download`, as deleting a File Provider file deletes it in the cloud
 - Unsynced or uncertain local files -> stay, with cloud drives kept on demand
 - Quota after a clean -> `rclone about <remote>: --json`, `trashed` growing where removed bytes wait in the recycle bin before `used` falls
 

@@ -8,7 +8,7 @@ description: "Use when code for a vendor host (plug-in, extension, script, MCP c
 Investigation of closed vendor software reads evidence in cost order and stops at the first tier that settles the question.
 
 - Use `tool:ghidra` for decompiling a function or emulating code
-- Use Atelier for launching, quitting, or reading the interface of an Adobe app
+- Use `adobe:debugging` for launching, quitting, or reading the interface of an Adobe app
 - Use `terminal:history` for earlier sessions that probed the same host
 
 ## [01]-[QUESTION]
