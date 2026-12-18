@@ -214,9 +214,7 @@ public enum ImageTransition: Equatable, Sendable {
         case .pageCurl(_, _, let back, _, _, let material): [back, material.light.color]
         case .tileFlip(_, _, _, _, _, _, let ground, _, let material): [ground, material.light.color]
         case .panelFold(_, _, _, _, let material): [material.light.color]
-        case .linearCrossfade, .mapWipe, .displaceCrossfade, .crossZoom, .whipPan, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .geometricGrid,
-            .fluidDust:
-            []
+        case .linearCrossfade, .mapWipe, .displaceCrossfade, .crossZoom, .whipPan, .liquidWipe, .genie, .crosswarp, .swirl, .pixelate, .radialSweep, .windDissolve, .geometricGrid, .fluidDust: []
         }
     }
 
@@ -410,7 +408,8 @@ public enum ImageTransition: Equatable, Sendable {
             {
                 let folds = min(max(folds, 1), 128)
                 let direction = SIMD2(abs(cos(axis.radians)), abs(sin(axis.radians)))
-                let record = PanelFold(folds: Float(folds), angle: Float(axis.radians), depth: Float(max(0, depth)), material: material.record(ambient: 1 - transitionProgress(shade), context: context))
+                let surface = material.record(ambient: 1 - transitionProgress(shade), context: context)
+                let record = PanelFold(folds: Float(folds), angle: Float(axis.radians), depth: Float(max(0, depth)), material: surface)
                 return Resolved(record, reach: direction * (direction.x + direction.y) * extent / Double(folds))
             }()
         }

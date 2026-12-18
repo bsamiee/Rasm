@@ -102,9 +102,7 @@ public struct MaterialLighting: Equatable, Sendable {
 
     internal static let lightCapacity = 16
 
-    internal func lights(in context: EffectContext) -> [FinishLightRecord] {
-        lights.prefix(Self.lightCapacity).map { $0.record(in: context) }
-    }
+    internal func lights(in context: EffectContext) -> [FinishLightRecord] { lights.prefix(Self.lightCapacity).map { $0.record(in: context) } }
 
     internal func record(film override: Film?, origin: SIMD3<Float>, scale: Float, opacity: Float, seed: UInt32, context: EffectContext) -> SurfaceFinishRecord {
         SurfaceFinishRecord(
