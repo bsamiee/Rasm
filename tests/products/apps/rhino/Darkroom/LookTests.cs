@@ -83,12 +83,14 @@ public sealed class LookTests(Fixtures fixtures) {
         Effect<FilmGrain> grain = EffectSamples.Entry(FilmGrain.Default with { Intensity = 0.25f });
         Look.Stack next = new(Guid.NewGuid(), "Evening", LookPlace.Document, first.Effects.Applied(new EffectEdit.Insert(grain)).ThrowIfFail());
         const string Name = "Look Evening";
-        (int count, int total, string latest, string echoed, bool undone, EffectChain priorStack, Seq<Option<Guid>> priorLook, bool redone,
+        (Seq<EffectEntry> initialEffects, Seq<EffectEntry> seededEffects, int count, int total, string latest, string echoed, bool undone, EffectChain priorStack, Seq<Option<Guid>> priorLook, bool redone,
             EffectChain restoredStack, Seq<Option<Guid>> activeLook) = await RhinoHost.RunAsync((
             from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
+            from initialEffects in EffectList.Read(doc)
             from saved in LookLibrary.Edit(doc, new LookEdit.Saved(first), first.Name)
             from added in LookLibrary.Edit(doc, new LookEdit.Saved(next), next.Name)
             from initial in LookLibrary.Apply(doc, first, first.Name)
+            from seededEffects in EffectList.Read(doc)
             from library in LookLibrary.Of(doc).Read
             let room = Studio.Room(doc) with { Looks = Assert.Single(library), ActiveLook = Some(first.Id) }
             let band = Assert.Single(new TestStrip(new StripSource.Looks()).Bands(room), item => string.Equals(item.Label, next.Name, StringComparison.Ordinal))
@@ -103,8 +105,11 @@ public sealed class LookTests(Fixtures fixtures) {
             from redo in IO.lift(doc.Redo)
             from restored in EffectList.State<DarkroomEffect, EffectChain>(doc)
             from active in LookLibrary.ActiveLook(doc).Read
-            select (before, records.Length, records[0].Description, echo, undo, prior, previous, redo, restored, active)).OnMainThread);
+            select (initialEffects, seededEffects, before, records.Length, records[0].Description, echo, undo, prior, previous, redo, restored, active)).OnMainThread);
 
+        Guid darkroom = typeof(DarkroomEffect).GUID;
+        Assert.Single(seededEffects, entry => entry.Id == darkroom);
+        Assert.Equal(initialEffects.Filter(entry => entry.Id != darkroom), seededEffects.Filter(entry => entry.Id != darkroom));
         Assert.Equal(count + 1, total);
         Assert.Equal(Name, latest);
         Assert.Single(echoed.Split('\n', StringSplitOptions.TrimEntries), static line => string.Equals(line, Name, StringComparison.Ordinal));

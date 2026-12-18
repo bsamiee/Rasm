@@ -58,6 +58,12 @@ constexpr auto effect_contexts = values::Correspondence{
     values::Row{.encoded = rhino_effect_context_hdr, .decoded = IRhRdkPostEffectPipeline::ExecuteContexts::ConvertingToHDR}
 };
 
+constexpr auto post_effect_stages = values::Correspondence{
+    values::Row{.encoded = rhino_post_effect_stage_early, .decoded = ON_PostEffect::Types::Early},
+    values::Row{.encoded = rhino_post_effect_stage_tone_mapping, .decoded = ON_PostEffect::Types::ToneMapping},
+    values::Row{.encoded = rhino_post_effect_stage_late, .decoded = ON_PostEffect::Types::Late}
+};
+
 constexpr std::array effect_stages{
     values::Row{.encoded = rhino_render_stage_flags_early, .decoded = IRhRdkPostEffectPipeline::CreationFlags_DisableEarlyPostEffects},
     values::Row{.encoded = rhino_render_stage_flags_tone_mapping, .decoded = IRhRdkPostEffectPipeline::CreationFlags_DisableToneMappingPostEffects},
@@ -459,6 +465,30 @@ extern "C" rhino_status rhino_channel_write(const rhino_channel_source* source, 
 }
 
 // --- [EFFECTS]
+
+extern "C" rhino_status rhino_post_effect_parameter_write(
+    void* collection, rhino_post_effect_stage stage, rhino_uuid id, rhino_text name, rhino_text_pair parameter, bool on, bool shown) noexcept {
+    return values::boundary(
+        [&](ON_PostEffects& effects) {
+            return values::build_from(
+                [&](ON_PostEffect::Types type, ON_wString label, ON_wString key, ON_wString value) {
+                    const auto identifier = std::bit_cast<ON_UUID>(id);
+                    auto* effect = effects.PostEffectFromId(identifier);
+                    ON_PostEffectParams parameters;
+                    return values::require(effect == nullptr || effect->Type() == type, values::Rhino_error::mismatched)
+                        .and_then([&] { return values::require(effect == nullptr || effect->GetAllParameters(parameters), values::Rhino_error::declined); })
+                        .and_then([&] { return values::require(parameters.SetParam(key, ON_XMLVariant{static_cast<const wchar_t*>(value)}), values::Rhino_error::declined); })
+                        .and_then([&] {
+                            return values::require(
+                                effect == nullptr ? effects.AddPostEffect(type, identifier, label, parameters, type != ON_PostEffect::Types::ToneMapping, on, shown)
+                                                  : effect->SetAllParameters(parameters),
+                                values::Rhino_error::declined);
+                        });
+                },
+                post_effect_stages.decode(stage), values::terminated_text(name), values::terminated_text(parameter.key), values::terminated_text(parameter.value));
+        },
+        values::borrowed(static_cast<ON_PostEffects*>(collection)));
+}
 
 extern "C" rhino_status rhino_render_effects_run(rhino_uuid session, const rhino_effect_run* run, const rhino_pixels* pixels) noexcept {
     return values::boundary(

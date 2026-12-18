@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.RhinoCommon.Documents;
@@ -42,13 +44,15 @@ public closed record ListEdit {
     public sealed record Selected(Guid ToneMapper) : ListEdit;
     public sealed record Ordered(Seq<Guid> Effects) : ListEdit;
     public sealed record Parameter(Guid Effect, string Name, object Value) : ListEdit;
+    internal sealed record StateParameter(Guid Effect, PostEffectType Stage, string Name, PostEffectStyles Styles, string Encoded) : ListEdit;
     public sealed record CopiedFrom(RenderSettings Settings) : ListEdit;
 
     public static Fin<ListEdit> State<TEffect, TState>(TState state)
         where TEffect : DefinedEffect<TEffect, TState>, IDefinesEffect<TState>, new() where TState : notnull
-        => from definition in DefinedEffect<TEffect, TState>.PreparedDefinition()
+        => from effect in Conversions.Required(typeof(TEffect).GetCustomAttribute<CustomPostEffectAttribute>(), subject: typeof(TEffect))
+           from definition in DefinedEffect<TEffect, TState>.PreparedDefinition()
            from encoded in Try.lift(() => EffectList.Encoded(state, definition.Codec)).Run()
-           select (ListEdit)new Parameter(typeof(TEffect).GUID, EffectList.StateParameter, encoded);
+           select (ListEdit)new StateParameter(typeof(TEffect).GUID, effect.PostEffectType, effect.Name, effect.Styles, encoded);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -112,6 +116,7 @@ public static class EffectList {
             ListEdit.Ordered { Effects: var ids } => Step.Write<PostEffectCollection>(effects => Ordered(effects, ids)),
             ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Step.Write<PostEffectCollection>(effects =>
                 Data(effects, id).Bind(data => new ParameterOwner.Effect(data).Write(name, value))),
+            ListEdit.StateParameter state => Step.Write<PostEffectCollection>(effects => Stated(effects, state)),
             ListEdit.CopiedFrom { Settings: var other } => Step.Write<PostEffectCollection>(effects =>
                 Collected(other, copied => IO.lift(() => effects.CopyFrom(copied)) >> OrderedLike(effects, copied))),
         };
@@ -132,9 +137,24 @@ public static class EffectList {
     private static IO<Unit> Written(EffectListSource source, EtoPostEffectCollapsibleSection host, ListEdit edit)
         => edit switch {
             ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Running(host, id).Bind(listed => Calls.Accepted(() => listed.SetParam(name, value))),
+            ListEdit.StateParameter { Effect: var id, Encoded: var value } => Running(host, id).Bind(listed => Calls.Accepted(() => listed.SetParam(StateParameter, value))),
             ListEdit.Switched { Effect: var id, On: var on, Shown: var shown } => Running(host, id).Bind(listed => IO.lift(() => ignore((listed.On, listed.Shown) = (on, shown)))),
             ListEdit.Selected or ListEdit.Ordered or ListEdit.CopiedFrom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit))),
         };
+
+    private static unsafe IO<Unit> Stated(PostEffectCollection effects, ListEdit.StateParameter state)
+        => iff(IO.lift(static () => Native.Available),
+            IO.lift(() => Native.Value<byte>(state.Effect, _ => Native.Sent(state.Name, name => Native.Sent(StateParameter, key => Native.Sent(state.Encoded, value =>
+                HostNative.rhino_post_effect_parameter_write((void*)CollectionPointer(effects), state.Stage switch {
+                    PostEffectType.Early => rhino_post_effect_stage.early,
+                    PostEffectType.ToneMapping => rhino_post_effect_stage.tone_mapping,
+                    PostEffectType.Late => rhino_post_effect_stage.late,
+                }, state.Effect, name, new() { key = key, value = value }, state.Styles.HasFlag(PostEffectStyles.DefaultOn),
+                    state.Styles.HasFlag(PostEffectStyles.DefaultShown))))), effects)).Map(unit),
+            Data(effects, state.Effect).Bind(data => new ParameterOwner.Effect(data).Write(StateParameter, state.Encoded))).As();
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CppPointer")]
+    private static extern nint CollectionPointer(DocumentOrFreeFloatingBase collection);
 
     // --- [CODECS]
 

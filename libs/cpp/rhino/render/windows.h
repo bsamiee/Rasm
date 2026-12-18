@@ -44,6 +44,12 @@ typedef enum rhino_effect_context : uint32_t {
     rhino_effect_context_hdr
 } rhino_effect_context;
 
+typedef enum rhino_post_effect_stage : uint32_t {
+    rhino_post_effect_stage_early,
+    rhino_post_effect_stage_tone_mapping,
+    rhino_post_effect_stage_late
+} rhino_post_effect_stage;
+
 typedef enum __attribute__((flag_enum)) rhino_effect_histogram_flags : uint32_t {
     rhino_effect_histogram_flags_none = 0U,
     rhino_effect_histogram_flags_before_early = 1U << 0U,
@@ -190,6 +196,9 @@ typedef struct rhino_render_session {
 // --- [EFFECTS]
 
 [[gnu::nothrow]] rhino_status rhino_render_effects_run(rhino_uuid session, const rhino_effect_run* run, const rhino_pixels* pixels);
+
+[[gnu::nothrow]] rhino_status rhino_post_effect_parameter_write(
+    void* collection, rhino_post_effect_stage stage, rhino_uuid id, rhino_text name, rhino_text_pair parameter, bool on, bool shown);
 
 [[gnu::nothrow]] rhino_status rhino_post_effect_report(void* pipeline, int32_t rows, bool* proceed);
 
