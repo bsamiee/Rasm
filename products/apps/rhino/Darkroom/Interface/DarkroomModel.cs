@@ -254,12 +254,9 @@ internal static class DarkroomModel {
         => room.Hovered.Bind(key => {
             Option<Effect> film = room.Value.Stack.Effects.Find(effect => key.Within(DarkroomInterface.KeyOf(effect.Id)));
             bool track = LightPoint.IsJudgingKey(key) || key.Within(Effect.Setting(static (ContrastGrade grade) => grade.Amount).Key);
-            return Some(room.Value.View.Spot).Filter(_ => film.IsSome || track).Map(at => {
-                UnitPoint spot = film.Filter(static held => held.Kind.Scale == EffectScale.Broad)
-                    .Bind(held => room.Value.Picture.SpotFor(held.Id, at)).IfNone(at);
-                EffectScale scale = film.Map(static held => held.Kind.Scale).IfNone(EffectScale.Broad);
-                return Corners(frame.Camera.Sheet, RenderPicture.PatchArea(frame.Extent, scale, spot, EffectRows.PatchSize), 9d);
-            });
+            return (film.Map(effect => (Spot: EffectRows.Spot(room.Value, effect), Scale: effect.Kind.Scale))
+                || Conversions.Present(track, (Spot: room.Value.View.Spot, Scale: EffectScale.Broad)))
+                .Map(held => Corners(frame.Camera.Sheet, RenderPicture.PatchArea(frame.Extent, held.Scale, held.Spot, EffectRows.PatchSize), 9d));
         }).IfNone(Widget.Empty);
 
     // --- [DOCUMENT]
