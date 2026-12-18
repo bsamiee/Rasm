@@ -10,6 +10,26 @@ namespace Taraz.Rhino;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class UncheckedCaptureRule() : CompilationStartAnalyzer(Descriptors.UncheckedCapture) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ImmutableArray<ISymbol> ignores = host.Members("O:LanguageExt.Prelude.ignore");
+        return [
+            new AnalyzerAction.MemberReference(host.Members("M:Eto.Forms.Control.CaptureMouse"), (operation, _)
+                => operation is IInvocationOperation capture
+                    && (IsResultDiscarded(capture) || (ExplicitParent(capture) is IArgumentOperation { Parent: IInvocationOperation wrapper } && IsOneOf(wrapper.TargetMethod, ignores)))
+                    && FirstAncestor<IExpressionStatementOperation>(capture, static _ => true) is { Parent: IBlockOperation block } statement
+                    && block.Operations.IndexOf(statement) is > 0 and var index
+                    && block.Operations.Skip(index + 1).All(static next => next.IsImplicit)
+                    && block.Operations[index - 1] is IExpressionStatementOperation {
+                        Operation: ISimpleAssignmentOperation { Target: IFieldReferenceOperation state, Value: var value },
+                    } && value.DescendantsAndSelf().Any(static part => part is IParameterReferenceOperation)
+                    ? [Diagnostic.Create(Descriptors.UncheckedCapture, NameLocation(capture), capture.TargetMethod.Name, state.Field.Name)]
+                    : []),
+        ];
+    }
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UntestedResultRule() : UntestedResultAnalyzer(Descriptors.UntestedResult) {
     internal override IEnumerable<ResultFamily> Families(CompilationStart host) {
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));

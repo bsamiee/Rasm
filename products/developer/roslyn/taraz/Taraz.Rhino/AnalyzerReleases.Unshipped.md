@@ -39,6 +39,7 @@ TRZ2201 | Eto | Error | CachedInstance
 TRZ2202 | Eto | Error | BackgroundControl
 TRZ2203 | Eto | Error | PlatformTwin
 TRZ2204 | Eto | Error | ModifiedKey
+TRZ2205 | Eto | Error | UncheckedCapture
 TRZ2301 | Grasshopper | Error | UiThreadRead
 TRZ2302 | Grasshopper | Error | UiThreadSolve
 TRZ2303 | Grasshopper | Error | DroppedTreeEdit

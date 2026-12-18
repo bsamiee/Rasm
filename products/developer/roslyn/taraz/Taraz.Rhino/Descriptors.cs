@@ -289,6 +289,12 @@ internal static partial class Descriptors {
         "`Key` holds the bits of `KeyData` under `Keys.KeyMask`, and `IsKeyDown` and `IsKeyUp` compare their first argument with it. A value holding a modifier " +
         "equals `KeyData` alone. Pass modifiers to `IsKeyDown` and `IsKeyUp` through their second argument.");
 
+    public static readonly DiagnosticDescriptor UncheckedCapture = Create(
+        "TRZ2205", nameof(Rhino.Eto),
+        "Mouse capture outcome lost after storing gesture state",
+        "`{0}` can fail after `{1}` is set, handle refusal before relying on a mouse release",
+        "An inactive input source or a control leaving its window can refuse mouse capture. Cancel the gesture on refusal or commit its state only on success.");
+
     // --- [GRASSHOPPER]
 
     public static readonly DiagnosticDescriptor UiThreadRead = Create(
