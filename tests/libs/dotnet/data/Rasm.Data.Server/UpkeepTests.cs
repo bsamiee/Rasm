@@ -1,3 +1,4 @@
+using DotNet.Testcontainers.Builders;
 using LinqToDB.Mapping;
 using NodaTime;
 using NodaTime.Testing;
@@ -142,11 +143,11 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
         PostgresAddress owner = address with { DatabaseSchema = $"sales_{Guid.NewGuid():N}" };
         PostgresAddress foreign = neighbor with { DatabaseSchema = sameDatabase ? $"{owner.DatabaseSchema}_east" : owner.DatabaseSchema };
 
-        async Task SubscribeAsync(string connection, PostgresAddress target) {
-            string refused = new NpgsqlConnectionStringBuilder(connection) { Password = "refused" }.ConnectionString;
-            await using Store store = await (target with { Connections = target.Connections with { Replication = refused } }).Open(PostgresCluster.Now).RunAsync(token);
+        async Task SubscribeAsync(PostgresAddress target) {
+            await using Store store = await target.Open(PostgresCluster.Now).RunAsync(token);
+            _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
             Source<ChangeNotice> feed = await store.Run(ChangeNotice.Follow("sync", ["edits"])).RunAsync(token);
-            _ = await feed.ReduceIO(unit, static (held, _) => Reduced.DoneIO(held)).RequireFailureAsync();
+            Assert.True(await feed.ReduceIO(false, static (_, _) => Reduced.DoneIO(true)).RunAsync(token));
         }
 
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
@@ -154,13 +155,22 @@ public sealed class UpkeepTests(PostgresCluster cluster) {
             SELECT array_agg(slot_name::text) FROM pg_replication_slots WHERE database IN (current_database(), @other)
             """);
         _ = slots.Parameters.AddWithValue("other", Assert.IsType<string>(new NpgsqlConnectionStringBuilder(other).Database));
-        await SubscribeAsync(other, foreign);
+        await SubscribeAsync(foreign);
         string retained = Assert.Single(Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token)));
-        await SubscribeAsync(direct, owner);
-        _ = Assert.Single(Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token)), name => !string.Equals(name, retained, StringComparison.Ordinal));
+        await SubscribeAsync(owner);
+        string[] subscribers = Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token));
+        Assert.Contains(retained, subscribers);
+        _ = Assert.Single(subscribers, name => !string.Equals(name, retained, StringComparison.Ordinal));
+
+        await using NpgsqlCommand inactive = db.CreateCommand("""
+            SELECT count(*) = cardinality(@names) AND bool_and(NOT active AND inactive_since IS NOT NULL)
+            FROM pg_replication_slots WHERE slot_name::text = ANY(@names)
+            """);
+        _ = inactive.Parameters.AddWithValue("names", subscribers);
+        await WaitStrategy.WaitUntilAsync(async () => await inactive.ExecuteScalarAsync(token) is true,
+            TimeSpan.FromMilliseconds(25), TimeSpan.FromSeconds(10), ct: token);
 
         await using Store managed = await owner.Open(PostgresCluster.Now.Map(static at => at + NodaTime.Duration.FromDays(2))).RunAsync(token);
-        _ = await managed.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         _ = await managed.Run(Maintenance.Run(MaintenanceMode.Apply, new Retention(SilentSubscribers: NodaTime.Duration.FromDays(1)))).RunAsync(token);
         Assert.Equal([retained], Assert.IsType<string[]>(await slots.ExecuteScalarAsync(token)));
     }
