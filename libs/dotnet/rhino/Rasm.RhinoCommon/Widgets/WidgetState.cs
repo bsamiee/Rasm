@@ -74,7 +74,7 @@ public sealed record WidgetState<TState> where TState : notnull {
     internal Option<(Guid Viewport, Point2d Client)> Pointer { get; init; }
 
     public Option<Guid> PointerViewport
-        => ignore(_seen.Swap(static held => held.Pointer == PointerObservation.None ? (held.State, PointerObservation.Viewport) : held))
+        => ignore(_seen.Swap(static held => held.Pointer is PointerObservation.None ? (held.State, PointerObservation.Viewport) : held))
             .Return(Pointer.Map(static point => point.Viewport));
 
     public Option<Point2d> PointerIn(Guid viewport)
