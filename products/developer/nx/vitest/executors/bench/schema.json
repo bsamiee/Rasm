@@ -7,7 +7,6 @@
         "projects": { "type": "array", "description": "Names of Vitest projects to run", "items": { "type": "string" } },
         "attachmentsDir": { "type": "string", "description": "Folder of test attachments, relative to the workspace root" },
         "outputDir": { "type": "string", "minLength": 1, "description": "Directory relative to the workspace root where benchmark JSON output is written" },
-        "suiteArtifactsDir": { "type": "string", "minLength": 1, "description": "Dedicated directory of provider-written Suite JSON artifacts, cleared before each round and checked against measured task coverage" },
         "ecosystem": { "type": "string", "minLength": 1, "description": "Ecosystem key under the baselines folder (typescript or metadata.host such as adobe)", "default": "typescript" },
         "rounds": { "type": "integer", "maximum": 9007199254740991, "exclusiveMinimum": 0, "description": "Number of fresh-process Vitest rounds merged into the sample distribution", "default": 3 },
         "updateBaseline": { "type": "boolean", "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected", "default": false },

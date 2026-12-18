@@ -82,24 +82,3 @@ test('stores the baseline of a host benchmark under its ecosystem, host, and the
     await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(matchError(/zero-tolerance/v));
     expect([unstored, toolchains.map(decodeURIComponent), readdirSync(join(host, ...toolchains)), held]).toMatchObject([false, [['node', versions.node, 'v8', versions.v8, 'vitest', version].join('-')], ['suite.json'], { success: true }]);
 });
-
-test('reads the suites a provider writes in place of the samples Vitest reports, refusing a run they do not cover', async ({ workspace }) => {
-    const graph = await workspace
-        .write({
-            ...ROOT,
-            'libs/a/package.json': '{ "name": "a", "type": "module", "nx": { "metadata": { "host": "fixture" } } }',
-            'libs/a/vitest.config.ts': 'export default {};\n',
-            'libs/a/app.bench.ts': `import { mkdirSync, writeFileSync } from 'node:fs';\nimport { arch, env, platform } from 'node:process';\nimport { it } from 'vitest';\n\nit('provider', async ({ bench }) => {\n    await bench('kernel', () => 1 + 1).run({ retainSamples: false, ...${RUN} });\n    if (env.WRITES !== '0') {\n        mkdirSync(new URL('../../artifacts/', import.meta.url), { recursive: true });\n        writeFileSync(new URL('../../artifacts/app.json', import.meta.url), JSON.stringify({ ecosystem: 'fixture', suite: 'app', host: { platform, arch }, benchmarks: [{ name: 'kernel', digest: 'verified', metrics: { host_ms: { samples: [2, 3, 4], unit: 'ms' } } }] }));\n    }\n});\n`,
-            'artifacts/stale.json': '{}',
-        })
-        .graph(plugin, OUTPUT);
-    const task = { graph, project: 'a', target: 'bench' };
-    const options = { suiteArtifactsDir: 'artifacts', rounds: 1 };
-
-    await expect(workspace.execute(bench, task, options)).resolves.toMatchObject({ success: true });
-    expect([written(workspace.root, 'a'), existsSync(join(workspace.root, 'artifacts/stale.json'))]).toMatchObject([{ benchmarks: [{ name: 'app > kernel', digest: 'verified', metrics: { host_ms: { samples: [2, 3, 4] } } }] }, false]);
-
-    vi.stubEnv('WRITES', '0');
-
-    await expect(workspace.execute(bench, task, options)).rejects.toSatisfy(matchError(/do not cover the measured/v));
-});

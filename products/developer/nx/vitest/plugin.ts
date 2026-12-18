@@ -28,7 +28,7 @@ const Reply = Schema.Struct({
 const plugin = Plugin({
     module: import.meta.url,
     glob: '**/{vite,vitest}.config.{js,mjs,ts,cjs,mts,cts}',
-    options: Schema.Struct(Struct.Record(['outputPath', 'suiteArtifactsPath'], Schema.optionalKey(Schema.NonEmptyString))),
+    options: Schema.Struct({ outputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     nodes: (_missed, context) => {
         const { workspaceRoot, configFiles, pluginName, nxJsonConfiguration, options, exec, executor, targetName, isProject, input, readJson, relativize, resolveOutput, glob, platformInput, readDeclaredTargets } = context;
         const codegen = targetName('codegen');
@@ -163,12 +163,7 @@ const plugin = Plugin({
                                                     help: `${exec()} vitest bench --help`,
                                                     dependsOn: [...configInput.dependsOn, ...(providerCodegen.length > 0 ? [{ projects: providerCodegen, target: codegen }] : [])],
                                                     inputs: Array.dedupe(['default', ...sharedInputs, ...benchmarkProviders.map((at) => NxWorkspace.fileset(at)), ...benched.flatMap(Struct.get('positive')).map((at) => posix.join('{workspaceRoot}', at))]),
-                                                    options: {
-                                                        ...step(Array.dedupe(benched.map(Struct.get('project')))),
-                                                        ...(output !== undefined && { outputDir: posix.join(output, 'bench') }),
-                                                        ...(options.suiteArtifactsPath !== undefined && { suiteArtifactsDir: resolveOutput(options.suiteArtifactsPath, root) }),
-                                                        ...(host !== undefined && { ecosystem: host }),
-                                                    },
+                                                    options: { ...step(Array.dedupe(benched.map(Struct.get('project')))), ...(output !== undefined && { outputDir: posix.join(output, 'bench') }), ...(host !== undefined && { ecosystem: host }) },
                                                     configurations: { smoke: { smoke: true }, paired: { paired: true } },
                                                 }),
                                             ]

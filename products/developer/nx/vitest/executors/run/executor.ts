@@ -24,7 +24,7 @@ const Options = Schema.Struct({
     benchmark: Schema.optionalKey(Schema.Boolean).annotate({ description: 'Runs matching benchmark files instead of test files' }),
 });
 const Entry = Suite.fields.benchmarks.value;
-const Request = Schema.Struct({ root: Schema.String, words: Schema.Array(Schema.String), maxWorkers: Schema.optionalKey(Schema.Int), benchmarkArtifacts: Schema.optionalKey(Schema.Boolean), group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Options })) });
+const Request = Schema.Struct({ root: Schema.String, words: Schema.Array(Schema.String), maxWorkers: Schema.optionalKey(Schema.Int), group: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, options: Options })) });
 const Outcome = Schema.Union([
     Schema.Struct({
         ok: Schema.Literal(true),
@@ -41,7 +41,7 @@ const decodeEntry = Schema.decodeUnknownResult(Entry);
 const causes = (error: SerializedError): readonly SerializedError[] => [error, ...Array.fromNullishOr(error.cause).flatMap(causes)];
 
 const runGroup = Effect.fnUntraced(
-    function* ({ root, words, maxWorkers, group, benchmarkArtifacts = false }: typeof Request.Type) {
+    function* ({ root, words, maxWorkers, group }: typeof Request.Type) {
         const { config, attachmentsDir, benchmark = false } = Array.headNonEmpty(group).options;
         const { mode, kind, variants, overrides } = benchmark ? { mode: 'bench', kind: 'benchmark', variants: ['', ' (bench)'], overrides: { benchmarkOnly: true, coverage: { enabled: false } } } : { mode: 'run', kind: 'test', variants: [''], overrides: {} };
         const entry = resolve(root, config);
@@ -151,13 +151,7 @@ const runGroup = Effect.fnUntraced(
                                             const reported = meta.benchmarks?.[benchTask.name];
                                             return benchTask.fromStore === true
                                                 ? []
-                                                : [
-                                                      {
-                                                          name: benchmarkArtifacts ? benchTask.name : `${prefix} > ${benchGroup.name} > ${benchTask.name}`,
-                                                          metrics: benchmarkArtifacts ? {} : { ...reported?.metrics, wall_ns: { samples: benchTask.latency.samples?.map((ms) => ms * 1e6), unit: 'ns' } },
-                                                          ...(reported?.digest !== undefined && { digest: reported.digest }),
-                                                      },
-                                                  ];
+                                                : [{ name: `${prefix} > ${benchGroup.name} > ${benchTask.name}`, metrics: { ...reported?.metrics, wall_ns: { samples: benchTask.latency.samples?.map((ms) => ms * 1e6), unit: 'ns' } }, ...(reported?.digest !== undefined && { digest: reported.digest }) }];
                                         }),
                                     ),
                                     { onEmpty: () => failed('benchmark returned no measured tasks'), onNonEmpty: (entries) => entries.map((item) => Result.getOrElse(decodeEntry(item), ({ message }) => ({ name: item.name, metrics: {}, error: message }))) },
