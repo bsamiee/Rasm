@@ -155,7 +155,7 @@ Commit feedback rules:
 - `kernelStartTime` is the host time the CPU begins to schedule the command buffer, so `schedule_ns` names driver scheduling, not kernel execution
 
 Counter heap rules:
-- `MTL4CounterHeapDescriptor` of type `MTL4CounterHeapTypeTimestamp` creates the heap, and `sizeOfCounterHeapEntry:` sizes each resolved entry
+- `MTL4CounterHeapDescriptor` of type `MTL4CounterHeapTypeTimestamp` creates the heap, and `sizeOfCounterHeapEntry:` sizes each GPU-resolved entry
 - Heaps hold a device-limited entry count, and creation past the limit fails with `MTLTimestampCounterHeapDomain` error 1
 - `MTL4CommandBuffer.writeTimestampIntoHeap:atIndex:` writes after prior work in the command buffer completes, and later work can start before it
 - `MTL4ComputeCommandEncoder.writeTimestampWithGranularity:intoHeap:atIndex:` and the render form `...afterStage:...` write inside an encoder
@@ -171,9 +171,10 @@ Timestamp granularity with a timestamp before each dispatch of one compute encod
 |  [03]   | Command buffer timestamp          | Completion of all prior work in the command buffer    | Ends the open encoder           |
 
 Resolve rules:
-- `resolveCounterRange:` copies resolved ticks on the CPU after completion into a new `NSData`, in microseconds up to the heap limit
+- `resolveCounterRange:` resolves on the CPU after completion into a new `NSData` of tightly packed `MTL4TimestampHeapEntry` tick values
 - `resolveCounterHeap:withRange:intoBuffer:waitFence:updateFence:` encodes a resolve at `MTLStageBlit`, which adds a blit to the timed command buffer
-- Timed cases resolve on the CPU after feedback arrives, keeping the resolve out of `gpu_ns`, and GPU resolves run in an untimed command buffer
+- Timed cases resolve on the CPU after waiting on an `MTLSharedEvent` signalled after the counter writes, keeping the resolve out of `gpu_ns`
+- GPU resolves run in an untimed command buffer
 - Heap creation costs microseconds of host time, so pass timing cases take heaps from a pool in place of one heap per submission
 
 Counter sampling granularity follows the GPU's rendering model:
@@ -286,7 +287,7 @@ Anti-patterns:
 |  [06]   | Sum of `GPUEndTime - GPUStartTime` over overlapping buffers     | Latest end minus earliest start of the submission                     |
 |  [07]   | `kernelStartTime` interval named kernel or submit time          | `schedule_ns`                                                         |
 |  [08]   | Precise per-pass timestamps inside the gated case               | Separate pass timing case, gated case unmeasured                      |
-|  [09]   | GPU resolve of a counter heap inside the timed command buffer   | CPU `resolveCounterRange:` after feedback                             |
+|  [09]   | GPU resolve of a counter heap inside the timed command buffer   | CPU `resolveCounterRange:` after an `MTLSharedEvent` wait             |
 |  [10]   | Same input every iteration through a digest-keyed pass cache    | Alternating inputs and a cache miss assertion                         |
 |  [11]   | GPU time as a mean-only diagnoser metric                        | One raw `gpu_ns` sample per actual iteration                          |
 |  [12]   | Compile or residency paging in the timed region                 | Setup compile and `requestResidency`, cold compile cases apart        |

@@ -79,18 +79,19 @@ Cases name an event a person waits on (mouse move, drag step, camera turn, settl
 
 ## [04]-[CASES]
 
-Authors state a workload, its sizes, and its expected result. `bench::add` builds the fixture, keeps it opaque to the compiler, loops, compares the last result with `expected`, and reports throughput and complexity:
+Cases are functions over `benchmark::State` that `register_benchmarks` passes to `benchmark::RegisterBenchmark`. Each case builds its fixture outside the measured interval, measures one call through `measure`, compares the last result with a value from its fixture through `verify_oracle`, and reports throughput and complexity through `processed`:
 
 ```cpp
+auto pointer_move(benchmark::State& state) -> void {
+    const auto parts = static_cast<std::size_t>(state.range(0));
+    auto scene = Scene{recorded_parts(parts)};
+    const auto hit = measure(state, {Count{"evaluations", [&scene] { return scene.evaluations(); }}}, [&] { return scene.move_pointer(); });
+    verify_oracle(state, scene.recorded_hit(), hit);
+    processed(state, static_cast<std::int64_t>(parts), 0);
+}
+
 auto bench::register_benchmarks() -> void {
-    add(Case{
-        .name = "scene/pointer_move",
-        .sizes = {.argument = "parts", .values = {64, 4'096, 262'144}},
-        .prepare = [](std::size_t parts) static { return Scene{recorded_parts(parts)}; },
-        .run = [](Scene& scene) static { return scene.move_pointer(); },
-        .expected = [](const Scene& scene) static { return scene.recorded_hit(); },
-        .counts = [](const Scene& scene) static { return std::vector{Count{"evaluations", [&scene] { return scene.evaluations(); }}}; },
-    });
+    benchmark::RegisterBenchmark("scene/pointer_move", pointer_move)->ArgName("parts")->Arg(64)->Arg(4'096)->Arg(262'144);
 }
 ```
 
@@ -99,21 +100,21 @@ auto bench::register_benchmarks() -> void {
 - Counts exclude refills, and `describe` needs no entry for them
 - Allocations need no `Count`, as every case reports `alloc_count` with its call sites
 
-`add` returns `benchmark::Benchmark&`, which takes every Google Benchmark setting (`Threads`, `UseRealTime`, `Setup`). Cases `add` cannot express use these members:
+`RegisterBenchmark` returns `benchmark::Benchmark*`, which takes every Google Benchmark setting (`Threads`, `UseRealTime`, `Setup`). Cases use these members:
 
-| [INDEX] | [MEMBER]                                            | [USE]                                                                  |
-| :-----: | :-------------------------------------------------- | :--------------------------------------------------------------------- |
-|  [01]   | `Case.counts`                                       | Function from fixture to `std::vector<Count>`                          |
-|  [02]   | `measure(state, run, refill...)`                    | Cases written against `benchmark::State`, refills outside the interval |
-|  [03]   | `measure(state, counts, run, refill...)`            | Same with a `std::vector<Count>`                                       |
-|  [04]   | `measure_batch(state, n, run, refill...)`           | One pause per `n` operations, counts after `n`                         |
-|  [05]   | `measure_gpu(state, submit)`                        | `submit` returns GPU seconds or an error, CPU wall time beside them    |
-|  [06]   | `verify_oracle(state, expected, actual)`            | Values and enumerators of one type                                     |
-|  [07]   | `verify_oracle(state, expected, result)`            | `std::expected` result, its refusal becoming the case's error          |
-|  [08]   | `verify_oracle(state, expected, actual, tolerance)` | Floating-point results                                                 |
-|  [09]   | `digest(range)`                                     | XXH3 of a contiguous range of trivially copyable values                |
-|  [10]   | `describe(owner, metrics)`                          | Class of each other counter a suite adds                               |
-|  [11]   | `Cache_evictor`                                     | Cold-cache cases, named `cold`                                         |
+| [INDEX] | [MEMBER]                                            | [USE]                                                               |
+| :-----: | :-------------------------------------------------- | :------------------------------------------------------------------ |
+|  [01]   | `measure(state, run, refill...)`                    | Times `run`, refills outside the interval                           |
+|  [02]   | `measure(state, counts, run, refill...)`            | Same with a `std::vector<Count>`                                    |
+|  [03]   | `measure_batch(state, n, run, refill...)`           | One pause per `n` operations, counts after `n`                      |
+|  [04]   | `measure_gpu(state, submit)`                        | `submit` returns GPU seconds or an error, CPU wall time beside them |
+|  [05]   | `verify_oracle(state, expected, actual)`            | Values and enumerators of one type                                  |
+|  [06]   | `verify_oracle(state, expected, result)`            | `std::expected` result, its refusal becoming the case's error       |
+|  [07]   | `verify_oracle(state, expected, actual, tolerance)` | Floating-point results                                              |
+|  [08]   | `processed(state, items, bytes)`                    | Items and bytes per second, complexity over `items`                 |
+|  [09]   | `digest(range)`                                     | XXH3 of a contiguous range of trivially copyable values             |
+|  [10]   | `describe(owner, metrics)`                          | Class of each other counter a suite adds                            |
+|  [11]   | `Cache_evictor`                                     | Cold-cache cases, named `cold`                                      |
 
 Cases that consume their input restore it in a refill, outside time and counts:
 
@@ -204,7 +205,6 @@ Use `docs/benchmarks/gate.md` for metric classes, statistics, and tolerances.
 - Measured runs refuse Metal validation, capture, and HUD variables
 - Projects take tag `bench:host` where an executable links Metal, AppKit, or a host package, else `bench:headless`
 - Rhino cases reaching documents, render windows, event watchers, or the geometry kernel a running Rhino installs decline outside one
-- Kernel calls include mesh clash search behind `ON_GetMeshMeshClosestPoint` and outline meshing behind `ON_Outline::GetOutlineMesh`
 - Cases calling openNURBS alone (morphs, cages, depth scenes) run in the plain executable
 
 Use `xcrun xctrace record --template 'CPU Counters'`, `'Processor Trace'`, or `'Metal System Trace'` to explain a regression in time.

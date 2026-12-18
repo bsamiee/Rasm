@@ -11,9 +11,9 @@ Each concept has one owner type, a closed sum of its states over refined fields,
 - Siblings differing by a type become one generic (`Id<T>` never reads `T`), by payload one sum of cases, and by data one smart enum table
 - `DomainType<D, R>` gives each refinement a static `From` decoder and a `To` projection, so generic code decodes through `D.From` and no caller casts
 - `closed` bases refuse cases from other assemblies, so a `switch` naming every case needs no discard and a new case reports CS8509 where unhandled
-- `PolySharp` supplies `closed` and `union` compiler types on `net10.0`, and `TRZ1101` reports a `_` or `var` arm over either as it hides later cases
+- PolySharp 1.17.1 supplies `closed` and `union` compiler types on `net10.0`. A `_` or `var` arm hides later cases from exhaustiveness checks
 - Products multiply states where sums add them (`bool` beside `T?` holds 4), so each state holds only what it proves (`Placed` holds its `Draft`)
-- `Option<bool>` is a flag with 3 values, which an enum or union names, and one `None` never stands for 2 reasons
+- `Option<bool>` standing for leave, enable, or disable is a choice an enum or union names, and one `None` never stands for 2 reasons
 
 ```csharp
 public sealed record Id<T>(Guid Value);
@@ -39,6 +39,7 @@ Parameters run from configuration to policy to data, so one body serves partial 
 - `par` fixes leading arguments, `curry` splits arity, and a data-last `Func` field passes point-free (`orders.Map(Retail)`) where method groups fail
 - `union Due(DateTimeOffset, TimeSpan)` replaces an overload or wrapper case per input type: one parameter converting from each, matched exhaustively
 - Extension blocks add properties, operators, and static factories to types another library declares (`Func<T, bool>`), never to an owned type
+- Owned enums are the exception: they declare no members, so their operations sit in an `extension(<enum>)` block beside them
 - `INumber<T>` replaces an overload per numeric type, `params ReadOnlySpan<T>` one per arity, and `Monad<M>, Fallible<M>` one per container
 - `K<F, A>` operators: `f * fa * fb` applies a lambda by its natural type, `ma >> f` binds, `ma >> mb` sequences, and `+ma` narrows to `F<A>`
 - Same-typed parameters take distinct refined types so swapped calls fail to compile, each decoded where read (`Table.Validated(raw).Bind(Uploaded)`)
@@ -104,17 +105,17 @@ public sealed partial class Tier {
 ## [04]-[ITERATION]
 
 Iteration is a named traversal taking its seed, step, and stop condition as arguments, and laziness supplies the early exit:
-- `Try.lift` captures a throwing call, and `use` under `Bracket()` scopes a resource
+- `Try.lift` captures a throwing call, and `use` under `Bracket()` scopes a resource whose release finishes synchronously, as scope end blocks on it
 - Counters are `Enumerable.Sequence` or `InfiniteSequence(0, 1).TakeWhile(rule)`
 - Values read twice in a sequence take their own `Map` stage, a query `let` binds each further one, and a plain value is a local in a block body
 - `switch` arms in `SelectMany` yield rows of every case, `_ => []` for none
-- `Fold` on a recursive union is its catamorphism: recursion lives once, and each result (`Value`, `Depth`) is one algebra of per-case functions
-- Pure recursion past a small fixed depth runs through `Trampoline<A>` and effectful recursion through `Monad.recur`, as C# has no tail calls
+- `Fold` on a recursive union of bounded depth is its catamorphism, a stack frame per level, and each result (`Value`, `Depth`) is one algebra
+- C# guarantees no tail call. For unbounded recursion, defer calls and continuations with `Trampoline.More` or use `Monad.recur` for effects
 - Fixed points seed a frontier beside the visited set in a lazy `Generate`, each step expands only new nodes, and `First` ends at an empty frontier
 - `FoldWhile` and `FoldUntil` test `(State, Value)` before each step, and `TakeUntil` keeps the element ending it
 - `FoldM` over a step returning `Fin` stops at the first failure, so its state holds no error field
-- `MapM` and `FoldM` of `Rasm.Traversals` run `IO` steps over a `Seq` in linear time, where each `TraverseM` step copies the steps before it
-- Per-item bodies under `MapM`, `Traverse`, or `Bind` are their own method, as a nested query or lambda, typed or not, rebinds per overload (CS9236)
+- For sequential `IO` over a `Seq`, the local `MapM` uses `Foldable.foldM` and `Seq.Add`. `TraverseM` builds a nested chain of binds
+- When overload resolution repeatedly binds a nested query or lambda (CS9236), move the per-item body to a method
 - `ScanBy`, `AggregateBy`, `CountBy`, and `Index()` replace accumulators, `Zip(Tail, f)` and `Segment` read pairs and runs, `TraverseDepthFirst` trees
 - Running totals are one `Scan` zipped onto its source at construction (`items.Zip(items.Scan(zero, step).Tail, pair)`), each read a `Find`
 - Callers holding a derived value pass it to the function taking it, so each traversal runs once per result
@@ -146,7 +147,7 @@ Expected failures are cases of one error union rooted in `Expected`, and each co
 - `IsType<E>` and `Filter<E>` find typed leaves inside `ManyErrors`, where a type pattern on the `Error` misses every accumulated failure
 - `ChronicleT<Ch, M, A>` keeps a value beside non-fatal records: `dictate` adds a record, `confess` ends the run, and `condemn` fails on any record
 - Generic cases of a `closed` base must use their type parameter in the base (CS9383), so an error union with generic cases stays `abstract`
-- `IO.lift` and `Try.lift` wrap one throwing call as `Exceptional`, and the host splits defects from `Expected` once through `IsExpected`
+- `Try.lift` and `IO.lift` capture exceptions through `Error.New`, and the host distinguishes expected failures from defects with `IsExpected`
 
 ```csharp
 public abstract record Rejected(string Message) : Expected(Message, 1_001) {

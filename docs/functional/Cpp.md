@@ -101,10 +101,10 @@ Traversals name their result through the `std::ranges` or `std::views` member li
 Absence is `std::optional`, an expected failure `std::expected`, one function stops at a refusal, and one converts exceptions:
 
 ```cpp
-template <std::ranges::forward_range Rows, typename Check>
-constexpr auto each(const Rows& rows, Check check) {
-    const auto refused = std::ranges::find_if(rows, [&check](const auto& row) { return !std::invoke(check, row).has_value(); });
-    return refused == std::ranges::end(rows) ? decltype(auto(std::invoke(check, *refused))){} : std::invoke(check, *refused);
+template <std::ranges::input_range Rows, typename Step, typename Out = std::remove_cvref_t<std::invoke_result_t<Step&, std::ranges::range_reference_t<Rows>>>>
+constexpr auto each(Rows&& rows, Step step) -> Out {
+    return std::ranges::fold_left(
+        std::forward<Rows>(rows), Out{}, [&step](Out held, auto&& row) { return std::move(held).and_then([&] { return std::invoke(step, std::forward<decltype(row)>(row)); }); });
 }
 
 template <std::ranges::sized_range Rows, typename Decode, typename Out = std::invoke_result_t<Decode&, std::ranges::range_reference_t<const Rows>>>
@@ -132,7 +132,7 @@ auto contain(Refuse refuse, Work work) noexcept -> decltype(std::expected<void, 
 ```
 
 - `each(std::array{parts...}, std::identity{})` returns the first refusal of its parts, and an empty success where each one holds
-- `each` runs `check` twice on a refused row, so checks and decoders are pure, and effects on a row sit in a continuation it accepts
+- `each` invokes each step once in row order, none after a refusal `fold_left` carries, so a step can consume its row or call a host setter
 - `traverse` decodes each row once into storage it reserves and moves from step to step, and decodes nothing after a refusal
 - `contain` lifts `void` and valued work alike through `transform`, and `refuse` names a cause by overload, one `catch` arm per type it tells apart
 - `require(holds, refusal)` returns `expected<void, E>` for `transform(build)`, and a lookup returns `expected<reference_wrapper<Row>, E>`
@@ -169,6 +169,7 @@ auto advance(const Event& event) -> void {
 - Paired host calls sit in one function taking `std::invocable auto work`, where a `boost::scope::scope_exit` holds the second
 - C handles are `std::unique_ptr<T, std::constant_wrapper<close>>`, one pointer wide, filled by `std::out_ptr(handle)`
 - C calls writing an argument sit in one function returning `std::optional`, empty when the call refuses, as failure writes none
+- Effects a runtime test gates run from its decode, `for_each(borrowed(found), effect)` once for a hit, or `require(holds, E).transform(effect)`
 
 ## [07]-[DENSITY]
 
@@ -207,16 +208,17 @@ Layout is what clang-format writes at 200 columns from the tokens alone, so code
 
 Each smell names its rebuild:
 
-| [INDEX] | [SMELL]                                                      | [REBUILD]                                                             |
-| :-----: | :----------------------------------------------------------- | :-------------------------------------------------------------------- |
-|  [01]   | Functions alike but for a member, constant, `const`, or body | `template <auto Member>`, `this auto&& self`, callable argument       |
-|  [02]   | Base class with a `kind` field, `dynamic_cast`, or `accept`  | `std::variant` visited by `Overloaded`                                |
-|  [03]   | `views::transform(&Item::price)` over prvalue elements       | Lambda returning the member by value, as the projection dangles       |
-|  [04]   | `if constexpr` chain on a type, `kind` test in 2 functions   | `Overloaded` arm per concept or alternative                           |
-|  [05]   | `using` or `typedef` naming a type that has a name           | Type itself, or a `struct` deriving from it as its own concept        |
-|  [06]   | Wrapper, helper, or hand copy of a member                    | Member itself (`std::format("{:?}", text)`), or upstream returning it |
-|  [07]   | `for_each` over a conditional, or over one value filtered    | Commands a function returns, or rows filtered by their own member     |
-|  [08]   | `held = c ? std::move(held) : build()`                       | `current(held, key, build)` returning a reference                     |
-|  [09]   | `const auto _ = save(row)` over an outcome                   | Outcome returned, or both of its arms handled                         |
-|  [10]   | `bool read(double& out)`, `-1` or NaN for a missing value    | `std::optional<double>`, or `std::expected` naming the cause          |
-|  [11]   | Template parameter or overload every caller fills alike      | Plain function over the type or value callers pass                    |
+| [INDEX] | [SMELL]                                                          | [REBUILD]                                                             |
+| :-----: | :--------------------------------------------------------------- | :-------------------------------------------------------------------- |
+|  [01]   | Functions alike but for a member, constant, `const`, or body     | `template <auto Member>`, `this auto&& self`, callable argument       |
+|  [02]   | Base class with a `kind` field, `dynamic_cast`, or `accept`      | `std::variant` visited by `Overloaded`                                |
+|  [03]   | `views::transform(&Item::price)` over prvalue elements           | Lambda returning the member by value, as the projection dangles       |
+|  [04]   | `if constexpr` chain on a type, `kind` test in 2 functions       | `Overloaded` arm per concept or alternative                           |
+|  [05]   | `using` or `typedef` naming a type that has a name               | Type itself, or a `struct` deriving from it as its own concept        |
+|  [06]   | Wrapper, helper, or hand copy of a member                        | Member itself (`std::format("{:?}", text)`), or upstream returning it |
+|  [07]   | `for_each` over a conditional, or over one value filtered        | Commands a function returns, or rows filtered by their own member     |
+|  [08]   | `held = c ? std::move(held) : build()`                           | `current(held, key, build)` returning a reference                     |
+|  [09]   | `const auto _ = save(row)` over an outcome                       | Outcome returned, or both of its arms handled                         |
+|  [10]   | `bool read(double& out)`, `-1` or NaN for a missing value        | `std::optional<double>`, or `std::expected` naming the cause          |
+|  [11]   | Template parameter or overload every caller fills alike          | Plain function over the type or value callers pass                    |
+|  [12]   | `c ? effect() : skip()`, `(c ? f : skip)(x)`, `c ? f() : void()` | Test decoded to the `optional` its effect reads, run by `for_each`    |
