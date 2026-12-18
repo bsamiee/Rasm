@@ -1,6 +1,6 @@
-import { posix, relative, resolve } from 'node:path';
+import { posix, resolve } from 'node:path';
 import { platform } from 'node:process';
-import { DependencyType, escapeGlob, normalizePath, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -70,19 +70,18 @@ const plugin = Plugin({
                 const formatDirectory = UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } }));
                 const results = {
                     ...Record.fromIterableWith(report.failures, ({ file, message }) => [file, () => new Cause.UnknownError(file, message)] as const),
-                    ...Record.map(report.solutions, ({ members: stated, inputs, upgrade, compilers }, file) => () => {
+                    ...Record.map(report.solutions, ({ members: stated, inputs, upgrade }, file) => () => {
                         const members = stated.filter(NxWorkspace.isContained);
                         const root = posix.dirname(file);
                         const solution = posix.basename(file);
                         const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
                         const rolled = options.workloads !== undefined && workloadOwner === root ? options.workloads : undefined;
-                        const purge = compilers.map(({ server, cache }) => ({ command: Array.make('dotnet', server, '-purgecache', ...(String.isNonEmpty(cache) ? [`-cachepath:${normalizePath(relative(resolve(workspaceRoot, root), resolve(workspaceRoot, root, cache)))}`] : [])), cwd: root }));
                         const clear = { command: Array.make('dotnet', 'nuget', 'locals', 'global-packages', '--clear'), cwd: root };
                         return {
                             projects: {
                                 [root]: {
                                     name: context.readProjectName(root, posix.parse(file).name),
-                                    clean: { cacheCommands: [{ command: Array.make('dotnet', 'build-server', 'shutdown'), cwd: root }, ...purge, clear] },
+                                    clean: { cacheCommands: [{ command: Array.make('dotnet', 'build-server', 'shutdown'), cwd: root }, clear] },
                                     targets: [
                                         {
                                             verb: 'check',
@@ -96,9 +95,9 @@ const plugin = Plugin({
                                             },
                                         },
                                         context.upgrade({
-                                            options: { cwd: root, commands: [upgradeSolution(root, solution, rolled), { apply: ['dotnet', 'build-server', 'shutdown'] }, { apply: clear.command }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }], cacheCommands: purge },
+                                            options: { cwd: root, commands: [upgradeSolution(root, solution, rolled), { apply: ['dotnet', 'build-server', 'shutdown'] }, { apply: clear.command }, { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                             inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rolled)].map((at) => NxWorkspace.fileset(at))]),
-                                            description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rolled === undefined ? '' : ` and the workload manifests ${rolled} pins to the newest releases of their feature bands`}, then restores the moved versions into an emptied package folder, updates lock files, and purges the Roslyn compiler cache whose every key the moved compiler and analyzers changed`,
+                                            description: `Moves central package versions of ${solution} to the newest releases their ranges and consuming frameworks allow${rolled === undefined ? '' : ` and the workload manifests ${rolled} pins to the newest releases of their feature bands`}, then restores the moved versions into an emptied package folder and updates lock files`,
                                         }),
                                     ],
                                 },

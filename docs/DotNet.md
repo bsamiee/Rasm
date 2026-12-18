@@ -226,7 +226,7 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [23]   | `build_check.BC0303` `error`                                     | `.editorconfig` | `WriteLinesToFile` without `Overwrite` fails |
 |  [24]   | `Microsoft.Testing.Platform` runner                              | `global.json`   | `dotnet test` in MTP mode                    |
 |  [25]   | `-check` on batched builds                                       | Build executor  | BuildCheck rules                             |
-|  [26]   | `UseRoslynCompilerCache`                                         | Root props      | Compiler outputs reused, `/_/` source paths  |
+|  [26]   | `DeterministicSourcePaths`                                       | Root props      | `/_/` source paths on every machine          |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
@@ -268,8 +268,8 @@ Inference rules:
 - `bench` adds diagnostic and paired configurations beside each optimized MSBuild configuration. Use `docs/benchmarks/csharp.md` for profile support
 - Projects foreign to this OS keep `build` and lose `test` and `bench`
 - `clean` of a project removes `<ArtifactsPath>/*/<ArtifactsProjectName>`, every output type of that project, and its `test-host` results
-- `nx clean rasm -c cache` stops build servers, purges the Roslyn compiler cache (`VBCSCompiler -purgecache`), and empties the NuGet package folder
-- `upgrade` empties the NuGet package folder before its restore and purges the Roslyn compiler cache once every command succeeds
+- `nx clean rasm -c cache` stops build servers and empties the NuGet package folder
+- `upgrade` empties the NuGet package folder before its restore
 
 `upgrade` candidates per catalog row:
 - Prereleases count when published no earlier than the current pin, and labels holding a commit hash never count

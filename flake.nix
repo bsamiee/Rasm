@@ -275,7 +275,6 @@
                   MonoGac = "${pkgs.mono}/lib/mono/gac";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
                   RHINO_SDK_DOTNET_ROOT = "${pkgs.local.rhino-sdk-dotnet}";
-                  ROSLYN_CACHE_PATH = "@root@/.cache/.build/roslyn";
                 }
                 // lib.optionalAttrs isLinux {
                   LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];

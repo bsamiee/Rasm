@@ -70,9 +70,7 @@ internal sealed record Location(Seq<string> Build, Seq<string> NuGet) {
     public Seq<string> Loaded => Build + NuGet;
 }
 
-internal sealed record Compiler(string Server, string Cache);
-
-internal sealed record Solution(ImmutableArray<string> Members, ImmutableArray<string> Inputs, ImmutableArray<string> Upgrade, ImmutableArray<Compiler> Compilers);
+internal sealed record Solution(ImmutableArray<string> Members, ImmutableArray<string> Inputs, ImmutableArray<string> Upgrade);
 
 internal sealed record Report(ImmutableArray<Node> Nodes, ImmutableDictionary<string, Solution> Solutions, ImmutableArray<Failure> Failures, ImmutableArray<string> Evaluated, ImmutableArray<string> Probed, ImmutableArray<string> Variables);
 
@@ -245,14 +243,10 @@ internal static partial class Workspace {
                let loaded = evaluated.Bind(static instance => toSeq(instance.ImportPaths).Filter(import => !Under(import, Extensions(instance))).Add(LockFile(instance))).Filter(probing.FileExists)
                let inputs = (wrapper + loaded).Where(at => Under(at, root)).Map(at => Relative(root, at))
                let projects = members + evaluated.Map(instance => Relative(root, instance.FullPath))
-               let compilers = evaluated
-                   .Filter(static instance => Flag(instance, "UseRoslynCompilerCache"))
-                   .Map(static instance => new Compiler(Path.Combine(instance.GetPropertyValue("RoslynTargetsPath"), "bincore", "VBCSCompiler.dll"), instance.GetPropertyValue("ROSLYN_CACHE_PATH")))
                select new Solution(
                    [.. projects.Distinct().Order(StringComparer.Ordinal)],
                    [.. (state.Build + memberSettings + inputs).Distinct().Order(StringComparer.Ordinal)],
-                   [.. state.NuGet.Order(StringComparer.Ordinal)],
-                   [.. compilers.Distinct().AsEnumerable().OrderBy(static compiler => compiler.Server, StringComparer.Ordinal).ThenBy(static compiler => compiler.Cache, StringComparer.Ordinal)]);
+                   [.. state.NuGet.Order(StringComparer.Ordinal)]);
     }
 
     private static Seq<string> SolutionImports(SolutionFile solution, string path, string folder, IDictionary<string, string> properties, EvaluationContext context, ProjectCollection collection) {

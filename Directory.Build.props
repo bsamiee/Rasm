@@ -21,7 +21,7 @@
         <SuppressImplicitGitSourceLink>true</SuppressImplicitGitSourceLink> <!-- Outputs follow their hashed inputs alone, so no assembly or package stamps a commit a cached output would hold from an older run -->
         <EmbedAllSources>true</EmbedAllSources> <!-- Debuggers read sources from the PDB with no commit-pinned Source Link URL -->
         <DebugType>embedded</DebugType> <!-- Hosts loading an assembly from an install folder bind breakpoints with no symbol file beside it -->
-        <UseRoslynCompilerCache>true</UseRoslynCompilerCache> <!-- Reuses compiler outputs across builds and maps the repository root to /_/, so one cached output serves every machine -->
+        <DeterministicSourcePaths>true</DeterministicSourcePaths> <!-- Every build maps the repository root to /_/, so one cached output serves every machine -->
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">

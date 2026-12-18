@@ -297,7 +297,7 @@ jobs:
                     - id: rhino-windows
                       name: Rhino and UI · Windows
                       system: x86_64-windows
-                      caches: [pnpm, nuget, roslyn, plugins, build-tools]
+                      caches: [pnpm, nuget, msbuild, plugins, build-tools]
                       nx_plugins: [dotnet]
                       tasks:
                           - { targets: [test-host], configuration: headless, require: { host: [rhino] } }
@@ -319,7 +319,6 @@ jobs:
             NX_WORKSPACE_DATA_DIRECTORY: ${{ github.workspace }}\.cache\.build\nx\workspace-data
             RHINO_LICENSED: ${{ secrets.RHINO_TOKEN != '' }}
             RHINO_SDK_DOTNET_ROOT: ${{ github.workspace }}\.cache\.build\rhino-sdk-dotnet
-            ROSLYN_CACHE_PATH: ${{ github.workspace }}\.cache\.build\roslyn
         steps:
             # --- [SETUP]
 
@@ -342,19 +341,18 @@ jobs:
                   key: nuget-v4-${{ matrix.system }}-${{ hashFiles('**/packages.lock.json', 'Directory.Packages.props', 'NuGet.config') }}
                   path: &nuget-store .cache/.build/nuget/packages
                   restore-keys: nuget-v4-${{ matrix.system }}-
-            - id: roslyn
-              name: Restore Roslyn caches
+            - id: msbuild
+              name: Restore MSBuild analyzer
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
               background: true
               uses: runs-on/cache/restore@v5.0.7
               env: *bucket
               with:
-                  key: roslyn-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-${{ hashFiles('Directory.Packages.props', 'libs/typescript/developer/nx/msbuild/**') }}
-                  path: &roslyn-state |-
-                      .cache/.build/roslyn
+                  key: msbuild-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-${{ hashFiles('Directory.Packages.props', 'libs/typescript/developer/nx/msbuild/**') }}
+                  path: &msbuild-state |-
                       libs/typescript/developer/nx/msbuild/dist/editable
                       .artifacts/dotnet/bin/MsbuildAnalyzer
-                  restore-keys: roslyn-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-
+                  restore-keys: msbuild-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-
             - id: plugins
               name: Restore Nx plugin state
               if: ${{ vars.RUNS_ON_S3_BUCKET_CACHE != '' }}
@@ -381,7 +379,7 @@ jobs:
               with:
                   versions: ${{ needs.windows-versions.outputs.versions }}
             - name: Wait for caches
-              wait: [nuget, roslyn, plugins, rhino-sdk]
+              wait: [nuget, msbuild, plugins, rhino-sdk]
 
             # --- [TASKS]
 
@@ -453,13 +451,13 @@ jobs:
               with:
                   key: ${{ steps.nuget.outputs.cache-primary-key }}
                   path: *nuget-store
-            - name: Save Roslyn caches
-              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'roslyn') && steps.roslyn.outputs.cache-hit != 'true' && steps.roslyn.outputs.cache-primary-key != '' }}
+            - name: Save MSBuild analyzer
+              if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.caches, 'msbuild') && steps.msbuild.outputs.cache-hit != 'true' && steps.msbuild.outputs.cache-primary-key != '' }}
               uses: runs-on/cache/save@v5.0.7
               env: *bucket
               with:
-                  key: ${{ steps.roslyn.outputs.cache-primary-key }}
-                  path: *roslyn-state
+                  key: ${{ steps.msbuild.outputs.cache-primary-key }}
+                  path: *msbuild-state
 
             # --- [REPORTS]
 

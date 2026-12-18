@@ -43,7 +43,7 @@ const Report = Schema.fromJsonString(
                 releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
             }),
         ),
-        solutions: Schema.Record(Schema.String, Schema.Struct({ ...Struct.Record(['members', 'inputs', 'upgrade'], Schema.Array(Schema.String)), compilers: Schema.Array(Schema.Struct(Struct.Record(['server', 'cache'], Schema.String))) })),
+        solutions: Schema.Record(Schema.String, Schema.Struct(Struct.Record(['members', 'inputs', 'upgrade'], Schema.Array(Schema.String)))),
         failures: Schema.Array(Schema.Struct({ file: Schema.String, message: Schema.String })),
         ...Struct.Record(['probed', 'variables'], Schema.Array(Schema.String)),
     }),
