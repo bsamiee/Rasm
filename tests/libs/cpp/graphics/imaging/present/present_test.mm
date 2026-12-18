@@ -59,7 +59,7 @@ TEST_CASE("The viewport intersects four crop edges with a directed half plane be
     });
 }
 
-TEST_CASE("Projected sheets obey scene depth while a bad corner discards just its incident surface cells", "[gpu][present]") {
+TEST_CASE("Projected sheets obey source clipping and scene depth while discarding only cells incident to bad corners", "[gpu][present]") {
     @autoreleasepool {
         const auto [worn, site, corner, sheet, rejected] = GENERATE(table<bool, std::size_t, float, float, bool>(
             {{false, 0, 0, 2, false},
@@ -71,7 +71,8 @@ TEST_CASE("Projected sheets obey scene depth while a bad corner discards just it
                 {true, 6, std::numeric_limits<float>::infinity(), 3, true},
                 {true, 1, std::numeric_limits<float>::quiet_NaN(), 3, true}}));
         const auto [flipped, software] = GENERATE(table<unsigned, unsigned>({{0, 1}, {1, 0}}));
-        CAPTURE(worn, site, corner, sheet, flipped, software);
+        const auto clipped = GENERATE(false, true);
+        CAPTURE(worn, site, corner, sheet, flipped, software, clipped);
         const Image image{.extent = MTLSizeMake(8, 8, 1)};
         const auto device = image.gpu.device();
         NSError* error = nil;
@@ -119,14 +120,18 @@ TEST_CASE("Projected sheets obey scene depth while a bad corner discards just it
         const Present_projected_uniforms uniforms{
             .world_to_clip = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, -0.25F, 0}, {0, 0, 0, 1}}},
             .camera = camera,
-            .opacity = 0.5F,
             .sheet_depth = sheet,
             .silhouette_threshold = 0.5F,
             .columns = columns,
             .rows = columns,
             .worn = static_cast<std::uint32_t>(worn),
-            .flipped = flipped,
-            .software_linear = software
+            .presentation = {
+                .opacity = 0.5F,
+                .flipped = flipped,
+                .software_linear = software,
+                .half_plane = clipped ? Present_half_plane{.start = {0, 0.25F}, .end = {1, 0.75F}} : Present_half_plane{},
+                .clip = {clipped ? 0.125F : 0.0F, clipped ? 0.125F : 0.0F, clipped ? 0.875F : 1.0F, clipped ? 0.625F : 1.0F}
+            }
         };
         const auto queue = [device newCommandQueue];
         const auto command = [queue commandBuffer];
@@ -152,7 +157,8 @@ TEST_CASE("Projected sheets obey scene depth while a bad corner discards just it
             const auto sample_y = flipped != 0 ? 7 - y : y;
             const auto touches = [](std::size_t coordinate, std::size_t node) { return coordinate / 4 == node || coordinate / 4 + 1 == node; };
             const bool hole = rejected && (!worn || (touches(x, site % 3) && touches(sample_y, site / 3)));
-            const auto expected = hole ? std::array<float, 4>{} : std::array{ramp(x), ramp(sample_y), 0.5F, 0.5F};
+            const bool visible = !clipped || (x >= 1 && x < 7 && y >= 1 && y < 5 && 2 * y < x + 4);
+            const auto expected = visible && !hole ? std::array{ramp(x), ramp(sample_y), 0.5F, 0.5F} : std::array<float, 4>{};
             CAPTURE(x, y);
             CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
         });

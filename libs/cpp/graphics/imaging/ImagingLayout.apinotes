@@ -523,7 +523,6 @@ Tags:
   - {Name: world_to_clip, SwiftName: worldToClip}
   - {Name: sheet_depth, SwiftName: sheetDepth}
   - {Name: silhouette_threshold, SwiftName: silhouetteThreshold}
-  - {Name: software_linear, SwiftName: softwareLinear}
 
 Enumerators:
 - {Name: separation_code_mono, SwiftName: monochrome}

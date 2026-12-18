@@ -46,19 +46,11 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
     public Fin<Unit> Draw(
         IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,
         float opacity = 1f, bool flipY = false, Option<HalfPlane> halfPlane = default, Option<UnitRect> clip = default)
-        => Submit(encoder, target, source, new Present_uniforms {
-            opacity = opacity,
-            flipped = flipY.Flag,
-            software_linear = Interpolation(source),
-            half_plane = halfPlane.Map(static plane => plane.Shown.Directed(plane.Edge))
-                .Map(static edge => new Present_half_plane { start = edge.From.Vector, end = edge.To.Vector })
-                .IfNone(default(Present_half_plane)),
-            clip = clip.Map(static area => new Vector4(area.Low.Vector, (float)area.High.X, (float)area.High.Y)).IfNone(new Vector4(0f, 0f, 1f, 1f)),
-        }, 3);
+        => Submit(encoder, target, source, Presentation(source, opacity, flipY, halfPlane, clip), 3);
 
     public Fin<Unit> DrawProjected(
         IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,
-        Option<IMTLTexture> depth, ProjectedFrame projection, float opacity = 1f) {
+        Option<IMTLTexture> depth, ProjectedFrame projection, float opacity = 1f, Option<HalfPlane> halfPlane = default, Option<UnitRect> clip = default) {
         (int columns, int rows) = depth.IsSome ? (projection.Columns, projection.Rows) : (1, 1);
         return (from valid in Fault.Unless(columns > 0 && rows > 0 && (long)columns * rows <= uint.MaxValue / 6
                     && (depth.IsSome ? projection.SilhouetteThreshold >= 0f : projection.SheetDepth is > 0f and < float.PositiveInfinity), ImagingReason.Range, projection)
@@ -72,16 +64,24 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
                     encoder.SetDepthStencilState(state.Value);
                     encoder.SetVertexTexture(depth.IfNone(source), 0);
                     return Submit(encoder, target, source, new Present_projected_uniforms {
-                        world_to_clip = projection.WorldToClip, camera = projection.Camera.Parameters, opacity = opacity,
+                        world_to_clip = projection.WorldToClip, camera = projection.Camera.Parameters,
                         sheet_depth = projection.SheetDepth, silhouette_threshold = projection.SilhouetteThreshold,
                         columns = (uint)columns, rows = (uint)rows, worn = depth.IsSome.Flag,
-                        flipped = projection.FlipY.Flag, software_linear = Interpolation(source),
+                        presentation = Presentation(source, opacity, projection.FlipY, halfPlane, clip),
                     }, 6 * (nuint)columns * (nuint)rows);
                 });
     }
 
-    private uint Interpolation(IMTLTexture source)
-        => (!device.Supports32BitFloatFiltering && source.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag;
+    private Present_uniforms Presentation(IMTLTexture source, float opacity, bool flipY, Option<HalfPlane> halfPlane, Option<UnitRect> clip)
+        => new() {
+            opacity = opacity,
+            flipped = flipY.Flag,
+            software_linear = (!device.Supports32BitFloatFiltering && source.PixelFormat is MTLPixelFormat.R32Float or MTLPixelFormat.RG32Float or MTLPixelFormat.RGBA32Float).Flag,
+            half_plane = halfPlane.Map(static plane => plane.Shown.Directed(plane.Edge))
+                .Map(static edge => new Present_half_plane { start = edge.From.Vector, end = edge.To.Vector })
+                .IfNone(default(Present_half_plane)),
+            clip = clip.Map(static area => new Vector4(area.Low.Vector, (float)area.High.X, (float)area.High.Y)).IfNone(new Vector4(0f, 0f, 1f, 1f)),
+        };
 
     private Fin<Unit> Submit<T>(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, T parameters, nuint vertices) where T : unmanaged
         => Fault.Unless(source.Supports(device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported, (source.PixelFormat, source.Usage))
