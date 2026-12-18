@@ -26,7 +26,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Effect<Defocus> entry = EffectSamples.Entry<Defocus>(new Defocus.Uniform { Radius = radius });
         Seq<Effect> previews = entry.Of.Around(entry, 3);
 
-        Assert.Equal<float>([0f, 0.025f, 0.05f], previews.Map(static sample => {
+        Assert.Equal([0f, 0.025f, 0.05f], previews.Map(static sample => {
             Defocus state = Assert.IsType<Effect<Defocus>>(sample).State;
             Assert.Equal(Some(Coverage.Far), state.Radius.Follows);
             Assert.Equal(0.5f, state.Radius.Least);
@@ -66,7 +66,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Coverage area = new(new CoverageSource.Subject(), CoverageSource.Distance.Default);
         EffectContext context = EffectSamples.Context() with { Subject = Some(input) };
 
-        Assert.Equal<object>(GuideRole.Depth, Expect.FailedReason(area.Plane(input, context), ImagingReason.Missing).Subject);
+        Assert.Equal(GuideRole.Depth, Expect.FailedReason(area.Plane(input, context), ImagingReason.Missing).Subject);
     }
 
     [Fact]

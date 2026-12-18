@@ -40,7 +40,7 @@ public sealed class ProcessListTests {
             """u8.ToArray()).ThrowIfFail();
 
         float smallestSubnormal = float.ScaleB(1f, -24);
-        Assert.Equal<float>([-2f, smallestSubnormal, 1f, 65504f, -smallestSubnormal, 0.5f],
+        Assert.Equal([-2f, smallestSubnormal, 1f, 65504f, -smallestSubnormal, 0.5f],
             Assert.IsType<ColorTransform.ChannelCurve>(transform).Table.Data.ToArray());
     }
 
@@ -145,7 +145,7 @@ public sealed class ProcessListTests {
         await using MemoryStream stream = new();
         await LutFormat.ColorCorrection.Encode(grade, "grade", MetadataSamples.Studio).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal<ColorTransform>(grade, LutFormat.ColorCorrection.Decode(stream.ToArray()).ThrowIfFail());
+        Assert.Equal(grade, LutFormat.ColorCorrection.Decode(stream.ToArray()).ThrowIfFail());
     }
 
     public static TheoryData<CdlStyle> ClampingOrReversedStyles { get; } = [CdlStyle.Fwd, CdlStyle.Rev, CdlStyle.RevNoClamp];

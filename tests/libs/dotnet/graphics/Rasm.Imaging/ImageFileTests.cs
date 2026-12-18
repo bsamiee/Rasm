@@ -212,9 +212,10 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     [InlineData("0001:01:01 00:00:00", -3_600, "0001-01-01T00:00:00-01:00")]
     [InlineData("2024:02:29 13:45:10", 50_400, "2024-02-29T13:45:10+14:00")]
     [InlineData("2024:02:29 13:45:10", -50_400, "2024-02-29T13:45:10-14:00")]
-    public void AStampWithinTheRepresentableInstantsKeepsItsLocalTimeAndOffset(string stamp, int seconds, string expected)
-        => Assert.Equal(Some(DateTimeOffset.Parse(expected, CultureInfo.InvariantCulture)).Map(static held => (held.DateTime, held.Offset)),
-            FileMetadata.Stamped(stamp, TimeSpan.FromSeconds(seconds)).Map(static held => (held.DateTime, held.Offset)));
+    public void AStampWithinTheRepresentableInstantsKeepsItsLocalTimeAndOffset(string stamp, int seconds, string expected) {
+        Assert.True(DateTimeOffset.TryParse(expected, CultureInfo.InvariantCulture, out DateTimeOffset parsed));
+        Assert.Equal(Some((parsed.DateTime, parsed.Offset)), FileMetadata.Stamped(stamp, TimeSpan.FromSeconds(seconds)).Map(static held => (held.DateTime, held.Offset)));
+    }
 
     [Theory]
     [InlineData("0001:01:01 00:00:00", 3_600)]

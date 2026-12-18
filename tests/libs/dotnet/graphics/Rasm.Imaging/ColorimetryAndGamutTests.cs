@@ -26,7 +26,7 @@ public sealed class ColorimetryAndGamutTests {
 
     [Fact]
     public void ACustomObserverTracesTheChromaticityOfEachMonochromaticLight() {
-        Observer ramp = new(new Cmf(Cmf.RequiredWavelengths.ToDictionary(static wavelength => wavelength, static wavelength => (wavelength - 300d, 100d, 900d - wavelength))),
+        Observer ramp = new([with(Cmf.RequiredWavelengths.ToDictionary(static wavelength => wavelength, static wavelength => (wavelength - 300d, 100d, 900d - wavelength)))],
             nameof(ACustomObserverTracesTheChromaticityOfEachMonochromaticLight));
         Arr<Vector2> locus = ramp.Locus.ThrowIfFail();
 

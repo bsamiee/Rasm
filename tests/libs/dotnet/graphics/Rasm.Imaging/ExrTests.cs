@@ -71,8 +71,9 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
     [MemberData(nameof(Compressions), DisableDiscoveryEnumeration = true)]
     public async Task ExrStoresTheSelectedCompressionAndReopensFlatBlocksExactly(ExrCompression codec, string expected) {
         PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
-        Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, static at => (at.X / 4 + 2 * (at.Y / 4)) switch {
-            var block => new((block + 1) / 8f, (3 * block + 1) / 8f, (15 - 4 * block) / 8f, 1f),
+        Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, static at => {
+            int block = at.X / 4 + 2 * (at.Y / 4);
+            return new((block + 1) / 8f, (3 * block + 1) / 8f, (15 - 4 * block) / 8f, 1f);
         });
         PixelFrame frame = new(Point.Empty, extent, extent, s_linear, PixelSamples.Fill(samples));
         string path = await fixtures.PathAsync("compression.exr");
@@ -198,7 +199,7 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         await using (FileStream file = File.OpenWrite(path))
             file.SetLength(file.Length - 2);
 
-        Assert.Equal<string>(["ink", "paper"], (await ImageFile.Layers(path).RunAsync(cancellation)).Order(StringComparer.Ordinal), StringComparer.Ordinal);
+        Assert.Equal(["ink", "paper"], (await ImageFile.Layers(path).RunAsync(cancellation)).Order(StringComparer.Ordinal), StringComparer.Ordinal);
     }
 
     [Fact]

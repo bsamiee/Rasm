@@ -164,7 +164,7 @@ public sealed class LutFormatTests(Fixtures fixtures) {
     [InlineData(2)]
     [InlineData(3)]
     public void AutodeskMeshOfTwoOrThreeEntriesReadsItsShaperRowApartFromTheLattice(int size) {
-        int[] codes = [.. Enumerable.Range(0, size).Select(level => (int)double.Round(level * 1023d / (size - 1)))];
+        int[] codes = [.. Enumerable.Range(0, size).Select(level => (int)double.Round(level * 1023d / (size - 1), MidpointRounding.ToEven))];
         string text = string.Join('\n', (from red in codes from green in codes from blue in codes
                                          select string.Create(CultureInfo.InvariantCulture, $"{red} {green} {blue}")).Prepend(string.Join(' ', codes)));
 

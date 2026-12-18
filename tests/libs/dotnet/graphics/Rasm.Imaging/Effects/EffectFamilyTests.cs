@@ -59,7 +59,8 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [InlineData(2, 2)]
     [InlineData(6, 8)]
     public void AnAspectRatioHalfwayBetweenTwoCodedWidthsRoundsToTheEvenWidth(int lines, int width) {
-        CodecDamage codec = CodecDamage.Default with { Coded = Some(ScanLines.Create(lines)) };
+        Assert.True(ScanLines.TryCreate(lines, out ScanLines? scanLines));
+        CodecDamage codec = CodecDamage.Default with { Coded = Some(scanLines) };
         EffectContext context = EffectSamples.Context() with { Extent = PixelExtent.Validated(5, 4).ThrowIfFail() };
         EffectResult.Picture picture = Assert.IsType<EffectResult.Picture>(Assert.Single(codec.Pass(new PixelPass.Frame(), context).ThrowIfFail().ToSeq()));
         PixelPass.Quantized output = Assert.IsType<PixelPass.Quantized>(picture.Pass);
@@ -84,7 +85,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         Fin<Option<EffectResult>> negative = (CodecDamage.Default with { Generations = -1 }).Pass(new PixelPass.Frame(), EffectSamples.Context());
 
         Assert.True((CodecDamage.Default with { Generations = 0 }).Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
-        Assert.Equal<object>(-1, Expect.FailedReason(negative, ImagingReason.Range).Subject);
+        Assert.Equal(-1, Expect.FailedReason(negative, ImagingReason.Range).Subject);
     }
 
     [Fact]
@@ -164,7 +165,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
 
         IO<EffectGraph> active = EffectChain.Validated([EffectSamples.Entry<MapDisplacement>(still with { Amount = new Vector2(0.1f, -0.2f) })]).ThrowIfFail()
             .Graph(input, EffectSamples.Context(), EffectFiles.Create());
-        Assert.Equal<object>((file, file), (await Expect.FailReasonAsync(active, ImagingReason.Unreadable)).Subject);
+        Assert.Equal((file, file), (await Expect.FailReasonAsync(active, ImagingReason.Unreadable)).Subject);
     }
 
     [Theory]
@@ -217,7 +218,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         Fin<PointScatter> Placed(float growth) => EffectSamples.Context().Scattered(new PixelPass.Frame(), scatter with { Growth = growth }, NoiseSequence.ParticleField, NodaTime.Duration.Zero);
 
         Assert.True(Placed(1.25f).IsSucc);
-        Assert.Equal<object>((scatter.Size.Value, scatter.Spacing, scatter.Levels, 1f), Expect.FailedReason(Placed(1.3f), ImagingReason.Range).Subject);
+        Assert.Equal((scatter.Size.Value, scatter.Spacing, scatter.Levels, 1f), Expect.FailedReason(Placed(1.3f), ImagingReason.Range).Subject);
     }
 
     [Fact]
@@ -241,10 +242,10 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [Fact]
     public void LightningAcceptsEveryBranchCountItsEditorOffers() {
         Property<Lightning, int> branches = Property.Of(static (Lightning state) => state.Branches);
-        int most = (1 << ProceduralField.Bolt.Levels) - 1;
+        const int Most = (1 << ProceduralField.Bolt.Levels) - 1;
 
-        Assert.True(branches.Written(Lightning.Default, most).ThrowIfFail().Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
-        _ = Expect.FailedReason(branches.Written(Lightning.Default, most + 1), UIReason.Range);
+        Assert.True(branches.Written(Lightning.Default, Most).ThrowIfFail().Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
+        _ = Expect.FailedReason(branches.Written(Lightning.Default, Most + 1), UIReason.Range);
     }
 
     [Fact]

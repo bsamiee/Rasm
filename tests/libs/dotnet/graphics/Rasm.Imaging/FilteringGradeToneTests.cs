@@ -19,7 +19,8 @@ public sealed class FilteringGradeToneTests {
     [Fact]
     public void ABladedIrisWithSharpCornersEnclosesTheAreaOfTheUnitCircle()
         => Gen.Int[3, 64].Sample(static sides => {
-            double corner = Iris.Create(sides, 0d, 0d, 0d, 1d).Circumradius;
+            Assert.True(Iris.TryCreate(sides, 0d, 0d, 0d, 1d, out Iris? iris));
+            double corner = iris.Circumradius;
 
             Assert.Equal(double.Pi, sides * corner * corner * double.SinPi(2d / sides) / 2d, 1e-10d);
         });
@@ -29,15 +30,16 @@ public sealed class FilteringGradeToneTests {
         => Gen.Int[3, 64].Select(Gen.Int[1, 9]).Sample(static sample => {
             (int sides, int tenths) = sample;
             double roundness = tenths / 10d;
-            double corner = Iris.Create(sides, 0d, roundness, 0d, 1d).Circumradius;
+            Assert.True(Iris.TryCreate(sides, 0d, roundness, 0d, 1d, out Iris? iris));
+            double corner = iris.Circumradius;
             double half = double.Pi / sides;
             double bulge = corner / roundness;
             double center = corner * double.Cos(half) - bulge * double.Sqrt(1d - double.Pow(roundness * double.Sin(half), 2d));
-            int steps = 1 << 12;
-            double area = sides * Enumerable.Range(0, steps).Sum(step => {
-                double angle = half * ((2d * step + 1d) / steps - 1d);
+            const int Steps = 1 << 12;
+            double area = sides * Enumerable.Range(0, Steps).Sum(step => {
+                double angle = half * ((2d * step + 1d) / Steps - 1d);
                 double edge = center * double.Cos(angle) + double.Sqrt(bulge * bulge - double.Pow(center * double.Sin(angle), 2d));
-                return edge * edge * half / steps;
+                return edge * edge * half / Steps;
             });
 
             Assert.Equal(double.Pi, area, 1e-6d);
@@ -47,10 +49,17 @@ public sealed class FilteringGradeToneTests {
     [InlineData(0.5d, 2d)]
     [InlineData(1d, 1d)]
     [InlineData(2d, 1d)]
-    public void ASqueezedRoundIrisReachesAsFarAsItsLongerAxis(double squeeze, double reach) => Assert.Equal(reach, Iris.Create(6, 0d, 1d, 0d, squeeze).Reach, 1e-10d);
+    public void ASqueezedRoundIrisReachesAsFarAsItsLongerAxis(double squeeze, double reach) {
+        Assert.True(Iris.TryCreate(6, 0d, 1d, 0d, squeeze, out Iris? iris));
+        Assert.Equal(reach, iris.Reach, 1e-10d);
+    }
 
     [Fact]
-    public void ACompletelyRoundedPupilHasNoBladeCorners() => Gen.Int[3, 64].Sample(static sides => Assert.Equal(1d, Iris.Create(sides, 0d, 1d, 0d, 1d).Circumradius, 1e-10d));
+    public void ACompletelyRoundedPupilHasNoBladeCorners()
+        => Gen.Int[3, 64].Sample(static sides => {
+            Assert.True(Iris.TryCreate(sides, 0d, 1d, 0d, 1d, out Iris? iris));
+            Assert.Equal(1d, iris.Circumradius, 1e-10d);
+        });
 
     [Theory]
     [InlineData(2, 0d, 0d, 1d)]

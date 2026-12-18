@@ -56,7 +56,7 @@ public sealed class PixelsWarpingProceduralTests {
 
         frame.CopyTo(canvas, AlphaConvention.Straight);
 
-        Assert.Equal<Vector4>([
+        Assert.Equal([
             Vector4.Zero, Vector4.Zero, Vector4.Zero, Vector4.Zero,
             new(2f, 0.5f, 0f, 0.25f), emission, Vector4.Zero, Vector4.Zero,
             Vector4.UnitW, new(0f, 1f, 0f, 0.5f), Vector4.Zero, Vector4.Zero,
@@ -83,8 +83,8 @@ public sealed class PixelsWarpingProceduralTests {
             (PixelLayout.Rgb24.Key, [255, 128, 64], [1f, 128f / 255f, 64f / 255f, 1f], 1f),
             (PixelLayout.Rgb48.Key, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384]).ToArray(), [1f, 32768f / 65535f, 16384f / 65535f, 1f], 1f),
             (PixelLayout.Rgba64.Key, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384, 65535]).ToArray(), [1f, 32768f / 65535f, 16384f / 65535f, 1f], 0f),
-            (PixelLayout.HalfVector4.Key, MemoryMarshal.AsBytes<Half>([(Half)2f, (Half)0.25f, (Half)0.75f, (Half)1f]).ToArray(), [2f, 0.25f, 0.75f, 1f], 0f),
-            (PixelLayout.RgbaVector.Key, MemoryMarshal.AsBytes<float>([-0.5f, 0.25f, 2f, 0.5f]).ToArray(), [-0.5f, 0.25f, 2f, 0.5f], 0f),
+            (PixelLayout.HalfVector4.Key, MemoryMarshal.AsBytes([(Half)2f, (Half)0.25f, (Half)0.75f, (Half)1f]).ToArray(), [2f, 0.25f, 0.75f, 1f], 0f),
+            (PixelLayout.RgbaVector.Key, MemoryMarshal.AsBytes([-0.5f, 0.25f, 2f, 0.5f]).ToArray(), [-0.5f, 0.25f, 2f, 0.5f], 0f),
         ];
 
     [Theory]

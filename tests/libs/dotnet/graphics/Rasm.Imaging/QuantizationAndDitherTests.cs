@@ -62,18 +62,19 @@ public sealed class QuantizationAndDitherTests {
             weights, 1e-7f);
     }
 
-    public static TheoryData<float[,], int> UnspendableKernels { get; } = new() {
-        { new float[,] { { 0f, 1f, 1f }, { 1f, 1f, 1f } }, 1 },
-        { new float[,] { { 1f, 0f, 1f }, { 1f, 1f, 1f } }, 1 },
-        { new float[,] { { 0f, 0f, 0.5f }, { 0.25f, -0.25f, 0.5f } }, 1 },
-        { new float[,] { { 0f, 0f, 0.5f }, { 0.25f, float.PositiveInfinity, 0.0625f } }, 1 },
-        { new float[,] { { 0f, 0f, 0f }, { 0f, 0f, 0f } }, 1 },
-        { new float[,] { { 0f, 0f, 0.4375f }, { 0.1875f, 0.3125f, 0.0625f } }, 3 },
+    public static TheoryData<float[], int, int> UnspendableKernels { get; } = new() {
+        { [0f, 1f, 1f, 1f, 1f, 1f], 2, 1 },
+        { [1f, 0f, 1f, 1f, 1f, 1f], 2, 1 },
+        { [0f, 0f, 0.5f, 0.25f, -0.25f, 0.5f], 2, 1 },
+        { [0f, 0f, 0.5f, 0.25f, float.PositiveInfinity, 0.0625f], 2, 1 },
+        { [0f, 0f, 0f, 0f, 0f, 0f], 2, 1 },
+        { [0f, 0f, 0.4375f, 0.1875f, 0.3125f, 0.0625f], 2, 3 },
     };
 
     [Theory]
     [MemberData(nameof(UnspendableKernels), DisableDiscoveryEnumeration = true)]
-    public void ADiffusionKernelRefusesErrorItCannotSpendOnPixelsStillToBeWritten(float[,] weights, int offset) => Expect.FailedReason(DiffusionKernel.Validated(weights, offset), ImagingReason.Range);
+    public void ADiffusionKernelRefusesErrorItCannotSpendOnPixelsStillToBeWritten(float[] weights, int rows, int offset)
+        => Expect.FailedReason(DiffusionKernel.Validated(new(weights, rows, weights.Length / rows), offset), ImagingReason.Range);
 
     [Fact]
     public void AFourByFourBayerMapRanksItsCellsInThePublishedOrder() {
