@@ -1,0 +1,143 @@
+import { assert, describe, it } from '@effect/vitest';
+import { assertInstanceOf } from '@effect/vitest/utils';
+import { Color } from '@rasm/color/color';
+import { IccProfile } from '@rasm/color/icc/profile';
+import { IccTransform } from '@rasm/color/icc/transform';
+import { Raster } from '@rasm/color/image/raster';
+import { spaces } from 'colorjs.io/fn';
+import { Array, Effect, ErrorReporter, Result, Schema } from 'effect';
+import { deviations } from '#/deviations';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const { Opaque, Straight, Premultiplied } = Raster.Channels.cases;
+const RGB = Opaque.make({ order: ['r', 'g', 'b'] });
+const RGBA = Straight.make({ order: ['r', 'g', 'b', 'a'] });
+
+const RED = Color.of(spaces.sRGB, [1, 0, 0]);
+const RED_IN_P3 = [0.917488, 0.200287, 0.138561] as const;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const pixel = (channels: Raster['channels'], data: Raster['data'], space: Raster['space'] = spaces.P3) => Raster.make({ width: 1, height: 1, space, channels, data });
+
+const toSrgb = (options?: Parameters<typeof IccTransform.of>[1]) => Result.flatMap(Result.all([IccProfile.synthesize(spaces.P3), IccProfile.builtin('*sRGB')]), (profiles) => IccTransform.of(profiles, { intent: 'relative', BPC: true, ...options })).pipe(Effect.fromResult);
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+describe(IccTransform, () => {
+    it.effect(
+        'converts sRGB red from its CSS Color 4 coordinates in Display P3 and keeps its alpha',
+        Effect.fnUntraced(function* () {
+            using transform = yield* toSrgb();
+            assert.deepStrictEqual(deviations(yield* Effect.fromResult(transform.convertChannels(RED_IN_P3)), [1, 0, 0], 0.005), []);
+            const converted = yield* Effect.fromResult(transform.convert(Color.of(spaces.P3, RED_IN_P3, 0.75)));
+            assert.strictEqual(converted.space, spaces.sRGB);
+            assert.deepStrictEqual(deviations([...converted.coords, converted.alpha], [1, 0, 0, 0.75], 0.005), []);
+        }),
+    );
+
+    it.effect(
+        'refuses channels its profile does not have',
+        Effect.fnUntraced(function* () {
+            using transform = yield* toSrgb();
+            const error = transform.convertChannels([1, 0]).pipe(Result.flip, Result.getOrThrow);
+            assert.deepStrictEqual(error.reason, { _tag: 'Range', expected: 3, received: 2 });
+        }),
+    );
+
+    it.effect(
+        'builds its lookup table ahead of use when asked',
+        Effect.fnUntraced(function* () {
+            using lazy = yield* toSrgb();
+            using built = yield* toSrgb({ buildLut: true });
+            assert.deepStrictEqual([lazy.hasLut, built.hasLut], [false, true]);
+        }),
+    );
+
+    it.effect(
+        'restores a transform from its portable lookup table',
+        Effect.fnUntraced(function* () {
+            using transform = yield* toSrgb();
+            using restored = yield* Effect.fromResult(transform.toPortableLut({ dataType: 'u8' }).pipe(Result.flatMap(IccTransform.fromPortableLut)));
+            const coords = yield* Schema.decodeUnknownEffect(Color.fields.coords)(yield* Effect.fromResult(restored.convertChannels(RED_IN_P3)));
+            assert.isBelow(Color.of(spaces.sRGB, coords).deltaE(RED, 'OK'), Color.jnd);
+        }),
+    );
+
+    it.effect.each([
+        { name: 'straight 8-bit', input: pixel(RGBA, Uint8Array.of(234, 51, 35, 180)), output: undefined, tag: 'Straight', expected: RED.withAlpha(180 / 255) },
+        { name: 'premultiplied 8-bit', input: pixel(Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }), Uint8Array.of(117, 25, 18, 128)), output: undefined, tag: 'Premultiplied', expected: RED.withAlpha(128 / 255) },
+        { name: 'opaque 16-bit, adding alpha', input: pixel(RGB, Uint16Array.of(60_128, 13_126, 9081)), output: IccTransform.Alpha.Added(), tag: 'Straight', expected: RED },
+        { name: 'straight 8-bit, flattened over black', input: pixel(RGBA, Uint8Array.of(255, 255, 255, 128)), output: IccTransform.Alpha.Flattened({ background: Color.of(spaces.P3, [0, 0, 0]) }), tag: 'Opaque', expected: Color.of(spaces.sRGB, [128 / 255, 128 / 255, 128 / 255]) },
+    ] as const)(
+        'converts a $name raster within a just noticeable difference',
+        Effect.fnUntraced(function* ({ input, output, tag, expected }) {
+            using transform = yield* toSrgb();
+            const converted = yield* Effect.fromResult(transform.convertBuffer(input, output));
+            assertInstanceOf(converted, Raster);
+            assert.strictEqual(converted.channels._tag, tag);
+            assert.strictEqual(converted.space, spaces.sRGB);
+            const shown = Color.fromPlain(yield* Effect.fromOption(Array.head(converted.toPlain())));
+            assert.strictEqual(shown.alpha, expected.alpha);
+            assert.isBelow(shown.deltaE(expected, 'OK'), Color.jnd);
+        }),
+    );
+
+    it.effect.each([
+        { name: '8-bit', data: Uint8Array.of(128, 128, 128) },
+        { name: '16-bit', data: Uint16Array.of(32_896, 32_896, 32_896) },
+    ])(
+        'keeps a neutral of one transfer curve and white point at its $name code',
+        Effect.fnUntraced(function* ({ data }) {
+            using transform = yield* toSrgb();
+            assert.deepStrictEqual(deviations((yield* Effect.fromResult(transform.convertBuffer(pixel(RGB, data)))).data, [...data], Raster.scale(data) / 255), []);
+        }),
+    );
+
+    it.effect(
+        'answers a device buffer with a device buffer',
+        Effect.fnUntraced(function* () {
+            using transform = yield* toSrgb();
+            const converted = yield* Effect.fromResult(transform.convertBuffer(IccTransform.Device.make({ channels: 3, data: Uint8Array.of(128, 128, 128, 255, 255, 255) })));
+            assert.deepStrictEqual(converted, IccTransform.Device.make({ channels: 3, data: Uint8ClampedArray.of(128, 128, 128, 255, 255, 255) }));
+        }),
+    );
+
+    it.effect.each([
+        { name: 'floating point samples', input: pixel(RGB, Float32Array.of(0.5, 0.5, 0.5)), reason: { _tag: 'Transform' }, severity: 'Warn' },
+        { name: 'a raster in another space than its profile', input: pixel(RGB, Uint8Array.of(128, 128, 128), spaces.sRGB), reason: { _tag: 'Profile' }, severity: 'Warn' },
+        { name: 'a device buffer two channels too wide', input: IccTransform.Device.make({ channels: 5, data: new Uint8Array(5) }), reason: { _tag: 'Range', expected: 3, received: 5 }, severity: 'Info' },
+    ] as const)(
+        'refuses $name',
+        Effect.fnUntraced(function* ({ input, reason, severity }) {
+            using transform = yield* toSrgb();
+            const error = transform.convertBuffer(input).pipe(Result.flip, Result.getOrThrow);
+            assert.deepStrictEqual(error.reason, reason);
+            assert.strictEqual(error[ErrorReporter.severity], severity);
+        }),
+    );
+
+    it.effect(
+        'proofs a Display P3 red as the sRGB red its print can reach',
+        Effect.fnUntraced(function* () {
+            const [p3, srgb] = yield* Effect.fromResult(Result.all([IccProfile.synthesize(spaces.P3), IccProfile.builtin('*sRGB')]));
+            using proof = yield* Effect.fromResult(IccTransform.of([p3, srgb, p3], { BPC: true }));
+            assert.deepStrictEqual(deviations(yield* Effect.fromResult(proof.convertChannels([1, 0, 0])), RED_IN_P3, 0.005), []);
+        }),
+    );
+
+    it.effect(
+        'paints a color outside the output gamut in the marker color and leaves one inside',
+        Effect.fnUntraced(function* () {
+            using transform = yield* toSrgb({ gamut: IccTransform.GamutCheck.cases.Replace.make({ limit: 2, color: Color.of(spaces.sRGB, [0, 1, 1]) }) });
+            const marked = yield* Effect.fromResult(transform.convertBuffer(Raster.make({ width: 2, height: 1, space: spaces.P3, channels: RGB, data: Uint8Array.of(255, 0, 0, 128, 128, 128) })));
+            assertInstanceOf(marked, Raster);
+            const [outside, inside] = marked.toPlain().map(Color.fromPlain);
+            assert.isDefined(outside);
+            assert.isDefined(inside);
+            assert.isBelow(outside.deltaE(Color.of(spaces.sRGB, [0, 1, 1]), 'OK'), Color.jnd);
+            assert.isBelow(inside.deltaE(Color.of(spaces.sRGB, [0.5, 0.5, 0.5]), 'OK'), Color.jnd);
+        }),
+    );
+});

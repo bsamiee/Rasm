@@ -1,0 +1,42 @@
+import { assert, describe, it } from '@effect/vitest';
+import { MedialAxis } from '@rasm/vector/decomposition/medial-axis';
+import { Path } from '@rasm/vector/path';
+import { Point } from '@rasm/vector/primitives/point';
+import { PathMeasure } from '@rasm/vector/queries/path-measure';
+import { Region } from '@rasm/vector/region';
+import { Option, Result, Schema } from 'effect';
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+describe(MedialAxis, () => {
+    const axis = Result.getOrThrow(MedialAxis.of(Region.of(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 10 })), { applySat: false }));
+
+    it.each([
+        { drawn: 'the spine and a branch into each corner', traced: axis, length: 30 + 4 * 5 * Math.SQRT2 },
+        { drawn: 'the spine alone once the scale axis prunes the corners', traced: Result.getOrThrow(axis.pruneScaleAxis(2)), length: 30 },
+    ])('draws $drawn through the centers of disks that touch the nearest sides', ({ traced, length }) => {
+        const skeleton = PathMeasure.of(traced.skeleton);
+        assert.closeTo(skeleton.length, length, 1e-6);
+        assert.closeTo(Option.getOrThrow(skeleton.closest(Point.of(5, 5))).distance, 0, 1e-6);
+        assert.closeTo(Option.getOrThrow(skeleton.closest(Point.of(35, 5))).distance, 0, 1e-6);
+        assert.closeTo(Option.getOrThrow(traced.radius).max, 5, 0.05);
+        assert.deepStrictEqual(
+            traced.disks.filter(({ center: { x, y }, radius }) => Math.abs(radius - Math.min(x, 40 - x, y, 10 - y)) > 0.05),
+            [],
+        );
+    });
+
+    it('keeps an axis whole through JSON', () => {
+        const json = MedialAxis.pipe(Schema.toCodecJson, Schema.fromJsonString);
+        assert.deepStrictEqual(Schema.decodeSync(json)(Schema.encodeSync(json)(axis)), axis);
+    });
+
+    it('finds no disks in an empty region', () => {
+        const { disks, radius } = Result.getOrThrow(MedialAxis.of(Region.empty));
+        assert.deepStrictEqual({ disks, radius }, { disks: [], radius: Option.none() });
+    });
+
+    it('refuses a scale that is not a number', () => {
+        assert.strictEqual(MedialAxis.of(Region.empty, { satScale: Number.NaN }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Refused');
+    });
+});

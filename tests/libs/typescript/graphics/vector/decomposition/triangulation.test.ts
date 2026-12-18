@@ -1,0 +1,62 @@
+import { assert, describe, it } from '@effect/vitest';
+import { Triangulation } from '@rasm/vector/decomposition/triangulation';
+import { Path } from '@rasm/vector/path';
+import { Point } from '@rasm/vector/primitives/point';
+import { Region } from '@rasm/vector/region';
+import { Array, Number, Predicate } from 'effect';
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const trianglesOf = ({ vertices, indices }: Triangulation) =>
+    Array.chunksOf(
+        indices.flatMap((index) => vertices.slice(index, index + 1)),
+        3,
+    )
+        .filter(Predicate.isTupleOf(3))
+        .map(([a, b, c]) => ({
+            area: Math.abs(Point.cross(Point.subtract(b, a), Point.subtract(c, a))) / 2,
+            center: Point.scale(Point.add(Point.add(a, b), c), 1 / 3),
+            angles: [Point.angle(Point.subtract(b, a), Point.subtract(c, a)), Point.angle(Point.subtract(a, b), Point.subtract(c, b)), Point.angle(Point.subtract(a, c), Point.subtract(b, c))],
+        }));
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+describe(Triangulation, () => {
+    it('meshes an empty region as nothing', () => {
+        const { vertices, indices, deviation } = Triangulation.of(Region.empty, Path.Tolerance.make(1));
+        assert.deepStrictEqual({ vertices, indices, deviation }, { vertices: [], indices: [], deviation: 0 });
+    });
+
+    it('fills around a hole and its island with triangles up to the largest area', () => {
+        const region = Region.of(Path.concat(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 40 }), Path.fromShape({ _tag: 'Rect', x: 10, y: 10, width: 20, height: 20 }).reverse(), Path.fromShape({ _tag: 'Rect', x: 16, y: 16, width: 8, height: 8 })));
+        const mesh = Triangulation.of(region, Path.Tolerance.make(1)).refine(Triangulation.Quality.make({ maxArea: 25 }));
+        const triangles = trianglesOf(mesh);
+        assert.closeTo(Number.sumAll(triangles.map(({ area }) => area)), 40 ** 2 - 20 ** 2 + 8 ** 2, 1e-6);
+        assert.deepStrictEqual(
+            triangles.filter(({ area }) => !Number.between(area, { minimum: 1e-6, maximum: 25 + 1e-6 })),
+            [],
+        );
+        assert.deepStrictEqual(
+            triangles.filter(({ center }) => !region.contains(center)),
+            [],
+        );
+        assert.isBelow(mesh.deviation, 1e-6);
+    });
+
+    it('raises every angle in an elongated rectangle to the smallest allowed', () => {
+        const rectangle = Region.of(Path.fromShape({ _tag: 'Rect', x: 0, y: 0, width: 40, height: 6 }));
+        const triangles = trianglesOf(Triangulation.of(rectangle, Path.Tolerance.make(0.5)).refine(Triangulation.Quality.make({ minAngle: 0.3 })));
+        assert.closeTo(Number.sumAll(triangles.map(({ area }) => area)), 40 * 6, 1e-6);
+        assert.deepStrictEqual(
+            triangles.filter(({ angles }) => angles.some((angle) => angle < 0.3 - 1e-9)),
+            [],
+        );
+    });
+
+    it('stops at a corner of the region sharper than the angle it refines to', () => {
+        const sliver = Region.of(Path.fromPolygons([[Point.zero, Point.of(40, 0), Point.of(40, 3)]]));
+        const mesh = Triangulation.of(sliver, Path.Tolerance.make(0.5)).refine();
+        assert.closeTo(Number.sumAll(trianglesOf(mesh).map(({ area }) => area)), (40 * 3) / 2, 1e-6);
+        assert.isBelow(mesh.deviation, 1e-6);
+    });
+});

@@ -125,7 +125,7 @@ const grouped = (document: Document, children: Array.NonEmptyReadonlyArray<Node>
 
 const transform = (document: Document, tag: string, fields: object): Node => Object.assign(document.createNode(fields, { flow: true }), { tag });
 
-const decodeLooks = Schema.decodeResult(Looks);
+const decodeLooks = Schema.decodeResult(Looks, { onExcessProperty: 'error' });
 const decodeColorspaces = Schema.decodeUnknownResult(Schema.instanceOf(YAMLSeq));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
