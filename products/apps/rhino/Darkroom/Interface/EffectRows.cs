@@ -244,7 +244,7 @@ internal static class EffectRows {
                     };
                     return Track(bound with { Domain = new Domain<T>.Measured(shown) }, Slider.Tone, [new View.Text(bound.Name)], bound.Default.Map(double.CreateChecked));
                 }),
-            }, form.State);
+            }, form.State).Stretched(PhysicalAxis.Horizontal);
     }
 
     private static readonly Limits s_graph = new(Some<Metric>(new Metric.Points(54f)), Some<Metric>(new Metric.Points(85f)));
@@ -936,7 +936,7 @@ internal static class EffectRows {
                         Face = static (state, kind) => new Item<EffectKind>(kind.Name) {
                             Terms = kind.Synonyms.Add(kind.Family.Caption),
                             Note = state.Stack.Effects.Exists(held => held.Kind == kind) ? Some("•") : None,
-                            Picture = Some<ItemPicture>(new ItemPicture.Live((state.Picture.Frame, state.Picture.Revision, state.Stack, kind.Id), size =>
+                            Picture = state.Picture.Frame.Map<ItemPicture>(frame => new ItemPicture.Live((frame, state.Picture.Revision, state.Stack, kind.Id), size =>
                                 RenderPicture.GalleryTile(PictureCache.Of(state.Document), state, kind, size))),
                         },
                     }) {
@@ -956,7 +956,7 @@ internal static class EffectRows {
                     Activated = Some<Func<DarkroomState, Looks.Look.Stack, IO<Unit>>>((state, look) =>
                         LookLibrary.Apply(state.Document, look, DarkroomWords.AppliedLook(look.Name, culture)) >> Close()),
                     Face = static (state, look) => new Item<Looks.Look.Stack>(look.Name) {
-                        Picture = Some<ItemPicture>(new ItemPicture.Live((state.Picture.Frame, state.Picture.Revision, look), size =>
+                        Picture = state.Picture.Frame.Map<ItemPicture>(frame => new ItemPicture.Live((frame, state.Picture.Revision, look), size =>
                             RenderPicture.Frame(PictureCache.Of(state.Document), state, look.On(state.Stack), None, size))),
                     },
                 }).ToSeq(),
