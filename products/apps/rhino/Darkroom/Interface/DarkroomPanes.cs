@@ -383,29 +383,30 @@ internal static class DarkroomPanes {
 
     private static Seq<Row<DarkroomState>> Pill(DarkroomState room, Snapshot<DarkroomState> state, SessionView session) {
         CultureInfo culture = state.Format.Culture;
-        return (room.Walking, room.StoppedBanner) switch {
-            (true, _) => [
-                Said(DarkroomWords.Write(culture, "Pill.WalkedAway")),
-                ViewRows.AddView with { Name = DarkroomWords.Write(culture, "Pill.AddView") },
-                Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Pill.Back"), static held => held.Picture.Approach(held.Document)),
-            ],
-            (false, true) => [
-                Said(DarkroomWords.Write(culture, "Pill.Stopped"), DarkroomWords.Write(culture, "Pill.StoppedHint")),
-                Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now))),
-                new Operation<DarkroomState>(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
-                    .Map(frame => Keep(held, frame, culture))) { Name = DarkroomWords.Write(culture, "Pill.Keep") },
-            ],
-            (false, false) => room.View.Tool.Filter(_ => session.Tool == DarkroomInterface.Picture && room.Picture.Active.IsNone).Bind(tool => tool switch {
-                PictureTool.Changes => Some(Changes(room, culture)),
-                PictureTool.Strip strip => Some(DarkroomStrip.BandWords(room, strip.Bands, state.Hovered)),
-                PictureTool.Part or PictureTool.Vary => Some(PicturePart.Words(room)),
-                PictureTool.HuePick pick => Some(Seq<Row<DarkroomState>>(Said(DarkroomWords.Write(culture, "Picture.PickHue"),
-                    room.Stack.Find(pick.Effect).Map(static effect => effect.Kind.Name)), Done(culture))),
-                PictureTool.Compare compare => Some(Compare(room, compare, culture)),
-                PictureTool.Frame frame => Some(Framing(room, frame, state)),
-                PictureTool.Light or PictureTool.Stops or PictureTool.Layers => None,
-            }).IfNone(() => ActiveRender(room, culture)),
-        };
+        return room.View.ViewportComparison.Map(styles => DarkroomStrip.BandWords(room, styles, state.Hovered))
+            .IfNone(() => (room.Walking, room.StoppedBanner) switch {
+                (true, _) => [
+                    Said(DarkroomWords.Write(culture, "Pill.WalkedAway")),
+                    ViewRows.AddView with { Name = DarkroomWords.Write(culture, "Pill.AddView") },
+                    Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Pill.Back"), static held => held.Picture.Approach(held.Document)),
+                ],
+                (false, true) => [
+                    Said(DarkroomWords.Write(culture, "Pill.Stopped"), DarkroomWords.Write(culture, "Pill.StoppedHint")),
+                    Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now))),
+                    new Operation<DarkroomState>(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
+                        .Map(frame => Keep(held, frame, culture))) { Name = DarkroomWords.Write(culture, "Pill.Keep") },
+                ],
+                (false, false) => room.View.Tool.Filter(_ => session.Tool == DarkroomInterface.Picture && room.Picture.Active.IsNone).Bind(tool => tool switch {
+                    PictureTool.Changes => Some(Changes(room, culture)),
+                    PictureTool.Strip strip => Some(DarkroomStrip.BandWords(room, strip.Bands, state.Hovered)),
+                    PictureTool.Part or PictureTool.Vary => Some(PicturePart.Words(room)),
+                    PictureTool.HuePick pick => Some(Seq<Row<DarkroomState>>(Said(DarkroomWords.Write(culture, "Picture.PickHue"),
+                        room.Stack.Find(pick.Effect).Map(static effect => effect.Kind.Name)), Done(culture))),
+                    PictureTool.Compare compare => Some(Compare(room, compare, culture)),
+                    PictureTool.Frame frame => Some(Framing(room, frame, state)),
+                    PictureTool.Light or PictureTool.Stops or PictureTool.Layers => None,
+                }).IfNone(() => ActiveRender(room, culture)),
+            });
     }
 
     internal static Seq<Row<DarkroomState>> ActiveRender(DarkroomState room, CultureInfo culture)

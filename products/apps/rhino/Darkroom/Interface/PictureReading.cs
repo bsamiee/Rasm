@@ -41,6 +41,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Option<GradedFrame> Previous { get; init; }
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public Option<CameraView> LiveCamera { get; init; }
+    public Option<Guid> LiveViewport { get; init; }
+    public Option<DocumentStamp> SceneStamp { get; init; }
     public Option<Tolerances> Tolerance { get; init; }
     public HashMap<Guid, CameraView> Prints { get; init; }
     public float Highlight995Stops { get; init; }
@@ -89,6 +91,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         StateSource<EffectChain> stacks = StackEffect.Of<DarkroomEffect>(doc);
         ViewportTarget.Active target = new();
         Ref<Option<Owned<Exposure>>> slot = Ref(Option<Owned<Exposure>>.None);
+        Ref<Option<Owned<DocumentMark>>> scene = Ref(Option<Owned<DocumentMark>>.None);
         Atom<long> revisions = Atom(0L);
         IO<long> changed = revisions.SwapIO(static value => value + 1);
         Conduit<Unit, Unit> arrived = Conduit.make(Buffer<Unit>.Newest(1));
@@ -138,13 +141,24 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                         None: () => IO.pure(held.Filter(static prior => prior.Written.IsNone))))
             from revision in revisions.ValueIO
             from picture in selected.Traverse(exposure => exposure.Read(revision, stack, shown.Held<PictureTool.Stops>().Map(_ => shown.Scope))).As()
+            from sceneMark in shown.ViewportComparison.Match(
+                Some: _ => atomicIO(() => scene.Value.Map(static owned => owned.Value)).Bind(found => found.Map(IO.pure).IfNone(() =>
+                    Scopes.Replace(scene,
+                        from opened in Scopes.Acquired(DocumentEvents.Since(doc))
+                        from watched in opened.Changed.PerTurn().Within(_ => arrived.Post(unit))
+                        select opened).Scoped(Some(cache.Lifetime))).Map(Some)),
+                None: () => Scopes.Clear(scene).Map(static _ => Option<DocumentMark>.None))
+            from stamp in sceneMark.Traverse(static mark => mark.Stamp).As()
             from tolerances in Tolerances.Read(doc)
-            from live in IO.lift(() => Optional(doc.Views.ActiveView)).OnMainThread.Bind(found => found.Traverse(_ => new CameraSource.Port(target).Read(doc)).As())
+            from active in IO.lift(() => Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewportID)).OnMainThread
+            from live in active.Traverse(_ => new CameraSource.Port(target).Read(doc)).As()
             let result = picture.IfNone(static () => new PictureReading(None))
             from sheets in IO.lift(() => result.Frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>())).OnMainThread
             select result with {
                 Sheets = sheets,
                 LiveCamera = live,
+                LiveViewport = active,
+                SceneStamp = stamp,
                 Tolerance = Some(tolerances),
                 Active = state.Filter(static item => item.State.Status is RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused),
                 Stopped = stopped.Filter(item => item.Id == result.SourceId),

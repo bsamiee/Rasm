@@ -106,6 +106,14 @@ internal sealed record TestBand(int Index, string Label, bool Current, Option<Ef
 
 internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     Option<(int Index, long Started)> Filling = default) {
+    public int Page { get; init; }
+
+    internal int PageCount(DarkroomState room) => Source is StripSource.Looks ? ComparisonPage.Count(room.Looks.Stacks.Count) : 1;
+
+    internal TestStrip AtLook(DarkroomState room, Option<Guid> look)
+        => this with { Page = look.Bind(id => room.Looks.Stacks.Map((saved, index) => (saved.Id, Index: index))
+            .Find(item => item.Id == id).Map(static item => item.Index / ComparisonPage.Length)).IfNone(0) };
+
     public Fin<TestStrip> Zoom(Scale scale, int shift) {
         TestStrip next = this with { StepZoom = StepZoom + shift };
         return Step(scale) == next.Step(scale) ? Error.New(DarkroomWords.Write(LocalText.Culture,
@@ -119,7 +127,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
         return Source switch {
             StripSource.Looks => new TestBand(0, DarkroomWords.Write(format.Culture, "Strip.Model"),
                 Current: false, None, static state => DarkroomPanel.Interface.Toggle(state.Document, PanelState.Closed))
-                .Cons(room.Looks.Stacks.Map((look, index) => {
+                .Cons(ComparisonPage.Of(room.Looks.Stacks, Page).Map((look, index) => {
                     bool current = room.BaseLook.Exists(held => held.Id == look.Id);
                     return (current ? Some(room.Stack) : look.On(room.Stack).ToOption()).Map(stack =>
                         new TestBand(index + 1, look.Name, current, Some(stack),

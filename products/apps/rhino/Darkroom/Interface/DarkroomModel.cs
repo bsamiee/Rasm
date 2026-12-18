@@ -38,13 +38,17 @@ internal static class DarkroomModel {
     public static Widget Of(WidgetState<DarkroomState> room)
         => room.Session.Filter(session => !room.Value.View.PlacingCamera && (room.Value.View.CornerHeld || (session.Panel != PanelState.Closed &&
                 (session.Hidden || (session.Tool != DarkroomInterface.Files && !room.Value.Walled)))))
-            .Map(session => {
-                Widget active = room.Value.Picture.Frame.Filter(_ => session.Tool != DarkroomInterface.Views || !room.Value.View.ShowViewport || room.Value.View.CornerHeld)
-                    .Map(frame => Picture(room, session, frame)).IfNone(Widget.Empty);
-                return session.Hidden || room.Value.View.CornerHeld
-                    ? active
-                    : active + SunPath(room) + (session.Tool == DarkroomInterface.Views ? Assets(room.Value) : Widget.Empty);
-            }).IfNone(Widget.Empty);
+            .Map(session => room.Value.View.ViewportComparison.Filter(_ => !session.Hidden && !room.Value.View.CornerHeld)
+                .Match(
+                    Some: styles => DarkroomStrip.Banded(room, styles).IfNone(Widget.Empty),
+                    None: () => {
+                        Widget active = room.Value.Picture.Frame
+                            .Filter(_ => session.Tool != DarkroomInterface.Views || !room.Value.View.ShowViewport || room.Value.View.CornerHeld)
+                            .Map(frame => Picture(room, session, frame)).IfNone(Widget.Empty);
+                        return session.Hidden || room.Value.View.CornerHeld
+                            ? active
+                            : active + SunPath(room) + (session.Tool == DarkroomInterface.Views ? Assets(room.Value) : Widget.Empty);
+                    })).IfNone(Widget.Empty);
 
     private static Widget Picture(WidgetState<DarkroomState> room, SessionView session, GradedFrame frame) {
         DarkroomState state = room.Value;

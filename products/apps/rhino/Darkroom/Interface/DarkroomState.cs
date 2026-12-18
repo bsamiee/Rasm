@@ -60,6 +60,7 @@ internal sealed record DarkroomView {
     public Seq<Guid> Open { get; init; }
     public bool ViewsStrip { get; init; }
     public bool ShowViewport { get; init; }
+    public Option<ViewportComparison> ViewportComparison { get; init; }
     public Option<PictureTool> Tool { get; init; }
     public UnitPoint Spot { get; init; } = UnitPoint.Center;
     public Option<PicturePreview> Preview { get; init; }
@@ -80,7 +81,7 @@ internal sealed record DarkroomView {
     public Option<Guid> DismissedStop { get; init; }
     public Option<RenderSize> Size { get; init; }
 
-    internal bool AcceptsPreview => Tool.ForAll(static tool => tool is PictureTool.Layers);
+    internal bool AcceptsPreview => ViewportComparison.IsNone && Tool.ForAll(static tool => tool is PictureTool.Layers);
     internal Option<PicturePreview> Proof => Preview.Filter(_ => AcceptsPreview);
     internal Option<Guid> DisplayMode => Held<PictureTool.Compare>().Bind(static compare => compare.Against is CompareSide.Model model ? Some(model.Mode) : None);
 
@@ -134,7 +135,7 @@ internal sealed record DarkroomState(
     public bool StoppedBanner => Picture.Stopped.Exists(stopped => View.DismissedStop != Some(stopped.Id));
     public bool HasWordsPill(SessionView session)
         => !Walled && !Run.Running && !Run.Paused
-            && (Walking || StoppedBanner || Picture.Active.IsSome || (session.Tool == DarkroomInterface.Picture && View.Tool.Exists(static tool =>
+            && (View.ViewportComparison.IsSome || Walking || StoppedBanner || Picture.Active.IsSome || (session.Tool == DarkroomInterface.Picture && View.Tool.Exists(static tool =>
                 tool is PictureTool.Strip or PictureTool.Part or PictureTool.Vary or PictureTool.HuePick or PictureTool.Compare or PictureTool.Frame or PictureTool.Changes)));
 
     public bool MorningWall
@@ -212,6 +213,7 @@ internal sealed record DarkroomState(
         => this with {
             View = View with {
                 Tool = tool,
+                ViewportComparison = None,
                 Preview = None,
                 Region = tool.Fold(View.Region, (area, active) => active is PictureTool.Frame frame && View.Held<PictureTool.Frame>().ForAll(held => held.Ratio != frame.Ratio)
                     ? frame.Ratio.Area(Picture.Frame.Map(static graded => graded.Camera.Pixels).IfNone(Size.Empty))
@@ -228,6 +230,7 @@ internal sealed record DarkroomState(
             _ when session.Hidden => unhide,
             { Naming.IsSome: true } => Some(writeView(static view => view with { Naming = None })),
             { Inspecting.IsSome: true } => Some(FileRows.Close(Document, writeView)),
+            { ViewportComparison.IsSome: true } => Some(writeView(static view => view with { ViewportComparison = None })),
             { Tool.IsSome: true } => Some(writeView(static view => view with { Tool = None, Preview = None })),
             _ when Walking => Some(Picture.Approach(Document)),
             _ when Walled => Some(writeView(view => (this with { View = view }).ShutWall().View)),

@@ -6,8 +6,6 @@ using Darkroom.Queue;
 using NodaTime;
 using Rasm.Data.Records;
 using Rasm.Hosting;
-using Rasm.RhinoCommon.Display.Modes;
-using Rasm.RhinoCommon.Display.Styles;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -393,29 +391,9 @@ internal static class ViewRows {
     }
 
     private static IO<Unit> ChooseViewportStyle(DarkroomState room)
-        => from owner in IO.lift(static () => Conversions.Identified(typeof(DarkroomPlugIn).Assembly))
-           from active in Viewports.With(room.Document, new ViewportTarget.Active(), static row =>
-               use(Calls.Of(() => row.Viewport.DisplayMode))
-                   .Map(mode => (Viewport: row.View is RhinoPageView { ActiveDetailId: var detail } && detail != Guid.Empty ? detail : row.Viewport.Id,
-                       Mode: mode.Id, Name: mode.LocalName)).Bracket()).OnMainThread
-           from installed in DisplayModes.Available
-           let styles = ViewportStyles.Architectural.Map(style => (Id: DisplayModes.Id(owner, style), style.Name, Style: Some(style))).Strict()
-           let options = styles + installed.Filter(mode => !styles.Exists(style => style.Id == mode.Id))
-               .Map(static mode => (mode.Id, mode.Name, Style: Option<DisplayModeDefinition>.None))
-           let current = options.Find(mode => mode.Id == active.Mode)
-               .IfNone((Id: active.Mode, active.Name, Style: Option<DisplayModeDefinition>.None))
-           from chosen in Chosen(room, "Views.ViewportStyle", current, current.Cons(options),
-               static choice => new Item<(Guid Id, string Name, Option<DisplayModeDefinition> Style)>(choice.Name),
-               choice => Viewports.Edit(room.Document, new ViewportSet.One(new ViewportTarget.Id(active.Viewport)),
-                   viewport => from mode in choice.Style.Match(
-                                   Some: style => DisplayModes.Ensure(owner, style with { InMenu = false }),
-                                   None: () => IO.pure(choice.Id))
-                               from closed in DarkroomState.Write(room.Document, static view =>
-                                   view.DisplayMode.IsSome ? view with { Tool = None, Preview = None } : view)
-                               from applied in DisplayModes.Select(viewport, mode)
-                               from shown in DarkroomState.Write(room.Document, static view => view with { ShowViewport = true })
-                               select unit, new Redraw.AllViews()).Map(unit))
-           select chosen;
+        => ViewportComparison.Read(room.Document).Bind(comparison =>
+            Chosen(room, "Views.ViewportStyle", comparison.Current, comparison.Current.Cons(comparison.Styles),
+                static choice => new Item<ViewportStyleChoice>(choice.Name), choice => comparison.Apply(room, choice)));
 
     internal static IO<Unit> Stand(DarkroomState room, QueuedRender entry)
         => IO.lift(() => ignore(Session.StartAsync(
@@ -584,6 +562,7 @@ internal static class ViewRows {
                 new View.Flex(PhysicalAxis.Horizontal, camera, time) { Gap = Gap.Group, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal),
                 new View.Flex(PhysicalAxis.Vertical, camera, time) { Gap = Gap.Inner }),
             new View.Flex(PhysicalAxis.Horizontal, [
+                Button(DarkroomWords.Write(LocalText.Culture, "Views.CompareStyles"), Some(ViewportComparison.Open(room))).Stretched(PhysicalAxis.Horizontal),
                 Button(DarkroomWords.Write(LocalText.Culture, "Views.ViewportStyle"), Some(ChooseViewportStyle(room))).Stretched(PhysicalAxis.Horizontal),
                 .. Conversions.Present(room.View.ShowViewport && room.Picture.Frame.IsSome,
                     Button(DarkroomWords.Write(LocalText.Culture, "Views.ShowPicture"), Some(DarkroomState.Write(room.Document,
