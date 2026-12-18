@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Color;
@@ -30,11 +29,11 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
     [MemberData(nameof(StitchedColors), DisableDiscoveryEnumeration = true)]
     public void UploadingStitchedColorParametersPreservesTheAnalyticResult(ColorTransform transform, Vector4 expected) {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
-        PixelPass source = PassEncoderTests.Data([new(0.078125f, 0.25f, 0.375f, 1f)], extent);
+        PixelPass source = TextureSamples.Pass([new(0.078125f, 0.25f, 0.375f, 1f)], extent);
 
         PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(source, transform), extent).Run();
 
-        Expect.Close([expected], MemoryMarshal.Cast<float, Vector4>(rendered.Block), 1e-5f);
+        Expect.Close([expected], [.. rendered.View.Span], 1e-5f);
     }
 
     public static TheoryData<LutInterpolation, Vector4, Vector4> CrossChannelCubes { get; } = new() {
@@ -53,11 +52,11 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         ];
         Lut3D cube = Lut3D.From(2, corners, new(-2f, 0f, 4f), new(2f, 8f, 6f)).ThrowIfFail();
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        PixelPass source = PassEncoderTests.Data([new(0f, 3f, 4.5f, 1f), new(-0.5f, 2f, 5f, 1f)], extent);
+        PixelPass source = TextureSamples.Pass([new(0f, 3f, 4.5f, 1f), new(-0.5f, 2f, 5f, 1f)], extent);
 
         PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(source, new ColorTransform.Cube(cube, interpolation)), extent).Run();
 
-        Expect.Close([first, second], MemoryMarshal.Cast<float, Vector4>(rendered.Block), 1e-5f);
+        Expect.Close([first, second], [.. rendered.View.Span], 1e-5f);
     }
 
     [Theory]
@@ -72,8 +71,8 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         DisplayDevice device = new(target, Luminance.FromNits(peakNits), target.Gamut);
         ColorTransform forward = ViewTransform.Aces(device).ThrowIfFail().Formed(new ColorEncoding(Gamut.Acescg, new Transfer.Linear()), target);
 
-        PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(PassEncoderTests.Data(source, extent), forward), extent).Run();
-        Vector4[] pixels = MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray();
+        PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(TextureSamples.Pass(source, extent), forward), extent).Run();
+        Vector4[] pixels = [.. rendered.View.Span];
 
         Assert.Equal(0f, pixels[0].X, 1e-4f);
         Assert.All(pixels, static pixel => Expect.Close([new Vector4(new Vector3(pixel.X), 1f)], [pixel], 2e-3f));
@@ -95,8 +94,8 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
     public async Task ProgressReportsIntermediateWorkAndReachesOneWithoutGoingBackwards() {
         PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(sample.X, sample.Y, 0.5f, 1f));
-        using IMTLTexture input = PassEncoderTests.Texture(host.Device, extent, source);
-        using IMTLTexture output = PassEncoderTests.Texture(host.Device, extent, new Vector4[source.Length]);
+        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
+        using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
         PixelPass pass = new PixelPass.Filtered(new PixelPass.Frame().Exposed(1f), new ImageFilter.Gaussian(2d, WrapMode.Clamp));
         ConcurrentQueue<double> reported = new();
         TaskCompletionSource terminal = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -124,7 +123,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         PixelExtent extent = PixelExtent.Validated(7, 3).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.25f, 0.5f, 0.75f, 1f));
-        using IMTLTexture input = PassEncoderTests.Texture(host.Device, extent, source);
+        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
         PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(cancellation);
         TaskCompletionSource bothEncoded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int commands = 0;
@@ -137,7 +136,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         Expect.Close(PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.0625f, 0.5625f, 0.140625f, 1f)), results[1], 1e-5f);
 
         async Task<Vector4[]> DispatchAsync(Vector3 coefficients) {
-            using IMTLTexture output = PassEncoderTests.Texture(host.Device, extent, new Vector4[source.Length]);
+            using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[source.Length]);
             ColorTransform transform = ColorTransform.Of([
                 new ColorTransform.Affine(Matrix4x4.CreateScale(coefficients)),
                 new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero),
@@ -147,7 +146,7 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
             _ = Interlocked.Increment(ref commands) is 2 && bothEncoded.TrySetResult();
             await bothEncoded.Task.WaitAsync(cancellation);
             _ = await PassEncoder.Completed(command).RunAsync(cancellation);
-            return PassEncoderTests.Read(output, extent);
+            return TextureSamples.Read(output, extent);
         }
     }
 

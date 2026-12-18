@@ -173,8 +173,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         };
     }
 
-    public Fin<PixelPass> Table(Seq<Unicolour> colors)
-        => PixelPass.Table([.. colors.Map(Working.Linear)]).Map(straight => new PixelPass.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));
+    public Fin<PixelPass> Table(Seq<Unicolour> colors) => PixelPass.Table([.. colors.Map(Working.Linear)]).Map(straight => new PixelPass.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));
 
     public Fin<PixelPass> Associated(ImmutableArray<Vector4> lights)
         => PixelFrame.Row(lights.AsSpan(), new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Working, new Transfer.Linear())))

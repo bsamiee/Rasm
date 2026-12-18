@@ -51,8 +51,7 @@ internal static class Plates {
         }).Items) ?? throw new InvalidOperationException("The generated image has no storage.");
     }
 
-    internal static PixelFrame Frame(PixelExtent extent, PixelContent content, uint seed = DeterministicLcg.DefaultSeed)
-        => new(default, extent, extent, content, PixelSamples.Fill(Hdr(extent, seed)));
+    internal static PixelFrame Frame(PixelExtent extent, PixelContent content, uint seed = DeterministicLcg.DefaultSeed) => new(default, extent, extent, content, PixelSamples.Fill(Hdr(extent, seed)));
 
     internal static RenderPlates Render(PixelExtent extent, uint seed = DeterministicLcg.DefaultSeed) {
         (int width, int height) = (extent.Width, extent.Height);
@@ -85,7 +84,7 @@ internal static class Plates {
         EffectKind<ImageFormation> formation = kinds.OfType<EffectKind<ImageFormation>>().Single();
         EffectKind<OutputDither> dither = kinds.OfType<EffectKind<OutputDither>>().Single();
 
-        (ImmutableArray<Effect> sceneEffects, _) = new DeterministicLcg(DeterministicLcg.DefaultSeed).Generate<Effect>(stages - 2, (random, index) => {
+        (ImmutableArray<Effect> sceneEffects, _) = new DeterministicLcg(DeterministicLcg.DefaultSeed).Generate(stages - 2, (random, index) => {
             (double gain, DeterministicLcg next) = random.NextRange(0.02d, 0.15d);
             Guid id = new(index + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
             float delta = (float)gain;

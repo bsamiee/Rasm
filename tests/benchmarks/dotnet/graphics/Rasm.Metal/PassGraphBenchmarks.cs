@@ -50,7 +50,7 @@ public class PassGraphBenchmarks {
             PassGraphRegime.RetainedLook => _expectedNodes > Stages,
         });
         _expectedDigest = DigestValidator.RequireNonZeroDigest(
-            nameof(Compile), DigestValidator.HashSpan<UInt128>([.. compiled.Map(static node => node.Digest)]));
+            nameof(Compile), DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]));
     }
 
     [Benchmark]
@@ -67,7 +67,7 @@ public class PassGraphBenchmarks {
         Seq<Node> compiled = graph.Compiled(DigestValidator.Required(_pass), _contents, static _ => None, _readings).ThrowIfFail();
         DigestValidator.RequireEqual(nameof(Compile), _expectedNodes, compiled.Count);
         DigestValidator.RequireEqual(
-            nameof(Compile), _expectedDigest, DigestValidator.HashSpan<UInt128>([.. compiled.Map(static node => node.Digest)]));
+            nameof(Compile), _expectedDigest, DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]));
     }
 
     private static PixelPass FusedChain(int stages) {

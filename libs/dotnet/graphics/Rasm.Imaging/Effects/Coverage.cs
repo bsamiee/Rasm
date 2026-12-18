@@ -70,7 +70,9 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
         return Layers switch {
             [] => brief ? "" : "the whole picture",
             [var first] => Phrase(first, ownerName, formatLength, brief, language),
-            [var first, ..] when brief => $"{Phrase(first, ownerName, formatLength, brief, language)} and more",
+            [var first, ..] when brief => Phrase(first, ownerName, formatLength, brief, language)
+                + string.Concat(Layers.Tail.Map(static layer => layer.Operation).Distinct()
+                    .Map(static operation => operation.Map(add: " and more", subtract: " with exceptions", multiply: " in part"))),
             _ => string.Concat(Layers.Map((layer, index) => index is 0
                 ? Phrase(layer, ownerName, formatLength, brief, language)
                 : layer.Operation.Map(add: " and ", subtract: " except ", multiply: " in ") + Phrase(layer, ownerName, formatLength, brief, language))),
@@ -220,8 +222,7 @@ public closed record CoverageSource {
 
         public static Color GreenScreen { get; } = Screen(Vector3.UnitY).ThrowIfFail();
 
-        public static Fin<Color> Screen(Vector3 light, float tolerance = 0.18f, float softness = 0.12f)
-            => HueRange.Screen(light, tolerance, softness).Map(static range => new Color(range));
+        public static Fin<Color> Screen(Vector3 light, float tolerance = 0.18f, float softness = 0.12f) => HueRange.Screen(light, tolerance, softness).Map(static range => new Color(range));
     }
 
     public sealed record Peaks(
@@ -332,8 +333,7 @@ public closed record CoverageSource {
 
     private static PixelPass Linear(PixelPass input, EffectContext context) => context.Formed ? new PixelPass.Point(input, context.Signal.Decode) : input;
 
-    private static PixelPass LinearSrgb(PixelPass input, EffectContext context)
-        => context.Encoding == s_linearSrgb ? input : new PixelPass.Point(input, context.Encoding.To(s_linearSrgb));
+    private static PixelPass LinearSrgb(PixelPass input, EffectContext context) => context.Encoding == s_linearSrgb ? input : new PixelPass.Point(input, context.Encoding.To(s_linearSrgb));
 
     private static Fin<PixelPass> Coarse(EffectContext context, Func<Matrix3x2, ProceduralField> field)
         => PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(PixelPass (extent) => new PixelPass.Generated(extent, field(
@@ -358,11 +358,10 @@ public closed record CoverageSource {
             new ColorTransform.Range(Some((low, 0f)), Some((high, 1f))),
         ])).Opaque;
 
-    private static PixelPass.Filtered KeyedSky(PixelPass input, EffectContext context) {
+    private static PixelPass KeyedSky(PixelPass input, EffectContext context) {
         PixelPass linear = LinearSrgb(input.Straight, context);
         PixelPass profile = new PixelPass.Generated(s_skyProfile, new ProceduralField.SkyProfile(linear));
-        return new PixelPass.Filtered(context.Field(new ProceduralField.SkyKey(linear, profile)),
-            new ImageFilter.Guided(linear, 2 * int.Max(1, context.Extent.ShortSide / 256) + 1, 1e-3f));
+        return context.Field(new ProceduralField.SkyKey(linear, profile));
     }
 
     private static PixelPass.Generated Peaked(PixelPass input, double sigma, float stops, float within, EffectContext context) {

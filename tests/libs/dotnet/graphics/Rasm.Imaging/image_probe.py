@@ -28,6 +28,7 @@ import OpenEXR
 from PIL import Image, ImageCms, JpegImagePlugin, PngImagePlugin
 lazy import OpenImageIO
 
+
 class _Sample(msgspec.Struct, frozen=True, rename="camel"):
     name: str
     gamut: str
@@ -53,7 +54,7 @@ class _ReadExr(msgspec.Struct, frozen=True, tag="read-exr", tag_field="op"):
                 "parts": [
                     {
                         "name": part.header.get("name"),
-                        "compression": int(part.header["compression"]),
+                        "compression": part.header["compression"].name,
                         "dataWindow": numpy.asarray(part.header["dataWindow"], dtype=numpy.int64).tolist(),
                         "displayWindow": numpy.asarray(part.header["displayWindow"], dtype=numpy.int64).tolist(),
                         "attributes": {
@@ -139,10 +140,7 @@ class _ReadJpegHeader(msgspec.Struct, frozen=True, tag="read-jpeg-header", tag_f
 
     def answered(self) -> dict[str, object]:
         with JpegImagePlugin.JpegImageFile(self.path) as image:
-            return {
-                "factors": [factor for _, x, y, _ in image.layer for factor in (x, y)],
-                "adobeTransform": image.info.get("adobe_transform"),
-            }
+            return {"factors": [factor for _, x, y, _ in image.layer for factor in (x, y)], "adobeTransform": image.info.get("adobe_transform")}
 
 
 class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field="op"):

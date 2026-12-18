@@ -47,8 +47,8 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
 
         Assert.InRange(baseHighlight.X - baseShadow.X, 0.1f, 1f);
         Assert.InRange(baseHighlight.X, 0.5f, 1.02f);
-        Expect.Close(s_shadow, hdrShadow, 0.08f, static (expected, actual) => Vector4.Distance(expected, actual));
-        Expect.Close(s_highlight, hdrHighlight, 0.7f, static (expected, actual) => Vector4.Distance(expected, actual));
+        Expect.Close(s_shadow, hdrShadow, 0.08f);
+        Expect.Close(s_highlight, hdrHighlight, 0.7f);
     }
 
     [Theory]
@@ -62,7 +62,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         Assert.Equal(s_extent, decoded.Extent);
         Assert.Equal(Some(s_linearSrgb), decoded.Content.Encoding);
         Vector4 bright = decoded.View.Span[s_extent.Height / 2, 3 * s_extent.Width / 4];
-        Expect.Close(s_highlight, bright, 0.7f, static (expected, actual) => Vector4.Distance(expected, actual));
+        Expect.Close(s_highlight, bright, 0.7f);
     }
 
     [Theory]

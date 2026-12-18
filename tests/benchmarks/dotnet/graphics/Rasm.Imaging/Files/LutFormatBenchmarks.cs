@@ -6,6 +6,7 @@ using Microsoft.IO;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Quantization;
 using TinyEXR;
 
 namespace Rasm.Imaging.Benchmarks.Files;
@@ -51,10 +52,18 @@ public class LutFormatBenchmarks {
             _source = _stream.GetReadOnlySequence().ToArray();
             Lut3D cube = Decode().Steps.OfType<ColorTransform.Cube>().Single().Lattice;
             DigestValidator.RequireEqual(nameof(Edge), Edge, cube.Size);
-            float tolerance = Format == LutFormat.DirectDrawSurface ? 1f / 512f : Format == LutFormat.Autodesk ? 1f / 4095f : 1e-6f;
-            DigestValidator.Require(
-                nameof(Decode),
-                Enumerable.Range(0, source.Data.Length).All(index => float.Abs(cube.Data[index] - source.Data[index]) <= tolerance));
+            float maximum = OutputDepth.UInt12.Levels.IfNone(static () => throw new InvalidOperationException(nameof(OutputDepth.UInt12))).MaxCode;
+            DigestValidator.Require(nameof(Decode), Format == LutFormat.Autodesk
+                ? Enumerable.Range(0, samples.Length).All(index =>
+                    cube.Data[index] == float.Round(samples[index] * maximum, MidpointRounding.AwayFromZero) * (1f / maximum))
+                : Format == LutFormat.DirectDrawSurface
+                ? Enumerable.Range(0, count).All(index => {
+                    int start = 3 * index;
+                    float peak = float.Max(samples[start], float.Max(samples[start + 1], samples[start + 2]));
+                    int exponent = Enumerable.Range(-24, 32).First(power => float.Floor(float.ScaleB(peak, -power) + 0.5f) < 1 << 9);
+                    return Enumerable.Range(start, 3).All(at => cube.Data[at] == float.ScaleB(float.Floor(float.ScaleB(samples[at], -exponent) + 0.5f), exponent));
+                })
+                : cube.Data.SequenceEqual(samples));
             _decoded = DigestValidator.RequireNonZeroDigest(nameof(Decode), DigestValidator.HashSpan(cube.Data));
         } catch {
             _stream.Dispose();

@@ -1,10 +1,12 @@
 using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Metal;
+using Rasm.Graphics.Benchmarks;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
+using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks;
 
@@ -23,7 +25,7 @@ public enum LookExecution {
 [BenchmarkCategory("PassEncoder")]
 public class PassEncoderBenchmarks : FramePassBenchmarks {
     private static readonly Seq<ColorTransform> s_lookPrefix = [
-        new ColorTransform.Affine(Matrix4x4.CreateScale(float.Exp2(0.35f))),
+        Exposure(0.35f),
         (GradingPrimary.Neutral(GradingStyle.Linear) with { Contrast = GradingRgbm.Unit with { Master = 1.15f }, Saturation = 1.08f })
             .Graded(GradingStyle.Linear, Gamut.Acescg)
             .IfNone(static () => throw new InvalidOperationException("Primary grade transform missing.")),
@@ -33,13 +35,12 @@ public class PassEncoderBenchmarks : FramePassBenchmarks {
             .IfNone(static () => throw new InvalidOperationException("Tone zones transform missing.")),
         ViewTransform.AcesFitted.Formed(new(Gamut.Acescg, new Transfer.Linear()), DisplayDevice.DisplayP3.Encoding),
     ];
-    private static readonly PixelPass s_fusedLook = new PixelPass.Point(
-        s_lookPrefix.Fold(new PixelPass.Frame(), static (PixelPass input, ColorTransform step) => new PixelPass.Point(input, step)),
-        new ColorTransform.Affine(Matrix4x4.CreateScale(float.Exp2(0.25f))));
+    private static readonly PixelPass s_fusedPrefix = s_lookPrefix.Fold(
+        new PixelPass.Frame(), static (PixelPass input, ColorTransform step) => new PixelPass.Point(input, step));
     private static readonly PixelPass s_retainedPrefix = s_lookPrefix.Fold(
         new PixelPass.Frame(), static (PixelPass input, ColorTransform step) => new PixelPass.Retained(new PixelPass.Point(input, step)));
-    private static readonly PixelPass s_retainedLook = new PixelPass.Retained(
-        new PixelPass.Point(s_retainedPrefix, new ColorTransform.Affine(Matrix4x4.CreateScale(float.Exp2(0.25f)))));
+    private static readonly PixelPass s_fusedLook = new PixelPass.Point(s_fusedPrefix, Exposure(0.25f));
+    private static readonly PixelPass s_retainedLook = new PixelPass.Retained(new PixelPass.Point(s_retainedPrefix, Exposure(0.25f)));
     private static readonly Seq<PixelPass.Measured> s_liveReadings = [
         new(s_fusedLook, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.Acescg)),
         new(s_fusedLook, new Measurement.Percentiles(0.01f, 0.99f, Gamut.Acescg)),
@@ -48,27 +49,42 @@ public class PassEncoderBenchmarks : FramePassBenchmarks {
     ];
 
     [ParamsAllValues]
-    public LookExecution Regime { get; init; }
+    public LookExecution Execution { get; init; }
 
-    private protected override MTLPixelFormat TargetFormat => Regime is LookExecution.HalfFloatPresent ? MTLPixelFormat.RGBA16Float : MTLPixelFormat.RGBA32Float;
+    private protected override MTLPixelFormat TargetFormat => Execution is LookExecution.HalfFloatPresent ? MTLPixelFormat.RGBA16Float : MTLPixelFormat.RGBA32Float;
 
-    private protected override Seq<PixelPass.Measured> Readings => Regime is LookExecution.LookWithLiveReadings ? s_liveReadings : [];
+    private protected override Seq<PixelPass.Measured> Readings => Execution is LookExecution.LookWithLiveReadings ? s_liveReadings : [];
 
-    private protected override bool ReusesSource => Regime is LookExecution.InteractiveTailEdit;
+    private protected override bool ReusesSource => Execution is LookExecution.InteractiveTailEdit;
 
-    private protected override Option<int> ExpectedStages
-        => Regime switch {
+    private protected override FramePixels Source(uint seed)
+        => new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Straight),
+            PixelSamples.Fill(Plates.Hdr(Extent, seed).Select(static pixel => pixel with { W = float.ScaleB(1f, float.ILogB(pixel.W)) }).ToArray()));
+
+    private protected override int ExpectedStages
+        => Execution switch {
             LookExecution.FusedLook or LookExecution.InteractiveTailEdit or LookExecution.HalfFloatPresent => 2,
             LookExecution.RetainedLook or LookExecution.LookWithLiveReadings => 7,
         };
 
     private protected override PixelPass PassAt(int slot)
-        => Regime switch {
+        => Execution switch {
             LookExecution.FusedLook or LookExecution.HalfFloatPresent or LookExecution.LookWithLiveReadings => s_fusedLook,
             LookExecution.RetainedLook => s_retainedLook,
-            LookExecution.InteractiveTailEdit => new PixelPass.Point(s_retainedPrefix, new ColorTransform.Affine(Matrix4x4.CreateScale(float.Exp2(0.15f + slot * 0.3f)))),
+            LookExecution.InteractiveTailEdit => new PixelPass.Point(s_retainedPrefix, Exposure(TailStops(slot))),
+        };
+
+    private protected override Option<PixelPass> Equivalent(int slot)
+        => Execution switch {
+            LookExecution.FusedLook or LookExecution.LookWithLiveReadings => s_retainedLook,
+            LookExecution.RetainedLook or LookExecution.HalfFloatPresent => s_fusedLook,
+            LookExecution.InteractiveTailEdit => new PixelPass.Point(s_fusedPrefix, Exposure(TailStops(slot))),
         };
 
     [Benchmark]
     public MTLCommandBufferStatus Encode() => SubmitNextFrame();
+
+    private static ColorTransform.Affine Exposure(float stops) => new(Matrix4x4.CreateScale(float.Exp2(stops)));
+
+    private static float TailStops(int slot) => 0.15f + slot * 0.3f;
 }

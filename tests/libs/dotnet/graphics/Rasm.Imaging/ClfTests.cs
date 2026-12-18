@@ -39,7 +39,7 @@ public sealed class ClfTests {
         Gen.Int[-64, 64].Select(Gen.Int[-64, 64], Gen.Int[-64, 64]).Sample(components => {
             Vector3 input = new Vector3(components.Item1, components.Item2, components.Item3) / 16f;
             Vector3 expected = new(2f * input.Y - 4f * input.Z + 0.5f, 0.5f * input.X + 1.5f * input.Z - 0.25f, 8f * input.X + 4f * input.Y + 4f);
-            Expect.Close(expected, Vector3.Transform(input, applied), 2e-5f, static (left, right) => Vector3.Distance(left, right));
+            Expect.Close(expected, Vector3.Transform(input, applied), 2e-5f);
         });
     }
 
@@ -62,10 +62,9 @@ public sealed class ClfTests {
             2f, 0f, 0f, 0f,
             0f, 0.5f, 0f, 0f,
             1f, -0.5f, 0.25f, 1f));
-        FileMetadata metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         await using MemoryStream stream = new();
-        await LutFormat.Clf.Encode(transform, nameof(AffineExportWritesRowMajorCoefficientsWithOffsetsInTheFourthColumn), metadata)
+        await LutFormat.Clf.Encode(transform, nameof(AffineExportWritesRowMajorCoefficientsWithOffsetsInTheFourthColumn), MetadataSamples.Studio)
             .ThrowIfFail()(stream).RunAsync(cancellation);
 
         stream.Position = 0;
@@ -111,8 +110,7 @@ public sealed class ClfTests {
             new ColorTransform.Affine(Matrix4x4.CreateScale(2f)),
             new ColorTransform.PbrNeutral(),
         ]);
-        FileMetadata metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
 
-        _ = Expect.FailedReason(LutFormat.Clf.Encode(transform, nameof(ExportRefusesAChainThatWouldLoseOneOfItsTransforms), metadata), ImagingReason.Unsupported);
+        _ = Expect.FailedReason(LutFormat.Clf.Encode(transform, nameof(ExportRefusesAChainThatWouldLoseOneOfItsTransforms), MetadataSamples.Studio), ImagingReason.Unsupported);
     }
 }

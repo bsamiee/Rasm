@@ -23,8 +23,7 @@ public sealed class PixelsWarpingProceduralTests {
     [InlineData(-1)]
     [InlineData(0)]
     [InlineData(3)]
-    public void PixelTableRejectsWidthsThatCannotDescribeItsStorage(int width)
-        => _ = Expect.FailedReason(PixelTable.Validated([Vector4.One, Vector4.UnitW], width), ImagingReason.Miscounted);
+    public void PixelTableRejectsWidthsThatCannotDescribeItsStorage(int width) => _ = Expect.FailedReason(PixelTable.Validated([Vector4.One, Vector4.UnitW], width), ImagingReason.Miscounted);
 
     [Theory]
     [InlineData(0, 10)]
@@ -132,6 +131,7 @@ public sealed class PixelsWarpingProceduralTests {
     [Theory]
     [InlineData(0d, 0d, 0d)]
     [InlineData(1d / 3d, 1d / 5d, 1d / 7d)]
+    [InlineData(-2d / 3d, 2d / 5d, 0d)]
     public void LensDistortionWithNoPositiveRealRootDoesNotFold(double k1, double k2, double k3)
         => Assert.True(double.IsPositiveInfinity(LensDistortion.Validated(k1, k2, 0d, 0d, k3).ThrowIfFail().Fold));
 
@@ -149,8 +149,7 @@ public sealed class PixelsWarpingProceduralTests {
         });
 
     [Fact]
-    public void CrossingTheFrameEdgesCannotFoldThePictureInTwo()
-        => Expect.FailedReason(FrameQuad.Validated(new(0f, 0f), new(10f, 0f), new(0f, 10f), new(10f, 10f)), ImagingReason.Degenerate);
+    public void CrossingTheFrameEdgesCannotFoldThePictureInTwo() => Expect.FailedReason(FrameQuad.Validated(new(0f, 0f), new(10f, 0f), new(0f, 10f), new(10f, 10f)), ImagingReason.Degenerate);
 
     [Theory]
     [InlineData(40d, 2.8d)]
@@ -161,8 +160,7 @@ public sealed class PixelsWarpingProceduralTests {
         => Expect.FailedReason(LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), UnitsNet.Length.FromMillimeters(focus), aperture), ImagingReason.Range);
 
     [Fact]
-    public void AFullTurnHasNoFiniteStereographicFrame()
-        => Expect.FailedReason(Projection.Stereographic.Validated(PixelExtent.Validated(1920, 1080).ThrowIfFail(), Angle.FromRadians(double.Tau)), ImagingReason.Range);
+    public void AFullTurnHasNoFiniteStereographicFrame() => Expect.FailedReason(Projection.Stereographic.Validated(PixelExtent.Reference, Angle.FromRadians(double.Tau)), ImagingReason.Range);
 
     [Fact]
     public void SubframeSpinSurvivesBillionsOfForwardOrBackwardTurns()
@@ -174,9 +172,14 @@ public sealed class PixelsWarpingProceduralTests {
         });
 
     [Fact]
-    public void ASubnormalBrickPitchCannotIndexThePicture()
-        => Expect.FailedReason(new BrickPattern(1e-38f, 16f, 0.5f, 2, 1f, 0, 0.05f, 0.02f)
-            .Fitted(Matrix3x2.Identity, PixelExtent.Validated(64, 64).ThrowIfFail()), ImagingReason.Range);
+    public void ASubnormalBrickPitchCannotIndexThePicture() {
+        Matrix3x2 rowless = new(1f, 0f, 0f, 0f, 0f, 0f);
+        PixelExtent extent = PixelExtent.Validated(64, 64).ThrowIfFail();
+        BrickPattern normal = new(1.2e-38f, 16f, 0.5f, 2, 1f, 0, 0.05f, 0.02f);
+
+        _ = Expect.FailedReason((normal with { RowHeight = 1e-38f }).Fitted(rowless, extent), ImagingReason.Range);
+        Assert.Equal(normal, normal.Fitted(rowless, extent).ThrowIfFail());
+    }
 
     [Fact]
     public void HistogramMassIncludesTheSelectedBinAndIgnoresExposureOfTheCounts()
@@ -192,6 +195,7 @@ public sealed class PixelsWarpingProceduralTests {
     [Theory]
     [InlineData(0.25d, 1)]
     [InlineData(16.01d, 17)]
+    [InlineData(11_585d, 11_585)]
     public void GlyphsPreserveEachGraphemeAndDeriveTheirAtlas(double cell, int side) {
         ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("A👩‍🔬e\u0301", cell).ThrowIfFail();
         Assert.Equal(["A", "👩‍🔬", "e\u0301"], glyphs.Elements);
@@ -207,8 +211,23 @@ public sealed class PixelsWarpingProceduralTests {
     [InlineData("AB", -1d)]
     [InlineData("AB", double.NaN)]
     [InlineData("AB", double.PositiveInfinity)]
-    [InlineData("ABC", 12_000d)]
+    [InlineData("ABC", 11_585.5d)]
     [InlineData("AB", 2_147_483_648d)]
-    public void GlyphsRejectInvalidGraphemesCellsAndAtlasSizes(string characters, double cell)
-        => _ = Expect.FailedReason(ProceduralField.Glyphs.Validated(characters, cell), ImagingReason.Range);
+    public void GlyphsRejectInvalidGraphemesCellsAndAtlasSizes(string characters, double cell) => _ = Expect.FailedReason(ProceduralField.Glyphs.Validated(characters, cell), ImagingReason.Range);
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(-1d)]
+    [InlineData(double.NegativeInfinity)]
+    public void CellMeansRefusesAnUndefinedOrNegativePitch(double pitch)
+        => _ = Expect.FailedReason(ProceduralField.CellMeans.Fit(new PixelPass.Frame(), PixelExtent.Validated(8, 4).ThrowIfFail(), pitch, 1d), ImagingReason.Range);
+
+    [Theory]
+    [InlineData(double.PositiveInfinity, 1)]
+    [InlineData(0d, 8)]
+    [InlineData(3d, 3)]
+    [InlineData(16d, 1)]
+    public void CellMeansRoundsPixelsPerPitchIntoTheFrame(double pitch, int across)
+        => Assert.Equal(PixelExtent.Validated(across, 4).ThrowIfFail(),
+            ProceduralField.CellMeans.Fit(new PixelPass.Frame(), PixelExtent.Validated(8, 4).ThrowIfFail(), pitch, 1d).ThrowIfFail().Extent);
 }

@@ -17,27 +17,49 @@ namespace Rasm.Imaging.Tests;
 
 public sealed class FilteringGradeToneTests {
     [Fact]
-    public void TheSqueezedReachCoversTheCornersOfAnEqualAreaPolygon()
-        => Gen.Int[3, 64].Select(Gen.Int[50, 100]).Sample(static sample => {
-            (int sides, int percent) = sample;
-            double squeeze = percent / 100d;
-            double radius = Iris.Create(sides, 0d, 0d, 0d, squeeze).Reach * squeeze;
-            double apothem = radius * double.CosPi(1d / sides);
-            double perimeter = 2d * sides * radius * double.SinPi(1d / sides);
+    public void ABladedIrisWithSharpCornersEnclosesTheAreaOfTheUnitCircle()
+        => Gen.Int[3, 64].Sample(static sides => {
+            double corner = Iris.Create(sides, 0d, 0d, 0d, 1d).Circumradius;
 
-            Assert.Equal(double.Pi, perimeter * apothem / 2d, 1e-10d);
+            Assert.Equal(double.Pi, sides * corner * corner * double.SinPi(2d / sides) / 2d, 1e-10d);
         });
+
+    [Fact]
+    public void ARoundedIrisEnclosesTheAreaOfTheUnitCircle()
+        => Gen.Int[3, 64].Select(Gen.Int[1, 9]).Sample(static sample => {
+            (int sides, int tenths) = sample;
+            double roundness = tenths / 10d;
+            double corner = Iris.Create(sides, 0d, roundness, 0d, 1d).Circumradius;
+            double half = double.Pi / sides;
+            double bulge = corner / roundness;
+            double center = corner * double.Cos(half) - bulge * double.Sqrt(1d - double.Pow(roundness * double.Sin(half), 2d));
+            int steps = 1 << 12;
+            double area = sides * Enumerable.Range(0, steps).Sum(step => {
+                double angle = half * ((2d * step + 1d) / steps - 1d);
+                double edge = center * double.Cos(angle) + double.Sqrt(bulge * bulge - double.Pow(center * double.Sin(angle), 2d));
+                return edge * edge * half / steps;
+            });
+
+            Assert.Equal(double.Pi, area, 1e-6d);
+        });
+
+    [Theory]
+    [InlineData(0.5d, 2d)]
+    [InlineData(1d, 1d)]
+    [InlineData(2d, 1d)]
+    public void ASqueezedRoundIrisReachesAsFarAsItsLongerAxis(double squeeze, double reach) => Assert.Equal(reach, Iris.Create(6, 0d, 1d, 0d, squeeze).Reach, 1e-10d);
 
     [Fact]
     public void ACompletelyRoundedPupilHasNoBladeCorners() => Gen.Int[3, 64].Sample(static sides => Assert.Equal(1d, Iris.Create(sides, 0d, 1d, 0d, 1d).Circumradius, 1e-10d));
 
     [Theory]
-    [InlineData(2, 0d)]
-    [InlineData(6, 1.5d)]
-    public void AnImpossibleApertureIsRefusedBeforeSampling(int blades, double roundness) {
-        Assert.False(Iris.TryCreate(blades, 0d, roundness, 0d, 1d, out _, out Fault<ImagingReason>? fault));
-        Assert.Equal(Some(ImagingReason.Range), Assert.IsType<Fault<ImagingReason>>(fault).Reason);
-    }
+    [InlineData(2, 0d, 0d, 1d)]
+    [InlineData(6, 1.5d, 0d, 1d)]
+    [InlineData(6, 0.5d, 1.01d, 1d)]
+    [InlineData(6, 0.5d, 0d, 0.49d)]
+    [InlineData(6, 0.5d, 0d, 2.01d)]
+    public void AnImpossibleApertureIsRefusedBeforeSampling(int blades, double roundness, double obstruction, double squeeze)
+        => Expect.FailedReason(Iris.TryCreate(blades, 0d, roundness, obstruction, squeeze, out _, out Fault<ImagingReason>? fault), fault, ImagingReason.Range);
 
     [Fact]
     public void GaussianBlurPreservesConstantLightWithoutMovingItsCentroid()
@@ -83,15 +105,18 @@ public sealed class FilteringGradeToneTests {
     public void HalationRequiresAtLeastOneScatteringLayer() => Expect.FailedReason(VideoSignal.Halation(new PixelPass.Frame(), []), ImagingReason.NoSamples);
 
     [Fact]
-    public void APeriodicHueEditMeetsTheRedSeamWithTheSameSlopeFromBothSides() {
-        GradingHueCurve neutralHue = GradingHueCurve.Neutral(GradingStyle.Linear);
-        ToneCurve shifted = ToneCurve.Validated(Knots((0f, 0.1f), (0.25f, 0.3f), (0.5f, 0.5f), (0.75f, 0.8f))).ThrowIfFail();
-        GradingHueCurve edited = neutralHue.Reshaped(HueCurveKind.HueHue, shifted);
+    public void APeriodicHueEditCarriesItsHarmonicSlopeThroughTheRedSeam() {
+        ToneCurve shifted = ToneCurve.Validated([
+            UnitPoint.Clamped(new(0f, 0.1f)), UnitPoint.Clamped(new(0.25f, 0.3f)), UnitPoint.Clamped(new(0.5f, 0.5f)), UnitPoint.Clamped(new(0.75f, 0.55f)),
+        ]).ThrowIfFail();
+        GradingHueCurve edited = GradingHueCurve.Neutral(GradingStyle.Linear).Reshaped(HueCurveKind.HueHue, shifted);
         ColorTransform.HueCurve hueTransform = Assert.IsType<ColorTransform.HueCurve>(Assert.Single(edited.Graded(GradingStyle.Linear, Gamut.StandardRgb).ToSeq()));
         CurveKnots knots = hueTransform.Curves[HueCurveKind.HueHue];
-        Assert.Equal(Some(1f), knots.Period);
-        Assert.Equal(1f, knots.Y[^1] - knots.Y[1], 1e-5f);
-        Assert.Equal(knots.Slopes[1], knots.Slopes[^1], 1e-4f);
+
+        Expect.Close([-0.25f, 0f, 0.25f, 0.5f, 0.75f, 1f], knots.X.AsSpan(), 1e-6f);
+        Expect.Close([-0.4f, -0.3f, 0.1f, 0.5f, 0.6f, 0.7f], knots.Y.AsSpan(), 1e-6f);
+        Assert.Equal(0.64f, knots.Slopes[1], 1e-5f);
+        Assert.Equal(0.64f, knots.Slopes[^1], 1e-5f);
     }
 
     [Fact]
@@ -115,7 +140,7 @@ public sealed class FilteringGradeToneTests {
 
         Vector4 midpoint = RampTable.Levels(ramp, Gamut.StandardRgb, 3).ThrowIfFail().Samples[1];
 
-        Expect.Close(new Vector4(0f, 0f, 1f, 0.5f), midpoint, 1e-5d, static (a, b) => Vector4.Distance(a, b));
+        Expect.Close(new Vector4(0f, 0f, 1f, 0.5f), midpoint, 1e-5d);
     }
 
     [Fact]
@@ -138,7 +163,7 @@ public sealed class FilteringGradeToneTests {
         ColorRamp.Smooth ramp = Ramp() with { Easing = smoothstep ? Easing.Smoothstep : Easing.Linear };
         Vector4 light = RampTable.Levels(ramp, Gamut.StandardRgb, 9).ThrowIfFail().Samples[3];
 
-        Expect.Close(new Vector4(red, green, blue, 1f), light, 1e-5d, static (a, b) => Vector4.Distance(a, b));
+        Expect.Close(new Vector4(red, green, blue, 1f), light, 1e-5d);
     }
 
     [Theory]
@@ -146,8 +171,7 @@ public sealed class FilteringGradeToneTests {
     [InlineData(2, 0.2d)]
     [InlineData(6, 0.6d)]
     [InlineData(8, 0.6d)]
-    public void RampSamplesClampOutsideTheFirstAndLastStop(int sample, double expected)
-        => Assert.Equal(expected, RampTable.Levels(Ramp(), Gamut.StandardRgb, 9).ThrowIfFail().Samples[sample].X, 6);
+    public void RampSamplesClampOutsideTheFirstAndLastStop(int sample, double expected) => Assert.Equal(expected, RampTable.Levels(Ramp(), Gamut.StandardRgb, 9).ThrowIfFail().Samples[sample].X, 6);
 
     [Fact]
     public void EmptyRampHasNoColorAndCannotBuildATable() {
@@ -162,11 +186,9 @@ public sealed class FilteringGradeToneTests {
             new Stop(new ColorValue.Fixed(new Unicolour(ColourSpace.RgbLinear, 0.6d, 0.8d, 0.2d)), Fraction.Clamped(0.75f)),
         ]) { Space = ColourSpace.RgbLinear };
 
-    private static Seq<UnitPoint> Knots(params Seq<(float X, float Y)> points) => points.Map(static point => new UnitPoint(Fraction.Clamped(point.X), Fraction.Clamped(point.Y)));
-
     [Theory]
-    [InlineData(50d)]
-    [InlineData(20_000d)]
+    [InlineData(99.99d)]
+    [InlineData(10_000.01d)]
     public void DisplayPeaksOutsideTheRenderingRangeAreRefused(double nits)
         => Expect.FailedReason(ViewTransform.Aces(DisplayDevice.Srgb with { Peak = Luminance.FromNits(nits) }), ImagingReason.Range);
 
@@ -203,4 +225,9 @@ public sealed class FilteringGradeToneTests {
             static middle => Assert.Equal((Vector4.UnitY, 1f, 1f), middle),
             static last => Assert.Equal((Vector4.UnitX, 3f, 3f), last));
     }
+
+    [Fact]
+    public void AHueCenterIsTheSameForAColorAndAnyPositiveScaleOfIt()
+        => Assert.Equal(HueRange.Open.Around(new Vector3(1f, -1f, 1f)).ThrowIfFail().Center.X,
+            HueRange.Open.Around(new Vector3(float.MaxValue, -float.MaxValue, float.MaxValue)).ThrowIfFail().Center.X);
 }

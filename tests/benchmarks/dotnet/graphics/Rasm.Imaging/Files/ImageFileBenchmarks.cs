@@ -23,7 +23,7 @@ public enum DeliveryFormat {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public class ImageFileBenchmarks : CodecBenchmarks {
+public class ImageFileBenchmarks : CodecBenchmarks<ImageFile, PixelFrame> {
 
     // --- [INPUT]
 
@@ -57,46 +57,20 @@ public class ImageFileBenchmarks : CodecBenchmarks {
         }
     }
 
-    // --- [WRITING]
-
-    [GlobalSetup(Target = nameof(Write))]
-    public void PrepareWrite() => PrepareStream(nameof(Write));
-
     [Benchmark]
-    public long Write() => WriteStream();
+    public override PixelFrame Read() => ImageFile.Read(SavedPath, Format is DeliveryFormat.Png16 or DeliveryFormat.FloatTiff ? None : Some(nameof(RenderPlates.Beauty))).Run();
 
-    [GlobalCleanup(Target = nameof(Write))]
-    public void VerifyWrite() => VerifyStream(nameof(Write));
+    // --- [VERIFICATION]
 
-    // --- [READING]
+    private protected override void Validate(ImageFile image, PixelFrame decoded)
+        => DigestValidator.Require(nameof(Read), image switch {
+            ImageFile.Raster raster => Holds(raster.Frame, decoded, OutputDepth.UInt16),
+            ImageFile.Tiff tiff => Holds(tiff.Frame, decoded, OutputDepth.Float32),
+            ImageFile.Exr exr => Holds(exr.Layers[0].Pixels, decoded, OutputDepth.Float16)
+                && exr.Layers.Tail.ForAll(layer => Holds(layer.Pixels, ImageFile.Read(SavedPath, layer.Name).Run(),
+                    layer.Channels == ExrChannels.Xyz ? OutputDepth.Float32 : OutputDepth.Float16)),
+            ImageFile.Dng or ImageFile.Document => false,
+        });
 
-    private Option<string> _layer;
-    private ulong _expected;
-
-    [GlobalSetup(Target = nameof(Read))]
-    public void PrepareRead() {
-        ImageFile image = Image;
-        _layer = image is ImageFile.Exr exr ? exr.Layers[0].Name : None;
-        try {
-            Save(image, Format.ToString());
-            PixelFrame frame = Read();
-            DigestValidator.RequireEqual(nameof(Read), Plates.Extent(Size), frame.Size);
-            _expected = Plates.Digest(nameof(Read), MemoryMarshal.Cast<float, Vector4>(frame.Block));
-        } catch {
-            Dispose();
-            throw;
-        }
-    }
-
-    [Benchmark]
-    public PixelFrame Read() => ImageFile.Read(SavedPath, _layer).Run();
-
-    [GlobalCleanup(Target = nameof(Read))]
-    public void VerifyRead() {
-        try {
-            DigestValidator.RequireEqual(nameof(Read), _expected, DigestValidator.HashSpan(MemoryMarshal.Cast<float, Vector4>(Read().Block)));
-        } finally {
-            Dispose();
-        }
-    }
+    private protected override ulong Digest(PixelFrame decoded) => Plates.Digest(nameof(Read), MemoryMarshal.Cast<float, Vector4>(decoded.Block));
 }

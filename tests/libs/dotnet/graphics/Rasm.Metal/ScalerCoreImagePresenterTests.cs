@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Metal;
 using MetalFX;
 using MetalPerformanceShaders;
@@ -22,6 +21,7 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
     [Fact]
     public async Task SpatialScalingCopiesAllFourQuadrantsIntoTheCallersSharedTexture() {
         IMTLDevice device = host.Device;
+        Assert.True(MTLFXSpatialScalerDescriptor.SupportsDevice(device));
         Vector4 leftTop = new(1f, 0f, 0f, 1f);
         Vector4 rightTop = new(0f, 1f, 0f, 1f);
         Vector4 leftBottom = new(0f, 0f, 1f, 1f);
@@ -33,24 +33,16 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
                 (true, false) => leftBottom,
                 (false, false) => rightBottom,
             });
-        using IMTLTexture input = PassEncoderTests.Texture(device, s_low, colors);
-        using IMTLTexture output = PassEncoderTests.Texture(device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, static _ => Vector4.Zero));
+        using IMTLTexture input = TextureSamples.Texture(device, s_low, colors);
+        using IMTLTexture output = TextureSamples.Texture(device, s_high, PixelSamples.Create(s_high.Width, s_high.Height, static _ => Vector4.Zero));
         CancellationToken token = TestContext.Current.CancellationToken;
         PassEncoder encoder = await PassEncoder.For(device).RunAsync(token);
         PixelPass spatial = new PixelPass.Upscaled(new PixelPass.Frame(), s_high, new UpscaleMethod.Spatial(UpscaleColorMode.Linear));
-        bool supported = MTLFXSpatialScalerDescriptor.SupportsDevice(device);
 
-        Fin<MPSCommandBuffer> encoded = await Expect.RunSafeAsync(encoder.Encode(spatial, new FrameTextures(input, output, [])));
-
-        if (!supported) {
-            Expect.FailedReason(encoded, MetalReason.Missing);
-            return;
-        }
-
-        using MPSCommandBuffer command = encoded.ThrowIfFail();
+        using MPSCommandBuffer command = await encoder.Encode(spatial, new FrameTextures(input, output, [])).RunAsync(token);
         _ = await PassEncoder.Completed(command).RunAsync(token);
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        Vector4[] actual = PassEncoderTests.Read(output, s_high);
+        Vector4[] actual = TextureSamples.Read(output, s_high);
         Vector4[] interiors = [
             actual[s_high.Width * (s_high.Height / 4) + s_high.Width / 4],
             actual[s_high.Width * (s_high.Height / 4) + s_high.Width * 3 / 4],
@@ -64,35 +56,27 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
     [InlineData(false)]
     [InlineData(true)]
     public async Task ResettingAUsedTemporalHistoryProducesTheSamePixelsAsAFreshHistory(bool denoised) {
+        Assert.True(denoised ? MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(host.Device) : MTLFXTemporalScalerDescriptor.SupportsDevice(host.Device));
         PixelPass depth = Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f));
         PixelPass motion = Plane(s_low, new(0f, 0f, 0f, 1f));
         PixelPass prior = Plane(s_low, new(0.75f, 0.5f, 0.25f, 1f));
-        PixelPass current = PassEncoderTests.Data(PixelSamples.Create(s_low.Width, s_low.Height, sample =>
+        PixelPass current = TextureSamples.Pass(PixelSamples.Create(s_low.Width, s_low.Height, sample =>
             sample.X < s_low.Width / 2 ? new(0.5f, 0.25f, 0.625f, 1f) : new(0.625f, 0.375f, 0.5f, 1f)), s_low).Opaque;
         PixelPass exposure = Plane(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One);
         TemporalDenoiseGuides guides = new(current, motion, Plane(s_low, new(0f, 0f, 1f, 1f)), depth, Matrix4x4.Identity, Matrix4x4.Identity);
         TemporalInputs inputs = new(new TemporalHistory(), depth, motion, Vector2.Zero, Vector2.One, DepthReversed: false, Reset: true) { Exposure = Some(exposure) };
-        bool supported = denoised ? MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(host.Device) : MTLFXTemporalScalerDescriptor.SupportsDevice(host.Device);
-
-        await (supported ? CompareResetAsync() : RefusedAsync());
-
+        CancellationToken token = TestContext.Current.CancellationToken;
         IO<PixelFrame> Render(PixelPass color, TemporalInputs history)
             => PassEncoder.Rendered(new PixelPass.Upscaled(color, s_high, denoised
                 ? new UpscaleMethod.TemporalDenoised(history, guides)
                 : new UpscaleMethod.Temporal(history)), s_high);
+        _ = await Render(prior, inputs).RunAsync(token);
+        _ = await Render(prior, inputs with { Reset = false }).RunAsync(token);
 
-        async Task CompareResetAsync() {
-            CancellationToken token = TestContext.Current.CancellationToken;
-            _ = await Render(prior, inputs).RunAsync(token);
-            _ = await Render(prior, inputs with { Reset = false }).RunAsync(token);
+        PixelFrame reset = await Render(current, inputs).RunAsync(token);
 
-            PixelFrame reset = await Render(current, inputs).RunAsync(token);
-
-            PixelFrame fresh = await Render(current, inputs with { History = new TemporalHistory() }).RunAsync(token);
-            Expect.Close(fresh.Block, reset.Block, 0.025f);
-        }
-
-        async Task RefusedAsync() => await Expect.FailReasonAsync(Render(prior, inputs), MetalReason.Missing);
+        PixelFrame fresh = await Render(current, inputs with { History = new TemporalHistory() }).RunAsync(token);
+        Expect.Close(fresh.Block, reset.Block, 0.025f);
     }
 
     [Theory]
@@ -109,20 +93,26 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
     }
 
     [Fact]
-    public Task ATemporalScaleOutsideTheDeviceRangeIsRefused() {
-        bool supported = MTLFXTemporalScalerDescriptor.SupportsDevice(host.Device);
-        PixelExtent output = supported
-            ? PixelExtent.Validated(
-                s_low.Width * ((int)float.Floor(MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(host.Device)) + 1),
-                s_low.Height).ThrowIfFail()
-            : s_high;
+    public async Task ATemporalScaleIsAcceptedUpToTheDeviceMaximumAndRefusedPastEitherDeviceLimit() {
+        Assert.True(MTLFXTemporalScalerDescriptor.SupportsDevice(host.Device));
+        float least = MTLFXTemporalScalerDescriptor.GetSupportedInputContentMinScale(host.Device);
+        int most = (int)float.Floor(MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(host.Device));
+        PixelExtent widest = PixelExtent.Validated(s_low.Width * most, s_low.Height * most).ThrowIfFail();
+        PixelExtent wider = PixelExtent.Validated(s_low.Width * (most + 1), s_low.Height * most).ThrowIfFail();
+        PixelExtent narrower = PixelExtent.Validated((int)float.Ceiling(s_low.Width * least) - 1, (int)float.Ceiling(s_low.Height * least) - 1).ThrowIfFail();
+        Vector4 teal = new(0.25f, 0.75f, 0.5f, 1f);
         PixelPass depth = Plane(s_low, new(0.5f, 0.5f, 0.5f, 1f));
         PixelPass motion = Plane(s_low, new(0f, 0f, 0f, 1f));
-        TemporalInputs inputs = new(new TemporalHistory(), depth, motion, Vector2.Zero, Vector2.One, DepthReversed: false, Reset: true);
-        PixelPass pass = new PixelPass.Upscaled(Plane(s_low, new(0.25f, 0.75f, 0.5f, 1f)), output, new UpscaleMethod.Temporal(inputs));
+        TemporalInputs inputs = new(new TemporalHistory(), depth, motion, Vector2.Zero, Vector2.One, DepthReversed: false, Reset: true) {
+            Exposure = Some(Plane(PixelExtent.Validated(1, 1).ThrowIfFail(), Vector4.One)),
+        };
+        IO<PixelFrame> Rendered(PixelExtent output) => PassEncoder.Rendered(new PixelPass.Upscaled(Plane(s_low, teal), output, new UpscaleMethod.Temporal(inputs)), output);
 
-        IO<PixelFrame> rendered = PassEncoder.Rendered(pass, output);
-        return supported ? Expect.FailReasonAsync(rendered, ImagingReason.Range) : Expect.FailReasonAsync(rendered, MetalReason.Missing);
+        PixelFrame accepted = await Rendered(widest).RunAsync(TestContext.Current.CancellationToken);
+
+        Expect.Close(teal, accepted.View.Span[widest.Height / 2, widest.Width / 2], 0.03f);
+        await Expect.FailReasonAsync(Rendered(wider), ImagingReason.Range);
+        await Expect.FailReasonAsync(Rendered(narrower), ImagingReason.Range);
     }
 
     [Fact]
@@ -130,16 +120,16 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
         PixelExtent extent = PixelExtent.Validated(8, 4).ThrowIfFail();
         Vector4 aubergine = new(0.25f, 0f, 0.75f, 1f);
         Vector4 ochre = new(0.75f, 0.5f, 0.125f, 1f);
-        PixelPass palette = PassEncoderTests.Data([aubergine, ochre], PixelExtent.Validated(2, 1).ThrowIfFail()).Opaque;
+        PixelPass palette = TextureSamples.Pass([aubergine, ochre], PixelExtent.Validated(2, 1).ThrowIfFail()).Opaque;
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static sample =>
             sample.X < sample.Y + 1 ? new(0.1875f, 0.0625f, 0.625f, 1f) : new(0.625f, 0.4375f, 0.25f, 1f));
-        PixelPass color = PassEncoderTests.Data(pixels, extent).Opaque;
+        PixelPass color = TextureSamples.Pass(pixels, extent).Opaque;
         PixelPass mapped = new PixelPass.Quantized(color, new QuantizationScheme.Palette(new PaletteSource.Mapped(palette), Dither.Off, 1f));
 
         PixelFrame actual = await PassEncoder.Rendered(mapped, extent).RunAsync(TestContext.Current.CancellationToken);
 
         Vector4[] expected = PixelSamples.Create(extent.Width, extent.Height, sample => sample.X < sample.Y + 1 ? aubergine : ochre);
-        Expect.Close(expected, MemoryMarshal.Cast<float, Vector4>(actual.Block), 0.01f);
+        Expect.Close(expected, [.. actual.View.Span], 0.01f);
     }
 
     [Theory]
@@ -147,13 +137,14 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
     [InlineData(130)]
     public async Task PaletteReductionUsesNoMoreSwatchesThanItsBudget(int swatches) {
         PixelExtent extent = PixelExtent.Validated(64, 16).ThrowIfFail();
-        PixelPass source = PassEncoderTests.Data(PixelSamples.Create(extent.Width, extent.Height, sample =>
+        PixelPass source = TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, sample =>
             new(sample.X / (float)extent.Width, sample.Y / (float)extent.Height, (sample.X + sample.Y) / (float)(extent.Width + extent.Height), 1f)), extent).Opaque;
         PixelPass reduced = new PixelPass.Quantized(source, new QuantizationScheme.Palette(new PaletteSource.Reduced(Some(swatches)), Dither.Off, 1f));
 
         PixelFrame actual = await PassEncoder.Rendered(reduced, extent).RunAsync(TestContext.Current.CancellationToken);
 
-        Assert.InRange(MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Distinct().Count(), 2, swatches);
+        Vector4[] pixels = [.. actual.View.Span];
+        Assert.InRange(pixels.Distinct().Count(), 2, swatches);
     }
 
     [Fact]
@@ -162,7 +153,7 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
 
         PixelFrame atlas = await PassEncoder.Rendered(new PixelPass.Generated(glyphs.Extent, glyphs), glyphs.Extent).RunAsync(TestContext.Current.CancellationToken);
 
-        Vector4[] pixels = MemoryMarshal.Cast<float, Vector4>(atlas.Block).ToArray();
+        Vector4[] pixels = [.. atlas.View.Span];
         Assert.All(pixels.Where((_, index) => index % glyphs.Extent.Width < glyphs.Side), static pixel => Assert.Equal(Vector4.Zero, pixel));
         Assert.Contains(pixels.Where((_, index) => index % glyphs.Extent.Width >= glyphs.Side), static pixel => pixel.W > 0.5f);
     }
@@ -181,7 +172,7 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
         Vector4 green = new(0f, 1f, 0f, 1f);
         Vector4[] colors = PixelSamples.Create(extent.Width, extent.Height, sample =>
             sample.Y < extent.Height / 2 ? new(1f, 0f, 0f, 1f) : new(0f, 0f, 1f, 1f));
-        using IMTLTexture source = PassEncoderTests.Texture(host.Device, extent, colors);
+        using IMTLTexture source = TextureSamples.Texture(host.Device, extent, colors);
         UnitRect topHalf = new(UnitPoint.Start, UnitPoint.Trailing);
 
         Vector4[] actual = viewport.Render(green, None, MTLCompareFunction.Always, blend: true,
@@ -199,7 +190,7 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
     [InlineData(MTLCompareFunction.GreaterEqual, 0.25f, false)]
     public void TheSceneDepthComparisonDecidesWhetherASheetIsVisible(MTLCompareFunction comparison, float sheetDepth, bool visible) {
         PixelExtent extent = viewport.Extent;
-        using IMTLTexture sheet = PassEncoderTests.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One));
+        using IMTLTexture sheet = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One));
         Camera camera = new(Matrix4x4.Identity, new Projection.Orthographic(extent, ViewWindow.Centered(2f, extent).ThrowIfFail()), None);
         ProjectedFrame frame = new(Matrix4x4.CreateScale(1f, 1f, -1f), camera, sheetDepth, Columns: 1, Rows: 1, SilhouetteThreshold: 0.1f);
 
@@ -212,8 +203,8 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
     [Fact]
     public void ProjectedSheetsInFrontOfTheSceneBlendInDrawingOrder() {
         PixelExtent extent = viewport.Extent;
-        using IMTLTexture first = PassEncoderTests.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, static _ => new(1f, 0f, 0f, 1f)));
-        using IMTLTexture second = PassEncoderTests.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, static _ => new(0f, 0f, 1f, 1f)));
+        using IMTLTexture first = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, static _ => new(1f, 0f, 0f, 1f)));
+        using IMTLTexture second = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, static _ => new(0f, 0f, 1f, 1f)));
         Camera camera = new(Matrix4x4.Identity, new Projection.Orthographic(extent, ViewWindow.Centered(2f, extent).ThrowIfFail()), None);
         ProjectedFrame frame = new(Matrix4x4.CreateScale(1f, 1f, -1f), camera, 0.25f, Columns: 1, Rows: 1, SilhouetteThreshold: 0.1f);
 
@@ -233,8 +224,8 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
     [InlineData(0.25f, true)]
     public void AProjectedCellIsDrawnOnlyAcrossContinuousPositiveDepth(float lowerDepth, bool visible) {
         PixelExtent extent = viewport.Extent;
-        using IMTLTexture sheet = PassEncoderTests.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One));
-        using IMTLTexture depths = PassEncoderTests.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height,
+        using IMTLTexture sheet = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.One));
+        using IMTLTexture depths = TextureSamples.Texture(host.Device, extent, PixelSamples.Create(extent.Width, extent.Height,
             sample => new Vector4(sample.Y < extent.Height / 2 ? 0.25f : lowerDepth)));
         Camera camera = new(Matrix4x4.Identity, new Projection.Orthographic(extent, ViewWindow.Centered(2f, extent).ThrowIfFail()), None);
         ProjectedFrame frame = new(Matrix4x4.CreateScale(1f, 1f, -1f), camera, 0.25f, Columns: 1, Rows: 1, SilhouetteThreshold: 0.1f);
@@ -245,7 +236,7 @@ public sealed class ScalerCoreImagePresenterTests(TestHost host, ViewportTarget 
         Assert.All(actual, pixel => Assert.Equal(visible ? Vector4.One : Vector4.Zero, pixel));
     }
 
-    private static PixelPass Plane(PixelExtent extent, Vector4 value) => PassEncoderTests.Data(PixelSamples.Create(extent.Width, extent.Height, _ => value), extent).Opaque;
+    private static PixelPass Plane(PixelExtent extent, Vector4 value) => TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => value), extent).Opaque;
 }
 
 public sealed class ViewportTarget(TestHost host) : IDisposable {
@@ -280,7 +271,7 @@ public sealed class ViewportTarget(TestHost host) : IDisposable {
         command.Commit();
         command.WaitUntilCompleted();
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        return PassEncoderTests.Read(color, Extent);
+        return TextureSamples.Read(color, Extent);
     }
 
     public void Dispose() {

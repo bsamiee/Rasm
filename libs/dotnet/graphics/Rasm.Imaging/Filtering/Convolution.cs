@@ -17,7 +17,7 @@ public closed record ImageFilter {
         public Gaussian(double sigma, WrapMode border) : this(sigma, sigma, border) { }
     }
     public sealed record Separable(ImmutableArray<double> Row, ImmutableArray<double> Column, WrapMode Border) : ImageFilter;
-    public sealed record Convolution(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
+    public sealed record Correlation(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
     public sealed record Box(int Width, int Height) : ImageFilter;
     public sealed record Integral(bool Squares) : ImageFilter;
     public sealed record Laplacian : ImageFilter;
@@ -41,7 +41,8 @@ public closed record ImageFilter {
     }
     public sealed record LocalTone(float Highlights, float Shadows, float Detail, double Cell, double Surround, Gamut Working, float BaseMix = 0.6f) : ImageFilter;
     public sealed record KuwaharaQuadrants(VaryingNumber Radius, Option<KuwaharaFinish> Finish = default) : ImageFilter;
-    public sealed record KuwaharaSectors(VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter;
+    public sealed record KuwaharaSectors(
+        VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, float Impasto, Option<KuwaharaFinish> Finish = default) : ImageFilter;
     public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
     public sealed record Canny(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter;
     public sealed record Lines(
@@ -74,8 +75,7 @@ public closed record PointSpread {
 public static class Gaussian {
     internal static double Reach(VaryingNumber radius) => double.Abs(radius.Value) * double.Max(1d, double.Abs(radius.Least));
 
-    public static Fin<int> Taps(double radius)
-        => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => 2 * (int)double.Ceiling(radius) + 1);
+    public static Fin<int> Taps(double radius) => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => 2 * (int)double.Ceiling(radius) + 1);
 
     public static Fin<ImmutableArray<double>> Kernel(double sigma, double norm = 1d)
         => (Taps(4d * sigma), Fault.Unless(norm > 0d, ImagingReason.Range, norm)).Apply((taps, _) => {
@@ -107,10 +107,12 @@ public static class Kuwahara {
             ? input
             : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaQuadrants(radius, finish)));
 
-    public static Fin<PixelPass> Sectors(PixelPass input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity, float impasto, Option<KuwaharaFinish> finish = default) {
+    public static Fin<PixelPass> Sectors(
+        PixelPass input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity, float impasto, Option<KuwaharaFinish> finish = default) {
         double stretch = 1d + eccentricity;
         return (Gaussian.Taps(Gaussian.Reach(radius) * double.Max(stretch, 1d / stretch)),
-                Fault.Unless(uniformity is >= 0d and < double.PositiveInfinity && float.IsFinite(sharpness) && stretch is > 0d and < double.PositiveInfinity && impasto is >= 0f and <= 4f,
+                Fault.Unless(uniformity is >= 0d and < double.PositiveInfinity && float.IsFinite(sharpness)
+                    && stretch is > 0d and < double.PositiveInfinity && impasto is >= 0f and <= 4f,
                     ImagingReason.Range, (uniformity, sharpness, eccentricity, impasto)))
             .Apply((span, _) => span is 1 && impasto is 0f && finish.ForAll(static paper => paper.Relief is 0f)
                 ? input

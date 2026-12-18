@@ -33,7 +33,7 @@ public sealed class FourierTests {
         PixelExtent spreadExtent = PixelExtent.Validated(5, 1).ThrowIfFail();
         Vector4[] input = PixelSamples.Create(width, extent.Height, static p => new Vector4(p.X + 1f, p.Y + 1f, 0f, 1f));
         Vector4[] taps = [new(1f), new(2f), new(4f), new(8f), new(16f)];
-        PixelPass convolved = new PixelPass.Convolved(PassEncoderTests.Data(input, extent), PassEncoderTests.Data(taps, spreadExtent), border);
+        PixelPass convolved = new PixelPass.Convolved(TextureSamples.Pass(input, extent), TextureSamples.Pass(taps, spreadExtent), border);
 
         PixelFrame actual = PassEncoder.Rendered(convolved, extent).Run();
 
@@ -48,14 +48,13 @@ public sealed class FourierTests {
         PixelExtent extent = PixelExtent.Validated(16, 12).ThrowIfFail();
         Vector4 energy = new(2f, 0.75f, 0.25f, 1f);
         Vector4[] input = PixelSamples.Create(extent.Width, extent.Height, p => p is { X: 4, Y: 7 } ? energy : Vector4.UnitW);
-        PixelPass convolved = spread.Convolved(PassEncoderTests.Data(input, extent), extent, WrapMode.Periodic).ThrowIfFail();
+        PixelPass convolved = spread.Convolved(TextureSamples.Pass(input, extent), extent, WrapMode.Periodic).ThrowIfFail();
 
         PixelFrame actual = PassEncoder.Rendered(convolved, extent).Run();
 
-        Vector3 total = Enumerable.Range(0, extent.Height)
-            .SelectMany(y => actual.View.Span.GetRowSpan(y).ToArray())
-            .Aggregate(Vector3.Zero, static (sum, pixel) => sum + pixel.AsVector3());
-        Expect.Close(energy.AsVector3(), total, 0.01, static (expected, got) => Vector3.Distance(expected, got));
+        Vector4[] texels = [.. actual.View.Span];
+        Vector3 total = texels.Aggregate(Vector3.Zero, static (sum, pixel) => sum + pixel.AsVector3());
+        Expect.Close(energy.AsVector3(), total, 0.01);
         Assert.InRange(actual.View.Span[7, 4].X, 0f, 0.99f * energy.X);
     }
 
@@ -79,8 +78,8 @@ public sealed class FourierTests {
 
         PixelFrame actual = PassEncoder.Rendered(field, extent).Run();
 
-        float[] levels = [.. Enumerable.Range(0, extent.Height)
-            .SelectMany(y => actual.View.Span.GetRowSpan(y).ToArray()).Select(static pixel => pixel.X)];
+        Vector4[] texels = [.. actual.View.Span];
+        float[] levels = [.. texels.Select(static pixel => pixel.X)];
         Assert.Equal(zeroCount, levels.Count(static level => level is 0f));
         Assert.Equal(1f, levels.Max(), 1e-5f);
     }

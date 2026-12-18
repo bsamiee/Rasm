@@ -30,7 +30,7 @@ public class SortingBenchmarks : FramePassBenchmarks {
 
     private protected override PixelExtent Output => Regime is SortingRegime.TailQuantiles or SortingRegime.InteriorQuantiles ? s_bounds : Extent;
 
-    private protected override Option<int> ExpectedStages
+    private protected override int ExpectedStages
         => Regime switch {
             SortingRegime.HorizontalSpans => 2,
             SortingRegime.VerticalSpans => 4,
@@ -39,14 +39,16 @@ public class SortingBenchmarks : FramePassBenchmarks {
 
     private protected override PixelPass PassAt(int slot)
         => Regime switch {
-            SortingRegime.HorizontalSpans => SortDirection.Right.Sorted(new PixelPass.Frame(), SortMetric.Luma, GradingStyle.Linear, Gamut.Acescg, 0f, 1f),
-            SortingRegime.VerticalSpans => SortDirection.Down.Sorted(new PixelPass.Frame(), SortMetric.Luma, GradingStyle.Linear, Gamut.Acescg, 0f, 1f),
+            SortingRegime.HorizontalSpans => Spans(SortDirection.Right),
+            SortingRegime.VerticalSpans => Spans(SortDirection.Down),
             SortingRegime.TailQuantiles => new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Percentiles(0.00005f, 0.99995f, Gamut.Acescg)),
             SortingRegime.InteriorQuantiles => new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Percentiles(0.01f, 0.99f, Gamut.Acescg)),
         };
 
     [Benchmark]
     public MTLCommandBufferStatus Sort() => SubmitNextFrame();
+
+    private static PixelPass Spans(SortDirection direction) => direction.Sorted(new PixelPass.Frame(), SortMetric.Luma, GradingStyle.Linear, Gamut.Acescg, 0f, 1f);
 
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels)
         => DigestValidator.Require(nameof(Sort), Regime switch {
@@ -56,27 +58,44 @@ public class SortingBenchmarks : FramePassBenchmarks {
             SortingRegime.InteriorQuantiles => QuantilesMatched(frame, pixels, 0.01f, 0.99f),
         });
 
+    private static double Luminance(Vector4 pixel) {
+        Vector3 weights = Gamut.Acescg.Luminance;
+        return ((double)pixel.X * weights.X + (double)pixel.Y * weights.Y + (double)pixel.Z * weights.Z) / pixel.W;
+    }
+
+    private static double Rounding(Vector4 pixel) {
+        double operations = 4d * (float.BitIncrement(1f) - 1d) / 2d;
+        return Luminance(Vector4.Abs(pixel)) * operations / (1d - operations);
+    }
+
     private bool SpansConserved(FrameTextures frame, Vector4[] pixels, SortDirection direction) {
         Vector4[] source = ReadPixels(frame.Read);
         (int rows, int length, int stride) = direction.Transposed ? (Extent.Width, Extent.Height, Extent.Width) : (Extent.Height, Extent.Width, 1);
-        return !source.AsSpan().SequenceEqual(pixels) && new[] { 0, rows / 2, rows - 1 }.All(row => {
+        return !source.AsSpan().SequenceEqual(pixels) && Enumerable.Range(0, source.Length).All(index => {
+            Vector4 before = source[index];
+            Vector4 after = pixels[index];
+            bool start = direction.Transposed ? index < stride : index % length is 0;
+            Vector4 left = start ? after : pixels[index - stride];
+            return Luminance(before) - Rounding(before) > 1d || Luminance(before) + Rounding(before) < 0d
+                ? before == after
+                : Luminance(left) + Rounding(left) > 1d || Luminance(after) < Rounding(after)
+                    || Luminance(left) - Rounding(left) <= Luminance(after) + Rounding(after);
+        }) && new[] { 0, rows / 2, rows - 1 }.All(row => {
             int start = direction.Transposed ? row : row * length;
             return Ordered(source).SequenceEqual(Ordered(pixels));
 
-            IEnumerable<Vector4> Ordered(Vector4[] plane)
-                => Enumerable.Range(0, length).Select(index => plane[start + index * stride]).OrderBy(static pixel => (pixel.X, pixel.Y, pixel.Z, pixel.W));
+            IEnumerable<Vector4> Ordered(Vector4[] plane) => Enumerable.Range(0, length).Select(index => plane[start + index * stride]).OrderBy(static pixel => (pixel.X, pixel.Y, pixel.Z, pixel.W));
         });
     }
 
     private static bool QuantilesMatched(FrameTextures frame, Vector4[] pixels, float low, float high) {
         Vector4[] source = ReadPixels(frame.Read);
-        Vector3 weights = Gamut.Acescg.Luminance;
-        float[] levels = [.. source.Select(pixel => Vector3.Dot(weights, pixel.AsVector3() / pixel.W))];
-        System.Array.Sort(levels);
-        int count = levels.Length;
-        float expectedLow = levels[(int)long.Clamp((long)double.Ceiling(count * (double)low) - 1L, 0L, count - 1L)];
-        float expectedHigh = levels[(int)long.Clamp((long)double.Ceiling(count * (double)high) - 1L, 0L, count - 1L)];
-        return pixels.Length is 2 && pixels[0].W == count && pixels[0].X <= pixels[1].X
-            && float.Abs(pixels[0].X - expectedLow) <= 1e-3f && float.Abs(pixels[1].X - expectedHigh) <= 1e-3f;
+        double[] levels = [.. source.Select(Luminance).Order()];
+        double rounding = source.Max(Rounding);
+        return Matches(pixels[0], low) && Matches(pixels[1], high);
+
+        bool Matches(Vector4 pixel, float rank)
+            => pixel.W == levels.Length && pixel.X == pixel.Y && pixel.X == pixel.Z
+                && double.Abs(pixel.X - levels[(int)double.Ceiling(levels.Length * (double)rank) - 1]) <= rounding;
     }
 }

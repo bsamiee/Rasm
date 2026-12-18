@@ -29,8 +29,8 @@ public sealed record ChartFit {
            let solved = factored.Solve(Rows(target))
            let decomposed = solved.Svd(computeVectors: false)
            from full in Fault.Unless(decomposed.Rank is 3, ImagingReason.Degenerate, decomposed.Rank)
+           from finite in Fault.Unless(solved.ForAll(static value => float.IsFinite((float)value)), ImagingReason.Range, decomposed.L2Norm)
            let transform = Matrix4x4.Create(Row(solved, 0), Row(solved, 1), Row(solved, 2), Vector4.UnitW)
-           from finite in Fault.Unless(float.IsNormal(transform.GetDeterminant()), ImagingReason.Degenerate, transform)
            let neutrals = (Source: Neutral(source), Target: Neutral(target))
            let exposure = neutrals.Target / neutrals.Source
            select new ChartFit(new(transform, 0f), decomposed.ConditionNumber,

@@ -45,7 +45,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Fixtures" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
-        <Compile Include="../Plates.cs" Link="Plates.cs" />
+        <Compile Include="../../../../support/dotnet/Imaging/Plates.cs" Link="Plates.cs" />
         <Compile Include="../../../../support/dotnet/Rasm.Testing/PixelSamples.cs" Link="PixelSamples.cs" />
     </ItemGroup>
 

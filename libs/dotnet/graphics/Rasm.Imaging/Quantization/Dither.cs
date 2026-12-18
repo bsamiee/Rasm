@@ -85,7 +85,7 @@ public sealed record DiffusionKernel {
         float[] scaled = GC.AllocateUninitializedArray<float>(weights.Length);
         TensorPrimitives.ConvertSaturating(weights, scaled.AsSpan());
         TensorPrimitives.Divide(scaled.AsSpan(), divisor, scaled.AsSpan());
-        return new(new(scaled, rows, weights.Length / rows), offset);
+        return Validated(new(scaled, rows, weights.Length / rows), offset).ThrowIfFail();
     }
 }
 

@@ -26,7 +26,8 @@ public abstract class FramePassBenchmarks {
     private protected virtual Seq<PixelPass.Measured> Readings => [];
     private protected virtual bool ReusesSource => false;
     private protected virtual bool Approximate => false;
-    private protected virtual Option<int> ExpectedStages => None;
+    private protected abstract int ExpectedStages { get; }
+    private protected virtual Option<PixelPass> Equivalent(int slot) => None;
     private protected abstract PixelPass PassAt(int slot);
 
     private protected virtual FramePixels Source(uint seed) => Plates.Frame(Extent, new PixelContent.Colors(AlphaConvention.Straight), seed);
@@ -56,9 +57,9 @@ public abstract class FramePassBenchmarks {
             PassEncoder encoder = use(PassEncoder.For(device)).Run(scope);
             _encoder = encoder;
             IMTLTexture Upload(PixelFrame frame) => use(IO.lift(() => encoder.Textures.Uploaded(frame))).Run(scope);
-            IMTLTexture AllocateTarget() {
+            IMTLTexture AllocateTarget(MTLPixelFormat format) {
                 using MTLTextureDescriptor destination = TexturePool.Described(Output, 1, MTLStorageMode.Shared);
-                destination.PixelFormat = TargetFormat;
+                destination.PixelFormat = format;
                 return use(IO.lift(() => encoder.Textures.Allocated(destination))).Run(scope);
             }
 
@@ -77,7 +78,7 @@ public abstract class FramePassBenchmarks {
             _frames = [.. Enumerable.Range(0, RingDepth).Select(index => {
                 (IMTLTexture read, UInt128 digest, FrozenDictionary<GuideRole, IMTLTexture> guides, FrozenDictionary<GuideRole, UInt128> guideDigests) =
                     shared.IfNone(() => PreparedSource(DeterministicLcg.DefaultSeed + (uint)index));
-                return new FrameTextures(read, AllocateTarget(), guides) { Content = digest, GuideContents = guideDigests };
+                return new FrameTextures(read, AllocateTarget(TargetFormat), guides) { Content = digest, GuideContents = guideDigests };
             })];
 
             _ = toSeq(_frames).Iter(_ => ignore(SubmitNextFrame()));
@@ -95,10 +96,23 @@ public abstract class FramePassBenchmarks {
                 using MPSCommandBuffer buffer = encoder.Encode(_passes[slot], _frames[slot], readings: _readings).Run();
                 PassEncoder.Completed(buffer).Run();
                 MetalGpuDiagnoser.ExpectCommandBuffers();
-                _ = ExpectedStages.Iter(expected => DigestValidator.RequireEqual(nameof(ExpectedStages), expected, Volatile.Read(ref observedStages)));
+                DigestValidator.RequireEqual(nameof(ExpectedStages), ExpectedStages, Volatile.Read(ref observedStages));
                 DigestValidator.Require(nameof(Readings), _readings.IsEmpty || PassEncoder.Measured(buffer).ThrowIfFail().Count == _readings.Count);
                 Vector4[] pixels = ReadPixels(_frames[slot].Write);
                 RequireResult(_frames[slot], pixels);
+                _ = Equivalent(slot).Iter(reference => {
+                    FrameTextures twin = _frames[slot] with { Write = AllocateTarget(MTLPixelFormat.RGBA32Float) };
+                    using MPSCommandBuffer check = encoder.Encode(reference, twin).Run();
+                    PassEncoder.Completed(check).Run();
+                    MetalGpuDiagnoser.ExpectCommandBuffers();
+                    Vector4[] expected = ReadPixels(twin.Write);
+                    DigestValidator.Require(nameof(Equivalent), TargetFormat is MTLPixelFormat.RGBA16Float
+                        ? Enumerable.Range(0, pixels.Length).All(index => {
+                            Vector4 value = expected[index];
+                            return pixels[index] == new Vector4((float)(Half)value.X, (float)(Half)value.Y, (float)(Half)value.Z, (float)(Half)value.W);
+                        })
+                        : pixels.AsSpan().SequenceEqual(expected));
+                });
                 return (Plates.Digest(nameof(SubmitNextFrame), pixels), Approximate ? Some<ImmutableArray<Vector4>>([.. pixels]) : None);
             })];
             DigestValidator.RequireEqual(nameof(SubmitNextFrame), _frames.Length, _expected.DistinctBy(static frame => frame.Digest).Count());
@@ -135,19 +149,18 @@ public abstract class FramePassBenchmarks {
             Vector4[] pixels = ReadPixels(entry.Item.Write);
             (ulong digest, Option<ImmutableArray<Vector4>> reference) = _expected[entry.Index];
             ulong actual = Plates.Digest(nameof(SubmitNextFrame), pixels);
-            DigestValidator.Require(nameof(SubmitNextFrame), reference.Case is ImmutableArray<Vector4> before
-                ? before.Zip(pixels, static (prior, current) => {
+            DigestValidator.Require(nameof(SubmitNextFrame), reference.Match(
+                Some: before => before.Zip(pixels, static (prior, current) => {
                     Vector3 error = Vector3.Abs(prior.AsVector3() - current.AsVector3()) / Vector3.Max(Vector3.One, Vector3.Abs(prior.AsVector3()));
                     return prior.W == current.W && float.Max(error.X, float.Max(error.Y, error.Z)) <= 1e-5f;
-                }).All(static close => close)
-                : actual == digest);
+                }).All(static close => close),
+                None: () => actual == digest));
         });
     }
 
     // --- [VERIFICATION]
 
-    private protected virtual void RequireResult(FrameTextures frame, Vector4[] pixels)
-        => DigestValidator.Require(nameof(SubmitNextFrame), !pixels.AsSpan().SequenceEqual(ReadPixels(frame.Read)));
+    private protected virtual void RequireResult(FrameTextures frame, Vector4[] pixels) => DigestValidator.Require(nameof(SubmitNextFrame), !pixels.AsSpan().SequenceEqual(ReadPixels(frame.Read)));
 
     private protected static Vector4[] ReadPixels(IMTLTexture texture) {
         int count = checked((int)(texture.Width * texture.Height));

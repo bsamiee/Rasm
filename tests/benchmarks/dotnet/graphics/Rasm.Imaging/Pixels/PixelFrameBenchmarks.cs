@@ -60,23 +60,23 @@ public class PixelFrameBenchmarks {
     }
 
     [GlobalCleanup(Target = nameof(Copy))]
-    public void VerifyCanvas() => DigestValidator.RequireEqual(nameof(Copy), _canvasExpected, DigestValidator.HashSpan<Vector4>(_canvas));
+    public void VerifyCanvas() => DigestValidator.RequireEqual(nameof(Copy), _canvasExpected, DigestValidator.HashSpan(_canvas));
 
     // --- [SAMPLES]
 
     private float[] _samples = [];
     private ulong _samplesExpected;
 
-    [GlobalSetup(Target = nameof(Flatten))]
+    [GlobalSetup(Target = nameof(Samples))]
     public void PrepareSamples() {
         (PixelExtent extent, Point origin, PixelExtent size, Vector4[] pixels, PixelFrame frame) = BuildFrame();
         _frame = frame;
         _samples = new float[3 * extent.Width * extent.Height];
         _samples.AsSpan().Fill(float.NaN);
-        _ = Flatten();
+        _ = Samples();
         (Func<float, float> light, Func<float, float> signal) = ColorEncoding.Srgb.Transfer.Response
             .IfNone(static () => throw new InvalidOperationException("sRGB transfer response is unavailable."));
-        DigestValidator.Require(nameof(Flatten), !_samples.AsSpan().ContainsAnyExceptInRange(float.MinValue, float.MaxValue)
+        DigestValidator.Require(nameof(Samples), !_samples.AsSpan().ContainsAnyExceptInRange(float.MinValue, float.MaxValue)
             && _samples.AsSpan().ContainsAnyExcept(_samples[0])
             && Enumerable.Range(0, extent.Width * extent.Height).All(index => {
                 (int y, int x) = int.DivRem(index, extent.Width);
@@ -87,17 +87,17 @@ public class PixelFrameBenchmarks {
                 int offset = 3 * index;
                 return _samples[offset] == expected.X && _samples[offset + 1] == expected.Y && _samples[offset + 2] == expected.Z;
             }));
-        _samplesExpected = DigestValidator.RequireNonZeroDigest(nameof(Flatten), DigestValidator.HashSpan<float>(_samples));
+        _samplesExpected = DigestValidator.RequireNonZeroDigest(nameof(Samples), DigestValidator.HashSpan(_samples));
     }
 
     [Benchmark]
-    public float[] Flatten() {
+    public float[] Samples() {
         PixelFrame frame = DigestValidator.Required(_frame);
         int rowWidth = 3 * frame.Extent.Width;
-        _ = Parallel.For(0, frame.Extent.Height, y => frame.Samples(y, _samples.AsSpan(y * rowWidth, rowWidth)));
+        _ = Range(0, frame.Extent.Height).Iter(y => frame.Samples(y, _samples.AsSpan(y * rowWidth, rowWidth)));
         return _samples;
     }
 
-    [GlobalCleanup(Target = nameof(Flatten))]
-    public void VerifySamples() => DigestValidator.RequireEqual(nameof(Flatten), _samplesExpected, DigestValidator.HashSpan<float>(_samples));
+    [GlobalCleanup(Target = nameof(Samples))]
+    public void VerifySamples() => DigestValidator.RequireEqual(nameof(Samples), _samplesExpected, DigestValidator.HashSpan(_samples));
 }

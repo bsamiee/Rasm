@@ -58,8 +58,7 @@ public closed record EffectResult {
 
     public static implicit operator EffectResult(PixelPass pass) => new Picture(pass);
 
-    public static Option<EffectResult> Graded(PixelPass input, Option<ColorTransform> transform)
-        => transform.Map(EffectResult (grade) => new Picture(new PixelPass.Point(input, grade)));
+    public static Option<EffectResult> Graded(PixelPass input, Option<ColorTransform> transform) => transform.Map(EffectResult (grade) => new Picture(new PixelPass.Point(input, grade)));
 
     internal Fin<PixelPass> Joined(PixelPass input, Effect effect, EffectContext context)
         => effect.Where.Masks(input, context).Bind(masks => this switch {
@@ -192,7 +191,8 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
 
     public abstract Effect First { get; }
 
-    public virtual Seq<Effect> Around(Effect effect, int count) => Main.IfNone(static () => Property.Of(static (Effect held) => held.Mix)).Across(effect, count);
+    public virtual Seq<Effect> Around(Effect effect, int count)
+        => Main.IfNone(static () => Property.Of(static (Effect held) => held.Mix, static (held, mix) => held with { Mix = mix })).Across(effect, count);
 
     public static EffectKind<T> Of<T>(Guid id, EffectStage stage, EffectFamily family, Option<Property<Effect>> main = default) where T : class, IEffect<T>
         => new(id, stage, family, T.Default) { Main = main };
@@ -250,7 +250,14 @@ public abstract record Effect(Guid Id) : IDomains<Effect> {
     public Coverage Where { get; init; } = Coverage.Whole;
     public Seq<Motion> Motions { get; init; }
 
-    public Effect Replacing(Effect held) => this with { Id = held.Id, On = held.On, Mix = held.Mix, Where = held.Where.Layers.IsEmpty ? Where : held.Where };
+    public Effect Replacing(Effect held)
+        => this with {
+            Id = held.Id,
+            On = held.On,
+            Mix = held.Mix,
+            Blend = held.Blend == BlendingMode.Normal ? Blend : held.Blend,
+            Where = held.Where.Layers.IsEmpty ? Where : held.Where,
+        };
 
     public bool Plain => Blend == BlendingMode.Normal && Where.Layers.IsEmpty && Motions.IsEmpty;
     public bool Runs => On && Mix is not 0f;

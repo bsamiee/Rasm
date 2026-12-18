@@ -30,8 +30,7 @@ public sealed partial class VideoStandard {
 
     public static Transfer Encoding(EffectContext context) => context.Formed ? new Transfer.Linear() : context.Display.Encoding.Transfer;
 
-    public Fin<PixelPass> Decomposed(PixelPass input, EffectContext context, Func<PixelPass, Fin<PixelPass>> planes)
-        => VideoSignal.Decomposed(input, Ybr, Encoding(context), planes);
+    public Fin<PixelPass> Decomposed(PixelPass input, EffectContext context, Func<PixelPass, Fin<PixelPass>> planes) => VideoSignal.Decomposed(input, Ybr, Encoding(context), planes);
 }
 
 [ValueObject<int>(
@@ -40,8 +39,7 @@ public sealed partial class VideoStandard {
     MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class ScanLines {
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int value)
-        => validationError = value >= 1 ? null : Fault.Of(ImagingReason.Range, value);
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref int value) => validationError = value >= 1 ? null : Fault.Of(ImagingReason.Range, value);
 }
 
 public sealed record PixelSort(
@@ -66,12 +64,13 @@ public sealed record PixelSort(
 }
 
 public sealed record CodecDamage(
-    [property: Range(1, 100)] int Quality,
+    int Quality,
     [property: Description("Color layout the codec stores, chroma subsampling among them")] JpegColor ColorType,
     [property: Description("Times the picture passes through the codec, 0 resizing it to its coded size alone")] int Generations = 1) : IEffect<CodecDamage>,
     IDomains<CodecDamage> {
     public static Seq<DomainRule<CodecDamage>> Domains { get; } = [
-        DomainRule.Of(static (CodecDamage state) => state.Quality, static _ => Scale.Count.Within(1d, 100d) with { Usual = Some((5d, 95d)) }),
+        DomainRule.Of(static (CodecDamage state) => state.Quality, static _ => RasterCodec.Jpeg.Qualities with { Usual = Some((5d, 95d)) }),
+        DomainRule.Of(static (CodecDamage state) => state.Generations, static _ => Scale.Count.Above(0d)),
     ];
 
     public static CodecDamage Default { get; } = new(75, JpegColor.Ratio420);
@@ -84,8 +83,9 @@ public sealed record CodecDamage(
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (Coded.Traverse(lines => PixelExtent.Validated(
                     int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As(),
-                RasterCodec.Jpeg.Validated(Quality, ColorType))
-            .Apply((size, codec) => Some<EffectResult>(new PixelPass.Quantized(input, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context)))))
+                RasterCodec.Jpeg.Validated(Quality, ColorType),
+                Fault.Unless(Generations >= 0, ImagingReason.Range, Generations))
+            .Apply((size, codec, _) => Some<EffectResult>(new PixelPass.Quantized(input, new QuantizationScheme.Jpeg(codec, Generations, size, VideoStandard.Encoding(context)))))
             .As();
 }
 
@@ -264,8 +264,7 @@ public sealed record AnalogChroma(
     [Description("Chroma bandwidth at −3 dB, used when no blur length is set")]
     public Option<Frequency> Cutoff { get; init; }
 
-    public bool Filters(PixelExtent extent)
-        => Cutoff.IsSome || Bandwidth.IsSome || Vertical.IsSome || Pitch.Exists(pitch => pitch.Pixels(extent) > 1d) || Delay is not 0f || CrossColor is not 0f;
+    public bool Filters(PixelExtent extent) => Cutoff.IsSome || Bandwidth.IsSome || Vertical.IsSome || Pitch.Exists(pitch => pitch.Pixels(extent) > 1d) || Delay is not 0f || CrossColor is not 0f;
 }
 
 public sealed record AnalogNoise(
@@ -424,8 +423,7 @@ public sealed record AnalogVideo(
     private static Fin<PixelPass> Rows(PixelPass plane, Fin<ImmutableArray<double>> taps)
         => taps.Map(PixelPass (kernel) => new PixelPass.Filtered(plane, new ImageFilter.Separable(kernel, [1d], WrapMode.Clamp)));
 
-    private static PixelPass.Filtered Derivative(PixelPass plane, ImmutableArray<float> weights)
-        => new(plane, new ImageFilter.Convolution(weights.Length, 1, weights, WrapMode.Clamp));
+    private static PixelPass.Filtered Derivative(PixelPass plane, ImmutableArray<float> weights) => new(plane, new ImageFilter.Correlation(weights.Length, 1, weights, WrapMode.Clamp));
 
     private static PixelPass Added(PixelPass plane, PixelPass other, float weight)
         => BlendingMode.Add.Composite(plane.Opaque, new PixelPass.Point(other.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(new Vector3(weight)))),

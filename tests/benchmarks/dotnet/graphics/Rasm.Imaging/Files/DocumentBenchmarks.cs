@@ -18,7 +18,7 @@ public enum DocumentDepth {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public class DocumentBenchmarks : CodecBenchmarks {
+public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.Document> {
 
     // --- [INPUT]
 
@@ -48,53 +48,22 @@ public class DocumentBenchmarks : CodecBenchmarks {
         }
     }
 
-    // --- [WRITING]
-
-    [GlobalSetup(Target = nameof(Write))]
-    public void PrepareWrite() => PrepareStream(nameof(Write));
-
     [Benchmark]
-    public long Write() => WriteStream();
+    public override ImageFile.Document Read() => ImageFile.Document.Read(SavedPath).Run();
 
-    [GlobalCleanup(Target = nameof(Write))]
-    public void VerifyWrite() => VerifyStream(nameof(Write));
+    // --- [VERIFICATION]
 
-    // --- [READING]
+    private protected override void Validate(ImageFile.Document image, ImageFile.Document decoded)
+        => DigestValidator.Require(nameof(Read), decoded.Depth == image.Depth && Holds(image.Merged, decoded.Merged, image.Depth)
+            && decoded.Layers.Count == image.Layers.Count && image.Layers.Zip(decoded.Layers).ForAll(pair =>
+                pair is (DocumentLayer.Raster source, DocumentLayer.Raster stored)
+                && string.Equals(source.Name, stored.Name, StringComparison.Ordinal) && source.Visible == stored.Visible
+                && source.Mode == stored.Mode && source.Opacity == stored.Opacity
+                && Holds(source.Frame, stored.Frame, image.Depth)
+                && source.Mask.Match(Some: mask => stored.Mask.Exists(plane => Holds(mask, plane, image.Depth, mask: true)), None: () => stored.Mask.IsNone)));
 
-    private ulong _expected;
-
-    [GlobalSetup(Target = nameof(Read))]
-    public void PrepareRead() {
-        ImageFile.Document document = Image;
-        try {
-            Save(document, string.Create(CultureInfo.InvariantCulture, $"layered-{Depth}-{Layers}.tif"));
-            ImageFile.Document loaded = Read();
-            DigestValidator.RequireEqual(nameof(Read), document.Depth, loaded.Depth);
-            DigestValidator.RequireEqual(nameof(Read), Layers, loaded.Layers.Count);
-            DigestValidator.RequireEqual(nameof(Read), Plates.Extent(Size), loaded.Merged.Size);
-            DigestValidator.Require(nameof(Read),
-                loaded.Layers.Index().All(static entry => entry.Item is DocumentLayer.Raster raster && raster.Mask.IsSome == (entry.Index > 0)));
-            _expected = DocumentDigest(loaded);
-        } catch {
-            Dispose();
-            throw;
-        }
-    }
-
-    [Benchmark]
-    public ImageFile.Document Read() => ImageFile.Document.Read(SavedPath).Run();
-
-    [GlobalCleanup(Target = nameof(Read))]
-    public void VerifyRead() {
-        try {
-            DigestValidator.RequireEqual(nameof(Read), _expected, DocumentDigest(Read()));
-        } finally {
-            Dispose();
-        }
-    }
-
-    private static ulong DocumentDigest(ImageFile.Document document)
-        => DigestValidator.RequireNonZeroDigest(nameof(Read), DigestValidator.HashSpan<ulong>([
+    private protected override ulong Digest(ImageFile.Document document)
+        => DigestValidator.RequireNonZeroDigest(nameof(Read), DigestValidator.HashSpan([
             DigestValidator.HashSpan(document.Merged.Block),
             .. toSeq(document.Layers.OfType<DocumentLayer.Raster>()).Bind(static raster =>
                 DigestValidator.HashSpan(raster.Frame.Block).Cons(raster.Mask.Map(static mask => DigestValidator.HashSpan(mask.Block)).ToSeq())),

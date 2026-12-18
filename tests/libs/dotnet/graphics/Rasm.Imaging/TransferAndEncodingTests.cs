@@ -3,6 +3,7 @@ using System.Text.Json;
 using Rasm.Imaging.Color;
 using Rasm.Testing;
 using SixLabors.ImageSharp.Metadata.Profiles.Cicp;
+using SixLabors.ImageSharp.Metadata.Profiles.Icc;
 using Wacton.Unicolour;
 using Xunit;
 
@@ -30,6 +31,8 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
         { "gamma:NaN", ImagingReason.Range },
         { "pq:0:1000", ImagingReason.Range },
         { "hlg:100:Infinity", ImagingReason.Range },
+        { "gamma:2.4:0.055:1", ImagingReason.Malformed },
+        { "pq:100:1000:0:0.5:1", ImagingReason.Malformed },
     };
 
     [Theory]
@@ -81,6 +84,20 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
                 Assert.InRange(rgb[1], green - 2, green + 2);
                 Assert.InRange(rgb[2], blue - 2, blue + 2);
             });
+    }
+
+    [Theory]
+    [InlineData(1d, 0d, 0d, 0.65d, 0.32d)]
+    [InlineData(0d, 1d, 0d, 0.28d, 0.62d)]
+    [InlineData(0d, 0d, 1d, 0.14d, 0.05d)]
+    public void ACustomGamutReadsBackFromItsOwnIccProfileAtItsStatedPrimaries(double red, double green, double blue, double x, double y) {
+        Gamut stated = Gamut.Of(new(0.65d, 0.32d), new(0.28d, 0.62d), new(0.14d, 0.05d), XyzConfiguration.D65.WhitePoint).ThrowIfFail();
+        IccProfile profile = new ColorEncoding(stated, Transfer.Gamma.Rec1886).Icc().IfNone(static () => throw new InvalidOperationException("Expected an ICC profile"));
+        ColorEncoding read = ColorEncoding.Of(profile).IfNone(static () => throw new InvalidOperationException("Expected the profile to decode"));
+        Chromaticity primary = new Unicolour(read.Gamut.Configuration, ColourSpace.RgbLinear, red, green, blue).Chromaticity;
+
+        Assert.Equal(Transfer.Gamma.Rec1886, read.Transfer);
+        Expect.Close(new Vector2((float)x, (float)y), new Vector2((float)primary.X, (float)primary.Y), 2e-4);
     }
 
     public static TheoryData<float, float> IccOutOfRange { get; } = new() {

@@ -13,8 +13,6 @@ using Xunit;
 namespace Rasm.Imaging.Tests;
 
 public sealed class LutFormatTests(Fixtures fixtures) {
-    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
-
     [Fact]
     public async Task AShapedCubeReadsItsOwnDomainForEachStage() {
         string path = await fixtures.PathAsync("shaped" + LutFormat.Cube.Extension.ToUpperInvariant());
@@ -61,8 +59,7 @@ public sealed class LutFormatTests(Fixtures fixtures) {
 
     [Theory]
     [MemberData(nameof(InvalidCubeRows), DisableDiscoveryEnumeration = true)]
-    public void CubeRefusesAmbiguousOrIncompleteTableDeclarations(string file, ImagingReason reason)
-        => Expect.FailedReason(LutFormat.Cube.Decode(Encoding.UTF8.GetBytes(file)), reason);
+    public void CubeRefusesAmbiguousOrIncompleteTableDeclarations(string file, ImagingReason reason) => Expect.FailedReason(LutFormat.Cube.Decode(Encoding.UTF8.GetBytes(file)), reason);
 
     [Fact]
     public void Spi1dReadsBothStoredComponentsWithoutRepeatingThemIntoBlue() {
@@ -163,6 +160,21 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         Expect.Close([256f / 1023f, 256f / 1023f, 256f / 1023f], shaper.Data.Slice(6, 3), 1e-6f);
     }
 
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void AutodeskMeshOfTwoOrThreeEntriesReadsItsShaperRowApartFromTheLattice(int size) {
+        int[] codes = [.. Enumerable.Range(0, size).Select(level => (int)double.Round(level * 1023d / (size - 1)))];
+        string text = string.Join('\n', (from red in codes from green in codes from blue in codes
+                                         select string.Create(CultureInfo.InvariantCulture, $"{red} {green} {blue}")).Prepend(string.Join(' ', codes)));
+
+        ColorTransform decoded = LutFormat.Autodesk.Decode(Encoding.UTF8.GetBytes(text)).ThrowIfFail();
+
+        Lut3D lattice = Assert.IsType<ColorTransform.Cube>(Assert.Single(decoded.Steps)).Lattice;
+        Assert.Equal(size, lattice.Size);
+        Expect.Close([.. from blue in codes from green in codes from red in codes from code in new[] { red, green, blue } select code / 1023f], lattice.Data, 1e-6f);
+    }
+
     [Fact]
     public async Task SquareLookupImageReopensAsARedFastestVolume() {
         using Image<Rgb24> image = new(8, 8);
@@ -209,7 +221,8 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         samples[^1] = outside;
         Lut3D lattice = Lut3D.From(2, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
 
-        _ = Expect.FailedReason(LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), s_metadata),
+        _ = Expect.FailedReason(
+            LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), MetadataSamples.Studio),
             ImagingReason.Unsupported);
     }
 
@@ -218,7 +231,7 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         float[] samples = [2f, 1f, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         Lut3D lattice = Lut3D.From(2, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
         await using MemoryStream stream = new();
-        await LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), s_metadata)
+        await LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), MetadataSamples.Studio)
             .ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
 
         byte[] file = stream.ToArray();
@@ -247,4 +260,31 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         toSeq(words).Iter(word => BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(word.Offset), word.Value));
         return file;
     }
+
+    [Fact]
+    public void SpiMatrixRefusesARowItCannotReadAtItsLine()
+        => Assert.Equal(Some(2), Expect.FailedReason(LutFormat.SpiMatrix.Decode("""
+            1 0 0 0
+            0 1-2 0 5
+            0 0 1 0
+            """u8.ToArray()), ImagingReason.Malformed).Index);
+
+    [Fact]
+    public void SpiMatrixRefusesAFourthRow()
+        => _ = Expect.FailedReason(LutFormat.SpiMatrix.Decode("""
+            1 0 0 0
+            0 1 0 0
+            0 0 1 0
+            0 0 0 1
+            """u8.ToArray()), ImagingReason.Miscounted);
+
+    [Theory]
+    [InlineData("\n", "\n")]
+    [InlineData("\r", "\r")]
+    [InlineData("\r\n", "\r\n")]
+    [InlineData("\r\n", "\r")]
+    [InlineData("\r", "\r\n")]
+    public void AMalformedLineIsNumberedAcrossEveryBreakConvention(string first, string second)
+        => Assert.Equal(Some(3), Expect.FailedReason(LutFormat.Cube.Decode(Encoding.UTF8.GetBytes($"TITLE \"t\"{first}LUT_3D_SIZE 2{second}BOGUS 1{second}")),
+            ImagingReason.Malformed).Index);
 }

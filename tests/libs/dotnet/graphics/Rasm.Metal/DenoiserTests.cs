@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -30,18 +29,19 @@ public sealed class DenoiserTests(TestHost host) {
             sample.X < extent.Width / 2 ? new(0.25f, 0.625f, 0.875f, 1f) : new(0.875f, 0.25f, 0.375f, 1f));
         Vector4[] normals = PixelSamples.Create(extent.Width, extent.Height, sample =>
             sample.X < extent.Width / 2 ? new(0f, 0f, 1f, 1f) : new(0.6f, 0f, 0.8f, 1f));
-        DenoiseGuides guides = new(PassEncoderTests.Data(albedo, extent), Some(PassEncoderTests.Data(normals, extent)), Clean: true);
+        DenoiseGuides guides = new(TextureSamples.Pass(albedo, extent), Some(TextureSamples.Pass(normals, extent)), Clean: true);
         DenoiseFilter.Beauty beauty = new(Some(guides));
         const DenoiseQuality Quality = DenoiseQuality.High;
         using IMTLCommandQueue? queue = host.Device.CreateCommandQueue();
         Assert.NotNull(queue);
 
         Vector3[] expected = StockOidn.Render(queue, extent, color, albedo, normals, beauty, Quality);
-        PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(PassEncoderTests.Data(color, extent), beauty, Quality), extent)
+        PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(TextureSamples.Pass(color, extent), beauty, Quality), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(extent, actual.Extent);
-        Expect.Close(expected, [.. MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(Vector.AsVector3)], 0.01f, ImageError);
+        Vector4[] texels = [.. actual.View.Span];
+        Expect.Close(expected, [.. texels.Select(Vector.AsVector3)], 0.01f, ImageError);
     }
 
     [Theory]
@@ -59,10 +59,11 @@ public sealed class DenoiserTests(TestHost host) {
         Assert.NotNull(queue);
 
         Vector3[] expected = StockOidn.Render(queue, extent, samples, [], [], filter, quality);
-        PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(PassEncoderTests.Data(samples, extent).Opaque, filter, quality), extent)
+        PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(TextureSamples.Pass(samples, extent).Opaque, filter, quality), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
-        Expect.Close(expected, [.. MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(Vector.AsVector3)], 0.02f, ImageError);
+        Vector4[] texels = [.. actual.View.Span];
+        Expect.Close(expected, [.. texels.Select(Vector.AsVector3)], 0.02f, ImageError);
     }
 
     [Fact]
@@ -72,11 +73,12 @@ public sealed class DenoiserTests(TestHost host) {
             float alpha = (sample.X + 2 * sample.Y) % 9 / 8f;
             return new Vector4(new Vector3(0.4f, 0.7f, 0.2f) * alpha, alpha);
         });
-        PixelPass pass = new PixelPass.Denoised(PassEncoderTests.Data(samples, extent), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
+        PixelPass pass = new PixelPass.Denoised(TextureSamples.Pass(samples, extent), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
 
         PixelFrame actual = await PassEncoder.Rendered(pass, extent).RunAsync(TestContext.Current.CancellationToken);
 
-        Assert.Equal(samples.Select(static pixel => pixel.W), MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(static pixel => pixel.W));
+        Vector4[] texels = [.. actual.View.Span];
+        Assert.Equal(samples.Select(static pixel => pixel.W), texels.Select(static pixel => pixel.W));
     }
 
     [Fact]
@@ -84,9 +86,9 @@ public sealed class DenoiserTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
         Vector4 lit = new(2f, 0.5f, 0.25f, 1f);
         Vector4 shaded = new(0.125f, 1.5f, 0.25f, 0.5f);
-        PixelPass first = new PixelPass.Denoised(PassEncoderTests.Data(PixelSamples.Create(extent.Width, extent.Height, _ => lit), extent),
+        PixelPass first = new PixelPass.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => lit), extent),
             new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
-        PixelPass second = new PixelPass.Denoised(PassEncoderTests.Data(PixelSamples.Create(extent.Width, extent.Height, _ => shaded), extent),
+        PixelPass second = new PixelPass.Denoised(TextureSamples.Pass(PixelSamples.Create(extent.Width, extent.Height, _ => shaded), extent),
             new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         CancellationToken token = TestContext.Current.CancellationToken;
 
@@ -94,8 +96,8 @@ public sealed class DenoiserTests(TestHost host) {
             () => PassEncoder.Rendered(first, extent).RunAsync(token).AsTask(),
             () => PassEncoder.Rendered(second, extent).RunAsync(token).AsTask());
 
-        Expect.Close(lit, frames[0].View.Span[extent.Height / 2, extent.Width / 2], 0.15f, static (expected, actual) => Vector4.Distance(expected, actual));
-        Expect.Close(shaded, frames[1].View.Span[extent.Height / 2, extent.Width / 2], 0.15f, static (expected, actual) => Vector4.Distance(expected, actual));
+        Expect.Close(lit, frames[0].View.Span[extent.Height / 2, extent.Width / 2], 0.15f);
+        Expect.Close(shaded, frames[1].View.Span[extent.Height / 2, extent.Width / 2], 0.15f);
     }
 
     [Theory]
@@ -105,9 +107,9 @@ public sealed class DenoiserTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(48, 32).ThrowIfFail();
         PixelExtent transposed = extent.Transposed;
         Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, static _ => new(0.125f, 0.25f, 0.5f, 1f));
-        PixelPass color = PassEncoderTests.Data(samples, extent);
-        PixelPass albedo = PassEncoderTests.Data(samples, wrongAlbedo ? transposed : extent);
-        PixelPass normal = PassEncoderTests.Data(samples, wrongAlbedo ? extent : transposed);
+        PixelPass color = TextureSamples.Pass(samples, extent);
+        PixelPass albedo = TextureSamples.Pass(samples, wrongAlbedo ? transposed : extent);
+        PixelPass normal = TextureSamples.Pass(samples, wrongAlbedo ? extent : transposed);
         DenoiseFilter.Beauty filter = new(Some(new DenoiseGuides(albedo, Some(normal), Clean: true)));
 
         await Expect.FailReasonAsync(PassEncoder.Rendered(new PixelPass.Denoised(color, filter, DenoiseQuality.Fast), extent), MetalReason.Mismatch);

@@ -68,8 +68,7 @@ public closed record ProceduralField {
     public sealed record Surface(GlassSurface Glass, float Scale, HashSeed Seed, Option<PointScatter> Drops) : ProceduralField;
 
     public sealed record Glyphs : ProceduralField {
-        private Glyphs(Seq<string> elements, Option<string> font, double cell, int columns, PixelExtent extent)
-            => (Elements, Font, Cell, Columns, Extent) = (elements, font, cell, columns, extent);
+        private Glyphs(Seq<string> elements, Option<string> font, double cell, int columns, PixelExtent extent) => (Elements, Font, Cell, Columns, Extent) = (elements, font, cell, columns, extent);
 
         public Seq<string> Elements { get; }
         public Option<string> Font { get; }
@@ -137,9 +136,17 @@ public closed record ProceduralField {
 
     public sealed record CellMeans(PixelPass Input) : ProceduralField {
         public static Fin<PixelPass.Generated> Fit(PixelPass input, PixelExtent extent, double width, double height) {
-            return PixelExtent.Validated(Count(extent.Width, width), Count(extent.Height, height)).Map(size => new PixelPass.Generated(size, new CellMeans(input)));
+            return from across in Count(extent.Width, width)
+                   from down in Count(extent.Height, height)
+                   from size in PixelExtent.Validated(across, down)
+                   select new PixelPass.Generated(size, new CellMeans(input));
 
-            static int Count(int pixels, double pitch) => int.Clamp(int.CreateSaturating(double.Round(pixels / pitch, MidpointRounding.ToEven)), 1, pixels);
+            static Fin<int> Count(int pixels, double pitch)
+                => pitch switch {
+                    > 0d => int.Clamp(int.CreateSaturating(double.Round(pixels / pitch, MidpointRounding.ToEven)), 1, pixels),
+                    0d => pixels,
+                    _ => Fault.Of(ImagingReason.Range, (pixels, pitch)),
+                };
         }
     }
 
@@ -204,8 +211,7 @@ public closed record ProceduralField {
 
         public Seq<Vector2> Nodes => toSeq(Integration.Abscissas.Zip(Integration.Weights, static (node, weight) => new Vector2((float)node, (float)weight)));
 
-        public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent)
-            => toSeq(Enumerable.Range(0, Elements.Levels)).Bind(layer => Lattice(layer, extent)).Strict();
+        public Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattices(PixelExtent extent) => toSeq(Enumerable.Range(0, Elements.Levels)).Bind(layer => Lattice(layer, extent)).Strict();
 
         private Seq<(Vector4 Window, Vector4 Travel, Vector4 Slice)> Lattice(int layer, PixelExtent extent) {
             (double middle, double spread) = ((layer + 0.5d) / Elements.Levels, DepthVariation / 2d / Elements.Levels);

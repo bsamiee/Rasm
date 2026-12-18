@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
@@ -38,7 +37,7 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
     [Fact]
     public void FusedNonlinearGradingRespectsCoverageAndPreservesZeroAlphaEmission() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
-        PixelPass source = PassEncoderTests.Data([
+        PixelPass source = TextureSamples.Pass([
             new(2f, 0.5f, 0.25f, 0f),
             new(0.25f, 0.5f, 0.125f, 0.5f),
             new(0.125f, 0.0625f, 0.25f, 0.25f),
@@ -51,7 +50,7 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
 
         Expect.Close([new Vector4(4f, 0.25f, 0.0625f, 0f), new Vector4(0.25f, 1f, 0.0625f, 0.5f),
             new Vector4(0.25f, 0.0625f, 1f, 0.25f), new Vector4(0.0625f, 0.25f, 0.5625f, 1f)],
-            MemoryMarshal.Cast<float, Vector4>(rendered.Block), 1e-5f);
+            [.. rendered.View.Span], 1e-5f);
     }
 
     [Fact]
@@ -67,7 +66,7 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
 
         PixelFrame rendered = PassEncoder.Rendered(pass, supplied).Run();
 
-        Expect.Close([new Vector4(0.5f, 1f, 0.25f, 1f), new Vector4(0.25f, 0f, 2f, 1f)], MemoryMarshal.Cast<float, Vector4>(rendered.Block), 1e-5f);
+        Expect.Close([new Vector4(0.5f, 1f, 0.25f, 1f), new Vector4(0.25f, 0f, 2f, 1f)], [.. rendered.View.Span], 1e-5f);
     }
 
     [Fact]
@@ -87,7 +86,7 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
         PixelExtent actual = PixelExtent.Validated(3, 2).ThrowIfFail();
         Vector4[] texels = PixelSamples.Create(actual.Width, actual.Height, static sample => new Vector4(sample.X, sample.Y, 1f, 1f));
 
-        Expect.FailedReason(PassEncoder.Rendered(PassEncoderTests.Data(texels, actual), declared).RunSafe(), MetalReason.Mismatch);
+        Expect.FailedReason(PassEncoder.Rendered(TextureSamples.Pass(texels, actual), declared).RunSafe(), MetalReason.Mismatch);
     }
 
     [Fact]
@@ -99,22 +98,22 @@ public sealed class PassGraphAndFusionTests(TestHost host) {
         PixelFrame replacement = new(default, extent, extent, colors, PixelSamples.Fill(changed));
         PixelPass pass = new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
         PixelPass reference = new PixelPass.Denoised(PixelPass.Of(replacement), new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
-        Vector4[] detached = MemoryMarshal.Cast<float, Vector4>(PassEncoder.Rendered(reference, extent).Run().Block).ToArray();
-        using IMTLTexture input = PassEncoderTests.Texture(host.Device, extent, first);
-        using IMTLTexture output = PassEncoderTests.Texture(host.Device, extent, new Vector4[first.Length]);
+        Vector4[] detached = [.. PassEncoder.Rendered(reference, extent).Run().View.Span];
+        using IMTLTexture input = TextureSamples.Texture(host.Device, extent, first);
+        using IMTLTexture output = TextureSamples.Texture(host.Device, extent, new Vector4[first.Length]);
         PassEncoder encoder = PassEncoder.For(host.Device).Run();
         FrameTextures supplied = new(input, output, []);
         using MPSCommandBuffer before = encoder.Encode(pass, supplied).Run();
         before.Commit();
         before.WaitUntilCompleted();
         int center = extent.Height / 2 * extent.Width + extent.Width / 2;
-        Assert.True(Vector3.Distance(PassEncoderTests.Read(output, extent)[center].AsVector3(), detached[center].AsVector3()) > 0.125f);
+        Assert.True(Vector3.Distance(TextureSamples.Read(output, extent)[center].AsVector3(), detached[center].AsVector3()) > 0.125f);
 
         _ = TexturePool.Written(input, replacement).ThrowIfFail();
         using MPSCommandBuffer after = encoder.Encode(pass, supplied).Run();
         after.Commit();
         after.WaitUntilCompleted();
 
-        Expect.Close(detached, PassEncoderTests.Read(output, extent), 1e-4f);
+        Expect.Close(detached, TextureSamples.Read(output, extent), 1e-4f);
     }
 }

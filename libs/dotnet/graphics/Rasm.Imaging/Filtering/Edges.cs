@@ -73,12 +73,12 @@ public sealed partial class EdgeOperator {
         : this(key, [kernel.North, kernel.NorthWest, kernel.West, kernel.SouthWest, kernel.South, kernel.SouthEast, kernel.East, kernel.NorthEast], strongest: true) { }
 
     private EdgeOperator(string key, Seq<DenseMatrix<float>> kernels, bool strongest)
-        : this(key, kernels.Map(static kernel => new ImageFilter.Convolution(kernel.Columns, kernel.Rows, [.. kernel.Span], WrapMode.Clamp)).Strict(), strongest) { }
+        : this(key, kernels.Map(static kernel => new ImageFilter.Correlation(kernel.Columns, kernel.Rows, [.. kernel.Span], WrapMode.Clamp)).Strict(), strongest) { }
 
-    private EdgeOperator(string key, Seq<ImageFilter.Convolution> kernels, bool strongest)
+    private EdgeOperator(string key, Seq<ImageFilter.Correlation> kernels, bool strongest)
         : this(key, kernels, strongest, 1f / kernels.Map(static kernel => kernel.Weights.Sum(static weight => float.Max(weight, 0f))).Max(0f)) { }
 
-    public Seq<ImageFilter.Convolution> Kernels { get; }
+    public Seq<ImageFilter.Correlation> Kernels { get; }
     public bool Strongest { get; }
     public float Gain { get; }
 

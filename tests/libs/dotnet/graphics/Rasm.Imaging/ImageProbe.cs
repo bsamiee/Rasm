@@ -3,7 +3,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using TinyEXR;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
@@ -12,7 +11,7 @@ internal sealed record ExrChannelReport(string Dtype, int Height, int Width, Imm
 
 internal sealed record ExrPartReport(
     string? Name,
-    Compression Compression,
+    string Compression,
     ImmutableArray<ImmutableArray<int>> DataWindow,
     ImmutableArray<ImmutableArray<int>> DisplayWindow,
     ImmutableDictionary<string, JsonElement> Attributes,
@@ -87,8 +86,7 @@ public sealed class ImageProbeFixture : IAsyncLifetime {
     internal Task<ImageReport> ReadImageAsync(string path, bool unassociatedAlpha, CancellationToken cancellation)
         => CallAsync<ImageReport>(new { op = "read-image", path, unassociatedAlpha }, cancellation);
 
-    internal Task<JpegHeaderReport> ReadJpegHeaderAsync(string path, CancellationToken cancellation)
-        => CallAsync<JpegHeaderReport>(new { op = "read-jpeg-header", path }, cancellation);
+    internal Task<JpegHeaderReport> ReadJpegHeaderAsync(string path, CancellationToken cancellation) => CallAsync<JpegHeaderReport>(new { op = "read-jpeg-header", path }, cancellation);
 
     internal Task<IccReport> ReadIccAsync(byte[] profileBytes, CancellationToken cancellation)
         => CallAsync<IccReport>(new { op = "read-icc", bytes = Convert.ToBase64String(profileBytes) }, cancellation);

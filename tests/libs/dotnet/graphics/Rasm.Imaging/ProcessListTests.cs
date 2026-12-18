@@ -100,10 +100,9 @@ public sealed class ProcessListTests {
         float[] samples = [0f, 0f, 0f, 0.125f, 0.25f, 0.5f, 1f, 1f, 1f];
         Lut1D table = Lut1D.From(samples, Vector3.Zero, Vector3.One).ThrowIfFail();
         ColorTransform inverse = new ColorTransform.ChannelCurve(table).Inverse().ThrowIfFail();
-        FileMetadata metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         await using MemoryStream stream = new();
-        await LutFormat.Ctf.Encode(inverse, nameof(AnInverseLutExportsAsAnInverseNodeWithoutResamplingTheForwardTable), metadata)
+        await LutFormat.Ctf.Encode(inverse, nameof(AnInverseLutExportsAsAnInverseNodeWithoutResamplingTheForwardTable), MetadataSamples.Studio)
             .ThrowIfFail()(stream).RunAsync(cancellation);
 
         stream.Position = 0;
@@ -138,5 +137,76 @@ public sealed class ProcessListTests {
         Assert.Equal(new Vector3(0.25f, 0.5f, 0.75f), compression.Compression.Threshold);
         Assert.Equal(new Vector3(1.25f, 1.5f, 1.75f), compression.Compression.Limit);
         Assert.Equal(2f, compression.Compression.Power);
+    }
+
+    [Fact]
+    public async Task AnAscCorrectionStoresTheUnclampedForwardGradeAndReopensItEqual() {
+        ColorTransform.Cdl grade = new(CdlStyle.FwdNoClamp, new Vector3(1.25f, 0.5f, 2f), new Vector3(0.125f, -0.25f, 0f), new Vector3(1f, 0.5f, 2f), 0.75f);
+        await using MemoryStream stream = new();
+        await LutFormat.ColorCorrection.Encode(grade, "grade", MetadataSamples.Studio).ThrowIfFail()(stream).RunAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal<ColorTransform>(grade, LutFormat.ColorCorrection.Decode(stream.ToArray()).ThrowIfFail());
+    }
+
+    public static TheoryData<CdlStyle> ClampingOrReversedStyles { get; } = [CdlStyle.Fwd, CdlStyle.Rev, CdlStyle.RevNoClamp];
+
+    [Theory]
+    [MemberData(nameof(ClampingOrReversedStyles), DisableDiscoveryEnumeration = true)]
+    public void AnAscCorrectionRefusesTheStylesItCannotStore(CdlStyle style)
+        => _ = Expect.FailedReason(LutFormat.ColorCorrection.Encode(new ColorTransform.Cdl(style, Vector3.One, Vector3.Zero, Vector3.One, 1f), "grade",
+            MetadataSamples.Studio), ImagingReason.Unsupported);
+
+    [Fact]
+    public void AnIndexMapPlacesItsInputsOnTheTableEnds() {
+        ColorTransform transform = LutFormat.Clf.Decode("""
+            <ProcessList id="indexed" compCLFversion="3.0">
+                <LUT1D inBitDepth="32f" outBitDepth="32f">
+                    <IndexMap dim="2">0.25@0 0.75@1</IndexMap>
+                    <Array dim="2 1">0 1</Array>
+                </LUT1D>
+            </ProcessList>
+            """u8.ToArray()).ThrowIfFail();
+
+        Assert.Collection(transform.Steps,
+            static step => Assert.Equal(new ColorTransform.Range(Some((0.25f, 0f)), Some((0.75f, 1f))), step),
+            static step => Expect.Close([0f, 0f, 0f, 1f, 1f, 1f], Assert.IsType<ColorTransform.ChannelCurve>(step).Table.Data, 0f));
+    }
+
+    [Theory]
+    [InlineData("0.5@0 0.5@1")]
+    [InlineData("0.75@0 0.25@1")]
+    [InlineData("0.25@1 0.75@0")]
+    public void AnIndexMapWhoseEndsMeetOrDescendIsRefused(string map)
+        => _ = Expect.FailedReason(LutFormat.Clf.Decode(Encoding.UTF8.GetBytes($"""
+            <ProcessList id="indexed" compCLFversion="3.0">
+                <LUT1D inBitDepth="32f" outBitDepth="32f">
+                    <IndexMap dim="2">{map}</IndexMap>
+                    <Array dim="2 1">0 1</Array>
+                </LUT1D>
+            </ProcessList>
+            """)), ImagingReason.Malformed);
+
+    [Fact]
+    public void AHalfDomainCurveWithAnUndefinedEntryIsNotWrittenAsTextItCannotReopen()
+        => _ = Expect.FailedReason(LutFormat.Clf.Encode(
+            new ColorTransform.ChannelCurve(
+                Lut1D.From((float[])[float.NaN, .. new float[3 * (ushort.MaxValue + 1) - 1]], Vector3.Zero, Vector3.One, halfDomain: true).ThrowIfFail(), HueAdjust: false),
+            "half", MetadataSamples.Studio), ImagingReason.Unsupported);
+
+    [Fact]
+    public async Task AFiniteHalfDomainCurveIsWrittenUnnormalizedAndReopensEqual() {
+        float[] samples = [.. Enumerable.Range(0, 3 * (ushort.MaxValue + 1)).Select(static at => at / 3 / (float)ushort.MaxValue)];
+        Lut1D table = Lut1D.From(samples, Vector3.Zero, Vector3.One, halfDomain: true).ThrowIfFail();
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        await using MemoryStream stream = new();
+        await LutFormat.Clf.Encode(new ColorTransform.ChannelCurve(table), "half", MetadataSamples.Studio).ThrowIfFail()(stream).RunAsync(cancellation);
+
+        stream.Position = 0;
+        XDocument xml = await XDocument.LoadAsync(stream, LoadOptions.None, cancellation);
+        Assert.Empty(xml.Descendants("Matrix"));
+        Assert.Equal("true", Assert.Single(xml.Descendants("LUT1D")).Attribute("halfDomain")?.Value);
+        Lut1D reopened = Assert.IsType<ColorTransform.ChannelCurve>(LutFormat.Clf.Decode(stream.ToArray()).ThrowIfFail()).Table;
+        Assert.True(reopened.HalfDomain);
+        Assert.Equal(samples, reopened.Data.ToArray());
     }
 }

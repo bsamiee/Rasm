@@ -25,7 +25,7 @@ public class QuantizationBenchmarks : FramePassBenchmarks {
     [ParamsAllValues]
     public DitherRegime Regime { get; init; }
 
-    private protected override Option<int> ExpectedStages
+    private protected override int ExpectedStages
         => Regime switch {
             DitherRegime.BlueNoisePoint => 3,
             DitherRegime.FloydSteinbergWavefront => 2,
@@ -48,12 +48,17 @@ public class QuantizationBenchmarks : FramePassBenchmarks {
     private protected override void RequireResult(FrameTextures frame, Vector4[] pixels) {
         Vector4[] source = ReadPixels(frame.Read);
         float maxCode = s_uint8.MaxCode;
-        double sourceMean = source.Sum(static pixel => (double)pixel.X) / source.Length;
-        double outputMean = pixels.Sum(static pixel => (double)pixel.X) / pixels.Length;
-        DigestValidator.Require(nameof(Quantize), !pixels.AsSpan().SequenceEqual(source)
-            && double.Abs(outputMean - sourceMean) <= 1e-2d
-            && pixels.All(pixel => Quantized(pixel.X, maxCode) && Quantized(pixel.Y, maxCode) && Quantized(pixel.Z, maxCode)));
+        float lift = Regime switch {
+            DitherRegime.BlueNoisePoint => 1f,
+            DitherRegime.FloydSteinbergWavefront => 0.5f,
+        };
+        DigestValidator.Require(nameof(Quantize), pixels.All(static pixel => pixel.W is 1f)
+            && Enumerable.Range(0, 3).All(lane => Enumerable.Range(0, source.Length).All(index => {
+                float channel = pixels[index][lane];
+                float code = float.Round(channel * maxCode, MidpointRounding.ToEven);
+                return channel is >= 0f and <= 1f && (channel == code / maxCode || channel == code * (1f / maxCode))
+                    && float.Abs(code - source[index][lane] * maxCode) <= lift + 0.5f;
+            }) && Enumerable.Range(0, source.Length).Any(index =>
+                float.Round(pixels[index][lane] * maxCode, MidpointRounding.ToEven) != float.Round(source[index][lane] * maxCode, MidpointRounding.AwayFromZero))));
     }
-
-    private static bool Quantized(float channel, float maxCode) => float.Abs(channel * maxCode - float.Round(channel * maxCode, MidpointRounding.ToEven)) <= 1e-3f;
 }

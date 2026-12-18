@@ -41,7 +41,8 @@ public sealed class ChannelNaming(string beautyLayer, string depthLayer, string 
         => new(positionLayer, new PixelPass.Positional(distance, new PositionalOperation.WorldPosition(camera, fromZUp)), ExrChannels.Xyz);
 
     public ExrLayer<PixelPass> Normals(string name, PixelPass normals, Option<Camera> view)
-        => new(name, new PixelPass.Point(normals, new ColorTransform.Affine(view.Map(camera => Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation)) * viewAxes).IfNone(fromZUp))), ExrChannels.Xyz);
+        => new(name, new PixelPass.Point(normals, new ColorTransform.Affine(view.Map(camera => Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(camera.Orientation)) * viewAxes)
+            .IfNone(fromZUp))), ExrChannels.Xyz);
 }
 
 [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
@@ -69,8 +70,11 @@ internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan
 
     public static Option<ExrLayout> Of(Seq<(string Name, Channel Channel)> channels)
         => channels.Map(static held => held.Name).ToFrozenSet(StringComparer.Ordinal) switch {
-            var names when names.IsSupersetOf(["Y", "RY", "BY"]) && !names.Overlaps(["R", "G", "B"]) => new ExrLayout(channels.Map(static held => Renamed(held.Name, held.Channel)), Color: true),
-            _ => toSeq(channels.Choose(static held => s_roles.TryGetValue(held.Name, out (int Family, int Component) role) ? Some((role.Family, role.Component, held.Channel)) : None)
+            var names when names.IsSupersetOf(["Y", "RY", "BY"]) && !names.Overlaps(["R", "G", "B"])
+                => new ExrLayout(channels.Map(static held => Renamed(held.Name, held.Channel)), Color: true),
+            _ => toSeq(channels.Choose(static held => s_roles.TryGetValue(held.Name, out (int Family, int Component) role)
+                    ? Some((role.Family, role.Component, held.Channel))
+                    : None)
                 .OrderBy(static row => row.Family).DistinctBy(static row => row.Component)) switch {
                     [] => None,
                     var filled => Placed(filled.Strict(), filled.Filter(static row => row.Component < 3) switch { [var lone] => Some(lone.Channel), _ => None }),
@@ -161,7 +165,8 @@ internal static class OpenExr {
            select written;
 
     private static IO<Unit> Stored(ImageFile.Exr file, Seq<Seq<ExrLayer<PixelFrame>>> parts, Seq<Header> headers, IO<ExrLane> lane, ExrLane first, Stream stream) {
-        (int Part, int Block)[] blocks = [.. headers.Map(static (_, part) => part).AsEnumerable().SelectMany(part => Enumerable.Range(0, first.Writer.GetNumBlocks(part)).Select(block => (part, block)))];
+        (int Part, int Block)[] blocks = [.. headers.Map(static (_, part) => part).AsEnumerable()
+            .SelectMany(part => Enumerable.Range(0, first.Writer.GetNumBlocks(part)).Select(block => (part, block)))];
         long start = stream.Position;
         byte[] prefix = first.Written.ToArray();
         byte[] offsets = new byte[sizeof(ulong) * blocks.Length];
@@ -193,7 +198,8 @@ internal static class OpenExr {
     private static IO<ExrLane> Lane(ImageFile.Exr file, Seq<Header> headers)
         => from lane in use(() => new ExrLane(new WriterOptions(s_limits, forceMultipart: file.Multipart)))
            from begun in IO.lift(() => headers.Iter(header => ignore(lane.Writer.AddPart(header))))
-               .Catch(static error => error.HasException<ArgumentException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, headers.Map(static header => header.Name), inner: error)))
+               .Catch(static error => error.HasException<ArgumentException>(),
+                   error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, headers.Map(static header => header.Name), inner: error)))
            from prefixed in IO.lift(() => lane.Encode(static writer => writer.Begin()))
            select lane;
 
@@ -208,23 +214,26 @@ internal static class OpenExr {
             .. (colored ? canvas.Encoding.Bind(static encoding => encoding.Gamut.InteropId) : InteropData).Map(static id => (InteropId, id)).ToSeq(),
             .. metadata.Fields.ToSeq().Map(static field => (field.Key, field.Value)),
         ];
-        return (Fault.Unless(!colored || layers.ForAll(static layer => !layer.Channels.Primary || Colored(layer)), ImagingReason.Mismatch, layers.Map(static layer => (layer.Name, layer.Pixels.Content))),
-                Fault.Unless(metadata.Fields.ToSeq().ForAll(static field => field.Key is not (CapDate or Software or InteropId or UtcOffset or XDensity)), ImagingReason.Refused, metadata.Fields))
-            .Apply(static (_, _) => unit).As()
-            .Map(_ => new Header(
-                PartType.Scanline,
-                new Box2i(window.Left, window.Top, window.Right - 1, window.Bottom - 1),
-                layers.Map(layer => Stored(file, layer)).Bind(static stored => stored.Names.Map(name => new Channel(name, stored.Type))),
-                compression: file.Codec == ExrCompression.Pxr24 && !layers.ForAll(Colored) ? Compression.ZIP : file.Codec.Method,
-                displayWindow: new Box2i(0, 0, canvas.Frame.Extent.Width - 1, canvas.Frame.Extent.Height - 1),
-                name: (file.Multipart ? layers[0].Name : None).Fold<string?>(state: null, static (_, name) => name),
-                chromaticities: canvas.Encoding.Map(static encoding => encoding.Gamut.Configuration.Rgb).Map(static rgb => new Chromaticities(
-                    (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
-                    (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
-                attributes: text.Map(static attribute => new HeaderAttribute(attribute.Name, "string", Encoding.UTF8.GetBytes(attribute.Text)))))
-            .Map(header => (metadata.Created.Map(static created => (Name: UtcOffset, Value: (float)-created.Offset.TotalSeconds)).ToSeq()
-                    + metadata.Density.Map(static density => (Name: XDensity, Value: (float)density)).ToSeq())
-                .Fold(header, static (held, attribute) => held.WithFloatAttribute(attribute.Name, attribute.Value)));
+        return from matched in Fault.Unless(!colored || layers.ForAll(static layer => !layer.Channels.Primary || Colored(layer)), ImagingReason.Mismatch,
+                   layers.Map(static layer => (layer.Name, layer.Pixels.Content)))
+               from header in Try.lift(() => new Header(
+                    PartType.Scanline,
+                    new Box2i(window.Left, window.Top, window.Right - 1, window.Bottom - 1),
+                    layers.Map(layer => Stored(file, layer)).Bind(static stored => stored.Names.Map(name => new Channel(name, stored.Type))),
+                    compression: file.Codec == ExrCompression.Pxr24 && !layers.ForAll(Colored) ? Compression.ZIP : file.Codec.Method,
+                    displayWindow: new Box2i(0, 0, canvas.Frame.Extent.Width - 1, canvas.Frame.Extent.Height - 1),
+                    name: (file.Multipart ? layers[0].Name : None).Fold<string?>(state: null, static (_, name) => name),
+                    chromaticities: canvas.Encoding.Map(static encoding => encoding.Gamut.Configuration.Rgb).Map(static rgb => new Chromaticities(
+                        (float)rgb.ChromaticityR.X, (float)rgb.ChromaticityR.Y, (float)rgb.ChromaticityG.X, (float)rgb.ChromaticityG.Y,
+                        (float)rgb.ChromaticityB.X, (float)rgb.ChromaticityB.Y, (float)rgb.WhitePoint.Chromaticity.X, (float)rgb.WhitePoint.Chromaticity.Y)).ToNullable(),
+                    attributes: text.Map(static attribute => new HeaderAttribute(attribute.Name, "string", Encoding.UTF8.GetBytes(attribute.Text))))).Run()
+                   .MapFail(error => error.HasException<ArgumentException>() ? Fault.Of(ImagingReason.Refused, metadata.Fields, inner: error) : error)
+               from admitted in Fault.Unless(metadata.Fields.ToSeq().ForAll(field => field.Key is not (CapDate or Software or InteropId or UtcOffset or XDensity)
+                       && Try.lift(() => header.WithIntAttribute(field.Key, default)).Run().IsSucc),
+                   ImagingReason.Refused, metadata.Fields)
+               select (metadata.Created.Map(static created => (Name: UtcOffset, Value: (float)-created.Offset.TotalSeconds)).ToSeq()
+                       + metadata.Density.Map(static density => (Name: XDensity, Value: (float)density)).ToSeq())
+                   .Fold(header, static (held, attribute) => held.WithFloatAttribute(attribute.Name, attribute.Value));
     }
 
     private static (Seq<string> Names, OutputDepth Depth, PixelType Type) Stored(ImageFile.Exr file, ExrLayer<PixelFrame> layer)
@@ -232,8 +241,7 @@ internal static class OpenExr {
             Colored(layer) ? file.Depth : OutputDepth.Float32,
             Colored(layer) && file.Depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float);
 
-    private static ChannelBuffer[] Buffers(ImageFile.Exr file, Seq<ExrLayer<PixelFrame>> layers, Box2i region)
-        => [.. layers.AsEnumerable().SelectMany(layer => Buffers(file, layer, region))];
+    private static ChannelBuffer[] Buffers(ImageFile.Exr file, Seq<ExrLayer<PixelFrame>> layers, Box2i region) => [.. layers.AsEnumerable().SelectMany(layer => Buffers(file, layer, region))];
 
     private static ChannelBuffer[] Buffers(ImageFile.Exr file, ExrLayer<PixelFrame> layer, Box2i region) {
         (Seq<string> names, OutputDepth depth, PixelType type) = Stored(file, layer);
@@ -284,7 +292,8 @@ internal static class OpenExr {
             from extent in IO.lift(Extent(display))
             from size in IO.lift(Extent(data))
             from frame in PixelFrame.Filled(
-                new Point(int.CreateSaturating((long)data.MinX - display.MinX), int.CreateSaturating((long)data.MinY - display.MinY)), size, extent, ContentOf(chosen.Header, chosen.Layout),
+                new Point(int.CreateSaturating((long)data.MinX - display.MinX), int.CreateSaturating((long)data.MinY - display.MinY)),
+                size, extent, ContentOf(chosen.Header, chosen.Layout),
                 canvas => Painted(reader, path, chosen, canvas))
             select frame);
 
@@ -314,7 +323,8 @@ internal static class OpenExr {
     }
 
     private static Option<string> Text(Seq<HeaderAttribute> attributes, string name)
-        => attributes.Find(attribute => attribute.TypeName is "string" && string.Equals(attribute.Name, name, StringComparison.Ordinal)).Map(static attribute => Encoding.UTF8.GetString(attribute.Data));
+        => attributes.Find(attribute => attribute.TypeName is "string" && string.Equals(attribute.Name, name, StringComparison.Ordinal))
+            .Map(static attribute => Encoding.UTF8.GetString(attribute.Data));
 
     private static Fin<PixelExtent> Extent(Box2i window) => PixelExtent.Validated(int.CreateSaturating(window.Width), int.CreateSaturating(window.Height));
 
@@ -325,7 +335,8 @@ internal static class OpenExr {
                 .Bind(static opened => IO.lift(Opened(opened.ParseHeader()).Map(_ => opened))),
             (opened, read) => {
                 ReaderResult<Part> result = read(opened);
-                return Opened(result.Operation).Bind(_ => Optional(result.Value).ToFin(Fault.Of(ImagingReason.Refused, result.Status))).Map(part => Painted(part, chosen.Layout, canvas));
+                return Opened(result.Operation).Bind(_ => Optional(result.Value).ToFin(Fault.Of(ImagingReason.Refused, result.Status)))
+                    .Map(part => Painted(part, chosen.Layout, canvas));
             });
 
     private static Fin<Unit> Opened(ReaderResult result) => result.IsSuccess ? unit : Fault.Of(ImagingReason.Refused, result.Status, inner: Optional(result.Error).Map(Error.New));
@@ -333,13 +344,16 @@ internal static class OpenExr {
     private static Fin<(int Index, Header Header, ExrLayout Layout)> Chosen(Seq<Header> headers, Option<string> layer)
         => toSeq(headers.Map(static (header, index) => (Index: index, Header: header))
                 .Bind(static part => toSeq(part.Header.Channels.Select(Named).GroupBy(static channel => channel.Prefix).OrderBy(static group => group.Key.IsSome))
-                    .Choose(group => ExrLayout.Of(toSeq(group.Select(static channel => (channel.Name, channel.Channel))).Strict()).Map(layout => (Prefix: group.Key, part.Index, part.Header, Layout: layout))))
+                    .Choose(group => ExrLayout.Of(toSeq(group.Select(static channel => (channel.Name, channel.Channel))).Strict())
+                        .Map(layout => (Prefix: group.Key, part.Index, part.Header, Layout: layout))))
                 .Filter(row => layer.ForAll(name => row.Prefix == Some(name) || string.Equals(row.Header.Name, name, StringComparison.Ordinal)))
                 .OrderBy(static row => row.Header.IsDeep)
                 .ThenBy(row => layer.Exists(name => row.Prefix != Some(name))))
             .Head
             .ToFin(Fault.Of(ImagingReason.NoSamples, layer))
-            .Bind(Fin<(int Index, Header Header, ExrLayout Layout)> (row) => row.Header.IsDeep ? Fault.Of(ImagingReason.Unsupported, row.Header.Name) : (row.Index, row.Header, row.Layout));
+            .Bind(Fin<(int Index, Header Header, ExrLayout Layout)> (row) => row.Header.IsDeep
+                ? Fault.Of(ImagingReason.Unsupported, row.Header.Name)
+                : (row.Index, row.Header, row.Layout));
 
     private static PixelContent ContentOf(Header header, ExrLayout layout)
         => layout.Color && InteropOf(header) != InteropData
@@ -357,7 +371,8 @@ internal static class OpenExr {
     private static Func<ExrReader, ReaderResult<Part>>[] Reads(ExrReader parsed, int part, bool whole)
         => (whole, parsed.GetHeader(part), int.Max(32, (int)parsed.GetBlockInfo(part, 0).Region.Height)) switch {
             (true, _, _) => [reader => reader.ReadPart(part)],
-            (false, { IsTiled: true }, _) => [.. Enumerable.Range(0, parsed.GetNumBlocks(part)).Select(index => parsed.GetBlockInfo(part, index)).Where(static block => block is { LevelX: 0, LevelY: 0 })
+            (false, { IsTiled: true }, _) => [.. Enumerable.Range(0, parsed.GetNumBlocks(part)).Select(index => parsed.GetBlockInfo(part, index))
+                .Where(static block => block is { LevelX: 0, LevelY: 0 })
                 .Select(Func<ExrReader, ReaderResult<Part>> (block) => reader => reader.ReadTile(part, block.TileX, block.TileY))],
             (false, { DataWindow: var data }, var rows) => [.. Enumerable.Sequence((long)data.MinY, data.MaxY, rows)
                 .Select(Func<ExrReader, ReaderResult<Part>> (top) => reader => reader.ReadScanlines(part, (int)top, (int)long.Min(rows, data.MaxY - top + 1)))],

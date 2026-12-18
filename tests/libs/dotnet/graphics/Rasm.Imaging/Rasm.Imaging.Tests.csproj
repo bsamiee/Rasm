@@ -46,6 +46,7 @@
 
     <ItemGroup Label="Fixtures">
         <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" Link="EffectSamples.cs" />
+        <Compile Include="../../../../support/dotnet/Imaging/MetadataSamples.cs" Link="MetadataSamples.cs" />
         <None Update="image_probe.py;image_probe.py.lock" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

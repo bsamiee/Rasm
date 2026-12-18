@@ -19,7 +19,7 @@ public class DenoiserBenchmarks : FramePassBenchmarks {
     [ParamsAllValues]
     public bool Guided { get; init; }
 
-    private protected override Option<int> ExpectedStages => Guided ? 4 : 2;
+    private protected override int ExpectedStages => Guided ? 4 : 2;
 
     private protected override PixelPass PassAt(int slot)
         => new PixelPass.Denoised(new PixelPass.Frame(), new DenoiseFilter.Beauty(Guided

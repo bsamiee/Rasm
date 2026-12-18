@@ -27,8 +27,7 @@ public closed partial record Transfer : IConvertible<string> {
             : Luminance == Levels(DynamicRange.High) ? DynamicRange.High
             : new(Luminance.White, Luminance.Peak, Luminance.Black, Luminance.HlgWhite);
 
-    private static (double White, double Peak, double Black, double HlgWhite) Levels(DynamicRange range)
-        => (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel);
+    private static (double White, double Peak, double Black, double HlgWhite) Levels(DynamicRange range) => (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel);
 
     public ColorTransform Encode
         => this switch {
@@ -51,9 +50,12 @@ public closed partial record Transfer : IConvertible<string> {
     private static readonly Func<Transfer, Option<(Func<float, float> Light, Func<float, float> Signal)>> s_responses =
         memo<Transfer, Option<(Func<float, float>, Func<float, float>)>>(static transfer => transfer switch {
             Gamma gamma => IccCurve.Of(gamma).Map(static curve => ((Func<float, float>)curve.Light, (Func<float, float>)curve.Signal)),
-            Pq { Range: var range } => Some<(Func<float, float>, Func<float, float>)>((signal => (float)RgbModels.Rec2100Pq.ToLinear(signal, range), light => (float)RgbModels.Rec2100Pq.FromLinear(light, range))),
-            Hlg { Range: var range } => Some<(Func<float, float>, Func<float, float>)>((signal => (float)RgbModels.Rec2100Hlg.ToLinear(signal, range), light => (float)RgbModels.Rec2100Hlg.FromLinear(light, range))),
-            AcesCc => Some<(Func<float, float>, Func<float, float>)>((static signal => (float)RgbModels.Acescc.ToLinear(signal), static light => (float)RgbModels.Acescc.FromLinear(light))),
+            Pq { Range: var range } => Some<(Func<float, float>, Func<float, float>)>((signal => (float)RgbModels.Rec2100Pq.ToLinear(signal, range),
+                light => (float)RgbModels.Rec2100Pq.FromLinear(light, range))),
+            Hlg { Range: var range } => Some<(Func<float, float>, Func<float, float>)>((signal => (float)RgbModels.Rec2100Hlg.ToLinear(signal, range),
+                light => (float)RgbModels.Rec2100Hlg.FromLinear(light, range))),
+            AcesCc => Some<(Func<float, float>, Func<float, float>)>((static signal => (float)RgbModels.Acescc.ToLinear(signal),
+                static light => (float)RgbModels.Acescc.FromLinear(light))),
             Log log => Some(log.Functions),
             Linear => None,
         });
@@ -83,7 +85,8 @@ public closed partial record Transfer : IConvertible<string> {
     public static Fin<Transfer> Read(string value)
         => s_named.TryGetValue(value, out Transfer? named) ? named
             : value.Split(':') switch {
-                [GammaForm, .. { Length: 1 or 2 } levels] => toSeq(levels).Traverse(Number<float>).As().Bind(static read => Gamma.Of(read[0], read.Tail.Head.IfNone(0f))).Map(static Transfer (gamma) => gamma),
+                [GammaForm, .. { Length: 1 or 2 } levels] => toSeq(levels).Traverse(Number<float>).As()
+                    .Bind(static read => Gamma.Of(read[0], read.Tail.Head.IfNone(0f))).Map(static Transfer (gamma) => gamma),
                 [PqForm, .. { Length: >= 1 and <= 4 } levels] => from range in Display(levels) from pq in Pq.Of(range) select (Transfer)pq,
                 [HlgForm, .. { Length: >= 1 and <= 4 } levels] => from range in Display(levels) from hlg in Hlg.Of(range) select (Transfer)hlg,
                 [GammaForm or PqForm or HlgForm, ..] => Fault.Of(ImagingReason.Malformed, value),
@@ -129,7 +132,8 @@ public closed partial record Transfer : IConvertible<string> {
         public static Fin<Gamma> Of(float exponent, float offset = 0f)
             => Fault.Unless(
                     float.IsFinite(exponent) && float.IsFinite(offset) && exponent > 0f && offset >= 0f
-                    && (offset is 0f || (exponent > 1f && ExponentStyle.Joint(new(exponent), new(offset)) is var (knee, slope) && float.IsFinite(knee.X) && float.IsFinite(slope.X))),
+                    && (offset is 0f
+                        || (exponent > 1f && ExponentStyle.Joint(new(exponent), new(offset)) is var (knee, slope) && float.IsFinite(knee.X) && float.IsFinite(slope.X))),
                     ImagingReason.Range, (exponent, offset))
                 .Map(_ => Seq(Srgb, Rec709, Rec1886).Find(known => (known.Exponent, known.Offset) == (exponent, offset)).IfNone(() => new Gamma(exponent, offset)));
     }
@@ -170,8 +174,10 @@ public closed partial record Transfer : IConvertible<string> {
                 new("acescct", LogCurve.Of(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero, new(1f / 128f))),
                 new("arri-logc3", LogCurve.Of(10f, new(0.247189638318671f), new(0.385536998692443f), new(5.55555555555556f), new(0.0522722750251688f), new(0.0105909904954696f))),
                 new("arri-logc4", LogCurve.Of(2f, new(0.0647954196341293f), new(-0.295908392682586f), new(2231.82630906769f), new(64f), new(-0.0180569961199113f))),
-                new("sony-slog2", LogCurve.Of(10f, new(0.432699f * 876f / 1023f), new(0.646596f * 876f / 1023f + 64f / 1023f), new(155f / (219f * 0.9f)), new(0.037584f), Vector3.Zero)),
-                new("sony-slog3", LogCurve.Of(10f, new(261.5f / 1023f), new(420f / 1023f), new(1f / 0.19f), new(0.01f / 0.19f), new(0.01125f), new Vector3((171.2102946929f - 95f) / 0.01125f / 1023f))),
+                new("sony-slog2", LogCurve.Of(10f, new(0.432699f * 876f / 1023f), new(0.646596f * 876f / 1023f + 64f / 1023f), new(155f / (219f * 0.9f)),
+                    new(0.037584f), Vector3.Zero)),
+                new("sony-slog3", LogCurve.Of(10f, new(261.5f / 1023f), new(420f / 1023f), new(1f / 0.19f), new(0.01f / 0.19f), new(0.01125f),
+                    new Vector3((171.2102946929f - 95f) / 0.01125f / 1023f))),
                 new("canon-log2", new(10f, new(0.24136077f), new(0.092864125f), new(87.099375f / 0.9f), Vector3.One),
                     new LowerSegment.Logarithmic(0f, new LogCurve(10f, new(-0.24136077f), new(0.092864125f), new(-87.099375f / 0.9f), Vector3.One))),
                 new("canon-log3", LogCurve.Of(10f, new(0.36726845f), new(0.12240537f), new(14.98325f / 0.9f), Vector3.One, new(0.014f * 0.9f), new Vector3(1.9754798f / 0.9f)),

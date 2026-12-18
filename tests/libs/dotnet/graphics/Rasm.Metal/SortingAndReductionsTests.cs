@@ -1,5 +1,4 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using CsCheck;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -32,14 +31,15 @@ public sealed class SortingAndReductionsTests {
             PixelExtent extent = PixelExtent.Validated(6, 2).ThrowIfFail();
             float[] firstRow = [2f, -0f, -3f, 0f, 2f, 1f];
             Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(p.Index, p.Y is 0 ? firstRow[p.X] : keys[p.X], p.X, 1f));
-            PixelPass source = PassEncoderTests.Data(pixels, extent);
+            PixelPass source = TextureSamples.Pass(pixels, extent);
             SortOrder order = SortOrder.Keyed.Validated(1, descending).ThrowIfFail();
             Vector4[] expected = [.. pixels.Chunk(extent.Width)
                 .SelectMany(row => descending ? row.OrderByDescending(static pixel => pixel.Y) : row.OrderBy(static pixel => pixel.Y))];
 
             PixelFrame result = PassEncoder.Rendered(new PixelPass.Sorted(source, order), extent).Run();
 
-            Assert.Equal(expected, MemoryMarshal.Cast<float, Vector4>(result.Block).ToArray());
+            Vector4[] actual = [.. result.View.Span];
+            Assert.Equal(expected, actual);
         }, iter: 12, threads: 1);
 
     [Theory]
@@ -48,7 +48,7 @@ public sealed class SortingAndReductionsTests {
         float[] levels = [0.9f, 0.6f, 0.3f, 0.1f, 0.2f, 0.5f];
         PixelExtent extent = PixelExtent.Validated(2, levels.Length).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(p.X is 0 ? levels[p.Y] : 1f), 1f));
-        PixelPass source = PassEncoderTests.Data(pixels, extent);
+        PixelPass source = TextureSamples.Pass(pixels, extent);
 
         PixelFrame result = PassEncoder.Rendered(direction.Sorted(source, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f), extent).Run();
 
@@ -62,11 +62,12 @@ public sealed class SortingAndReductionsTests {
     public void PrefixSumsRestartOnTheSelectedAxisAndExcludeTheCurrentSampleOnRequest(int axis, bool exclusive, float[] expected) {
         PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(p.Index + 1f, 0f, 0f, 1f));
-        PixelPass source = PassEncoderTests.Data(pixels, extent);
+        PixelPass source = TextureSamples.Pass(pixels, extent);
 
         PixelFrame result = PassEncoder.Rendered(new PixelPass.Filtered(source, new ImageFilter.CumulativeSum(axis, exclusive)), extent).Run();
 
-        float[] actual = [.. MemoryMarshal.Cast<float, Vector4>(result.Block).ToArray().Select(static pixel => pixel.X)];
+        Vector4[] texels = [.. result.View.Span];
+        float[] actual = [.. texels.Select(static pixel => pixel.X)];
         Expect.Close(expected, actual, 1e-5f);
     }
 
@@ -77,13 +78,13 @@ public sealed class SortingAndReductionsTests {
             new(9f, 0f, 5f, 1f), new(1f, 8f, 5f, 1f),
             new(9f, 2f, 5f, 1f), new(1f, 4f, 5f, 1f),
         ];
-        PixelPass source = PassEncoderTests.Data(pixels, extent);
+        PixelPass source = TextureSamples.Pass(pixels, extent);
 
         PixelFrame result = PassEncoder.Rendered(new PixelPass.Filtered(source, new ImageFilter.NormalScores()), extent).Run();
 
         float[] red = [0.67448975f, -0.67448975f, 0.67448975f, -0.67448975f];
         float[] green = [-1.15034938f, 1.15034938f, -0.31863936f, 0.31863936f];
-        Vector4[] actual = MemoryMarshal.Cast<float, Vector4>(result.Block).ToArray();
+        Vector4[] actual = [.. result.View.Span];
         Expect.Close(red, actual.Select(static p => p.X).ToArray(), 1e-4f);
         Expect.Close(green, actual.Select(static p => p.Y).ToArray(), 1e-4f);
         Assert.All(actual, static p => Assert.Equal(0f, p.Z, 1e-5f));
@@ -100,7 +101,7 @@ public sealed class SortingAndReductionsTests {
             new(2f, 0f, 1f, 1f), Vector4.Zero, new(0.125f, 0f, 0f, 1f), new(0.5f, 1f, 0f, 0.5f), new(0.25f, 0f, 0f, 1f),
             new(0.25f, 0.375f, 0f, 0.5f), new(0f, 0f, 4f, 1f), new(0f, 0f, 1f, 1f), new(0f, 0f, 3f, 1f), Vector4.Zero,
         ];
-        PixelPass source = PassEncoderTests.Data(pixels, extent);
+        PixelPass source = TextureSamples.Pass(pixels, extent);
 
         MeasuredValue.Levels measured = Assert.IsType<MeasuredValue.Levels>(
             PassEncoder.Measure(source, new Measurement.Percentiles(low, high, None)).Run());
@@ -112,7 +113,7 @@ public sealed class SortingAndReductionsTests {
     [Fact]
     public async Task PercentilesRefuseAFrameWithoutCoveredSamples() {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        PixelPass source = PassEncoderTests.Data([Vector4.Zero, Vector4.Zero], extent);
+        PixelPass source = TextureSamples.Pass([Vector4.Zero, Vector4.Zero], extent);
 
         _ = await Expect.FailReasonAsync(PassEncoder.Measure(source, new Measurement.Percentiles(0f, 1f, None)), ImagingReason.NoSamples);
     }

@@ -18,13 +18,21 @@ public sealed class ColorimetryAndGamutTests {
             0.1804808f, 0.0721923f, 0.9505322f, 0f,
             0f, 0f, 0f, 1f);
 
-        Expect.Close(new Vector3(0.5120501f, 1f, 0.00575f), Vector3.Transform(working, rgbToXyz), 5e-5f,
-            static (left, right) => Vector3.Distance(left, right));
+        Expect.Close(new Vector3(0.5120501f, 1f, 0.00575f), Vector3.Transform(working, rgbToXyz), 5e-5f);
     }
 
     [Fact]
-    public void AnObserverWithoutASpectrumRefusesToProvideALocus()
-        => Expect.FailedReason(new Observer([], nameof(AnObserverWithoutASpectrumRefusesToProvideALocus)).Locus, ImagingReason.Missing);
+    public void AnObserverWithoutMatchingValuesHasNoLocus() => Expect.FailedReason(new Observer([], nameof(AnObserverWithoutMatchingValuesHasNoLocus)).Locus, ImagingReason.Missing);
+
+    [Fact]
+    public void ACustomObserverTracesTheChromaticityOfEachMonochromaticLight() {
+        Observer ramp = new(new Cmf(Cmf.RequiredWavelengths.ToDictionary(static wavelength => wavelength, static wavelength => (wavelength - 300d, 100d, 900d - wavelength))),
+            nameof(ACustomObserverTracesTheChromaticityOfEachMonochromaticLight));
+        Arr<Vector2> locus = ramp.Locus.ThrowIfFail();
+
+        Assert.NotEmpty(locus);
+        Assert.All(locus.Index(), static point => Expect.Close(new Vector2((60 + point.Index) / 700f, 1f / 7f), point.Item, 1e-6));
+    }
 
     [Fact]
     public void AdaptingTheD50WhiteProducesTheD65White() {
@@ -33,7 +41,7 @@ public sealed class ColorimetryAndGamutTests {
         Vector3 d65 = new(0.3127f / 0.3290f, 1f, 0.3583f / 0.3290f);
 
         Vector3 adapted = Vector3.Transform(Vector3.Transform(d50, Gamut.StandardRgb.FromXyz), adaptation);
-        Expect.Close(d65, Vector3.Transform(adapted, Gamut.StandardRgb.ToXyz), 5e-4f, static (left, right) => Vector3.Distance(left, right));
+        Expect.Close(d65, Vector3.Transform(adapted, Gamut.StandardRgb.ToXyz), 5e-4f);
     }
 
     [Fact]
@@ -48,11 +56,14 @@ public sealed class ColorimetryAndGamutTests {
         Assert.Equal(0.81f, blue.Z / (blue.X + blue.Y + blue.Z), 1e-5f);
     }
 
-    [Fact]
-    public void NearbyPrimariesUseTheRecognizedGamut() {
-        Gamut gamut = Gamut.Of(new(0.64001d, 0.33d), new(0.30d, 0.60d), new(0.15d, 0.06d), XyzConfiguration.D65.WhitePoint).ThrowIfFail();
+    [Theory]
+    [InlineData(0.6808d, 0.68f)]
+    [InlineData(0.6812d, 0.6812f)]
+    public void StatedPrimariesTakeARecognizedGamutOnlyWithinItsMatchingTolerance(double redX, float expectedRedX) {
+        Gamut gamut = Gamut.Of(new(redX, 0.32d), new(0.265d, 0.69d), new(0.15d, 0.06d), XyzConfiguration.D65.WhitePoint).ThrowIfFail();
+        Vector3 red = Vector3.Transform(Vector3.UnitX, gamut.ToXyz);
 
-        Assert.Equal(Gamut.StandardRgb, gamut);
+        Assert.Equal(expectedRedX, red.X / (red.X + red.Y + red.Z), 1e-5f);
     }
 
     [Theory]
@@ -61,8 +72,10 @@ public sealed class ColorimetryAndGamutTests {
     public void PrimaryTriplesWithoutAColorVolumeAreRefused(double rx, double ry, double gx, double gy, double bx, double by)
         => Expect.FailedReason(Gamut.Of(new(rx, ry), new(gx, gy), new(bx, by), XyzConfiguration.D65.WhitePoint), ImagingReason.Degenerate);
 
-    [Fact]
-    public void BlackHasNoCorrelatedColorTemperature() => Expect.FailedReason(Gamut.StandardRgb.Temperature(Vector3.Zero), ImagingReason.Range);
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(-1f)]
+    public void LightWithoutPositiveLuminanceHasNoCorrelatedColorTemperature(float level) => Expect.FailedReason(Gamut.StandardRgb.Temperature(new Vector3(level)), ImagingReason.Range);
 
     [Theory]
     [InlineData(-0.01f, 1.2f, 1.2f)]
@@ -71,8 +84,7 @@ public sealed class ColorimetryAndGamutTests {
     [InlineData(0.8f, float.PositiveInfinity, 1.2f)]
     [InlineData(0.8f, 1.2f, 0f)]
     [InlineData(0.8f, 1.2f, float.PositiveInfinity)]
-    public void GamutCompressionRefusesASingularKneeOrUnboundedPower(float threshold, float limit, float power) {
-        Assert.False(GamutCompression.TryCreate(new(0.8f, threshold, 0.85f), new(1.15f, 1.25f, limit), power, out _, out Fault<ImagingReason>? fault));
-        Assert.Equal(Some(ImagingReason.Range), Assert.IsType<Fault<ImagingReason>>(fault).Reason);
-    }
+    public void GamutCompressionRefusesASingularKneeOrUnboundedPower(float threshold, float limit, float power)
+        => Expect.FailedReason(GamutCompression.TryCreate(new(0.8f, threshold, 0.85f), new(1.15f, 1.25f, limit), power, out _, out Fault<ImagingReason>? fault),
+            fault, ImagingReason.Range);
 }

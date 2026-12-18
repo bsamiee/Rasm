@@ -14,8 +14,6 @@ using Xunit;
 namespace Rasm.Imaging.Tests;
 
 public sealed class DocumentPsdTests(Fixtures fixtures) {
-    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72d, Empty);
-
     public static TheoryData<OutputDepth, string, string, ushort, byte[]> LayerEncodings { get; } = new() {
         { OutputDepth.UInt8, "nrTM", "ryaL", 2, [64, 191, 128, 255] },
         { OutputDepth.UInt16, "61tM", "61rL", 3, [0x40, 0, 0x7f, 0xff, 0x80, 0, 0x7f, 0xff] },
@@ -46,7 +44,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
 
         string path = await fixtures.PathAsync("layers.tif");
         await using (FileStream stream = File.Create(path))
-            await document.Write(s_metadata, stream).RunAsync(cancellation);
+            await document.Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
 
         byte[] raw = ReadTag37724(path);
         ReadOnlySpan<byte> header = "Adobe Photoshop Document Data Block\0"u8;
@@ -81,20 +79,19 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
     [Fact]
     public async Task ReopeningKeepsTheEditableMaskAndInkApartFromTheMergedPixels() {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        PixelFrame mask = new(Point.Empty, extent, extent, new PixelContent.Values(),
-            PixelSamples.Fill(new Vector4[] { new(0f, 0f, 0f, 0.25003f), Vector4.UnitW }));
+        PixelFrame mask = PixelFrame.Row([new(0f, 0f, 0f, 0.25003f), Vector4.UnitW], new PixelContent.Values()).ThrowIfFail();
         DocumentLayer.Raster ink = new("Ink", SolidFrame(extent, new(1f, 0f, 0f, 1f)), BlendingMode.Multiply, 1f, Visible: true) { Mask = Some(mask) };
         DocumentLayer.Raster hidden = new("Draft", SolidFrame(extent, Vector4.UnitW), BlendingMode.Normal, 1f, Visible: false);
         DocumentLayer.Folder group = new("試し", None, 1f, Visible: true, Open: false, [ink, hidden]);
-        PixelFrame preview = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb),
-            PixelSamples.Fill(new Vector4[] { new(1f, 0.74997f, 0.74997f, 1f), new(1f, 0f, 0f, 1f) }));
+        PixelFrame preview = PixelFrame.Row([new(1f, 0.74997f, 0.74997f, 1f), new(1f, 0f, 0f, 1f)],
+            new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)).ThrowIfFail();
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         ImageFile.Document document = await ImageFile.Document.From(OutputDepth.Float32,
             [new DocumentLayer.Raster("Paper", SolidFrame(extent, Vector4.One), BlendingMode.Normal, 1f, Visible: true), group],
             (_, _) => IO.pure(preview)).RunAsync(cancellation);
         string path = await fixtures.PathAsync("reopened.tif");
         await using (FileStream stream = File.Create(path))
-            await document.Write(s_metadata, stream).RunAsync(cancellation);
+            await document.Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
 
         ImageFile.Document reopened = await ImageFile.Document.Read(path).RunAsync(cancellation);
         DocumentLayer.Folder folderLayer = Assert.IsType<DocumentLayer.Folder>(reopened.Layers[1]);
@@ -122,7 +119,7 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         ImageFile.Document document = await ImageFile.Document.From(OutputDepth.UInt8, [layer], (_, _) => IO.pure(frame)).RunAsync(cancellation);
         string path = await fixtures.PathAsync("corrupt-preview.tif");
         await using (FileStream stream = File.Create(path))
-            await document.Write(s_metadata, stream).RunAsync(cancellation);
+            await document.Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
 
         long stripOffset;
         using (Tiff? tiff = Tiff.Open(path, "r")) {

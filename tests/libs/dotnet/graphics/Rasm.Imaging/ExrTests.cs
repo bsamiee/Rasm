@@ -6,15 +6,12 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Testing;
-using TinyEXR;
 using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
 [Collection<ImageProbeGroup>]
 public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
-    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Map(("scene", "studio")));
-
     private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Straight, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
 
     [Fact]
@@ -33,11 +30,12 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         PixelFrame beauty = new(origin, size, extent, s_linear, PixelSamples.Fill(colors));
         PixelFrame depth = new(origin, size, extent, new PixelContent.Values(), PixelSamples.Fill(distances));
         ImageFile file = new ImageFile.Exr([new(None, beauty, ExrChannels.Rgba), new("depth", depth, ExrChannels.Z)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false);
+        FileMetadata metadata = MetadataSamples.Studio with { Fields = Map(("scene", "studio")) };
         string path = await fixtures.PathAsync("crop.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await file.Write(s_metadata, stream).RunAsync(cancellation);
+            await file.Write(metadata, stream).RunAsync(cancellation);
 
         ExrReadReport report = await probe.ReadExrAsync(path, cancellation);
         ExrPartReport part = Assert.Single(report.Parts);
@@ -46,8 +44,8 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         Assert.Equal([0, 0], part.DisplayWindow[0]);
         Assert.Equal([6, 4], part.DisplayWindow[1]);
         Assert.Equal("lin_rec709_scene", part.Attributes["colorInteropID"].GetString());
-        Assert.Equal("studio", part.Attributes["scene"].GetString());
-        Assert.Equal("Studio", part.Attributes["Software"].GetString());
+        Assert.Equal(metadata.Fields.Find("scene"), Optional(part.Attributes["scene"].GetString()));
+        Assert.Equal(metadata.Software, Optional(part.Attributes["Software"].GetString()));
         Assert.Equal(["A", "B", "G", "R", "depth.Z"], [.. part.Channels.Keys.Order(StringComparer.Ordinal)]);
         AssertChannel(part.Channels["R"], "float16", [1d, 0d, 6d, 1d, 3d, 1d]);
         AssertChannel(part.Channels["G"], "float16", [0.5d, 0d, -2d, 0.5d, 6d, 1.25d]);
@@ -56,34 +54,40 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         AssertChannel(part.Channels["depth.Z"], "float32", [1.0001f, 72719f, 4.25f, 13.625f, 3.75f, 9.375f]);
     }
 
-    public static TheoryData<ExrCompression, Compression> Compressions { get; } = new() {
-        { ExrCompression.Uncompressed, Compression.None },
-        { ExrCompression.Rle, Compression.RLE },
-        { ExrCompression.Zips, Compression.ZIPS },
-        { ExrCompression.Zip, Compression.ZIP },
-        { ExrCompression.Piz, Compression.PIZ },
-        { ExrCompression.Pxr24, Compression.PXR24 },
-        { ExrCompression.B44, Compression.B44 },
-        { ExrCompression.B44A, Compression.B44A },
-        { ExrCompression.Htj2k256, Compression.HTJ2K256 },
-        { ExrCompression.Htj2k32, Compression.HTJ2K32 },
+    public static TheoryData<ExrCompression, string> Compressions { get; } = new() {
+        { ExrCompression.Uncompressed, "NO_COMPRESSION" },
+        { ExrCompression.Rle, "RLE_COMPRESSION" },
+        { ExrCompression.Zips, "ZIPS_COMPRESSION" },
+        { ExrCompression.Zip, "ZIP_COMPRESSION" },
+        { ExrCompression.Piz, "PIZ_COMPRESSION" },
+        { ExrCompression.Pxr24, "PXR24_COMPRESSION" },
+        { ExrCompression.B44, "B44_COMPRESSION" },
+        { ExrCompression.B44A, "B44A_COMPRESSION" },
+        { ExrCompression.Htj2k256, "HTJ2K256_COMPRESSION" },
+        { ExrCompression.Htj2k32, "HTJ2K32_COMPRESSION" },
     };
 
     [Theory]
     [MemberData(nameof(Compressions), DisableDiscoveryEnumeration = true)]
-    public async Task ExrStoresTheSelectedCompression(ExrCompression codec, Compression expected) {
-        PixelExtent extent = PixelExtent.Validated(8, 4).ThrowIfFail();
-        Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height,
-            static at => new(at.Index % 7 * 0.25f, at.Y * 0.5f, at.X % 4 * 0.25f, 1f));
+    public async Task ExrStoresTheSelectedCompressionAndReopensFlatBlocksExactly(ExrCompression codec, string expected) {
+        PixelExtent extent = PixelExtent.Validated(8, 8).ThrowIfFail();
+        Vector4[] samples = PixelSamples.Create(extent.Width, extent.Height, static at => (at.X / 4 + 2 * (at.Y / 4)) switch {
+            var block => new((block + 1) / 8f, (3 * block + 1) / 8f, (15 - 4 * block) / 8f, 1f),
+        });
         PixelFrame frame = new(Point.Empty, extent, extent, s_linear, PixelSamples.Fill(samples));
         string path = await fixtures.PathAsync("compression.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, codec, Multipart: false).Write(s_metadata, stream).RunAsync(cancellation);
+            await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, codec, Multipart: false).Write(MetadataSamples.Studio, stream)
+                .RunAsync(cancellation);
 
         ExrPartReport part = Assert.Single((await probe.ReadExrAsync(path, cancellation)).Parts);
         Assert.Equal(expected, part.Compression);
+        Assert.Equal(samples.Select(static sample => (double)sample.X), part.Channels["R"].Values);
+        Assert.Equal(samples.Select(static sample => (double)sample.Y), part.Channels["G"].Values);
+        Assert.Equal(samples.Select(static sample => (double)sample.Z), part.Channels["B"].Values);
+        Assert.Equal(samples.Select(static sample => (double)sample.W), part.Channels["A"].Values);
     }
 
     [Fact]
@@ -95,11 +99,29 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
 
         await using (FileStream stream = File.Create(path))
             await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false)
-                .Write(s_metadata with { Created = Some(captured) }, stream).RunAsync(cancellation);
+                .Write(MetadataSamples.Studio with { Created = Some(captured) }, stream).RunAsync(cancellation);
 
         ExrPartReport part = Assert.Single((await probe.ReadExrAsync(path, cancellation)).Parts);
         Assert.Equal("2031:01:02 00:15:05", part.Attributes["capDate"].GetString());
         Assert.Equal(-20700f, part.Attributes["utcOffset"].GetSingle());
+    }
+
+    [Fact]
+    public async Task ExrMetadataReopensAsTheMetadataItWasWrittenWith() {
+        FileMetadata written = MetadataSamples.Studio with {
+            Created = Some(new DateTimeOffset(2031, 1, 2, 0, 15, 5, TimeSpan.FromMinutes(-210))),
+            Fields = Map(("scene", "studio")),
+        };
+        PixelFrame frame = PixelFrame.Row([Vector4.One], s_linear).ThrowIfFail();
+        string path = await fixtures.PathAsync("described.exr");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false).Write(written, stream).RunAsync(cancellation);
+
+        FileMetadata read = await ImageFile.Metadata(path).RunAsync(cancellation);
+        Assert.Equal(written with { Created = None }, read with { Created = None });
+        Assert.Equal(written.Created.Map(static created => (created.DateTime, created.Offset)), read.Created.Map(static created => (created.DateTime, created.Offset)));
     }
 
     [Fact]
@@ -116,17 +138,17 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
 
         await using (FileStream stream = File.Create(path))
             await new ImageFile.Exr([new("beauty", beauty, ExrChannels.Rgba), new("coords", data, ExrChannels.Rgba)],
-                OutputDepth.Float32, ExrCompression.Pxr24, Multipart: true).Write(s_metadata, stream).RunAsync(cancellation);
+                OutputDepth.Float32, ExrCompression.Pxr24, Multipart: true).Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
 
         ImmutableArray<ExrPartReport> parts = (await probe.ReadExrAsync(path, cancellation)).Parts;
         Assert.Collection(parts,
             part => {
-                Assert.Equal(("beauty", Compression.PXR24), (part.Name, part.Compression));
+                Assert.Equal(("beauty", "PXR24_COMPRESSION"), (part.Name, part.Compression));
                 Assert.Equal([1, 0], part.DataWindow[0]);
                 Assert.Equal([2, 1], part.DataWindow[1]);
             },
             part => {
-                Assert.Equal(("coords", Compression.ZIP), (part.Name, part.Compression));
+                Assert.Equal(("coords", "ZIP_COMPRESSION"), (part.Name, part.Compression));
                 Assert.Equal([0, 2], part.DataWindow[0]);
                 Assert.Equal([1, 2], part.DataWindow[1]);
                 Assert.Equal(new double[] { coordinates[0].X, coordinates[1].X }, part.Channels["coords.R"].Values);
@@ -181,13 +203,11 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
 
     [Fact]
     public async Task IntegerExrIsRefusedBeforeAnyBytesLeaveTheWriter() {
-        PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
-        PixelFrame frame = new(Point.Empty, extent, extent, s_linear,
-            PixelSamples.Fill(new Vector4[] { new(2f, 0.5f, -0.25f, 1f) }));
+        PixelFrame frame = PixelFrame.Row([new(2f, 0.5f, -0.25f, 1f)], s_linear).ThrowIfFail();
         await using MemoryStream sink = new();
 
         _ = await Expect.FailReasonAsync(new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.UInt16, ExrCompression.Zip, Multipart: false)
-            .Write(s_metadata, sink), ImagingReason.Unsupported);
+            .Write(MetadataSamples.Studio, sink), ImagingReason.Unsupported);
         Assert.Equal(0L, sink.Length);
     }
 
@@ -196,7 +216,7 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         await using MemoryStream sink = new();
 
         _ = await Expect.FailReasonAsync(new ImageFile.Exr([], OutputDepth.Float16, ExrCompression.Zip, Multipart: false)
-            .Write(s_metadata, sink), ImagingReason.NoSamples);
+            .Write(MetadataSamples.Studio, sink), ImagingReason.NoSamples);
     }
 
     [Theory]
@@ -213,7 +233,7 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         await using MemoryStream sink = new();
 
         _ = await Expect.FailReasonAsync(new ImageFile.Exr([new(None, beauty, ExrChannels.Rgba), new("depth", values, ExrChannels.Z)],
-            OutputDepth.Float16, ExrCompression.Zip, Multipart: false).Write(s_metadata, sink), ImagingReason.Mismatch);
+            OutputDepth.Float16, ExrCompression.Zip, Multipart: false).Write(MetadataSamples.Studio, sink), ImagingReason.Mismatch);
         Assert.Equal(0L, sink.Length);
     }
 
@@ -230,5 +250,35 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
     private static void AssertChannel(ExrChannelReport actual, string dtype, double[] expected) {
         Assert.Equal(dtype, actual.Dtype);
         Assert.Equal(expected, actual.Values);
+    }
+
+    [Theory]
+    [InlineData("capDate")]
+    [InlineData("Software")]
+    [InlineData("colorInteropID")]
+    [InlineData("utcOffset")]
+    [InlineData("xDensity")]
+    public async Task AFieldNamedLikeAnAttributeTheWriterStatesIsRefused(string name) {
+        PixelFrame frame = PixelFrame.Row([new(2f, 0.5f, 0.25f, 1f)], s_linear).ThrowIfFail();
+        await using MemoryStream sink = new();
+
+        _ = await Expect.FailReasonAsync(new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false)
+            .Write(new FileMetadata(None, None, None, Map((name, "studio"))), sink), ImagingReason.Refused);
+        Assert.Equal(0L, sink.Length);
+    }
+
+    [Theory]
+    [InlineData("compression")]
+    [InlineData("chunkCount")]
+    [InlineData("chromaticities")]
+    [InlineData("version")]
+    [InlineData("")]
+    public async Task AFieldTheCodecWouldDropOrCannotNameIsRefusedBeforeWriting(string name) {
+        PixelFrame frame = PixelFrame.Row([new(2f, 0.5f, 0.25f, 1f)], s_linear).ThrowIfFail();
+        await using MemoryStream sink = new();
+
+        _ = await Expect.FailReasonAsync(new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false)
+            .Write(new FileMetadata(None, None, None, Map((name, "studio"))), sink), ImagingReason.Refused);
+        Assert.Equal(0L, sink.Length);
     }
 }

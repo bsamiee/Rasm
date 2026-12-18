@@ -14,8 +14,6 @@ namespace Rasm.Imaging.Tests;
 
 [Collection<ImageProbeGroup>]
 public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
-    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
-
     [Fact]
     public async Task CroppedTiffStoresStraightRgbaAtSixteenBits() {
         PixelExtent size = PixelExtent.Validated(2, 1).ThrowIfFail();
@@ -27,7 +25,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await file.Write(s_metadata, stream).RunAsync(cancellation);
+            await file.Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
 
         ImageReport report = await probe.ReadImageAsync(path, unassociatedAlpha: true, cancellation);
         Assert.Equal(4, report.Width);
@@ -59,7 +57,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
-            await new ImageFile.Tiff(frame, depth, Alpha: false).Write(s_metadata, stream).RunAsync(cancellation);
+            await new ImageFile.Tiff(frame, depth, Alpha: false).Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
 
         ImageReport report = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
         Assert.Equal((bits, dtype), (report.BitsPerSample, report.Dtype));
@@ -76,7 +74,7 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
 
         await using (FileStream stream = File.Create(path))
             await new ImageFile.Dng(frame, "Camera", Some(1.5f), Some(UnitsNet.Length.FromInches(2d)), Some(2.8f))
-                .Write(s_metadata, stream).RunAsync(TestContext.Current.CancellationToken);
+                .Write(MetadataSamples.Studio, stream).RunAsync(TestContext.Current.CancellationToken);
 
         using Tiff tiff = Tiff.Open(path, "r");
         Assert.NotNull(tiff);
@@ -95,31 +93,28 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
     [Theory]
     [MemberData(nameof(InvalidOptics), DisableDiscoveryEnumeration = true)]
     public async Task DngRefusesInvalidOpticsBeforeWritingAHeader(Option<float> exposure, Option<UnitsNet.Length> focalLength, Option<float> aperture) {
-        PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
-        PixelFrame frame = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Acescg, new Transfer.Linear())),
-            PixelSamples.Fill(new Vector4[] { new(1.25f, -0.5f, 2f, 1f) }));
+        PixelFrame frame = PixelFrame.Row([new(1.25f, -0.5f, 2f, 1f)],
+            new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Acescg, new Transfer.Linear()))).ThrowIfFail();
         await using MemoryStream sink = new();
 
-        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, "Camera", exposure, focalLength, aperture).Write(s_metadata, sink), ImagingReason.Range);
+        _ = await Expect.FailReasonAsync(new ImageFile.Dng(frame, "Camera", exposure, focalLength, aperture).Write(MetadataSamples.Studio, sink), ImagingReason.Range);
         Assert.Equal(0L, sink.Length);
     }
 
-    [Theory]
-    [InlineData("w8", "large.tif", Photometric.RGB)]
-    [InlineData("w", "camera.dng", (Photometric)TiffPhotometricInterpretation.LinearRaw)]
-    public async Task MetadataSurvivesFormatsOutsideTheRasterDecoder(string mode, string name, Photometric interpretation) {
-        string path = await fixtures.PathAsync(name);
-        using (Tiff file = Tiff.Open(path, mode)) {
+    [Fact]
+    public async Task MetadataSurvivesARasterTheDecoderCannotIdentify() {
+        string path = await fixtures.PathAsync("unidentified.tif");
+        using (Tiff file = Tiff.Open(path, "w")) {
             Assert.True(file.SetField(TiffTag.IMAGEWIDTH, 1));
             Assert.True(file.SetField(TiffTag.IMAGELENGTH, 1));
-            Assert.True(file.SetField(TiffTag.BITSPERSAMPLE, 8));
-            Assert.True(file.SetField(TiffTag.SAMPLESPERPIXEL, 3));
-            Assert.True(file.SetField(TiffTag.PHOTOMETRIC, interpretation));
+            Assert.True(file.SetField(TiffTag.SAMPLESPERPIXEL, 5));
+            Assert.True(file.SetField(TiffTag.PHOTOMETRIC, Photometric.MINISBLACK));
             Assert.True(file.SetField(TiffTag.PLANARCONFIG, PlanarConfig.CONTIG));
             Assert.True(file.SetField(TiffTag.SOFTWARE, "Press"));
             Assert.True(file.SetField(TiffTag.IMAGEDESCRIPTION, "Caption: North: winter\nfree text\nView: West"));
-            Assert.True(file.WriteScanline([0, 127, 255], 0));
+            Assert.True(file.WriteScanline([0], 0));
         }
+        _ = Assert.ThrowsAny<Exception>(() => SixLabors.ImageSharp.Image.Identify(path));
 
         FileMetadata metadata = await ImageFile.Metadata(path).RunAsync(TestContext.Current.CancellationToken);
 
@@ -256,4 +251,51 @@ public sealed class TiffTests(ImageProbeFixture probe, Fixtures fixtures) {
     private static byte[] TileBytes(int tx, int ty)
         => MemoryMarshal.AsBytes(Enumerable.Range(0, 256)
             .SelectMany(i => new[] { tx + i % 16, ty + i / 16, 0.5f }).ToArray().AsSpan()).ToArray();
+
+    [Theory]
+    [InlineData("", "West")]
+    [InlineData("North: View", "West")]
+    [InlineData("Caption", "first\nsecond")]
+    [InlineData("Caption", "first\rsecond")]
+    [InlineData("Caption", "first\u2028second")]
+    [InlineData("Caption", "first\u0085second")]
+    [InlineData("Cap\ntion", "West")]
+    public async Task FieldsThatWouldSplitTheDescriptionAreRefusedBeforeWriting(string key, string value) {
+        PixelFrame frame = PixelFrame.Row([Vector4.One], new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)).ThrowIfFail();
+        await using MemoryStream sink = new();
+
+        _ = await Expect.FailReasonAsync(
+            new ImageFile.Tiff(frame, OutputDepth.UInt8, Alpha: false).Write(MetadataSamples.Studio with { Fields = Map((key, value)) }, sink), ImagingReason.Malformed);
+        Assert.Equal(0L, sink.Length);
+    }
+
+    [Fact]
+    public async Task FieldsWhoseValuesHoldTheBreakReopenWhole() {
+        PixelFrame frame = PixelFrame.Row([Vector4.One], new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)).ThrowIfFail();
+        FileMetadata written = MetadataSamples.Studio with { Fields = Map(("Caption", "North: winter"), ("View", "West")) };
+        string path = await fixtures.PathAsync("fields.tif");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Tiff(frame, OutputDepth.UInt8, Alpha: false).Write(written, stream).RunAsync(cancellation);
+
+        Assert.Equal(written.Fields, (await ImageFile.Metadata(path).RunAsync(cancellation)).Fields);
+    }
+
+    [Fact]
+    public async Task DngReopensInTheGamutItsColorMatrixStates() {
+        Vector4[] samples = [new(0.25f, 0.5f, 2f, 1f), new(1f, 0f, 0.125f, 1f)];
+        PixelFrame frame = PixelFrame.Row(samples, new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.Rec2020, new Transfer.Linear()))).ThrowIfFail();
+        string path = await fixtures.PathAsync("wide.dng");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await new ImageFile.Dng(frame, "Camera", None, None, None).Write(MetadataSamples.Studio, stream).RunAsync(cancellation);
+
+        PixelFrame reopened = await ImageFile.Read(path).RunAsync(cancellation);
+        Vector4[] read = new Vector4[samples.Length];
+        reopened.CopyTo(read, AlphaConvention.Straight);
+        Assert.Equal(Some(Gamut.Rec2020), reopened.Content.Encoding.Map(static encoding => encoding.Gamut));
+        Expect.Close(samples, read, 0f);
+    }
 }

@@ -63,12 +63,12 @@ public sealed record EffectChain {
                 let first = effects.FindLastIndex(held => held.Kind.Stage < effect.Kind.Stage) + 1
                 let last = effects.FindLastIndex(held => held.Kind.Stage <= effect.Kind.Stage) + 1
                 let position = int.Clamp(at.IfNone(last), first, last)
-                select (effects.Insert(position, supported), Shifted(unread, (held, place) => held.At - place > position, 1)),
+                select (effects.Insert(position, supported), Shifted(unread, effects.Count, position)),
             EffectEdit.Remove { Effect: var id } when effects.FindIndex(held => held.Id == id) is >= 0 and var position =>
-                (effects.RemoveAt(position), Shifted(unread, (held, place) => held.At - place > position, -1)),
+                (effects.RemoveAt(position), Shifted(unread, position, effects.Count)),
             EffectEdit.Remove { Effect: var id } =>
                 from removed in unread.Find(held => held.Id == id).ToFin(Fault.Of(ImagingReason.Missing, id))
-                select (effects, Shifted(unread.Filter(held => held.Id != id), (held, _) => held.At > removed.At, -1)),
+                select (effects, unread.Filter(held => held.Id != id).Map(held => held.At > removed.At ? held with { At = held.At - 1 } : held).Strict()),
             EffectEdit.Move { Effect: var id, To: var to } =>
                 from position in Position(effects, id)
                 let moving = effects[position]
@@ -76,20 +76,26 @@ public sealed record EffectChain {
                 from inside in Fault.Unless(to >= 0 && to <= rest.Count, ImagingReason.Range, to)
                 from stage in Fault.Unless((to is 0 || rest[to - 1].Kind.Stage <= moving.Kind.Stage) && (to == rest.Count || rest[to].Kind.Stage >= moving.Kind.Stage),
                     ImagingReason.StageBorder, to)
-                select (rest.Insert(to, moving), unread),
+                select (rest.Insert(to, moving), Shifted(unread, position, to)),
             EffectEdit.Replace { Effect: var effect } =>
                 from position in Position(effects, effect.Id)
                 from supported in effect.Supported
-                let replaced = effects.SetItem(position, supported)
-                select (effects[position].Kind.Stage == effect.Kind.Stage ? replaced : [.. replaced.OrderBy(static held => held.Kind.Stage)], unread),
+                let replaced = effects.SetItem(position, supported).OrderBy(static held => held.Kind.Stage).ToImmutableList()
+                select (replaced, Shifted(unread, position, replaced.FindIndex(held => held.Id == effect.Id))),
         };
     }
 
     private static Fin<int> Position(ImmutableList<Effect> effects, Guid id)
         => Some(effects.FindIndex(held => held.Id == id)).Filter(static index => index >= 0).ToFin(Fault.Of(ImagingReason.Missing, id));
 
-    private static Seq<StoredEffect> Shifted(Seq<StoredEffect> unread, Func<StoredEffect, int, bool> moves, int delta)
-        => unread.Map((held, index) => moves(held, index) ? held with { At = held.At + delta } : held).Strict();
+    private static Seq<StoredEffect> Shifted(Seq<StoredEffect> unread, int from, int to)
+        => unread.Map(static (held, place) => (Held: held, Before: held.At - place))
+            .Map(row => (row.Before > from, row.Before > to) switch {
+                (true, false) => row.Held with { At = row.Held.At - 1 },
+                (false, true) => row.Held with { At = row.Held.At + 1 },
+                (true, true) or (false, false) => row.Held,
+            })
+            .Strict();
 
     // --- [GRAPH]
 
@@ -106,7 +112,9 @@ public sealed record EffectChain {
 public sealed record EffectStep(Effect Effect, PixelPass Input, EffectResult Result, PixelPass Mixed, EffectContext Context) {
     public Option<ColorTransform> Color
         => Effect.Plain && Result is EffectResult.Picture { Pass: PixelPass.Point point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty
-            ? Some(point.Exposed(Effect.Exposure) is PixelPass.Point exposed && !ReferenceEquals(exposed, point) ? ColorTransform.Of([point.Transform, exposed.Transform]) : point.Transform)
+            ? Some(point.Exposed(Effect.Exposure) is PixelPass.Point exposed && !ReferenceEquals(exposed, point)
+                ? ColorTransform.Of([point.Transform, exposed.Transform])
+                : point.Transform)
             : None;
 }
 

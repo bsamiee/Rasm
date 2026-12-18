@@ -10,6 +10,22 @@ using Xunit;
 namespace Rasm.Imaging.Tests;
 
 public sealed class TransformAndCalibrationTests {
+    private static readonly ChartSamples s_measured = ChartSamples.Validated(
+        ColorChart.Validated(2, 3, [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, Vector3.One]).ThrowIfFail(), Gamut.StandardRgb,
+        [new(0.25f, 0.125f, 0.0625f), new(0.125f, 0.5f, 0.25f), new(0.5f, 0.25f, 1f), new(0.125f)]).ThrowIfFail();
+
+    private static readonly Matrix4x4 s_mix = new(
+        0f, 1f, 2f, 0f,
+        2f, 0f, 0f, 0f,
+        0f, 1f, 0f, 0f,
+        0f, 0f, 0f, 1f);
+
+    private static readonly Matrix4x4 s_gray = new(
+        1f, 1f, 1f, 0f,
+        1f, 1f, 1f, 0f,
+        1f, 1f, 1f, 0f,
+        0f, 0f, 0f, 1f);
+
     [Fact]
     public void HalfDomainInverseRecoversSignedSignalsOnBothRisingAndFallingChannels() {
         float[] entries = [
@@ -54,78 +70,75 @@ public sealed class TransformAndCalibrationTests {
     public void ARangeWithEqualEndpointsHasNoInverse(float lowIn, float lowOut, float highIn, float highOut)
         => Expect.FailedReason(new ColorTransform.Range((lowIn, lowOut), (highIn, highOut)).Inverse(), ImagingReason.NoInverse);
 
-    [Fact]
-    public void AChartReportsOnlyThePatchesThatCrossTheFrameEdge() {
-        PixelExtent frame = PixelExtent.Validated(1920, 1080).ThrowIfFail();
-        FrameQuad quad = FrameQuad.Validated(new(-100f, 100f), new(500f, 100f), new(500f, 500f), new(-100f, 500f)).ThrowIfFail();
+    public static TheoryData<float, Seq<ChartFinding>> FrameEdges { get; } = new() {
+        { -60f, [new ChartFinding.PatchesOutside([0, 6, 12, 18])] },
+        { -20f, [] },
+    };
+
+    [Theory]
+    [MemberData(nameof(FrameEdges), DisableDiscoveryEnumeration = true)]
+    public void AChartReportsOnlyThePatchesThatCrossTheFrameEdge(float left, Seq<ChartFinding> expected) {
+        FrameQuad quad = FrameQuad.Validated(new(left, 100f), new(left + 600f, 100f), new(left + 600f, 500f), new(left, 500f)).ThrowIfFail();
         ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, quad, 0.5f).ThrowIfFail();
 
-        ChartFinding.PatchesOutside outside = Assert.IsType<ChartFinding.PatchesOutside>(Assert.Single(placement.Findings(frame, Angle.FromDegrees(5d))));
-        Assert.Equal([0, 6, 12, 18], outside.Patches);
+        Assert.Equal(expected, placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d)));
     }
 
     [Fact]
     public void AHorizontalReflectionIsReportedEvenWhenAllPatchesFit() {
-        PixelExtent frame = PixelExtent.Validated(1920, 1080).ThrowIfFail();
         FrameQuad mirrored = FrameQuad.Validated(new(600f, 100f), new(200f, 100f), new(200f, 400f), new(600f, 400f)).ThrowIfFail();
         ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, mirrored, 0.5f).ThrowIfFail();
 
-        Assert.IsType<ChartFinding.Reversed>(Assert.Single(placement.Findings(frame, Angle.FromDegrees(5d))));
+        Assert.IsType<ChartFinding.Reversed>(Assert.Single(placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d))));
     }
 
     [Fact]
     public void AnObliqueChartReportsTheAngleRatherThanTheChangeInSideLength() {
-        PixelExtent frame = PixelExtent.Validated(1920, 1080).ThrowIfFail();
         FrameQuad oblique = FrameQuad.Validated(new(200f, 100f), new(700f, 100f), new(1000f, 400f), new(200f, 400f)).ThrowIfFail();
         ChartPlacement.Flat placement = ChartPlacement.Flat.Validated(ColorChart.ColorCheckerClassic, oblique, 0.5f).ThrowIfFail();
 
-        ChartFinding.Distorted finding = Assert.IsType<ChartFinding.Distorted>(Assert.Single(placement.Findings(frame, Angle.FromDegrees(5d))));
+        ChartFinding.Distorted finding = Assert.IsType<ChartFinding.Distorted>(Assert.Single(placement.Findings(PixelExtent.Reference, Angle.FromDegrees(5d))));
         Assert.Equal(45d, finding.Smallest.Degrees, 1e-4d);
         Assert.Equal(135d, finding.Largest.Degrees, 1e-4d);
     }
 
     [Fact]
     public void AChartFitPredictsAColorThatWasNotUsedToFitIt() {
-        (ChartSamples source, ChartSamples target) = SampleChart();
-        ChartFit fit = ChartFit.Solve(source, target).ThrowIfFail();
+        ChartFit fit = ChartFit.Solve(s_measured, Mixed(s_mix)).ThrowIfFail();
 
-        Expect.Close(new Vector3(0.25f, 1.125f, 1.5f), Vector3.Transform(new Vector3(0.75f, 0.125f, 0.375f), fit.Transform.Matrix),
-            1e-5f, static (left, right) => Vector3.Distance(left, right));
+        Expect.Close(new Vector3(0.25f, 1.125f, 1.5f), Vector3.Transform(new Vector3(0.75f, 0.125f, 0.375f), fit.Transform.Matrix), 1e-5f);
     }
+
+    [Fact]
+    public void AChartFitKeepsAUniformGainTooSmallForAFloatDeterminant() {
+        ChartFit fit = ChartFit.Solve(s_measured, Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, -44)))).ThrowIfFail();
+
+        Expect.Close(new Vector3(0.75f, 0.125f, 0.375f), float.ScaleB(1f, 44) * Vector3.Transform(new Vector3(0.75f, 0.125f, 0.375f), fit.Transform.Matrix), 1e-5f);
+    }
+
+    [Fact]
+    public void AChartFitRefusesAGainBeyondTheFloatRange()
+        => Expect.FailedReason(ChartFit.Solve(Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, -100))), Mixed(Matrix4x4.CreateScale(float.ScaleB(1f, 100)))), ImagingReason.Range);
 
     [Fact]
     public void ChartNormalizationSeparatesOneStopFromTheChannelMix() {
-        (ChartSamples source, ChartSamples target) = SampleChart();
-        ChartTransform normalized = ChartFit.Solve(source, target).ThrowIfFail().Normalized.ThrowIfFail();
+        ChartTransform normalized = ChartFit.Solve(s_measured, Mixed(s_mix)).ThrowIfFail().Normalized.ThrowIfFail();
 
         Assert.Equal(1f, normalized.Stops, 1e-5f);
-        Expect.Close(new Vector3(0f, 0.5f, 1f), Vector3.Transform(Vector3.UnitX, normalized.Matrix), 1e-5f,
-            static (left, right) => Vector3.Distance(left, right));
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void AChartFitRefusesRankDeficiencyInEitherSetOfMeasurements(bool sourceIsDegenerate) {
-        (ChartSamples source, ChartSamples target) = SampleChart();
-        ChartSamples degenerate = ChartSamples.Validated(source.Chart, source.Gamut,
-            [new(0.25f), new(0.5f), new(0.625f), new(0.125f)]).ThrowIfFail();
-
-        _ = Expect.FailedReason(sourceIsDegenerate ? ChartFit.Solve(degenerate, target) : ChartFit.Solve(source, degenerate), ImagingReason.Degenerate);
+        Expect.Close(new Vector3(0f, 0.5f, 1f), Vector3.Transform(Vector3.UnitX, normalized.Matrix), 1e-5f);
     }
 
     [Fact]
-    public void AChartFitRefusesMeasurementsAgainstADifferentReference() {
-        (ChartSamples source, _) = SampleChart();
-        ChartSamples other = ChartSamples.Reference(ColorChart.SpyderCheckr24, Gamut.StandardRgb);
+    public void AChartFitRefusesSourceMeasurementsThatSpanNoColorVolume() => Expect.FailedReason(ChartFit.Solve(Mixed(s_gray), Mixed(s_mix)), ImagingReason.Degenerate);
 
-        _ = Expect.FailedReason(ChartFit.Solve(source, other), ImagingReason.Mismatch);
-    }
+    [Fact]
+    public void AChartFitRefusesTargetMeasurementsThatSpanNoColorVolume() => Expect.FailedReason(ChartFit.Solve(s_measured, Mixed(s_gray)), ImagingReason.Degenerate);
 
-    private static (ChartSamples Source, ChartSamples Target) SampleChart() {
-        ColorChart chart = ColorChart.Validated(2, 3, [Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ, Vector3.One]).ThrowIfFail();
-        Gamut gamut = Gamut.StandardRgb;
-        return (ChartSamples.Validated(chart, gamut, [new(0.25f, 0.125f, 0.0625f), new(0.125f, 0.5f, 0.25f), new(0.5f, 0.25f, 1f), new(0.125f)]).ThrowIfFail(),
-            ChartSamples.Validated(chart, gamut, [new(0.25f, 0.3125f, 0.5f), new(1f, 0.375f, 0.25f), new(0.5f, 1.5f, 1f), new(0.25f)]).ThrowIfFail());
-    }
+    [Fact]
+    public void AChartFitRefusesMeasurementsAgainstADifferentReference()
+        => Expect.FailedReason(
+            ChartFit.Solve(ChartSamples.Reference(ColorChart.ColorCheckerClassic, Gamut.StandardRgb), ChartSamples.Reference(ColorChart.SpyderCheckr24, Gamut.StandardRgb)),
+            ImagingReason.Mismatch);
+
+    private static ChartSamples Mixed(Matrix4x4 mix) => ChartSamples.Validated(s_measured.Chart, s_measured.Gamut, s_measured.Patches.Map(patch => Vector3.Transform(patch, mix))).ThrowIfFail();
 }
