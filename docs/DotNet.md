@@ -178,7 +178,7 @@ Catalog rules (`Directory.Packages.props`):
 - `Version="$(<Line>)"` reads a range property from root props (`RhinoSdkLine`, `DotNetRuntimeLine`), and `nx upgrade` rewrites that property
 - `Version="$(DotNetRuntimeVersion)"` reads the .NET runtime patch on rows that release includes, as does the targeting pack of macOS apps
 - `Rhino SDK` rows hold compile references, `Rhino Host` rows hold Rhino.Inside, and `Platform References` rows hold reference packs
-- `assets/sdks/rhino/` holds the daily's API XML (`rhino/managed/`, `gh2/`) and no host DLL, as `RhinoCommon` and `Grasshopper2` restore as packages
+- `assets/sdks/rhino/` holds the daily's API XML and untracked host DLLs to read, as `RhinoCommon` and `Grasshopper2` restore as packages
 - `Runtime Line` rows hold packages of each .NET major at `DotNetRuntimeLineMinimum` on earlier frameworks, as a range caps newer consumers
 - `Transitive Pinning` rows hold packages no project names, pinned in every project but Roslyn components
 - Feeds other than nuget.org need a `packageSourceMapping` pattern in `NuGet.config`, as nuget.org's `*` pattern otherwise wins
