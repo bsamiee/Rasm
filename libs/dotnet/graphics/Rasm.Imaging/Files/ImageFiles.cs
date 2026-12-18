@@ -33,7 +33,7 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
     private const string FieldBreak = ": ";
 
     public Option<string> Stamp => Created.Map(static created => created.ToString(StampForm, CultureInfo.InvariantCulture));
-    public Option<string> Zone => Created.Map(static created => created.ToString(ZoneForm, CultureInfo.InvariantCulture));
+    public Option<string> Zone => Created.Map(static created => string.Create(CultureInfo.InvariantCulture, $"{created:zzz}"));
     public Fin<Option<string>> Description
         => Fields.ToSeq().Find(static row => row.Key.Length is 0 || row.Key.Contains(FieldBreak, StringComparison.Ordinal)
                 || !string.Equals(row.Key + row.Value, (row.Key + row.Value).ReplaceLineEndings(""), StringComparison.Ordinal))
