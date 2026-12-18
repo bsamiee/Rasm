@@ -1087,7 +1087,7 @@ internal static class ViewRows {
                 select ((coincident.Find(camera => Linked == camera.Entry) || coincident.Find(Chosen)).IfNone(first),
                     coincident.Choose(other => other.Entry.Bind(entries.Find)).Strict())).Strict();
             Seq<Pinned> coverage = stations.Filter(static station => station.Camera.Footprint.Count >= 3)
-                .Map(station => Covered(station.Camera, interactive, timing));
+                .Map(station => Covered(station.Camera, timing));
             Seq<Pinned> marks = stations.Map(station => Station(station.Camera, station.Entries, snapshot.Units, interactive, timing));
             return new Layers(new Image(image).Grown(), new Plotted(s_plane, coverage + marks) {
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
@@ -1098,13 +1098,13 @@ internal static class ViewRows {
 
         private bool Hovered(KeyPlanCamera camera) => Hover.Exists(key => KeyOf(camera) is var station && (key == station || key == CameraCoverage(station)));
 
-        private Pinned Covered(KeyPlanCamera camera, bool interactive, TimingCurve timing) {
+        private Pinned Covered(KeyPlanCamera camera, TimingCurve timing) {
             GradientShape fade = camera.Direction.LengthSquared() switch {
                 > 0f => new GradientShape.Linear(float.RadiansToDegrees(float.Atan2(camera.Direction.Y, camera.Direction.X))),
                 _ => new GradientShape.Radial(UnitPoint.Center),
             };
             return new(s_plane.Center, new Mark(new Figure.Path(camera.Footprint) { Closed = true }) {
-                Key = Conversions.Present<Key>(interactive, CameraCoverage(KeyOf(camera))),
+                Key = CameraCoverage(KeyOf(camera)),
                 Style = new Look(s_coverage) {
                     Opacity = Fraction.Create(Hovered(camera) ? 1f : Chosen(camera) ? 0.30f : 0.14f),
                     Rules = new([(s_coverage, ViewStyle.Unpainted with {
@@ -1123,6 +1123,7 @@ internal static class ViewRows {
 
         private Pinned Station(KeyPlanCamera camera, Seq<QueuedRender> station, DocumentUnits units, bool interactive, TimingCurve timing) {
             Mark mark = new(new Figure.Points([camera.Position])) {
+                Key = KeyOf(camera),
                 Style = new(s_station) {
                     Opacity = Fraction.Create(Hovered(camera) ? 0.90f : Chosen(camera) ? 0.72f : 0.46f),
                     Rules = new([(s_station, ViewStyle.Unpainted with {
@@ -1149,7 +1150,6 @@ internal static class ViewRows {
                     DarkroomWords.Write(format.Culture, "Views.CameraTarget", ("distance", distance)),
                 ];
                 return mark with {
-                    Key = KeyOf(camera),
                     Behavior = Behavior.None with {
                         Part = entry.Map<Part>(queued => new Part.Press(_ => Stand(Room, queued))),
                         Menu = station.Count > 1 ? station.Map<Command<Unit>>(queued =>

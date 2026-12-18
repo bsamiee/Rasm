@@ -153,9 +153,6 @@ class ChromeExtension {
 
     allowFileAccess(fileAccess: boolean) {
         return Effect.gen({ self: this }, function* () {
-            const allowed = yield* Effect.promise(() => this.#worker.evaluate(() => browser.extension.isAllowedFileSchemeAccess()));
-            if (allowed === fileAccess) return;
-
             const settings = yield* Effect.acquireRelease(
                 Effect.promise(() => this.#context.newPage()),
                 (page) => Effect.promise(() => page.close()),
@@ -164,12 +161,12 @@ class ChromeExtension {
             const [reloaded] = yield* Effect.promise((signal) =>
                 Promise.all([
                     this.#context.waitForEvent('serviceworker', { predicate: (candidate) => new URL(candidate.url()).host === this.id, signal }),
-                    settings.evaluate(`chrome.developerPrivate.updateExtensionConfiguration(${Formatter.formatJson({ extensionId: this.id, fileAccess })})`).then(() => settings.evaluate((id) => chrome.management.setEnabled(id, true), this.id)),
+                    settings.evaluate(`chrome.developerPrivate.updateExtensionConfiguration(${Formatter.formatJson({ extensionId: this.id, fileAccess })})`).then(() => settings.evaluate((id) => browser.management.setEnabled(id, true), this.id)),
                 ]),
             );
             this.#worker = reloaded;
             yield* waitActivated(reloaded);
-        }).pipe(Effect.scoped, Effect.runPromise);
+        }).pipe(Effect.when(Effect.promise(() => this.#worker.evaluate(() => browser.extension.isAllowedFileSchemeAccess())).pipe(Effect.map((allowed) => allowed !== fileAccess))), Effect.asVoid, Effect.scoped, Effect.runPromise);
     }
 
     // --- [PAGES]

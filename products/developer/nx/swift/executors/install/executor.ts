@@ -25,7 +25,7 @@ const install = executor(
             Schema.Array(
                 Schema.Struct({
                     run: Schema.NonEmptyArray(Schema.String).annotate({ description: 'xcodebuild install invocation without its OBJROOT, SYMROOT, DSTROOT, and DWARF_DSYM_FOLDER_PATH' }),
-                    folder: Schema.String.annotate({ description: 'Folder the invocation builds in, keeping its intermediates between runs and writing its products afresh, relative to the workspace root' }),
+                    folder: Schema.optionalKey(Schema.String).annotate({ description: 'Folder the invocation builds in, keeping its intermediates between runs and writing its products afresh, relative to the workspace root' }),
                 }),
             ),
             [],
@@ -69,10 +69,17 @@ const install = executor(
                   const fs = yield* FileSystem.FileSystem;
                   const builds = yield* Effect.forEach(
                       runs,
-                      Effect.fnUntraced(function* ({ run: argv, folder }) {
-                          const distribution = resolve(root, folder, 'Products');
-                          const debugSymbols = resolve(root, folder, 'dSYMs');
-                          yield* fs.remove(distribution, { recursive: true, force: true });
+                      Effect.fnUntraced(function* ({ run: argv, folder: configured }) {
+                          const output = yield* UndefinedOr.match(configured, {
+                              onUndefined: () => fs.makeTempDirectoryScoped(),
+                              onDefined: (directory) => {
+                                  const at = resolve(root, directory);
+                                  return fs.makeDirectory(at, { recursive: true }).pipe(Effect.andThen(fs.makeTempDirectoryScoped({ directory: at })));
+                              },
+                          });
+                          const folder = configured ?? output;
+                          const distribution = join(output, 'Products');
+                          const debugSymbols = join(output, 'dSYMs');
                           yield* runSanitized([...argv, `OBJROOT=${resolve(root, folder, 'Intermediates.noindex')}`, `SYMROOT=${resolve(root, folder, 'Build')}`, `DSTROOT=${distribution}`, `DWARF_DSYM_FOLDER_PATH=${debugSymbols}`, ...words], shell);
                           return yield* fs.glob(APPLICATIONS, { root: distribution }).pipe(
                               Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`No installable application from ${CommandLine.display(argv)}`)),

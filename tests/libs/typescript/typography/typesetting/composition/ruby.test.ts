@@ -251,16 +251,18 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Ruby', (methods) => {
             const ruby = Ruby.of(yield* Effect.all(Array.map(bases, paragraph(20))), yield* Effect.all(Array.map(levels, (level) => Effect.map(Effect.all(Array.map(level.annotations, paragraph(10))), (annotations) => ({ ...level, annotations })))));
             const { width, ascent, descent, overhang, runs } = ruby.inline(context, at);
 
-            testContext.expect({
-                width,
-                ascent,
-                descent,
-                overhang,
-                runs: Array.sort(
-                    runs.map(({ run, x, y }) => ({ x, y, advances: Line.Run.match(run, { Shaped: ({ shaped }) => shaped.glyphs.map(Struct.get('xAdvance')), Inline: () => [] }) })),
-                    POSITION_ORDER,
-                ),
-            }).toStrictEqual(expected);
+            testContext
+                .expect({
+                    width,
+                    ascent,
+                    descent,
+                    overhang,
+                    runs: Array.sort(
+                        runs.map(({ run, x, y }) => ({ x, y, advances: Line.Run.match(run, { Shaped: ({ shaped }) => shaped.glyphs.map(Struct.get('xAdvance')), Inline: () => [] }) })),
+                        POSITION_ORDER,
+                    ),
+                })
+                .toStrictEqual(expected);
         }),
     );
 });

@@ -35,7 +35,7 @@ const bench = Object.assign(
             profile: executor.defaulted(Schema.Literals(PROFILES), 'default', 'BenchmarkDotNet execution profile'),
             paired: executor.defaulted(Schema.Boolean, false, 'Compares alternating fresh processes from the merge base and current workspace'),
             baseRef: executor.defaulted(Schema.NonEmptyString, 'origin/main', 'Ref whose merge base with HEAD a paired run measures as its base'),
-            noBuild: executor.defaulted(Schema.Boolean, false, 'Skips MSBuild before running benchmark projects'),
+            noBuild: executor.defaulted(Schema.Boolean, false, 'Reuses the current workspace build. Paired runs build the merge base in its temporary checkout.'),
             ...BenchGate.options({ alpha: 0.05, minDeltaRatio: 0.05, noiseFloorNs: 50, tailRatio: 0.1, allocTolerance: 0.01, allocToleranceBytes: 64 }),
         }).annotate({ description: 'Runs BenchmarkDotNet with full reports, iteration samples, stored count baselines, and paired timing comparisons' }),
         function* ({ project, configuration, frameworks, arguments: stated, suite, outputDir, benchHost, profile, paired, baseRef, noBuild, __unparsed__: words, ...gating }, { root, project: node }) {
@@ -46,23 +46,9 @@ const bench = Object.assign(
             yield* paired && (profile !== 'default' || words.length > 0) ? BenchmarkError.of({ _tag: 'Refused', detail: 'Paired timing requires the default profile and complete benchmark coverage' }, node.name) : Effect.void;
             const suiteName = suite ?? node.name;
             yield* fs.makeDirectory(artifactsDir, { recursive: true });
-            const output = yield* fs.makeTempDirectory({ directory: artifactsDir, prefix: 'run-' });
-            const gate = yield* BenchGate.open({ root, project: node.data.root, ecosystem, suite: suiteName, diagnostic: paired || profile !== 'default', words, artifact: join(output, 'suite.json'), ...gating });
-            const command = (at: string, framework: string) => {
-                const file = resolve(at, project);
-                return { argv: [file, '--configuration', configuration, '--framework', framework] as const, cwd: dirname(file) };
-            };
-            const build = (at: string) =>
-                noBuild
-                    ? Effect.void
-                    : Effect.forEach(
-                          frameworks,
-                          (framework) => {
-                              const { argv, cwd } = command(at, framework);
-                              return run(['dotnet', 'build', ...argv], { cwd, ...STDIO });
-                          },
-                          { discard: true },
-                      );
+            const output = yield* fs.makeTempDirectoryScoped({ directory: artifactsDir, prefix: 'run-' });
+            const gate = yield* BenchGate.open({ root, project: node.data.root, ecosystem, suite: suiteName, diagnostic: paired || profile !== 'default', words, artifact: join(artifactsDir, 'suite.json'), ...gating });
+            const build = (at: string) => run(['dotnet', 'build', resolve(at, project), '--configuration', configuration, ...(at === root ? ['--no-restore', '-p:BuildProjectReferences=false'] : [])], { cwd: at, ...STDIO });
             const round = Effect.fnUntraced(function* (at: string, label: string) {
                 const directory = join(output, label);
                 const reports = yield* Effect.forEach(
@@ -70,10 +56,10 @@ const bench = Object.assign(
                     Effect.fnUntraced(function* (framework) {
                         const folder = join(directory, framework);
                         yield* fs.makeDirectory(folder, { recursive: true });
-                        const { argv, cwd } = command(at, framework);
-                        const program = ['dotnet', 'run', '--no-build', '--project', ...argv, '--', '--artifacts', folder, '--exporters', 'fulljson', ...stated, ...words] as const;
+                        const manifest = resolve(at, project);
+                        const program = ['dotnet', 'run', '--no-build', '--project', manifest, '--configuration', configuration, '--framework', framework, '--', '--artifacts', folder, '--exporters', 'fulljson', ...stated, ...words] as const;
                         const invocation = platform === 'darwin' && profile !== 'smoke' ? (['caffeinate', '-dims', ...program] as const) : program;
-                        yield* run(invocation, { cwd, env: { ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
+                        yield* run(invocation, { cwd: dirname(manifest), env: { ARTIFACTS_DIR: folder, BENCH_PROFILE: profile }, ...STDIO });
                         const paths = yield* fs.glob(`**/{*${FULL_REPORT},*${SAMPLE_MARKER}*.json}`, { root: folder });
                         const grouped = Map.groupBy(paths, (path) => path.slice(0, path.endsWith(FULL_REPORT) ? -FULL_REPORT.length : path.lastIndexOf(SAMPLE_MARKER)));
                         yield* grouped.size > 0 ? Effect.void : BenchmarkError.of({ _tag: 'Missing', expected: `${folder}/**/*${FULL_REPORT}` }, node.name);
@@ -110,7 +96,7 @@ const bench = Object.assign(
                       );
                 return measured;
             });
-            yield* build(root);
+            yield* noBuild ? Effect.void : build(root);
             yield* paired
                 ? BenchGate.base({ root, ref: baseRef }).pipe(
                       Effect.tap(({ tree }) => build(tree)),

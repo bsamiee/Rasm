@@ -430,8 +430,8 @@ internal enum SimulationSuite {
                         try cover.encode(
                             terrain: terrain, density: density, destination: surfaces.output, depth: depth, species: species, patches: SIMD2(grid.columns, grid.rows),
                             worldBoundsXZ: SIMD4(-4, -8, 8, 8), clipFromWorld: camera.clipFromWorld, camera: SIMD3(0, 1.5, 2), lodDistance: 12, wind: SIMD3(0.6, 0, 0.2),
-                            time: Float(frame) * 0.5 + 0.1, into: &graph, bladesPerPatch: 32, seed: 5,
-                            gusts: .init(wavelength: 1.6, advection: SIMD2(1.2, 0.4), evolution: 0.2), terrainAlignment: 0.55)
+                            time: Float(frame) * 0.5 + 0.1, into: &graph, bladesPerPatch: 32, seed: 5, gusts: .init(wavelength: 1.6, advection: SIMD2(1.2, 0.4), evolution: 0.2), terrainAlignment: 0.55
+                        )
                     }
                 }
             }

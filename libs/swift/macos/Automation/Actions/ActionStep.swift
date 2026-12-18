@@ -449,9 +449,16 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         }
     }
 
+    struct PressExpectation: Sendable {
+        let checkMark: Bool
+        let beforeMark: String?
+        let beforeValue: AttributeValue.Scalar?
+    }
+
     @CasePathable enum ExecutionPlan {
         case proven(StepOutcome.Proof)
         case answered(ReadBack)
+        case pressing(element: AXElementHandle, action: NSAccessibility.Action, readBack: ReadBack?, expectation: PressExpectation)
         case posting(route: InputRoute, inputs: [Input], readBack: ReadBack)
         case opening(action: NSAccessibility.Action)
     }
@@ -473,6 +480,10 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
             switch plan {
             case .posting(let route, let inputs, _):
                 Self(window: window, plan: .posting(route: route, inputs: inputs, readBack: readBack), tried: earlier + tried, focusRef: focusRef, frame: frame, restored: restored)
+            case .pressing(let element, let action, _, let expectation):
+                Self(
+                    window: window, plan: .pressing(element: element, action: action, readBack: readBack, expectation: expectation), tried: earlier + tried, focusRef: focusRef, frame: frame,
+                    restored: restored)
             case .proven, .answered: Self(window: window, plan: .answered(readBack), tried: earlier + tried, frame: frame, restored: restored)
             case .opening: nil
             }

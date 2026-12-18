@@ -241,14 +241,26 @@ Template project holds every other setting:
 - Target `BuildBackground` compiles `background.m` into the test output on macOS
 - With NuGet lock files enabled, both target frameworks share the project lock file
 
-Rhino-bound projects in one repository share the template's settings as one harness `.props` and `.targets` pair:
-- Each project folder's `Directory.Build.props` imports its parent, then the harness `.props`, as the SDK reads `Configuration` before the body
-- Harness `.props` sets both target frameworks, configurations, `RhinoMode`, `Optimize`, and `RhinoApplication`
-- `CustomBeforeMicrosoftCSharpTargets` names its `.targets`. A project loading on one OS alone narrows `TargetFrameworks`
-- Harness `.targets` selects references and host sources by role. In-process tests load the test runner and benchmarks load their own entry point
-- Installed-app projects keep app resolution and the file lease alone, with no Rhino.Inside boot and no RhinoCommon reference
-- `RhinoApplication` resolves in the harness alone, so no other project names the app and no compile path reaches it
-- `ProjectReference` items take `SetConfiguration="Configuration=Release"` under the plain modes, so host configurations share one library build
+### [02.5]-[SHARED_HARNESS]
+
+In workspaces using `RhinoHost.props` and `RhinoHost.targets`, run suites locally through Nx.
+
+- Enter the development shell before restore. NuGet source `local` reads daily SDK packages from `NUGET_LOCAL_SOURCE`
+- Run portable suites with `nx test <project>` and hosted suites with `nx test-host <project>`
+- For windowless in-process runs, use `nx test-host <project> -c headless`
+- Import the parent `Directory.Build.props` before `RhinoHost.props` so the harness can set `Configuration` before the SDK reads it
+- `CustomBeforeMicrosoftCSharpTargets` loads `RhinoHost.targets`, which selects the test or benchmark entry point
+- Keep both in-process frameworks unless the plug-in runs on one OS only. NuGet combines their runtime identifiers in one lock
+- macOS runs the plain framework and Windows runs the Windows framework. Only the matching build selects a `RuntimeIdentifier`
+- A single `runtimes/win-*` directory beside Rhino's core DLL selects its architecture, including `win-x64` on Arm64 Windows
+- Other frameworks still compile. `CopyLocalLockFileAssemblies=false` skips package runtime files and the harness's native copies
+- `Interface`, `Headless` and `guard-malloc` share one library build through `SetConfiguration="Configuration=Release"` on project references
+- `ResolveRhinoSuppliedFiles` and `FilterRhinoReferenceCopies` exclude assemblies Rhino supplies, preserving shared framework references
+- `MirrorRhinoRuntimeOptions` imports Rhino's runtime settings from the installed application
+- Give each inserted library, including the background library, a `NativeLibrary` item with `Inserted="true"`. Its native project builds it
+- Set `OutputItemType="RhinoPlugIn"` on the plug-in reference. `ResolveRhinoPlugIn` passes the built path as the `RhinoPlugIn` runtime option
+- Set `RhinoInProcess=false` for installed-app drivers. They share app discovery and the file lease and start desktop Rhino themselves
+- Set `RhinoRuntimeAssetsOnly=true` before importing the props for metadata suites. They read Rhino assemblies from the Mac app or SDK packages
 
 ## [03]-[TEST_DESIGN]
 

@@ -98,8 +98,9 @@ struct Liquid_lens {
             const float fresnel = dielectric_fresnel(surface.normal.z, index) * record.fresnel;
             const float align = metal::dot(contour.slope, safe_normalize(record.reflection.xy));
             const float grazing = metal::saturate(1.0F - surface.normal.z);
-            const float4 edged = glass_edged(
-                site, refracted, record.transmission,
+            const float4 edged = glass_edged(site,
+                refracted,
+                record.transmission,
                 float3(metal::saturate(edge * (0.4F + 0.6F * fresnel + 0.35F * metal::saturate(align))), edge * (0.16F + 0.34F * metal::saturate(-align)), 0.18F + 0.65F * grazing));
             const float4 band = blend_normal_premul(edged, site.linear(site.colors[1]) * metal::saturate(glow * fresnel));
             const float4 lit = glass_reflected(band, surface.normal, record.reflection, site.linear(site.colors[2]).rgb, fresnel);

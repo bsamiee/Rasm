@@ -131,6 +131,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     private static readonly Func<Reach, Fin<Axis>> s_fitted = static reach => new Axis.Linear(reach.Rounded);
 
     public Option<PlotPlane> Plane { get; init; }
+    public Look PlotStyle { get; init; } = new(StyleRole.Well);
     public Func<Reach, Fin<Axis>> X { get; init; } = s_fitted;
     public Func<Reach, Fin<Axis>> Y { get; init; } = s_fitted;
     public Option<Seq<Guide>> Guides { get; init; }
@@ -188,7 +189,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         View plot = new Plotted(plane, drag.Map(held => Seq(new Pinned(plane.Center, held.Drawn(plane, new Plotted(plane, interior).Grown()).Grown())))
             .IfNone(interior)) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Style = new(StyleRole.Well) { Rules = ColorAxis.Sheet(Color) },
+            Style = PlotStyle with { Rules = ColorAxis.Sheet(Color).Combine(PlotStyle.Rules) },
             Behavior = Behavior.None with {
                 Part = drag.IsSome ? None : Interaction.Filter(static part => part is not Part.Navigate) || navigation.Map<Part>(navigable => navigable with {
                     Plane = navigable.Plane with { Value = Some(plane), Default = navigable.Plane.Default || Some(fitted) },

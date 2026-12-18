@@ -80,7 +80,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             _ => None,
         }
         .and_then(|update| match update.kind {
-            ExprKind::Closure(closure) if let &Body { params: [snapshot], value,  } = cx.tcx.hir_body(closure.body) => Some((update.hir_id, snapshot.pat.hir_id, value)),
+            ExprKind::Closure(closure) if let &Body { params: [snapshot], value } = cx.tcx.hir_body(closure.body) => Some((update.hir_id, snapshot.pat.hir_id, value)),
             _ => None,
         });
         let scope = |update: HirId, snapshot: HirId, binding: HirId| iter::once(binding).chain(cx.tcx.hir_parent_id_iter(binding)).find(|&parent| parent == snapshot || parent == update);

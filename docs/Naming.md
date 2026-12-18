@@ -20,19 +20,18 @@ Names follow these rules in every language:
 - Renames use each language's rename tool and change every reference, file, and folder in one commit
 - Names another system declares keep that system's spelling: SDK types, generated bindings, host-required file names, and overrides of an SDK member
 
-| [INDEX] | [LANGUAGE]  | [GUIDE]                        | [CHECKER]               | [RULES]                                                   |
-| :-----: | :---------- | :----------------------------- | :---------------------- | :-------------------------------------------------------- |
-|  [01]   | C#          | Microsoft C# identifier naming | `dotnet build`          | `IDE1006` from `.editorconfig`                            |
-|  [02]   | C, C++      | C++ Core Guidelines NL.10      | `clang-tidy`            | `custom-type-name`, `readability-identifier-naming`       |
-|  [03]   | MSL         | C++ Core Guidelines NL.10      | `ast-grep`              | `no-off-case-type-name`                                   |
-|  [04]   | Objective-C | Google Objective-C Style Guide | `clang-tidy`            | `custom-type-name`, `readability-identifier-naming`       |
-|  [05]   | Swift       | Swift API Design Guidelines    | `swift format lint`     | `AlwaysUseLowerCamelCase`, `TypeNamesShouldBeCapitalized` |
-|  [06]   | Python      | PEP 8                          | `ruff check`            | `N`                                                       |
-|  [07]   | Rust        | RFC 430                        | `cargo check`           | `nonstandard_style`                                       |
-|  [08]   | TypeScript  | TypeScript coding guidelines   | `oxlint`                | `unicorn/filename-case`, `taraz/error-class-name`         |
-|  [09]   | Java        | Google Java Style Guide        | `pmd check`             | `*NamingConventions`, `GenericsNaming`                    |
-|  [10]   | PowerShell  | PowerShell approved verbs      | `Invoke-ScriptAnalyzer` | `PSUseApprovedVerbs`, `PSUseSingularNouns`                |
-|  [11]   | Bash        | None                           | None                    | None, as ShellCheck reads no casing                       |
+| [INDEX] | [LANGUAGE]  | [GUIDE]                        | [CHECKER]           | [RULES]                                                   |
+| :-----: | :---------- | :----------------------------- | :------------------ | :-------------------------------------------------------- |
+|  [01]   | C#          | Microsoft C# identifier naming | `dotnet build`      | `IDE1006` from `.editorconfig`                            |
+|  [02]   | C, C++      | C++ Core Guidelines NL.10      | `clang-tidy`        | `custom-type-name`, `readability-identifier-naming`       |
+|  [03]   | MSL         | C++ Core Guidelines NL.10      | `ast-grep`          | `no-off-case-type-name`                                   |
+|  [04]   | Objective-C | Google Objective-C Style Guide | `clang-tidy`        | `custom-type-name`, `readability-identifier-naming`       |
+|  [05]   | Swift       | Swift API Design Guidelines    | `swift format lint` | `AlwaysUseLowerCamelCase`, `TypeNamesShouldBeCapitalized` |
+|  [06]   | Python      | PEP 8                          | `ruff check`        | `N`                                                       |
+|  [07]   | Rust        | RFC 430                        | `cargo check`       | `nonstandard_style`                                       |
+|  [08]   | TypeScript  | TypeScript coding guidelines   | `oxlint`            | `unicorn/filename-case`, `taraz/error-class-name`         |
+|  [09]   | Java        | Google Java Style Guide        | `pmd check`         | `*NamingConventions`, `GenericsNaming`                    |
+|  [10]   | Bash        | None                           | None                | None, as ShellCheck reads no casing                       |
 
 ## [02]-[CSHARP]
 

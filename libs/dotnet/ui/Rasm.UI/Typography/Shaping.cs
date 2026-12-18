@@ -30,6 +30,7 @@ public sealed class Shaping : IDisposable {
     ];
 
     private readonly Lock _gate = new();
+    private readonly ConcurrentDictionary<(string Family, SKFontStyleWeight Weight, SKFontStyleWidth Width, bool Italic), Lazy<SKTypeface>> _mapped = new();
     private readonly ConditionalWeakTable<SKTypeface, Instanced> _instances = [];
     private readonly WeakValueDictionary<(nint Typeface, Seq<SKFontVariationPositionCoordinate> Position, int Palette, Seq<SKFontPaletteOverride> Overrides), SKTypeface> _clones =
         [];
@@ -71,6 +72,10 @@ public sealed class Shaping : IDisposable {
 
     // --- [TYPEFACES]
 
+    internal SKTypeface Typeface(string family, SKFontStyleWeight weight, SKFontStyleWidth width, bool italic)
+        => _mapped.GetOrAdd((family, weight, width, italic), static (key, owner) => new Lazy<SKTypeface>(() =>
+            owner.Matching(key.Family, key.Weight, key.Width, Slant(key.Italic), fallback: true).IfNone(static () => SKTypeface.Default)), this).Value;
+
     internal Option<SKTypeface> Matching(string family, SKFontStyleWeight weight, SKFontStyleWidth width, SKFontStyleSlant slant, bool fallback = false) {
         return Optional(_embedded
                 .Filter(face => string.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase))
@@ -80,7 +85,7 @@ public sealed class Shaping : IDisposable {
         Option<SKTypeface> Matched() {
             using SKFontStyle style = new(weight, width, slant);
             return Optional(SKFontManager.Default.MatchFamily(family, style))
-                || (fallback ? Optional(SKFontManager.Default.MatchFamily(null, style)) : None);
+                || (fallback ? Optional(SKFontManager.Default.MatchFamily(familyName: null, style)) : None);
         }
     }
 
@@ -123,14 +128,9 @@ public sealed class Shaping : IDisposable {
     }
 
     private sealed class FontMapping(Shaping shaping) : FontMapper {
-        private readonly ConcurrentDictionary<(string Family, int Weight, SKFontStyleWidth Width, bool Italic), Lazy<SKTypeface>> _mapped = new();
-
         public override SKTypeface TypefaceFromStyle(IStyle style, bool ignoreFontVariants) {
             TextStyle stated = (TextStyle)style;
-            return stated.Fallback.IfNone(() => _mapped.GetOrAdd((stated.FontFamily, stated.FontWeight, stated.FontWidth, stated.FontItalic),
-                static (key, owner) => new Lazy<SKTypeface>(() =>
-                    owner.Matching(key.Family, (SKFontStyleWeight)key.Weight, key.Width, Slant(key.Italic), fallback: true).IfNone(() => SKTypeface.Default)),
-                shaping).Value);
+            return stated.Fallback.IfNone(() => shaping.Typeface(stated.FontFamily, (SKFontStyleWeight)stated.FontWeight, stated.FontWidth, stated.FontItalic));
         }
     }
 

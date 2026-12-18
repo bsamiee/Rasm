@@ -3,30 +3,42 @@
 
     <PropertyGroup Label="Native Assets">
         <_SqliteNativeTargetsImported>true</_SqliteNativeTargetsImported>
-        <_SqliteWindowsLibrary>sqlite3_3550.dll</_SqliteWindowsLibrary>
     </PropertyGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="RenameSqliteNative" AfterTargets="ResolvePackageAssets" BeforeTargets="SelectPlugInNatives;GenerateBuildDependencyFile" Condition="'$(CopyLocalLockFileAssemblies)' == 'true'">
+    <Target Name="ResolveSqliteWindowsLibrary">
+        <ItemGroup>
+            <_SqliteAsset Include="@(RuntimeTargetsCopyLocalItems->WithMetadataValue('NuGetPackageId', 'SQLite'));@(NativeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'SQLite'))" />
+        </ItemGroup>
+        <PropertyGroup Condition="'@(_SqliteAsset)' != ''">
+            <_SqliteVersion>@(_SqliteAsset->Metadata('NuGetPackageVersion')->Distinct())</_SqliteVersion>
+            <_SqliteWindowsLibrary>sqlite3_$(_SqliteVersion.Replace('.', '')).dll</_SqliteWindowsLibrary> <!-- Rhino for Windows loads its own e_sqlite3.dll first, so the resolved release names a file no host holds -->
+        </PropertyGroup>
+    </Target>
+
+    <Target Name="RenameSqliteNative" AfterTargets="ResolvePackageAssets" BeforeTargets="SelectPlugInNatives;GenerateBuildDependencyFile" DependsOnTargets="ResolveSqliteWindowsLibrary"
+            Condition="'$(CopyLocalLockFileAssemblies)' == 'true' and @(PackageDependencies->AnyHaveMetadataValue('Identity', 'SQLite'))">
         <ItemGroup>
             <_SqliteRuntimeTarget Include="@(RuntimeTargetsCopyLocalItems)" Condition="'%(NuGetPackageId)' == 'SQLite' and '%(Filename)%(Extension)' == 'e_sqlite3.dll'" Renamed="$(IntermediateOutputPath)sqlite/%(RuntimeIdentifier)/$(_SqliteWindowsLibrary)" />
             <_SqliteNativeAsset Include="@(NativeCopyLocalItems)" Condition="'%(NuGetPackageId)' == 'SQLite' and '%(Filename)%(Extension)' == 'e_sqlite3.dll'" Renamed="$(IntermediateOutputPath)sqlite/$(_SqliteWindowsLibrary)" />
             <_SqliteRenamed Include="@(_SqliteRuntimeTarget);@(_SqliteNativeAsset)" />
         </ItemGroup>
-        <Copy SourceFiles="@(_SqliteRenamed)" DestinationFiles="@(_SqliteRenamed->'%(Renamed)')" SkipUnchangedFiles="true">
+        <Copy SourceFiles="@(_SqliteRenamed)" DestinationFiles="@(_SqliteRenamed->'%(Renamed)')" SkipUnchangedFiles="true" Condition="'@(_SqliteRenamed)' != ''">
             <Output TaskParameter="DestinationFiles" ItemName="FileWrites" />
         </Copy>
-        <ItemGroup>
+        <ItemGroup Condition="'@(_SqliteRuntimeTarget)' != ''">
             <RuntimeTargetsCopyLocalItems Remove="@(_SqliteRuntimeTarget)" />
             <RuntimeTargetsCopyLocalItems Include="@(_SqliteRuntimeTarget->'%(Renamed)')" RemoveMetadata="Renamed">
-                <PathInPackage>$([MSBuild]::ValueOrDefault('%(PathInPackage)', '').Replace('e_sqlite3.dll', '$(_SqliteWindowsLibrary)'))</PathInPackage>
-                <DestinationSubPath>%(DestinationSubDirectory)$(_SqliteWindowsLibrary)</DestinationSubPath>
+                <PathInPackage>$([MSBuild]::ValueOrDefault('%(_SqliteRuntimeTarget.PathInPackage)', '').Replace('e_sqlite3.dll', '$(_SqliteWindowsLibrary)'))</PathInPackage>
+                <DestinationSubPath>$([MSBuild]::ValueOrDefault('%(_SqliteRuntimeTarget.DestinationSubDirectory)', ''))$(_SqliteWindowsLibrary)</DestinationSubPath>
             </RuntimeTargetsCopyLocalItems>
+        </ItemGroup>
+        <ItemGroup Condition="'@(_SqliteNativeAsset)' != ''">
             <NativeCopyLocalItems Remove="@(_SqliteNativeAsset)" />
             <NativeCopyLocalItems Include="@(_SqliteNativeAsset->'%(Renamed)')" RemoveMetadata="Renamed">
-                <PathInPackage>$([MSBuild]::ValueOrDefault('%(PathInPackage)', '').Replace('e_sqlite3.dll', '$(_SqliteWindowsLibrary)'))</PathInPackage>
-                <DestinationSubPath>%(DestinationSubDirectory)$(_SqliteWindowsLibrary)</DestinationSubPath>
+                <PathInPackage>$([MSBuild]::ValueOrDefault('%(_SqliteNativeAsset.PathInPackage)', '').Replace('e_sqlite3.dll', '$(_SqliteWindowsLibrary)'))</PathInPackage>
+                <DestinationSubPath>$([MSBuild]::ValueOrDefault('%(_SqliteNativeAsset.DestinationSubDirectory)', ''))$(_SqliteWindowsLibrary)</DestinationSubPath>
             </NativeCopyLocalItems>
         </ItemGroup>
     </Target>

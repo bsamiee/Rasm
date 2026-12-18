@@ -172,7 +172,10 @@ public sealed class LightTests {
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(matte) };
         Coverage left = new CoverageSource.Subject();
         Effect Spill(double radius) => EffectSamples.Entry(Bloom.Default with {
-            Strength = 1f, Threshold = Some(4f), From = left, Size = ShortSideLength.Of(radius, extent).ThrowIfFail(),
+            Strength = 1f,
+            Threshold = Some(4f),
+            From = left,
+            Size = ShortSideLength.Of(radius, extent).ThrowIfFail(),
         });
         Vector4[] BehindMask(Effect effect) {
             EffectGraph graph = EffectChain.Validated([effect]).ThrowIfFail().Graph(lamp, context, EffectFiles.Create()).Run();

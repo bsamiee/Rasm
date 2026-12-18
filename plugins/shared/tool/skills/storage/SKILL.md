@@ -10,11 +10,11 @@ Arguments `$ARGUMENTS` name a mode (`analyze` by default, or `clean`), targets, 
 - Targets: paths by [01] and [02], cloud remotes by `references/cloud.md`, and hosts by `references/machines.md`. Default target is the Mac
 - Threshold: a size (`2G`) cutting folder rows of cloud and machine listings, 1 GiB when absent
 
-Targets naming a cloud drive send your next call to Read `references/cloud.md`, and targets naming a VPS machine or its rclone sftp remote, a Docker engine, a Colima VM, CI runners, or a cache store to Read `references/machines.md` before any `ssh` or `docker` call, and copies or moves to Read `references/transfer.md`, the steps of each replacing [STEPS]; Read each again after a compaction.
+Read the matching reference first and follow its steps in place of [STEPS]. Read it again after compaction. For a host or VM, read [02] before calling `ssh` or `docker`. The Mac's default Docker socket can start the Linux builder.
 
 [REFERENCES]:
 - [01]-[CLOUD](references/cloud.md): Cloud drives and rclone remotes with their versions, trash, and duplicates
-- [02]-[MACHINES](references/machines.md): VPS machines with their runners and cache store, and Docker engines with the Mac's Colima VMs
+- [02]-[MACHINES](references/machines.md): VPS hosts and their rclone SFTP remotes, runners, cache stores, Docker engines, the Mac's Linux builder and Colima VMs
 - [03]-[TRANSFER](references/transfer.md): Copies and moves between Mac disks, VPS machines, guests, and cloud drives
 
 [SCRIPTS]:

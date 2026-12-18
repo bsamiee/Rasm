@@ -9,6 +9,7 @@
     </PropertyGroup>
 
     <PropertyGroup Label="BenchmarkDotNet Generated Project" Condition="'$(BenchmarkDotNetGenerated)' == 'true'">
+        <UseCurrentRuntimeIdentifier>true</UseCurrentRuntimeIdentifier>
         <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
         <RestoreLockedMode>false</RestoreLockedMode>
         <GenerateDocumentationFile>false</GenerateDocumentationFile>

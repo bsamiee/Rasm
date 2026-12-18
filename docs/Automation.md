@@ -42,9 +42,9 @@ One tool call:
 3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.node.ts`
 4. `AutomationRequest` in `libs/swift/macos/Automation/Server/AutomationServer.swift` decodes and dispatches the request
 5. `Automation` reads or drives the application and replies
-6. Tool returns a typed structured result without internal locators or empty default fields, with captures as image blocks
+6. Tool returns structured results omitting locators, element tags, and empty defaults, flattening plain labels and scalars, captures as image blocks
 
-Swift also pushes a stream the Node server keeps current: installed applications, running instances, application events, interface observations, and login session. Node reads host memory, thermal, and system load pressure directly through `@rasm/darwin/host`.
+Swift pushes a stream Node keeps current: installed applications, running instances, application events, interface observations, and login session. Node reads host memory, thermal, and system load pressure directly through `@rasm/darwin/host`.
 
 ## [03]-[SWIFT_LIBRARIES]
 
@@ -72,18 +72,21 @@ Swift also pushes a stream the Node server keeps current: installed applications
 - `EncodedError` can hoist an encodable cause (`SearchError` from `libs/swift/text/Search`)
 - `Encoding` supplies `@TaggedCodable` and `@TaggedEncodable`, which use `_tag` by default, and `JSONLines`, which frames newline-delimited JSON
 - `JSONRPC.Server` serves framed requests through a supplied transport and returns single values or streamed chunks
-- `Automation/Session/ApplicationSession.swift` tracks one instance's windows, dialogs, controls, status, and exit
-- `Automation/Session/SessionLifecycle.swift` quits instances
+- `Automation/Session/ApplicationSession.swift` tracks one instance's windows, dialogs, controls, status, and exit, serializing reconciling turns
+- `Automation/Session/SessionTracking.swift` exposes `quiescence()` to wait out post-action notifications and preempts parent walks when sheets open
+- `Automation/Session/SessionLifecycle.swift` observes lifetime, enables manual Accessibility once launched, and quits instances
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
 - `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps
-- `Automation/Actions/StepExecution.swift` delivers each step once. `PressSurface` detects presses that would drag or resize a window
-- `Automation/Input/InputRoute.swift` posts input to the specified window or the focused element’s window within the `from` and `through` bounds
-- `Automation/Session/Standing.swift` records changes to the pointer, front application, key focus, and window order during a step
+- `Automation/Actions/StepExecution.swift` delivers each step once, waits on `quiescence()`, and checks `PressSurface` for window drags or resizes
+- `Automation/Input/InputRoute.swift` posts authenticated events within `from` and `through` bounds, using `withActivation` for background focus
+- `Automation/Session/Standing.swift` records changes to pointer, front application, key focus, and window order during a step
 - `Automation/Session/ForegroundGrant.swift` grants foreground access when a caller requests `activate` or observes `foreground`
-- `Automation/Interface/InterfaceTree.swift` builds interface tree records from batched concurrent Accessibility reads
+- `Automation/Interface/InterfaceTree.swift` builds trees from batched Accessibility reads, naming menus by opener and marking unshown menus `closed`
 - `Automation/Session/MenuNavigation.swift` reaches menu items and leaves opened panels, popovers, and dialogs shown
 - `Automation/Session/InstanceEvent.swift` lists every event a session can send
-- `WindowServer/Session/ServerConnection.swift` streams window and responsiveness events used by the session registry
+- `WindowServer/Session/ServerConnection.swift` streams window and responsiveness events, defines `FrontOptions`, and sends `postWindowActivation`
+- `WindowServer/Accessibility/ProcessAXWorker.swift` gates concurrent Accessibility IPC by priority and batches calls through `accessBatch`
+- `WindowServer/Accessibility/AccessibilityElement.swift` scopes reads by role in `AXElementRequest` and caches absent attributes in `AXElementFacts`
 
 ## [04]-[TYPESCRIPT_LIBRARIES]
 
@@ -96,7 +99,7 @@ TypeScript holds the protocol and the tools:
 |  [03]   | `@rasm/mcp`              | `libs/typescript/ai/mcp`              | MCP server: handles, notices, early answers, stored state      |
 |  [04]   | `@rasm/automation-tools` | `libs/typescript/ai/automation-tools` | Application tools and product hooks                            |
 
-Key files in `libs/typescript/macos/automation`:
+Files in `libs/typescript/macos/automation`:
 - `client.node.ts` (`AutomationClient`) lists every request the Swift server answers and keeps pushed state
 - `errors.ts` (`AutomationError.Stated`, `Foreign`, `Thrown`, `Result`) decodes Swift `$error` envelopes, `SearchError`, and causes
 - `action.ts`, `capture.ts`, `application/{event,installation,instance}.ts`, and `interface/element.ts` declare Swift protocol schemas
@@ -104,38 +107,39 @@ Key files in `libs/typescript/macos/automation`:
 - `interface/description.ts` defines plug-in interface description schemas and RPC groups, merges toolbar sources, and composes the tree
 - `interface/map.node.ts` (`InterfaceMap`) remembers each application's containers other than web areas and toolbars between runs
 
-Key files in `libs/typescript/ai/mcp`:
-- `server.ts` (`Server`) gives every tool call a handle, holds notices per handle, and returns calls early after `answer-within` (50s default)
+Files in `libs/typescript/ai/mcp`:
+- `server.ts` (`Server`) issues handles on first call or expiry, drains notices per handle, and answers early after `answer-within` (50s default)
 - `handle-store.node.ts` (`HandleStore`) saves handle state to `handles.sqlite`, so a server restart keeps it
 - `protocol/tool-call.ts` (`ToolCall`) registers toolkits with validation, structured results, parameter paths, progress, and content blocks
 - `protocol/peer-tools.ts` (`PeerTools`) defines the peer RPC group for forwarding tool calls to connected plug-ins
 - `resource.ts` (`Resource`) registers schema-backed static and templated resources with change tracking
 - `client/upstream.ts` (`Upstream`) forwards external MCP servers and peer plug-ins, which Atelier uses for Adobe's native servers and UXP plug-ins
-- `cli.node.ts` (`Cli`) starts the server over Streamable HTTP or stdio and reads its settings
+- `cli.node.ts` (`Cli`) runs servers over Streamable HTTP or stdio with Node runtime teardown and reads settings
 - `client/server-config.node.ts` (`ServerConfig`) reads `.mcp.json` server entries and resolves configured server URLs
 
-Key files in `libs/typescript/ai/automation-tools`:
-- `tools.ts` (`Tools`) defines each tool, and `handlers/` holds one handler file per tool, named for it
+Files in `libs/typescript/ai/automation-tools`:
+- `tools.ts` (`Tools`) defines each tool (`view` exposes `object` only with `render`), and `handlers/` holds one handler file per tool
 - `target.ts` (`Target`) holds target, attached applications, and departed instance IDs, and `Watches` holds one watch per attached instance
-- `handle/notices.ts` (`Notices`) turns application events into notices for each handle
-- `handle/interface-index.ts` (`InterfaceIndex`) holds each handle's last read, expands unread menu paths, resolves references, and searches the map
-- `toolkit.ts` (`AutomationTools`) bundles tools and product hooks (`script`, `render`, `logs`, `source`); `view` exposes an object only with `render`
+- `handle/notices.ts` (`Notices`) turns application events into per-handle notices holding application, instance, change, and stall time
+- `handle/interface-index.ts` (`InterfaceIndex`) holds last reads, batch-interns remembered refs, expands unread or empty menus, and resolves refs
+- `handlers/inspect.ts` groups remembered matches under container paths with interned refs, and `wait` skips unchanged wakes until a tree changes
+- `toolkit.ts` (`AutomationTools`) serves darwin, launchd, and bundle layers with tools and hooks (`script`, `render`, `logs`, `source`)
 
 ## [05]-[PRODUCTS]
 
 Products hold what one product knows:
 
-| [INDEX] | [FILE]                                      | [HOLDS]                                                   |
-| :-----: | :------------------------------------------ | :-------------------------------------------------------- |
-|  [01]   | `products/macos/rasad/Rasad.swift`          | One line calling `AutomationServer.main()`                |
-|  [02]   | `products/macos/rasad/server/main.ts`       | Server name, instructions, and the tools with no extras   |
-|  [03]   | `products/apps/adobe/atelier/Atelier.swift` | Entry point reading Adobe's cached scripting dictionaries |
-|  [04]   | `.../atelier/server/main.ts`                | Tools with Adobe hooks and plugin links                   |
-|  [05]   | `.../atelier/server/script-runner.ts`       | Script runtimes per Adobe application                     |
-|  [06]   | `.../atelier/server/app-servers.ts`         | Adobe applications' own MCP servers                       |
-|  [07]   | `.../atelier/server/declarations.ts`        | Type declarations scripts are checked against             |
-|  [08]   | `.../atelier/server/applications.ts`        | Adobe listing, logs, and toolbars                         |
-|  [09]   | `server/vite.config.ts` of each product     | Server bundle build, Atelier's copying `tsc` into the app |
+| [INDEX] | [FILE]                                      | [HOLDS]                                                              |
+| :-----: | :------------------------------------------ | :------------------------------------------------------------------- |
+|  [01]   | `products/macos/rasad/Rasad.swift`          | One line calling `AutomationServer.main()`                           |
+|  [02]   | `products/macos/rasad/server/main.ts`       | Manifest, instructions, and `Cli.run(AutomationTools.serve(...))`    |
+|  [03]   | `products/apps/adobe/atelier/Atelier.swift` | Entry point reading Adobe's cached scripting dictionaries            |
+|  [04]   | `.../atelier/server/main.ts`                | Adobe hooks, plugin links, and `Cli.run(AutomationTools.serve(...))` |
+|  [05]   | `.../atelier/server/script-runner.ts`       | Script runtimes per Adobe application                                |
+|  [06]   | `.../atelier/server/app-servers.ts`         | Adobe applications' own MCP servers                                  |
+|  [07]   | `.../atelier/server/declarations.ts`        | Type declarations scripts are checked against                        |
+|  [08]   | `.../atelier/server/applications.ts`        | Adobe listing, logs, and toolbars                                    |
+|  [09]   | `server/vite.config.ts` of each product     | Server bundle build, Atelier's copying `tsc` into the app            |
 
 Claims decide which server drives an application:
 - Atelier's `Info.plist` states `AutomationServerClaim` with prefix `com.adobe.`
@@ -145,14 +149,14 @@ Claims decide which server drives an application:
 ## [06]-[HANDLES]
 
 Handles keep each agent's state apart:
-- First call without a `handle` gets a new one, each successful result names it, and later calls pass it back
-- Handles hold target, attached applications, departed instance IDs, interface reads, and waiting notices
-- Server restarts keep target, attached applications, departed instance IDs, and waiting notices, and drop interface reads
+- First call without a `handle` issues one; results emit `handle` only when issued or reissued after expiry, and later calls pass it back
+- Handles hold target, attached applications, departed instance IDs, interface reads, interned refs, and waiting notices
+- Server restarts keep target, attached applications, departed instance IDs, and waiting notices, and drop interface reads and interned refs
 - Attached instances that exit during a server restart report their exit once it is back, and `applications open` accepts their IDs
 - Handles live while a tool call holds them and empty one idle hour after the last (`retention` setting), so a crashed session's state goes
 - Calls passing an emptied handle restart it under the same id, and the next result names `applications open`
 - Calls past `answer-within`, or whose app prompts, hangs, or exits, answer with `early` naming the call, its result following as a `finished` notice
-- Results lead with the notices that arrived since the last call, and a failed call answers one JSON block with `failure`, `handle`, and `notices`
+- Shared-handle answers drain queued notices before their result, and failed calls return one JSON block with `failure`, `handle`, and `notices`
 
 ## [07]-[TARGET_AND_ATTACHMENT]
 
@@ -183,8 +187,10 @@ Dialogs in an attached application other than the target name `applications open
 ## [08]-[STEPS]
 
 `act` sends a step to the selected application and returns the evidence it received:
-- Choose the element's Accessibility action when available. For canvas input, capture the window with `view` and pass its window number as `in`
+- Select the element's Accessibility action when available. For canvas input, capture the window with `view` and pass its window number as `in`
 - Set `through: "window"` to exclude temporary window promotion. Set `from: "focused"` to request it when the target needs local focus
+- Background focus, chrome buttons, `Cmd+<key>`, and Chromium `contenteditable` route through `InputRoute.withActivation` or keyboard entry
+- Extension-owned windows resolve to their remote input window through `inputWindow`, and Chromium inputs fall back to `markedText()` on read-back
 - `observe: ["pixels"]` checks for a drawing change in the element or window when visual feedback is the expected effect
 - `accepted` records action acknowledgement. `posted` records the send and `delivered` confirms process receipt
 - `change` and `value` report an observed result. Read the affected window or value when dispatch stops at `unanswered` or `unansweredMayHaveRun`
@@ -215,11 +221,11 @@ Input can stop before delivery when it would interfere with another action.
 
 ## [09]-[EVENTS]
 
-Events travel four steps:
+Event stages:
 1. `ApplicationSession` turns Accessibility, window server, process, and report folder changes into an `InstanceEvent`
-2. Swift pushes the event, and `client.node.ts` publishes it as `changes`
-3. `handle/notices.ts` decides for each handle whether the event becomes a notice
-4. `server.ts` stores the notice on the handle for its next result
+2. Swift pushes each event, and `client.node.ts` publishes it on `changes`
+3. `handle/notices.ts` filters events per handle into notices without `sequence` or `at`, while `inspect` and `act` return each event's `change`
+4. `server.ts` queues notices on the handle and drains them to the next shared-handle call that answers
 
 ## [10]-[CHANGES]
 

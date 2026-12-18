@@ -7,7 +7,6 @@
         "configuration": { "type": "string", "description": "MSBuild configuration to test" },
         "resultsDirectory": { "type": "string", "description": "Project report directory, relative to the workspace root" },
         "frameworks": { "type": "array", "description": "Test frameworks evaluated for this configuration", "items": { "type": "string" } },
-        "assetsFile": { "type": "string", "description": "Project assets file relative to the workspace root; dotnet restore runs only when absent" },
         "__unparsed__": { "type": "array", "$default": { "$source": "unparsed" }, "hidden": true, "x-priority": "internal", "items": { "type": "string" } }
     },
     "required": ["project", "configuration", "resultsDirectory", "frameworks"],

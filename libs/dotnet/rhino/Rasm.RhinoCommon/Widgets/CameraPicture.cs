@@ -21,6 +21,7 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -48,6 +49,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     private static readonly UnitRect s_whole = new(UnitPoint.Start, UnitPoint.BottomTrailing);
 
     public PictureProjection Projection { get; init; } = new PictureProjection.Matched();
+    public Option<object> FrameGroup { get; init; }
     public Option<object> PreviewGroup { get; init; }
     public Option<UnitLine> Side { get; init; }
     public Option<UnitRect> Clip { get; init; }
@@ -94,10 +96,15 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
     // --- [SHOWING]
 
-    private sealed record Request(object Content, Size Size, Option<IO<Option<TextureLease>>> Depth, Option<object> PreviewGroup) {
+    private sealed record Group(object Id, CameraView Camera, PictureProjection Projection);
+
+    private object Slot => FrameGroup.Map<object>(id => new Group(id, Camera, Projection)).IfNone(Identity);
+
+    private sealed record Request(Seq<(object Id, object Content)> Content, Size Size, Option<IO<Option<TextureLease>>> Depth, Option<object> PreviewGroup) {
         internal bool Matches(Request other) => Size == other.Size && SharesContent(other);
-        internal bool SharesContent(Request other) => Equals(Content, other.Content) && Depth == other.Depth;
-        internal bool SharesPreview(Request other) => PreviewGroup.IsSome && PreviewGroup == other.PreviewGroup && Depth == other.Depth;
+        internal bool SharesContent(Request other) => Content == other.Content && Depth == other.Depth;
+        internal bool SharesPreview(Request other) => PreviewGroup.IsSome && PreviewGroup == other.PreviewGroup && Depth == other.Depth
+            && Content.Count == other.Content.Count && Content.Zip(other.Content).ForAll(static pair => Equals(pair.First.Id, pair.Second.Id));
     }
 
     private sealed record Attempt(Request Request, bool AllowsPreview) {
@@ -105,7 +112,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     }
 
     [SupportedOSPlatform("macos")]
-    private sealed record Resident(Request Request, Func<IMTLCommandQueue, IO<(CameraFrame Frame, Option<TextureLease> Depth)>> Read);
+    private sealed record Resident(Request Request, Func<IMTLCommandQueue, IO<(Seq<CameraFrame> Frames, Option<TextureLease> Depth)>> Read);
 
     internal static IO<Atom<HashMap<uint, CameraSample>>> Shown(Atom<Seq<CameraPicture>> pictures, RhinoDoc document)
         => OperatingSystem.IsMacOS()
@@ -131,7 +138,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 new ConduitChannel.Drawn(FrameStage.Overlay, args => Draw(args, FrameStage.Overlay)),
                 new ConduitChannel.Drawn(FrameStage.AfterObjects, args => Draw(args, FrameStage.AfterObjects)),
                 new ConduitChannel.Drawn(FrameStage.Foreground, args => Draw(args, FrameStage.Foreground))).Enable(new Redraw.Overlays())
-                >> HostEvent.Of(pictures).Within(current => Trim(key => !current.Exists(picture => picture.Identity.Equals(key.Id))))
+                >> HostEvent.Of(pictures).Within(current => Trim(key => !current.Exists(picture => picture.Slot.Equals(key.Id) || picture.Identity.Equals(key.Id))))
                 >> HostEvent.Of<ViewEventArgs>(static h => RhinoView.Destroy += h, static h => RhinoView.Destroy -= h)
                     .Within(args => Trim(key => key.View == args.View.RuntimeSerialNumber));
 
@@ -176,7 +183,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                                   .Bind(retained => use(() => new ViewportPresenter(retained)))).Scoped(Some(scope)).Bind(held => _presenters.SwapIO(cache => cache.TryAdd(handle, held.Value))
                                       .Bind(cache => ReferenceEquals(cache[handle], held.Value) ? IO.pure(held.Value) : held.Release.Map(_ => cache[handle]))))
                           let pass = new Pass(frame, encoder, queue, presenter)
-                          from shown in active.MapM(picture => Placed(args, view, picture, pass, frame.RequiresCompleteDraw || FrameStage.Completes(args.Display),
+                          let batches = toSeq(active.GroupAdjacent(static picture => picture.Slot))
+                          from shown in batches.MapM(batch => Placed(args, view, toSeq(batch).Strict(), pass, frame.RequiresCompleteDraw || FrameStage.Completes(args.Display),
                               single: active.Count is 1))
                           select view is null || FrameStage.Completes(args.Display)
                               ? unit
@@ -193,15 +201,15 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 Some: value => held.AddOrUpdate(serial, value), None: () => held.Remove(serial))));
         }
 
-        private IO<Option<CameraSample>> Placed(DrawEventArgs args, RhinoView? view, CameraPicture picture, Pass pass, bool complete, bool single)
-            => from live in IO.lift(() => Optional(view).Filter(_ => !FrameStage.Completes(args.Display))
-                   .Map(shown => (View: shown, Key: (View: shown.RuntimeSerialNumber, Id: picture.Identity))))
-               from drawn in live.Match(Some: held => Eased(held.Key, picture, held.View), None: () => IO.pure(picture))
+        private IO<Option<CameraSample>> Placed(DrawEventArgs args, RhinoView? view, Seq<CameraPicture> batch, Pass pass, bool complete, bool single)
+            => from live in IO.lift(() => Optional(view).Filter(_ => !FrameStage.Completes(args.Display)))
+               from drawn in live.Match(Some: held => batch.MapM(picture => Eased((held.RuntimeSerialNumber, picture.Identity), picture, held)), None: () => IO.pure(batch))
+               let picture = drawn[0]
                let port = args.Viewport.Bounds.Size
                let screen = picture.Projection is PictureProjection.Screen
                let sheet = screen ? SKRect.Create(port.Width, port.Height).AspectFit(new SKSize(picture.Camera.Pixels.Width, picture.Camera.Pixels.Height))
                    : Bounds(args.Viewport, toSeq(picture.Camera.Sheet.ToPolyline()))
-               let bounds = screen ? sheet : Bounds(args.Viewport, drawn.Outline)
+               let bounds = screen || batch.Count > 1 ? sheet : Bounds(args.Viewport, picture.Outline)
                from sampled in (bounds, port) switch {
                    ( { Width: > 0, Height: > 0 }, { Width: > 0, Height: > 0 }) =>
                        from pixels in IO.lift(() => args.Display.FrameSize)
@@ -209,12 +217,12 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                        let y = (float)pixels.Height / port.Height
                        let area = new RectangleF(sheet.Left * x, sheet.Top * y, sheet.Width * x, sheet.Height * y)
                        let size = picture.Projection is PictureProjection.Matched or PictureProjection.Screen ? Size.Ceiling(area.Size) : picture.Camera.Pixels
-                       let request = new Request(picture.Content, size,
-                           picture.Projection is PictureProjection.Worn worn ? Some(worn.Depth) : None, picture.PreviewGroup)
+                       let request = new Request(batch.Map(static item => (item.Identity, item.Content)).Strict(), size,
+                           picture.Projection is PictureProjection.Worn worn ? Some(worn.Depth) : None, picture.FrameGroup || picture.PreviewGroup)
                        from loaded in live.Match(
-                           Some: held => Resolved(held.Key, picture, request, held.View, complete),
-                           None: () => picture.Loaded(request).Map(Some))
-                       let surface = single && drawn is { Projection: PictureProjection.Matched, Opacity: >= 1f, Clip.IsNone: true, Side.IsNone: true }
+                           Some: held => Resolved((held.RuntimeSerialNumber, picture.Slot), batch, request, held, complete),
+                           None: () => Loaded(batch, request).Map(Some))
+                       let surface = single && picture is { Projection: PictureProjection.Matched, Opacity: >= 1f, Clip.IsNone: true, Side.IsNone: true }
                            ? Some(SKRect.Create(sheet.Left / port.Width, sheet.Top / port.Height, sheet.Width / port.Width, sheet.Height / port.Height))
                            : None
                        from visible in loaded.Traverse(row => Sampled(args, drawn, (pixels, area, bounds, surface), pass, row.Read)).As()
@@ -223,15 +231,17 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                }
                select sampled;
 
-        private static IO<CameraSample> Sampled(DrawEventArgs args, CameraPicture drawn,
+        private static IO<CameraSample> Sampled(DrawEventArgs args, Seq<CameraPicture> drawn,
             (Size Pixels, RectangleF Area, SKRect Bounds, Option<SKRect> Surface) placed, Pass pass,
-            Func<IMTLCommandQueue, IO<(CameraFrame Frame, Option<TextureLease> Depth)>> read)
+            Func<IMTLCommandQueue, IO<(Seq<CameraFrame> Frames, Option<TextureLease> Depth)>> read)
             => from sample in read(pass.Queue)
-               from painted in IO.lift(drawn.Presented(args.Viewport, placed.Pixels, placed.Area, pass, sample.Frame.Texture.Texture, sample.Depth.Map(static held => held.Texture)))
-               select new CameraSample(sample.Frame.Tones.Map(field => field with { Bounds = placed.Bounds })) {
+               from painted in drawn.Zip(sample.Frames).MapM(pair => IO.lift(() => pair.First.Presented(args.Viewport, placed.Pixels, placed.Area, pass,
+                   pair.Second.Texture.Texture, sample.Depth.Map(static held => held.Texture))))
+               let last = sample.Frames[^1]
+               select new CameraSample(last.Tones.Map(field => field with { Bounds = placed.Bounds })) {
                    Surface = from frame in placed.Surface
-                             from colors in sample.Frame.ColorSpace
-                             select (sample.Frame.Texture, colors, frame),
+                             from colors in last.ColorSpace
+                             select (last.Texture, colors, frame),
                };
 
         private IO<CameraPicture> Eased((uint View, object Id) key, CameraPicture picture, RhinoView view)
@@ -245,7 +255,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                                     select picture with { Clip = Some(morph.At(now)) },
                 None: () => IO.pure(picture));
 
-        private IO<Option<Resident>> Resolved((uint View, object Id) key, CameraPicture picture, Request request, RhinoView view, bool complete)
+        private IO<Option<Resident>> Resolved((uint View, object Id) key, Seq<CameraPicture> batch, Request request, RhinoView view, bool complete)
             => from active in IO.lift(() => _running.Value.Find(key).Map(static held => held.Value))
                let prior = active.Filter(held => held.Request.Matches(request))
                from shown in IO.lift(() => _shown.Value.Find(key).Map(static held => held.Value))
@@ -253,23 +263,23 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                let pending = prior.Exists(static held => held.Pending.Value)
                from attempt in ready || (!complete && pending)
                    ? IO.pure(prior)
-                   : Began(key, picture, new Attempt(request, prior.IsNone), view, complete).Map(Some)
+                   : Began(key, batch, new Attempt(request, prior.IsNone), view, complete).Map(Some)
                select _shown.Value.Find(key).Map(static held => held.Value).Filter(held => complete
                    ? held.Request.Matches(request)
                    : held.Request.SharesContent(request) || attempt.Exists(started => started.AllowsPreview && started.Pending.Value
                        && held.Request.SharesPreview(request)));
 
-        private IO<Attempt> Began((uint View, object Id) key, CameraPicture picture, Attempt attempt, RhinoView view, bool complete)
+        private IO<Attempt> Began((uint View, object Id) key, Seq<CameraPicture> batch, Attempt attempt, RhinoView view, bool complete)
             => (from current in Scopes.Owned(IO.pure(attempt))
                 from prior in _running.Exchange(held => held.AddOrUpdate(key, current))
                 from released in Retire(prior.Find(key))
-                let redraw = picture.Projection is PictureProjection.Matched or PictureProjection.Screen
+                let redraw = batch[0].Projection is PictureProjection.Matched or PictureProjection.Screen
                     ? IO.lift(view.RedrawOverlays) : IO.lift(view.Redraw)
                 let refresh = IO.lift(() => Current(key, current)).Bind(active => when(active, redraw).As())
                 let finish = attempt.Pending.SwapIO(static _ => false).Map(unit)
                 let preview = attempt.AllowsPreview && _shown.Value.Find(key).Exists(held => held.Value.Request.SharesPreview(attempt.Request)
                     && !held.Value.Request.SharesContent(attempt.Request))
-                let work = Installed(key, picture, current).Try().runFin.As().Ensuring(finish).Bind(result =>
+                let work = Installed(key, batch, current).Try().runFin.As().Ensuring(finish).Bind(result =>
                     (result is Fin<Unit>.Fail(var error) && !error.Is(Errors.Cancelled)
                         ? IO.lift(() => Session.Failed(error, nameof(CameraPicture))) : unitIO)
                     >> when(!complete && (result.IsSucc || preview), MainLoop.Post(refresh)).As())
@@ -282,8 +292,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         private bool Current((uint View, object Id) key, Owned<Attempt> attempt)
             => _running.Value.Find(key).Exists(held => ReferenceEquals(held, attempt));
 
-        private IO<Unit> Installed((uint View, object Id) key, CameraPicture picture, Owned<Attempt> attempt)
-            => (from fresh in Scopes.Owned(picture.Loaded(attempt.Value.Request)).Scoped(scope.Resources)
+        private IO<Unit> Installed((uint View, object Id) key, Seq<CameraPicture> batch, Owned<Attempt> attempt)
+            => (from fresh in Scopes.Owned(Loaded(batch, attempt.Value.Request)).Scoped(scope.Resources)
                 from retired in atomicIO(() => Current(key, attempt)
                     ? (Prior: _shown.Value.Find(key), Next: _shown.Swap(held => held.AddOrUpdate(key, fresh))).Prior
                     : Some(fresh))
@@ -297,16 +307,16 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     }
 
     [SupportedOSPlatform("macos")]
-    private IO<Resident> Loaded(Request request)
+    private static IO<Resident> Loaded(Seq<CameraPicture> batch, Request request)
         => from queues in atomIO(HashMap<nint, IMTLCommandQueue>())
            from resources in Scopes.Acquired(Resources.NewIO(parent: null), held => MainLoop.Post(
                Calls.Each(toSeq(queues.Value.Values).Map(static queue => use(Calls.Of(() => queue.CommandBuffer()))
                    .Bind(PassEncoder.Completed).Bracket())).Map(unit).Ensuring(held.DisposeIO())))
-           from frame in Scopes.Acquired(Render(request.Size)).Scoped(resources)
+           from frames in batch.MapM(picture => Scopes.Acquired(picture.Render(request.Size)).Scoped(resources))
            from depth in request.Depth.Match(
                Some: read => Scopes.Acquired(read.Catch(static _ => IO.pure(Option<TextureLease>.None)).As()).Scoped(resources),
                None: static () => IO.pure(Option<TextureLease>.None))
-           let sample = (Frame: frame, Depth: depth)
+           let sample = (Frames: frames, Depth: depth)
            select new Resident(request, queue => unless(queues.Value.ContainsKey(queue.Handle),
                Scopes.Acquired(Calls.Of(() => Runtime.GetINativeObject<IMTLCommandQueue>(queue.Handle, owns: false))).Scoped(resources)
                    .Bind(held => queues.SwapIO(rows => rows.TryAdd(held.Handle, held))).Map(unit)).As().Map(_ => sample));
@@ -316,8 +326,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         Pass pass, IMTLTexture source, Option<IMTLTexture> depth) {
         return Projection switch {
             PictureProjection.Matched or PictureProjection.Screen => Flat(),
-            PictureProjection.Standing => Projected(None, depth),
-            PictureProjection.Worn worn => Projected(Some(worn), depth),
+            PictureProjection.Standing => Projected(None),
+            PictureProjection.Worn worn => Projected(Some(worn)),
         };
 
         Fin<Unit> Flat() {
@@ -329,20 +339,17 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             }
         }
 
-        Fin<Unit> Projected(Option<PictureProjection.Worn> worn, Option<IMTLTexture> depth) {
-            double scale = LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters);
-            Transform clip = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Clip) * Transform.Scale(Point3d.Origin, 1d / scale);
-            Transform metal = Transform.Identity;
-            metal.M22 = -0.5d;
-            metal.M23 = 0.5d;
-            Matrix4x4 matrix = MemoryMarshal.Cast<float, Matrix4x4>((metal * clip).ToFloatArray(rowDominant: false))[0];
-            float distance = (float)(-Camera.Pose.Frame.DistanceTo(Camera.Pose.Target) * scale);
-            (int width, int height, float jump, float fallback) = worn
-                .Map(static held => (held.GridWidth, held.GridHeight, held.JumpThreshold, held.FallbackOpacity)).IfNone((1, 1, 0f, 1f));
-            Fin<ProjectedFrame> projection = Camera.Imaging.Map(camera => new ProjectedFrame(matrix, camera, distance, width, height, jump));
-            return projection is Fin<ProjectedFrame>.Succ(var projected)
-                ? pass.Presenter.DrawProjected(pass.Encoder, pass.Target, source, depth, projected, Opacity * (depth.IsNone ? fallback : 1f))
-                : projection.Map(static _ => unit);
-        }
+        Fin<Unit> Projected(Option<PictureProjection.Worn> worn)
+            => from camera in Camera.Imaging
+               let scale = LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters)
+               let worldToClip = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Clip) * Transform.Scale(Point3d.Origin, 1d / scale)
+               let metal = Transform.Identity with { M22 = -0.5d, M23 = 0.5d }
+               let grid = worn.Map(static held => (Columns: held.GridWidth, Rows: held.GridHeight, Jump: held.JumpThreshold, Fallback: held.FallbackOpacity))
+                   .IfNone((1, 1, 0f, 1f))
+               from drawn in pass.Presenter.DrawProjected(pass.Encoder, pass.Target, source, depth,
+                   new ProjectedFrame(MemoryMarshal.Cast<float, Matrix4x4>((metal * worldToClip).ToFloatArray(rowDominant: false))[0],
+                       camera, (float)(Camera.TargetDepth * scale), grid.Columns, grid.Rows, grid.Jump),
+                   Opacity * (depth.IsNone ? grid.Fallback : 1f), halfPlane: Side.Map(static edge => new HalfPlane(edge, LineSide.Left)), clip: Clip)
+               select drawn;
     }
 }

@@ -238,14 +238,16 @@ it.effect('counts top-level installations and lists unregistered helpers only wh
                 state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [reportWindow] }),
             }),
         );
-        const idle = Instance.make(Struct.assign(reporter, { instance: Instance.fields.instance.make('987@654'), state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [Struct.assign(reportWindow, { presented: false }), { ...reportWindow, number: reportWindow.number + 1, kind: 'menu' }] }) }));
+        const idle = Instance.make(
+            Struct.assign(reporter, { instance: Instance.fields.instance.make('987@654'), state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [Struct.assign(reportWindow, { presented: false }), { ...reportWindow, number: reportWindow.number + 1, kind: 'menu' }] }) }),
+        );
         yield* SubscriptionRef.set(running, [instance, reporter, idle]);
         const counted = yield* run(Applications.run({}));
         const found = ApplicationCatalog.Application.make({ ...plain, url: reporter.url, identifier: reporter.identifier, name: reporter.identifier, product: reporter.identifier, activationPolicy: 'accessory' });
         yield* SubscriptionRef.update(bundles, (rows) => ({ ...rows, [found.url.href]: found }));
         yield* SubscriptionRef.set(running, [instance, idle]);
         const named = yield* run(Applications.run({ installed: true }));
-        assert('installed' in counted.value && 'installed' in named.value && counted.value.applications && named.value.applications);
+        assert('installed' in counted.value && 'installed' in named.value);
         assert.deepStrictEqual([counted.value.installed, named.value.installed], [2, ['Gallery']]);
         assert.deepStrictEqual(
             counted.value.applications.map(({ name, instances }) => [name, instances.map(Struct.get('instance'))]),

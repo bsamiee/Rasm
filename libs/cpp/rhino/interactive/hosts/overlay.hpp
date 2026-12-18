@@ -86,6 +86,8 @@ public:
 
     auto enter(CRhinoDoc& document, Direction direction, scene::Clock::time_point now) -> bool;
 
+    auto redefined(Overlay& overlay, rhino_handle list, scene::Clock::time_point now) -> void;
+
     auto take_keyboard_focus(CRhinoDoc& document, CRhinoUserInterfaceObject::FocusReason reason) -> void { SetKeyboardFocus(&document, reason); }
 
     auto capture_mouse(CRhinoDoc& document) -> void { SetMouseCapture(&document); }
@@ -117,7 +119,7 @@ private:
 
     std::weak_ptr<Overlay> overlay_;
     std::optional<Mouse_hit> last_hit_;
-    std::optional<Part> hovered_;
+    Hover_state hovered_;
 };
 
 // --- [ENTRIES]
@@ -259,7 +261,7 @@ public:
 
     auto overlaid() const noexcept -> bool override { return true; }
 
-    auto redefined() -> void override;
+    auto redefined(scene::Clock::time_point now) -> void override;
 
 private:
     std::shared_ptr<Overlay> overlay_;

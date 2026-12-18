@@ -27,14 +27,15 @@ const buildTree = (workspaceRoot: string, tree: string, projectRoot: string, pre
     const source = new CMakeTree({ workspaceRoot, tree });
     return Effect.forEach(
         presets,
-        ({ configure, build }) =>
-            source.exclusive(
-                Effect.gen(function* () {
-                    const configured = yield* source.configure(projectRoot, configure, []);
-                    yield* build === undefined ? Effect.void : configured.build(build, []);
-                }),
-                configure,
-            ),
+        Effect.fnUntraced(function* ({ configure, build }) {
+            const configured = yield* source.configure(configure);
+            yield* build === undefined
+                ? Effect.void
+                : configured.member(projectRoot).targets.pipe(
+                      Effect.fromResult,
+                      Effect.flatMap((names) => configured.build(build, names, [])),
+                  );
+        }, Effect.scoped),
         { discard: true },
     );
 };

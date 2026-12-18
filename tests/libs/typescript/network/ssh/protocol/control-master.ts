@@ -62,18 +62,15 @@ const sender = (write: (chunk: Uint8Array) => Effect.Effect<void, Socket.SocketE
         sftp: (type: keyof typeof sftp, fields: readonly Field[]) => send(frame([Uint8Array.of(0, channel.data), word(0), encode(frame([Uint8Array.of(sftp[type]), ...fields.map(encode)]))]), whole),
     };
 };
-const controlMaster = Effect.fnUntraced(function* (handlers: {
-    readonly open?: (send: Sender) => Effect.Effect<void, Socket.SocketError>;
-    readonly request?: Handler<{ readonly name: string; readonly command: string }>;
-    readonly data?: Handler<Uint8Array>;
-    readonly windowAdjust?: Handler<number>;
-    readonly sftp?: Partial<Record<keyof typeof sftp, Handler<Reader>>>;
-}) {
+const controlMaster = Effect.fnUntraced(function* (
+    handlers: { readonly open?: (send: Sender) => Effect.Effect<void, Socket.SocketError>; readonly request?: Handler<{ readonly name: string; readonly command: string }>; readonly data?: Handler<Uint8Array>; readonly windowAdjust?: Handler<number>; readonly sftp?: Partial<Record<keyof typeof sftp, Handler<Reader>>> },
+    at?: string,
+) {
     const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
     const folder = yield* fs.makeTempDirectoryScoped();
     const [ssh, host] = yield* Effect.all([SshClient.make(folder), Schema.decodeEffect(Destination)(destination)]);
     yield* ssh.configure(host);
-    const server = yield* make({ path: host.controlPath(path, folder) });
+    const server = yield* make({ path: at ?? host.controlPath(path, folder) });
     yield* server
         .run(
             Effect.fnUntraced(

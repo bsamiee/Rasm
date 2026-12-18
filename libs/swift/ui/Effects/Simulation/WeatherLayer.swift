@@ -23,8 +23,8 @@ public enum WeatherLayer: Sendable {
         public var edgeOcclusion: Float
 
         public init(
-            lightDirection: SIMD3<Float> = SIMD3(0.45, 0.78, 0.42), directLight: SIMD3<Float> = SIMD3(1.04, 1.01, 0.96), diffuseLight: SIMD3<Float> = SIMD3(0.74, 0.83, 0.96),
-            skyFill: Float = 0.35, relief: Float = 0.18, sparkle: Float = 0.55, sparkleDensity: Float = 0.015, sparkleScale: Float = 24, edgeOcclusion: Float = 0.18
+            lightDirection: SIMD3<Float> = SIMD3(0.45, 0.78, 0.42), directLight: SIMD3<Float> = SIMD3(1.04, 1.01, 0.96), diffuseLight: SIMD3<Float> = SIMD3(0.74, 0.83, 0.96), skyFill: Float = 0.35,
+            relief: Float = 0.18, sparkle: Float = 0.55, sparkleDensity: Float = 0.015, sparkleScale: Float = 24, edgeOcclusion: Float = 0.18
         ) {
             self.lightDirection = lightDirection
             self.directLight = directLight
@@ -85,10 +85,9 @@ public enum WeatherLayer: Sendable {
         let direction = appearance.lightDirection
         let directionSquared = simd_length_squared(direction)
         try RenderingError.require(
-            [amount, height, feather, grain].allSatisfy(\.isFinite) && feather > 0 && grain > 0 && unit.allSatisfy { 0...1 ~= $0 }
-                && magnitudes.allSatisfy { $0.isFinite && $0 >= 0 } && directionSquared.isFinite && directionSquared > 0
-                && colors.allSatisfy { [$0.x, $0.y, $0.z].allSatisfy { $0.isFinite && $0 >= 0 } }
-                && slopeDegrees.lowerBound >= 0 && slopeDegrees.lowerBound < slopeDegrees.upperBound && slopeDegrees.upperBound < 90, .parameters)
+            [amount, height, feather, grain].allSatisfy(\.isFinite) && feather > 0 && grain > 0 && unit.allSatisfy { 0...1 ~= $0 } && magnitudes.allSatisfy { $0.isFinite && $0 >= 0 }
+                && directionSquared.isFinite && directionSquared > 0 && colors.allSatisfy { [$0.x, $0.y, $0.z].allSatisfy { $0.isFinite && $0 >= 0 } } && slopeDegrees.lowerBound >= 0
+                && slopeDegrees.lowerBound < slopeDegrees.upperBound && slopeDegrees.upperBound < 90, .parameters)
         let slope = SIMD2(cos(slopeDegrees.upperBound * .pi / 180), cos(slopeDegrees.lowerBound * .pi / 180))
         let record = SnowCoverRecord(
             tint: tint, sun: appearance.directLight, sky: appearance.diffuseLight, light: direction / directionSquared.squareRoot(), slope: slope, amount: min(max(0, amount), 1), grain: grain,

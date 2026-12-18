@@ -1,6 +1,7 @@
 using System.Numerics;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Mounting;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
@@ -13,6 +14,29 @@ namespace Rasm.UI.Layout;
 public sealed record Tracks(params Seq<Sizing> Sizes) {
     public bool AutoFill { get; init; }
     public Option<Key> Shared { get; init; }
+}
+
+public sealed record TrackPartition : IInterpolated<TrackPartition> {
+    private readonly Seq<float> _edges;
+
+    private TrackPartition(Seq<float> edges) => _edges = edges;
+
+    public Seq<(float Start, float End)> Spans => _edges.Zip(_edges.Tail);
+
+    public static TrackPartition Weighted(Seq<Fraction> weights) {
+        Seq<double> offsets = weights.Scan(0d, static (total, weight) => total + (float)weight).Strict();
+        double sum = offsets[^1];
+        return new((sum > 0d ? offsets.Map(edge => (float)(edge / sum)) : Fraction.Partition(weights.Count + 1).Map(static edge => (float)edge)).Strict());
+    }
+
+    public Option<TrackPartition> Toward(TrackPartition to, float progress)
+        => _edges.Count == to._edges.Count && float.IsFinite(progress)
+            ? Some(new TrackPartition(_edges.Zip(to._edges, (left, right) => float.Lerp(left, right, float.Clamp(progress, 0f, 1f))).Strict()))
+            : None;
+
+    public float Distance(TrackPartition to) => _edges.Count == to._edges.Count
+        ? _edges.Zip(to._edges, static (left, right) => float.Abs(right - left)).Fold(0f, float.Max)
+        : float.PositiveInfinity;
 }
 
 internal sealed record Ruler(int Count, float Total, Func<int, (float Start, float Extent)> At) {

@@ -10796,7 +10796,6 @@ version = "0.0.0"
 dependencies = [
  "arrow",
  "bytes",
- "criterion",
  "futures",
  "gungraun",
  "itertools 0.16.0",
@@ -10859,7 +10858,6 @@ dependencies = [
 name = "rasm-bench-drawing"
 version = "0.0.0"
 dependencies = [
- "criterion",
  "enum-map",
  "gungraun",
  "indexmap 2.15.0",
@@ -10891,7 +10889,6 @@ version = "0.0.0"
 dependencies = [
  "bounded-integer",
  "cavalier_contours",
- "criterion",
  "fidget",
  "gungraun",
  "itertools 0.16.0",
@@ -10975,7 +10972,6 @@ name = "rasm-bench-interchange"
 version = "0.0.0"
 dependencies = [
  "acadrust",
- "criterion",
  "gungraun",
  "itertools 0.16.0",
  "kurbo",
@@ -11063,7 +11059,6 @@ dependencies = [
 name = "rasm-bench-runtime"
 version = "0.0.0"
 dependencies = [
- "criterion",
  "futures",
  "gungraun",
  "itertools 0.16.0",
@@ -11092,7 +11087,6 @@ name = "rasm-bench-terminal"
 version = "0.0.0"
 dependencies = [
  "clap",
- "criterion",
  "crossterm",
  "csv",
  "futures",

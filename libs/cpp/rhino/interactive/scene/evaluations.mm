@@ -147,24 +147,16 @@ auto proximity(const Reader& reader, std::span<double> stack, std::size_t top, c
     return first + 1U;
 }
 
-auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::uint32_t> part) noexcept [[clang::nonallocating]] -> bool {
-    return part && rows.parts[*part].group == group;
-}
+auto in_group(const Rows& rows, std::uint32_t group, std::optional<std::uint32_t> part) noexcept [[clang::nonallocating]] -> bool { return part && rows.parts[*part].group == group; }
 
 auto in_state(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
     const auto state = reader.evaluation().placements[operation.component].state;
     const auto group = reader.rows().parts[operation.component].group;
     const auto& interaction = reader.list().interaction;
-    switch (operation.second) {
-    case 0U:
-        return static_cast<double>(state);
-    case 1U + rhino_style_state_hover:
-        return in_group(reader.rows(), group, interaction.hovered) ? 1.0 : 0.0;
-    case 1U + rhino_style_state_focused:
-        return in_group(reader.rows(), group, interaction.focused) ? 1.0 : 0.0;
-    default:
-        return operation.second == 1U + std::to_underlying(state) ? 1.0 : 0.0;
-    }
+    return operation.second == 0U ? static_cast<double>(state)
+                                  : static_cast<double>(operation.second == 1U + rhino_style_state_hover     ? in_group(reader.rows(), group, interaction.hovered)
+                                                        : operation.second == 1U + rhino_style_state_focused ? in_group(reader.rows(), group, interaction.focused)
+                                                                                                             : operation.second == 1U + std::to_underlying(state));
 }
 
 auto placed_axis(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
@@ -606,7 +598,7 @@ auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& 
     };
     const bool faulted = interaction.pressed.transform([](const Press& press) { return press.faulted; }).value_or(false);
     return is_disabled(list, part)                      ? rhino_style_state_disabled
-           : in_group(rows, group, interaction.held())   ? (faulted ? rhino_style_state_faulted : rhino_style_state_pressed)
+           : in_group(rows, group, interaction.held())  ? (faulted ? rhino_style_state_faulted : rhino_style_state_pressed)
            : selected(part) || selected(group)          ? rhino_style_state_selected
            : in_group(rows, group, interaction.hovered) ? rhino_style_state_hover
                                                         : rhino_style_state_idle;
@@ -754,7 +746,7 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
     };
     return !prior || prior->values.lettering.defined != list.defined ? revalued(rows.defined)
            : prior->values != key.values                             ? revalued(rows.valued)
-           : prior->view != key.view || prior->port != key.port       ? resolved(rows.viewed)
+           : prior->view != key.view || prior->port != key.port      ? resolved(rows.viewed)
                                                                      : evaluation;
 }
 

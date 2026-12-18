@@ -1,4 +1,5 @@
-import { Context, Effect, Layer, Option, pipe, Record, References, String, Tracer } from 'effect';
+import { isatty } from 'node:tty';
+import { Context, Effect, Layer, Option, pipe, Predicate, Record, References, String, Tracer } from 'effect';
 import { HttpTraceContext } from 'effect/http';
 import { ChildProcess, ChildProcessSpawner, type CommandLine } from 'effect/process';
 
@@ -20,10 +21,16 @@ const traceEnv = Effect.all({ parent: Effect.serviceOption(Tracer.ParentSpan), t
     Effect.map(Option.getOrElse(Record.empty<string, string>)),
 );
 
-const configure = (command: ChildProcess.Command, defaults: ChildProcess.CommandOptions, traced: Record.ReadonlyRecord<string, string>): ChildProcess.Command =>
+const configure = (command: ChildProcess.Command, defaults: ChildProcess.CommandOptions, traced: Record.ReadonlyRecord<string, string>, piped = false): ChildProcess.Command =>
     ChildProcess.isPipedCommand(command)
-        ? ChildProcess.pipeTo(configure(command.left, defaults, traced), configure(command.right, defaults, traced), command.options)
-        : pipe({ ...defaults, ...command.options }, (options) => ChildProcess.make(command.command, command.args, Record.isEmptyReadonlyRecord(traced) || !(options.extendEnv ?? options.env === undefined) ? options : { ...options, extendEnv: true, env: { ...traced, ...options.env } }));
+        ? ChildProcess.pipeTo(configure(command.left, defaults, traced, piped), configure(command.right, defaults, traced, command.options.to === undefined || ChildProcess.parseFdName(command.options.to) === undefined), command.options)
+        : pipe({ ...defaults, ...command.options }, (options) =>
+              ChildProcess.make(command.command, command.args, {
+                  ...options,
+                  ...(options.detached === undefined && !piped && pipe(Predicate.hasProperty(options.stdin, 'stream') ? options.stdin.stream : options.stdin, (stdin) => (stdin === 'inherit' ? isatty(0) : Predicate.isNumber(stdin) && isatty(stdin))) && { detached: false }),
+                  ...(!Record.isEmptyReadonlyRecord(traced) && (options.extendEnv ?? options.env === undefined) && { extendEnv: true, env: { ...traced, ...options.env } }),
+              }),
+          );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

@@ -9,12 +9,8 @@
             "default": [],
             "items": {
                 "type": "object",
-                "properties": {
-                    "archive": { "type": "string", "description": "Existing .xcarchive path relative to the workspace root, written by build -c release" },
-                    "outputDir": { "type": "string", "description": "Destination folder relative to the workspace root where the .zip or .dmg is written" },
-                    "run": { "type": "array", "minItems": 1, "description": "xcodebuild archive invocation run when no prebuilt archive is supplied", "items": [{ "type": "string" }], "additionalItems": { "type": "string" } }
-                },
-                "required": ["outputDir"],
+                "properties": { "archive": { "type": "string", "description": "Existing .xcarchive path relative to the workspace root, written by the archive target" }, "outputDir": { "type": "string", "description": "Destination folder relative to the workspace root where the .zip or .dmg is written" } },
+                "required": ["archive", "outputDir"],
                 "additionalProperties": true
             }
         },

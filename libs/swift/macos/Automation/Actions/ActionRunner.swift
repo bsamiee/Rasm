@@ -131,7 +131,7 @@ extension ApplicationSession {
             let outcomes = batch.entries.map { outcome, opened in
                 outcome.map { delivery in delivery.with { updated in updated.popUps = opened.map { number in ActionStep.StepOutcome.PopUp(window: number, closed: !open.contains(number)) } } }
             }
-            let state = await update()
+            let state = await update(reconciling: false)
             let stalled = (state[case: \.running]?.status ?? .responding) != .responding
             let missed = outcomes.contains { outcome in (outcome[case: \.success]?.proof ?? .unanswered) == .unanswered }
             let diagnosis: PerformedAction.Diagnosis? =
@@ -289,7 +289,7 @@ extension ApplicationSession {
                                                     }
                                                 }
                                             }
-                                        } : report.outcomes, state: await self.update(), diagnosis: report.diagnosis, released: report.released))
+                                        } : report.outcomes, state: await self.update(reconciling: false), diagnosis: report.diagnosis, released: report.released))
                         default: executed.0
                         }
                     return (refreshed, executed.1, AutomationError.joined([executed.2, restored[case: \.failure]]))

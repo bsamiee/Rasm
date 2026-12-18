@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import { escapeGlob, type TargetConfiguration } from '@nx/devkit';
+import { BenchGate } from '@rasm/benchmark/gate';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Array, Effect, Option, Order, Record, Schema, Struct } from 'effect';
@@ -101,7 +102,7 @@ const plugin = Plugin({
                             const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
                             return group === 'bench'
-                                ? Plugin.bench(context, { executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, description })
+                                ? Plugin.bench(context, { executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: { ...BenchGate.configurations, ...sharedConfigs }, description })
                                 : { verb, target: { executor: executor('test-host'), cache: false, parallelism: false, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, metadata: { description } } satisfies TargetConfiguration };
                         }),
                 );

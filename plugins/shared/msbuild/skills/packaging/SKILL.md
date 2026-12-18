@@ -320,8 +320,8 @@ dotnet test --solution Product.slnx --no-build --report-trx
 |  [01]   | `--no-restore`, `--no-build`    | `test --no-build` implies `--no-restore`, restore once and build once per pipeline           |
 |  [02]   | `-clp:Summary;ErrorsOnly`       | Console logger parameters, `-v:m` sets the verbosity                                         |
 |  [03]   | `-m`, `-maxCpuCount`            | One node per processor, `dotnet build` passes it                                             |
-|  [04]   | `-nodeReuse:false`              | Worker nodes exit with the build and no MSBuild server starts, both otherwise outlive it     |
-|  [05]   | `-p:UseSharedCompilation=false` | `csc` runs as a child process, the Roslyn server otherwise idles 10 minutes past a build     |
+|  [04]   | `-nodeReuse:false`              | MSBuild worker nodes exit after the build. The MSBuild server has its own lifetime           |
+|  [05]   | `-p:UseSharedCompilation=false` | The build runs the compiler directly and bypasses the Roslyn compiler server                |
 |  [06]   | `-check`                        | BuildCheck reports as build diagnostics, set with `-mt:false` as checks share unlocked state |
 |  [07]   | `-mt`                           | Projects build on threads of one process, tasks without the opt-in run in a TaskHost         |
 |  [08]   | `-bl:<file>.binlog`             | Binary log, a task runner keeps a failed run's log under `<ArtifactsPath>/logs/`             |

@@ -120,8 +120,8 @@ internal sealed class RoutedWire : WireShape {
             : null;
         Pen ink = faded ?? edge;
         Seq<PointF[]> runs = (_opacity, ink.DashStyle) switch {
-            (> 0f, { IsSolid: false }) => _dashed.Value,
-            (> 0f, _) => [_solid.Value],
+            ( > 0f, { IsSolid: false }) => _dashed.Value,
+            ( > 0f, _) => [_solid.Value],
             _ => [],
         };
         runs.Iter(run => graphics.DrawLines(ink, run));

@@ -197,9 +197,9 @@ struct Displays {
             held->live.store(false, std::memory_order_release);
             retire(std::move(held));
         };
-        return handle.pool == drawings.serial()     ? drawings.remove(handle)
-               : handle.pool == pipelines.serial()  ? pipelines.take(handle).transform(retire)
-               : handle.pool == modes.serial()      ? modes.take(handle).transform(retire)
+        return handle.pool == drawings.serial()       ? drawings.remove(handle)
+               : handle.pool == pipelines.serial()    ? pipelines.take(handle).transform(retire)
+               : handle.pool == modes.serial()        ? modes.take(handle).transform(retire)
                : handle.pool == frame_starts.serial() ? frame_starts.take(handle).transform(end_frame_start)
                                                       : settings.take(handle).and_then([](const std::unique_ptr<Settings>& held) static noexcept { return held->restore(); });
     }

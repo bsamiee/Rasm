@@ -73,8 +73,9 @@ private func recognize<Response: Decodable>(_ image: CGImage, options: String, i
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 struct DarwinExportsTests {
-    @Test(arguments: [(UInt64.zero, IntegerRepresentation.signed), (42, .signed), (UInt64(Int64.max) + 1, .unsigned), (.max, .unsigned)])
-    func cfNumberUInt64PreservesBounds(value: UInt64, representation: IntegerRepresentation) throws {
+    @Test(arguments: [(UInt64.zero, IntegerRepresentation.signed), (42, .signed), (UInt64(Int64.max) + 1, .unsigned), (.max, .unsigned)]) func cfNumberUInt64PreservesBounds(
+        value: UInt64, representation: IntegerRepresentation
+    ) throws {
         var result: CFNumber?
         unsafe DarwinExportsABI.createUnsignedNumber(value, &result)
         let number = try #require(result)

@@ -18,7 +18,7 @@ internal static class ArchMotion {
     };
 
     private static readonly WidgetStyle s_trace = s_ink with { Dash = (4d, 4d), Opacity = Some<Scalar>(0.56d) };
-    private static readonly WidgetStyle s_active = s_ink with { Stroke = Some<WidgetPaint>(GuideDrawing.Mint), Width = Some<Scalar>(1.65d) };
+    private static readonly WidgetStyle s_active = s_ink with { Stroke = Some<WidgetPaint>(GuideDrawing.Active), Width = Some<Scalar>(1.65d) };
 
     private static WidgetPart Line(Primitive path, WidgetStyle style) => new(path) { Role = WidgetRole.Trace, Style = style };
 
@@ -136,7 +136,7 @@ internal static class ArchMotion {
         return Line(new Primitive.Ruler(sweep, graduation) {
             Facing = new RulerFacing.In(plane), Side = RulerSide.Right, Major = 7d, Medium = 7d, Minor = 3d, Ends = false,
         }, s_ink with { Opacity = Some<Scalar>(0.65d) })
-            + Line(new Primitive.Sector(plane, 0d, radius, low, high), s_active with { Width = Some<Scalar>(0d), Fill = WidgetStyleSheet.Tint(GuideDrawing.Mint, 0.075d) })
+            + Line(new Primitive.Sector(plane, 0d, radius, low, high), s_active with { Width = Some<Scalar>(0d), Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.075d) })
             + Line(new Primitive.Sector(plane, radius, low, high), s_active with { Width = Some<Scalar>(2d) })
             + Line(new Primitive.Path(pivot, At(start)), s_trace)
             + Line(new Primitive.Path(pivot, At(finish)), s_active)

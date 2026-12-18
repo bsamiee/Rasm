@@ -372,13 +372,13 @@ def allocated(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
 @_metric
 def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -> dict[str, float]:
     """Returns a child's peak resident bytes from POSIX `os.wait4` where available, failing a child that exits non-zero."""
-    match os:
-        case _ if hasattr(os, "wait4") and hasattr(os, "posix_spawnp") and hasattr(os, "POSIX_SPAWN_DUP2") and hasattr(os, "POSIX_SPAWN_OPEN"):
+    match sys.platform:
+        case "win32":
+            code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode, {}
+        case _:
             silent = ((os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0), (os.POSIX_SPAWN_OPEN, 1, os.devnull, os.O_WRONLY, 0), (os.POSIX_SPAWN_DUP2, 1, 2))
             _, status, usage = os.wait4(os.posix_spawnp(command[0], tuple(command), os.environ if env is None else env, file_actions=silent), 0)
             code, metrics = os.waitstatus_to_exitcode(status), {"resident_peak_bytes": float(usage.ru_maxrss * _MAXRSS_BYTES)}
-        case _:
-            code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode, {}
 
     match code:
         case 0:

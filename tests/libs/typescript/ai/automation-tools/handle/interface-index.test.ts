@@ -269,7 +269,10 @@ it.effect('registers remembered controls in one batch and keeps shown references
         assert.deepStrictEqual([(yield* run(InterfaceIndex.intern(instance.instance, [shown]))).value, yield* Ref.get(asked)], [[12], []]);
         assert.deepStrictEqual([(yield* run(InterfaceIndex.intern(instance.instance, [past, shown, past]))).value, yield* Ref.get(asked)], [[88, 12, 88], [['past']]]);
         const { value } = yield* run(Server.Handle.use((handle) => handle.get(InterfaceIndex.Last)));
-        assert.deepStrictEqual(Option.map(value, (held) => InterfaceIndex.resolve(held, 88)), Option.some(Result.succeed(past)));
+        assert.deepStrictEqual(
+            Option.map(value, (held) => InterfaceIndex.resolve(held, 88)),
+            Option.some(Result.succeed(past)),
+        );
     }),
 );
 

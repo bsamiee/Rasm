@@ -79,7 +79,7 @@ describe('targets of SwiftPM products', () => {
         const [debug, release] = await Promise.all([workspace.targetOptions(pack.options, { graph, project: 'Viewer', target: 'pack' }), workspace.targetOptions(pack.options, { graph, project: 'Viewer', target: 'pack', configuration: 'release' })]);
 
         expect({
-            packed: [(debug.products ?? []).map(({ executable }) => basename(executable)), (release.exports ?? []).map(({ archive = '' }) => basename(archive))],
+            packed: [(debug.products ?? []).map(({ executable }) => basename(executable)), (release.exports ?? []).map(({ archive }) => basename(archive))],
             written: [Workspace.outputs({ graph, project: 'Viewer', target: 'pack' }).toSorted(), Workspace.outputs({ graph, project: 'Viewer', target: 'pack', configuration: 'release' }).toSorted()],
         }).toStrictEqual({
             packed: [['Viewer'], ['Viewer.xcarchive']],
@@ -127,8 +127,9 @@ describe('targets of Xcode applications', () => {
         expect({
             tasks: Record.keys(createTaskGraph(graph, {}, ['Viewer'], ['attach'], 'release', {}).tasks).toSorted(),
             pack: Workspace.outputs({ graph, project: 'Viewer', target: 'pack', configuration: 'release' }),
+            archive: Workspace.outputs({ graph, project: 'Viewer', target: 'archive' }),
             build: Workspace.outputs({ graph, project: 'Viewer', target: 'build', configuration: 'release' }),
-        }).toStrictEqual({ tasks: ['Viewer:attach:release', 'Viewer:build:release', 'Viewer:pack:release'], pack: ['dist/packages/Viewer/*.dmg'], build: ['.cache/swiftpm/apps/Viewer/.build/out/Products/Release/Probe', 'dist/archives/Viewer/Viewer.xcarchive'] });
+        }).toStrictEqual({ tasks: ['Viewer:archive', 'Viewer:attach:release', 'Viewer:pack:release'], pack: ['dist/packages/Viewer/*.dmg'], archive: ['dist/archives/Viewer/Viewer.xcarchive'], build: ['.cache/swiftpm/apps/Viewer/.build/out/Products/Release/Probe'] });
     });
 });
 
@@ -235,7 +236,12 @@ describe('targets of native and shader modules', () => {
             { hosted: true, host: 'metal' },
             { hosted: false, host: undefined },
         ]);
-        expect(graph.nodes['Shading']?.data.targets?.['test']?.cache).toBe(false);
+
+        const portable = await workspace.targetOptions(run.options, { graph, project: 'Shading', target: 'test' });
+
+        expect(portable.runs[0]?.slice(-2)).toStrictEqual(['--skip', String.raw`^EffectsTests\.`]);
+        expect(graph.nodes['Shading']?.data.targets?.['test']?.cache).toBe(true);
+        expect(graph.nodes['EffectsTests']?.data.targets?.['test-host']?.cache).toBe(false);
     });
 });
 

@@ -7,6 +7,7 @@ using Npgsql;
 using NpgsqlTypes;
 using Rasm.Data.Records;
 using Rasm.Data.Server.Postgres;
+using Rasm.Testing;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -23,7 +24,7 @@ public sealed class PostgresCluster : IAsyncLifetime {
     private readonly IContainer _pool;
 
     public PostgresCluster() {
-        PostgreSqlBuilder node = new PostgreSqlBuilder("ghcr.io/bsamiee/zirbana-postgres:19@sha256:ef92f6a2cb50e2e064a2485846db9f3fbb5a73161fe86a287f1841d8aaf94d45")
+        PostgreSqlBuilder node = new PostgreSqlBuilder(ContainerImages.Pinned.PostgresTextSearch)
             .WithNetwork(_network)
             .WithCommand(new OverwriteEnumerable<string>([
                 "-c", "listen_addresses=*", "-c", "wal_level=logical",
@@ -40,7 +41,7 @@ public sealed class PostgresCluster : IAsyncLifetime {
                 gosu postgres pg_basebackup -h {Primary} -U "$POSTGRES_USER" -D "$PGDATA" -R -X stream -c fast
                 exec docker-entrypoint.sh postgres -c hot_standby_feedback=on "$@"
                 """, "--").Build();
-        _pool = new ContainerBuilder("edoburu/pgbouncer:v1.26.2-p0@sha256:001ba8507c02529935f25116d7ca678b95a1112c7b1d8b682f6d986b8c76f28c")
+        _pool = new ContainerBuilder(ContainerImages.Pinned.PgBouncer)
             .WithNetwork(_network)
             .WithPortBinding(PostgreSqlBuilder.PostgreSqlPort, assignRandomHostPort: true)
             .WithEnvironment("DB_HOST", Primary)

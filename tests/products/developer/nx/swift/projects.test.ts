@@ -208,6 +208,10 @@ describe('graphs over earlier graphs', () => {
     it('dumps each package once until its manifest or the swift toolchain changes, running neither swift package describe nor swift build', async ({ workspace, swiftpm, swift: { shim, calls } }) => {
         const dumps = () => calls().filter((call) => call.startsWith('package ') && call.includes(' dump-package')).length;
         await workspace.write({ ...swiftpm({ 'proj/Package.swift': PROJ }), 'proj/Sources/Lib/Lib.swift': 'public let lib = 1\n' }).graph(swiftPlugin);
+
+        expect(calls().filter((call) => call.includes(' dump-package'))).toStrictEqual([expect.stringContaining('--scratch-path .cache/swiftpm/proj/.build')]);
+        expect(existsSync(join(workspace.root, 'proj', '.build'))).toBe(false);
+
         const cold = dumps();
         await workspace.graph(swiftPlugin);
         const warm = dumps();

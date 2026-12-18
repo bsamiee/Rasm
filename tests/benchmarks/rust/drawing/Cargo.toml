@@ -35,7 +35,6 @@ harness = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dev-dependencies]
-criterion                  = { workspace = true }
 enum-map                   = { workspace = true }
 gungraun                   = { workspace = true }
 indexmap                   = { workspace = true }

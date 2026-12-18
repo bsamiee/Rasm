@@ -26,13 +26,13 @@ public sealed record EdgeCurves(EdgeFilter Filter) : IOperation<GeometryBase, Sh
     public IO<Shapes<Curve>> Run(Conditions conditions, GeometryBase geometry)
         => Calls.OnGeometry([geometry],
             (from edges in geometry switch {
-                 Brep brep => IO.lift(() => Brepped(brep)),
-                 Mesh mesh => IO.lift(() => Meshed(mesh)),
-                 SubD subd => IO.lift(() => Subdivided(subd))
-                     .Bind(rows => when(!rows.IsEmpty, IO.lift(() => subd.UpdateSurfaceMeshCache(lazyUpdate: true)).Map(unit)).As().Map(_ => rows)),
-                 _ => Scopes.Acquired(new BrepConversion().Run(conditions, geometry).Bind(static converted => converted.Only))
-                     .Bind(brep => IO.lift(() => Brepped(brep))),
-             }
+                Brep brep => IO.lift(() => Brepped(brep)),
+                Mesh mesh => IO.lift(() => Meshed(mesh)),
+                SubD subd => IO.lift(() => Subdivided(subd))
+                    .Bind(rows => when(!rows.IsEmpty, IO.lift(() => subd.UpdateSurfaceMeshCache(lazyUpdate: true)).Map(unit)).As().Map(_ => rows)),
+                _ => Scopes.Acquired(new BrepConversion().Run(conditions, geometry).Bind(static converted => converted.Only))
+                    .Bind(brep => IO.lift(() => Brepped(brep))),
+            }
              from curves in Scopes.Transfer(edges.Map(static edge => Scopes.Transfer(edge.Piece, piece =>
                  when(edge.Reversed, Calls.Accepted(piece.Reverse)).As().Map(_ => piece))))
              from made in Join.Match(

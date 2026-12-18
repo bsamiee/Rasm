@@ -6,7 +6,7 @@ use core::time::Duration;
 use std::collections::BTreeMap;
 use std::error::Report;
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::nonpoison::Mutex;
@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use file_id::FileId;
 use http::header::ToStrError;
 use http::request::Parts;
-use http::{HeaderName, StatusCode};
+use http::{HeaderName, HeaderValue, StatusCode};
 use jiff::Timestamp;
 use percent_encoding::percent_decode_str;
 use rasm_process::{Group, ProcessError};
@@ -57,19 +57,24 @@ pub(crate) struct Launch {
     pub(crate) search: Option<OsString>,
 }
 
+#[derive(Debug, strum::EnumString, strum::IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
+pub(crate) enum Placement {
+    Roots,
+    #[strum(default)]
+    Directory(PathBuf),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-pub(crate) struct Command {
+pub(crate) struct Endpoint {
     pub(crate) program: PathBuf,
     pub(crate) arguments: Vec<String>,
-    pub(crate) directory: PathBuf,
     pub(crate) environment: BTreeMap<String, String>,
 }
 
-impl FromRequestParts<Arc<Daemon>> for Command {
-    type Rejection = RequestError;
-
-    fn from_request_parts(parts: &mut Parts, state: &Arc<Daemon>) -> impl Future<Output = Result<Self, RequestError>> + Send {
-        ready(try bikeshed Result<Self, RequestError> {
+impl Endpoint {
+    pub(crate) fn read(parts: &Parts) -> Result<Self, RequestError> {
+        try bikeshed Result<Self, RequestError> {
             let mut segments = parts
                 .uri
                 .path()
@@ -79,19 +84,43 @@ impl FromRequestParts<Arc<Daemon>> for Command {
             let program = segments.next().ok_or(RequestError::Program)??;
             let arguments = segments.collect::<Result<Vec<_>, _>>()?;
             let environment = parts.uri.query().map_or_default(|query| form_urlencoded::parse(query.as_bytes()).into_owned().collect());
-            let directory = match parts.headers.get(DIRECTORY).map(|value| (value.to_str().map(Path::new), value)) {
-                None => Ok(state.home.clone()),
-                Some((Ok(path), _)) if path.is_absolute() => Ok(path.to_owned()),
-                Some((Ok(_) | Err(ToStrError { .. }), value)) => Err(RequestError::Directory { value: String::from_utf8_lossy(value.as_bytes()).into_owned() }),
-            }?;
-            Self { program: program.into(), arguments, directory, environment }
+            Self { program: program.into(), arguments, environment }
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum Route {
+    Roots,
+    Command(Command),
+}
+
+impl FromRequestParts<Arc<Daemon>> for Route {
+    type Rejection = RequestError;
+
+    fn from_request_parts(parts: &mut Parts, state: &Arc<Daemon>) -> impl Future<Output = Result<Self, RequestError>> + Send {
+        let refused = |value: &HeaderValue| RequestError::Directory { value: String::from_utf8_lossy(value.as_bytes()).into_owned() };
+        ready(match parts.headers.get(DIRECTORY).map(|value| (value.to_str().map(str::parse::<Placement>), value)) {
+            None => Endpoint::read(parts).map(|endpoint| Self::Command(Command { endpoint, directory: state.home.clone() })),
+            Some((Ok(Ok(Placement::Roots)), _)) => Ok(Self::Roots),
+            Some((Ok(Ok(Placement::Directory(directory))), value)) => Endpoint::read(parts).and_then(|endpoint| Command::at(endpoint, directory).map(Self::Command).ok_or_else(|| refused(value))),
+            Some((Err(ToStrError { .. }), value)) => Err(refused(value)),
         })
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+pub(crate) struct Command {
+    #[serde(flatten)]
+    pub(crate) endpoint: Endpoint,
+    pub(crate) directory: PathBuf,
+}
+
 impl Command {
+    pub(crate) fn at(endpoint: Endpoint, directory: PathBuf) -> Option<Self> { (directory.is_absolute() && directory.parent().is_some()).then_some(Self { endpoint, directory }) }
+
     pub(crate) async fn locate(&self, search: Option<OsString>) -> Result<Binary, LaunchError> {
-        let (program, directory) = (self.program.clone(), self.directory.clone());
+        let (program, directory) = (self.endpoint.program.clone(), self.directory.clone());
         let located = task::spawn_blocking(move || which::which_in(&program, search, directory).map_err(|source| LaunchError::Missing { program, source }));
         let path = located.await.unwrap_or_else(|failure| panic::resume_unwind(failure.into_panic()))?;
         Binary::read(path).await.map_err(LaunchError::Program)
@@ -101,7 +130,7 @@ impl Command {
         const LOGIN: Duration = Duration::from_secs(10);
         const BUFFER: NonZero<usize> = NonZero::new(256 << 10).unwrap();
         let login = rasm_process::login(&self.directory, LOGIN, GRACE).await?;
-        let environment = Vec::from_iter(iter::chain(login, self.environment.iter().map(|(name, value)| (OsString::from(name), OsString::from(value)))));
+        let environment = Vec::from_iter(iter::chain(login, self.endpoint.environment.iter().map(|(name, value)| (OsString::from(name), OsString::from(value)))));
         let search = environment
             .iter()
             .rfind(|(name, _)| {
@@ -114,7 +143,7 @@ impl Command {
         let binary = self.locate(search.clone()).await;
         launch.set(Launch { binary: binary.as_ref().ok().cloned(), pid: None, search });
         let mut command = tokio::process::Command::new(binary?.path);
-        command.args(&self.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
+        command.args(&self.endpoint.arguments).current_dir(&self.directory).env_clear().envs(environment).stderr(Stdio::piped());
         let spawned = rasm_process::spawn(command, BUFFER, GRACE)?;
         launch.with_mut(|held| held.pid = spawned.0.id());
         Ok(spawned)
@@ -129,7 +158,7 @@ pub(crate) enum RequestError {
     Program,
     #[error("request path is not UTF-8")]
     Encoding { source: Utf8Error },
-    #[error("{DIRECTORY} holds {value}, no absolute directory")]
+    #[error("{DIRECTORY} holds {value}, neither {} nor an absolute directory below the filesystem root", <&'static str>::from(Placement::Roots))]
     Directory { value: String },
 }
 

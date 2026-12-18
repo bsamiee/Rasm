@@ -37,9 +37,7 @@ const Machine = Context.Reference<{ readonly platform: NodeJS.Platform; readonly
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const adobeFolder = Effect.flatMap(Machine, (machine) =>
-    Effect.fromOption(Option.fromNullishOr(ADOBE[machine.platform]), () => new Cause.NoSuchElementError(`${machine.platform} holds no per-user Adobe folder, unlike ${Struct.keys(ADOBE).join(' and ')}`)).pipe(Effect.flatMap((folder) => folder(machine.home))),
-);
+const adobeFolder = Effect.flatMap(Machine, (machine) => Effect.fromOption(Option.fromNullishOr(ADOBE[machine.platform]), () => new Cause.NoSuchElementError(`${machine.platform} holds no per-user Adobe folder, unlike ${Struct.keys(ADOBE).join(' and ')}`)).pipe(Effect.flatMap((folder) => folder(machine.home))));
 const decodePluginsInfo = Schema.decodeEffect(PluginsInfo);
 const readRegistry = Effect.fnUntraced(function* (file: string) {
     const fs = yield* FileSystem.FileSystem;

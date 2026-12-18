@@ -108,9 +108,8 @@ auto choose(const rhino_choice_request& request) -> std::expected<rhino_choice, 
         const int answer =
             RhinoChooseOneObject(&view, POINT{.x = request.at.x, .y = request.at.y}, static_cast<int>(candidates.size()), candidates.data(), &selected, preferred, nullptr, request.offers_all);
         return answers.encode(answer)
-            .transform([selected](rhino_choice_kind kind) {
-                return std::expected<rhino_choice, values::Rhino_error>{rhino_choice{.kind = kind, .index = kind == rhino_choice_kind_all ? -1 : selected}};
-            })
+            .transform(
+                [selected](rhino_choice_kind kind) { return std::expected<rhino_choice, values::Rhino_error>{rhino_choice{.kind = kind, .index = kind == rhino_choice_kind_all ? -1 : selected}}; })
             .value_or(std::unexpected{values::Rhino_error::declined});
     };
     return values::require_main_thread()

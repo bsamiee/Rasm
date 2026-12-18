@@ -1,9 +1,11 @@
 import { dirname, posix } from 'node:path';
 import { platform } from 'node:process';
 import { escapeGlob } from '@nx/devkit';
+import { BenchGate } from '@rasm/benchmark/gate';
+import { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { Plugin } from '@rasm/nx/plugin';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Effect, Record, Schema, Struct } from 'effect';
+import { Array, Effect, Record, Result, Schema, Struct } from 'effect';
 import { Metal } from '#/metal';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,10 +24,21 @@ const plugin = Plugin({
     nodes: (_missed, context) =>
         platform === 'darwin'
             ? Effect.gen(function* () {
-                  const { options, workspaceRoot, glob, executor, resolveOutput } = context;
+                  const { options, workspaceRoot, glob, executor, resolveOutput, cacheRoot } = context;
                   const [environment, manifestGlobs, shaderGlobs] = yield* Effect.all([Metal.configuration, options.manifests === undefined ? glob(['**/Package.swift']) : Effect.succeed([options.manifests]), glob(options.checks)], { concurrency: 'unbounded' });
                   const manifests = Array.dedupe(manifestGlobs.flat()).toSorted();
-                  const groups = Metal.groups(workspaceRoot, yield* Metal.readManifests(workspaceRoot, manifests), { probes: Array.dedupe(shaderGlobs.flat()).toSorted(), includes: options.includes ?? [], headers: options.headers ?? [] }).filter(({ units }) => units.length > 0);
+                  const reader = yield* SwiftPackage.open({ workspaceRoot, manifests, cacheRoot });
+                  const reads = yield* Effect.forEach(
+                      manifests,
+                      (file) =>
+                          reader.read(file).pipe(
+                              Effect.map(({ decoded, listings }) => Result.succeed({ file, decoded, listings })),
+                              Effect.catchIf(Schema.is(SwiftPackage.NewerToolsError), (error) => Effect.succeed(Result.fail(error.message))),
+                          ),
+                      { concurrency: 'unbounded' },
+                  );
+                  const [packages, warnings] = Array.separate(reads);
+                  const groups = Metal.groups(workspaceRoot, packages, { probes: Array.dedupe(shaderGlobs.flat()).toSorted(), includes: options.includes ?? [], headers: options.headers ?? [] }).filter(({ units }) => units.length > 0);
                   return (configFile: string) => {
                       const folder = NxWorkspace.normalizeRoot(dirname(configFile));
                       const ownerRoot = folder === '.config' ? '.' : folder;
@@ -65,6 +78,7 @@ const plugin = Plugin({
                                                 target: {
                                                     executor: executor('analyze'),
                                                     cache: rootGroups.every((g) => Metal.cacheable(workspaceRoot, { config: configFile, group: g, environment })),
+                                                    parallelism: false,
                                                     inputs,
                                                     options: { config: configFile, groups: analysisGroups, ...(triggers.length > 0 && { triggers }) },
                                                     metadata: { description: 'Runs Metal static analysis and LLVM AIR recursion checks over shader translation units' },
@@ -80,6 +94,7 @@ const plugin = Plugin({
                                                 description: 'Measures compiled Metal pipeline binary sizes via metal-tt and metal-objdump',
                                                 inputs: [Metal.version, ...Metal.environment, NxWorkspace.fileset(configFile)],
                                                 options: { productsDir: options.productsDir, ...(options.outputPath !== undefined && { outputDir: resolveOutput(options.outputPath, projectRoot) }) },
+                                                configurations: BenchGate.configurations,
                                             }),
                                         ]
                                       : []),
@@ -88,9 +103,11 @@ const plugin = Plugin({
                       });
                       return {
                           projects,
-                          sources: Array.dedupe([escapeGlob(configFile), ...manifests.map(escapeGlob)]),
-                          listings: Array.dedupe([...options.checks, ...groups.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath), ...(options.manifests === undefined ? ['**/Package.swift'] : [])]),
-                          environment: Metal.variables,
+                          warnings,
+                          sources: Array.dedupe([escapeGlob(configFile), ...manifests.flatMap((file) => [escapeGlob(file), posix.join(escapeGlob(dirname(file)), 'Package@swift-*.swift')])]),
+                          listings: Array.dedupe([...options.checks, ...packages.flatMap(Struct.get('listings')), ...groups.flatMap(Struct.get('headers')).filter(NxWorkspace.isWorkspacePath), ...(options.manifests === undefined ? ['**/Package.swift'] : [])]),
+                          installed: reader.installed,
+                          environment: Array.dedupe([...Metal.variables, ...SwiftPackage.environment]),
                       };
                   };
               })

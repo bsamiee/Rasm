@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizePath, type ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-dotnet';
@@ -15,7 +15,6 @@ const APPLICATION = 'Application.Tests';
 const PROJECT_FILE = `${APPLICATION}.csproj`;
 const PROJECT = `tests/application/${PROJECT_FILE}`;
 const STUB_PROJECT = 'tests/application/application.csproj';
-const ASSETS = 'tests/application/obj/project.assets.json';
 const RELEASE_TEST = { project: APPLICATION, target: 'test', configuration: 'release' } as const;
 const RESULTS = `tests/application/TestResults/${PROJECT_FILE}`;
 const TEST_ID = 'be2d8677-bba3-4c7f-89c4-b1b509202f4f';
@@ -30,7 +29,7 @@ const STUB_GRAPH: ProjectGraph = {
             type: 'lib',
             data: {
                 root: 'tests/application',
-                targets: { test: { executor: '@rasm/nx-dotnet:test', options: { project: STUB_PROJECT, configuration: 'Debug', frameworks: ['net11.0', 'net10.0'], resultsDirectory: 'tests/application/TestResults/application.csproj', assetsFile: ASSETS }, configurations: { release: { configuration: 'Release' } } } },
+                targets: { test: { executor: '@rasm/nx-dotnet:test', options: { project: STUB_PROJECT, configuration: 'Debug', frameworks: ['net11.0', 'net10.0'], resultsDirectory: 'tests/application/TestResults/application.csproj' }, configurations: { release: { configuration: 'Release' } } } },
             },
         },
     },
@@ -68,7 +67,7 @@ const it = test
         const graph = await fileWorkspace.graph(plugin);
         return { workspace: fileWorkspace, graph };
     })
-    .extend('trxWorkspace', ({ workspace }) => workspace.write({ 'global.json': '{ /* CLI test runner */ "test": { "runner": "Microsoft.Testing.Platform" } }', [STUB_PROJECT]: '<Project Sdk="Microsoft.NET.Sdk" />', [ASSETS]: '{}' }));
+    .extend('trxWorkspace', ({ workspace }) => workspace.write({ 'global.json': '{ /* CLI test runner */ "test": { "runner": "Microsoft.Testing.Platform" } }', [STUB_PROJECT]: '<Project Sdk="Microsoft.NET.Sdk" />' }));
 
 it('cleans passing run directories on repeated runs while keeping non-empty failing reports outside the test hash', async ({ built: { workspace, graph } }) => {
     const run = (words: readonly string[]) => workspace.execute(runTests, { graph, ...RELEASE_TEST }, { __unparsed__: words });
@@ -123,8 +122,8 @@ it.for([
     await expect(workspace.execute(runTests, { graph, ...RELEASE_TEST }, { __unparsed__: words })).resolves.toStrictEqual({ success: true });
 });
 
-describe('TRX report validation and restore skipping', () => {
-    it('skips redundant dotnet restore when assetsFile exists and restores only when absent', async ({ trxWorkspace, scratch }) => {
+describe('TRX reports and build prerequisites', () => {
+    it('runs only dotnet test after Nx has scheduled the build', async ({ trxWorkspace, scratch }) => {
         const folder = scratch('dotnet-skip-restore-');
         const log = join(folder, 'verbs.log');
         const sample = join(folder, 'sample.trx');
@@ -132,8 +131,7 @@ describe('TRX report validation and restore skipping', () => {
         trxWorkspace.commands(
             {
                 dotnet: `echo "$1" >> '${log}'
-[ "$1" = restore ] && exit 0
-[ "$1" = test ] || exit 0
+[ "$1" = test ] || exit 1
 while [ "$1" != --results-directory ] && [ "$#" -gt 0 ]; do shift; done
 mkdir -p "$2/application/net10.0_arm64" "$2/application/net11.0_arm64"
 cp '${sample}' "$2/application/net10.0_arm64/test.trx"
@@ -144,10 +142,6 @@ cp '${sample}' "$2/application/net11.0_arm64/test.trx"`,
 
         await expect(trxWorkspace.execute(runTests, { graph: STUB_GRAPH, project: 'application', target: 'test', configuration: 'release' })).resolves.toStrictEqual({ success: true });
         expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['test']);
-
-        await expect(trxWorkspace.execute(runTests, { graph: STUB_GRAPH, project: 'application', target: 'test', configuration: 'release' }, { assetsFile: 'tests/application/obj/missing.assets.json' })).resolves.toStrictEqual({ success: true });
-        expect(readFileSync(log, 'utf-8').trim().split('\n')).toStrictEqual(['test', 'restore', 'test']);
-        expect(existsSync(join(trxWorkspace.root, 'tests/application/obj/missing.assets.json'))).toBe(false);
     });
 
     it.for([

@@ -1,10 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { stringify } from '@decimalturn/toml-patch';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Record } from 'effect';
-import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,12 +12,6 @@ const PROJECT = { version: '0.1.0', 'requires-python': '>=3.13' };
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const test = Workspace.it
-    .extend('temporary', { auto: true }, ({ workspace }) => {
-        const folder = join(workspace.root, 'tmp', 'temporary');
-        mkdirSync(folder, { recursive: true });
-        vi.stubEnv('TMPDIR', folder);
-        return folder;
-    })
     .extend(
         'write',
         ({ workspace }) =>

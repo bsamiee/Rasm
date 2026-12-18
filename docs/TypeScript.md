@@ -139,9 +139,10 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 | :-----: | :--------------------- | :-------------------------------------- | :------------------------------------------- |
 |  [01]   | Library                | `tsc`, one `.js` and `.d.ts` per source | `check` (oxlint, `publint` when publishable) |
 |  [02]   | Private tool or script | None, Node strips types                 | `check` (`tsc --noEmit` + oxlint)            |
-|  [03]   | Hybrid TS and Vite app | `build--typescript` and `build--vite`   | `check` (oxlint)                             |
+|  [03]   | Hybrid TS and Vite app | `build--tsc` and `build--vite`   | `check` (oxlint)                             |
 |  [04]   | Pure Vite application  | `vite build`                            | `check` (`tsc --noEmit` + oxlint)            |
 
+- Type checks depend on referenced projects’ `build--tsc` tasks. Incremental `noEmit` programs without an explicit `tsBuildInfoFile` write their state under `$CACHE_DIR/tsc/`, mirroring the config path
 - `tsc` emits library ES modules into `dist/`. The `files` allowlist includes JavaScript, declarations and any required assets, schemas or executables
 - `.config/pnpmfile.mjs` rewrites `exports` and `imports` targets at pack time, including conditional targets (`./a/b.ts` to `./dist/a/b.js`)
 - Declaration and asset paths stay intact

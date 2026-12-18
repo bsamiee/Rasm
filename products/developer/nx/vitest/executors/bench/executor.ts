@@ -48,7 +48,7 @@ const bench = executor(
             return yield* paired
                 ? Effect.gen(function* () {
                       const manager = detectPackageManager(root);
-                      const install = Array.appendAll(String.split(getPackageManagerCommand(manager, root).ciInstall, ' '), manager === 'pnpm' ? ['--offline'] : []);
+                      const install = manager === 'pnpm' ? yield* BenchGate.pnpmInstall(root) : String.split(getPackageManagerCommand(manager, root).ciInstall, ' ');
                       const { tree, sha } = yield* BenchGate.base({ root, ref: baseRef ?? getBaseRef(nxJsonConfiguration), install });
                       return yield* gate.paired({ base: () => round(tree), head: () => round(root), baseCommit: sha, minimum: pairs });
                   })

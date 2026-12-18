@@ -3,7 +3,6 @@ using System.Linq.Expressions;
 using Arches.Masonry;
 using Arches.Profiles;
 using Rasm.Geometry;
-using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -21,15 +20,22 @@ internal static class ArchParts {
 
     // --- [GRIPS]
 
+    private static readonly WidgetStyle s_engaged = new() {
+        States = HashMap(
+            (WidgetStyleState.Hover, new WidgetStyle { Stroke = Some<WidgetPaint>(GuideDrawing.Active) }),
+            (WidgetStyleState.Focused, new WidgetStyle { Stroke = Some<WidgetPaint>(GuideDrawing.Active) })),
+    };
+
     private static Handle<ArchState, T> Part<T>(Property<ArchState, T> value, Func<Bound<T>, Arch, WidgetState<ArchState>, Seq<Handle>> placed) where T : notnull
         => new(value, (bound, state) => placed(bound, state.Value.Arch, state).Map(static handle => handle.Gripped(static grip => grip with {
+            Style = s_engaged.Combine(grip.Style),
             Readout = grip.Readout.Map(readout => {
                 Scalar size = grip.In(WidgetStyleState.Pressed).Max(grip.In(WidgetStyleState.Faulted)).Choose(20d, 17.5d);
                 return new Readout(readout.Runs.Map(run => run is ReadoutRun.Value or ReadoutRun.Field
                     ? run with { Size = Some(size), Weight = run.Weight | Some(Font.FontWeight.Medium) }
                     : run));
             }),
-        }) with { Appearance = handle.Appearance with { Feedback = (GuideDrawing.Caught, GuideDrawing.Fault) } }));
+        }) with { Appearance = handle.Appearance with { Feedback = (GuideDrawing.Active, GuideDrawing.Fault) } }));
 
     private static Handle<ArchState, T> RingPart<T>(Property<ArchState, T> value, Func<Bound<T>, Arch, RingSection, WidgetState<ArchState>, Seq<Handle>> placed) where T : notnull
         => Part(value, (bound, arch, state) => arch.Section.Map(section => placed(bound, arch, section, state)).IfNone([]))
@@ -38,9 +44,9 @@ internal static class ArchParts {
     private static Handle<ArchState, T> Typed<T>(Property<ArchState, T> value) where T : notnull => new(value, static (_, _) => []);
 
     private static readonly WidgetStyle s_face = new() {
-        Width = Some<Scalar>(0d), HaloWidth = 0d, PickboxRadius = 8d, Fill = WidgetStyleSheet.Tint(GuideDrawing.Mint, 0d),
+        Width = Some<Scalar>(0d), HaloWidth = 0d, PickboxRadius = 8d, Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0d),
         States = HashMap((WidgetStyleState.Hover, new WidgetStyle {
-            Width = Some<Scalar>(1.5d), WidthFactor = 1d, Stroke = Some<WidgetPaint>(GuideDrawing.Mint), Fill = WidgetStyleSheet.Tint(GuideDrawing.Mint, 0.18d),
+            Width = Some<Scalar>(1.5d), WidthFactor = 1d, Fill = WidgetStyleSheet.Tint(GuideDrawing.Active, 0.13d),
         })),
     };
 
@@ -74,7 +80,7 @@ internal static class ArchParts {
 
     private static readonly Handle<ArchState> s_crown = Part(ArchGuides.Rise, static (rise, arch, state) => {
         (Ray3d ray, double factor) = ArchGuides.CrownRay(arch);
-        Handle crown = (Handles.Along(rise, ray, factor) with { Appearance = new HandlePaint.Paint(GuideDrawing.Mint) }).Gripped(grip => grip with {
+        Handle crown = (Handles.Along(rise, ray, factor) with { Appearance = new HandlePaint.Directed(Axes.Z) }).Gripped(grip => grip with {
             Rank = 0,
             Style = s_primary.Combine(grip.Style) with { PickboxRadius = 12d },
             Click = Some(ArchMenu.Toggle(state)),
@@ -313,7 +319,7 @@ internal static class ArchParts {
         Scalar point = new Scalar.PointAt(held);
         WidgetPart lift = new(new Primitive.Path(outer.Map(at => ((ScalarPoint)arch.At(at)).Offset(plane, 2.6d * point, 0d)).Strict())) {
             Shown = Some(hot), Style = new WidgetStyle {
-                Stroke = Some<WidgetPaint>(GuideDrawing.Mint), Width = Some<Scalar>(1d), Opacity = Some<Scalar>(0.64d), HaloWidth = 0d, Reveal = WidgetReveal.Always,
+                Stroke = Some<WidgetPaint>(GuideDrawing.Active), Width = Some<Scalar>(1d), Opacity = Some<Scalar>(0.64d), HaloWidth = 0d, Reveal = WidgetReveal.Always,
             },
         };
         WidgetPart axes = new(Seq(Vector3d.XAxis, Vector3d.YAxis).Bind(static axis => {
@@ -372,7 +378,13 @@ internal static class ArchParts {
         Leave = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(220d), Easing.EaseOut),
     };
 
-    private static WidgetStyle Inked(double width) => new() { Width = Some<Scalar>(width), Opacity = Some<Scalar>(0.9d), Reveal = WidgetReveal.Always };
+    private static readonly WidgetStyle s_live = new() {
+        Stroke = Some<WidgetPaint>(GuideDrawing.Active), Width = Some<Scalar>(1.65d), Reveal = WidgetReveal.Always,
+    };
+
+    private static readonly WidgetStyle s_beds = new() {
+        Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.65d), Reveal = WidgetReveal.Always,
+    };
 
     internal static Widget Contour(Arch arch, WidgetStyle style)
         => new(arch.Stood.Map(bay => new WidgetPart(new Primitive.Path(bay.Contour.Map(static at => (ScalarPoint)at)
@@ -386,7 +398,7 @@ internal static class ArchParts {
             }).Strict());
 
     private static Widget Drafted(Arch arch, ArchDraft draft)
-        => Faces(arch, Inked(1.8d))
+        => Preview(arch)
             + new WidgetPart(new Primitive.Path(arch.Span.Start, arch.Span.End)) {
                 Role = WidgetRole.Line,
                 Style = new WidgetStyle { Width = Some<Scalar>(1d), Dash = (4d, 4d), Opacity = Some<Scalar>(0.75), Reveal = WidgetReveal.Always },
@@ -395,6 +407,9 @@ internal static class ArchParts {
                 Role = WidgetRole.Handle,
                 Style = Square(0d, 0d) with { Extent = Some<Scalar>(6.4), Width = Some<Scalar>(1.4), Reveal = WidgetReveal.Always },
             }).Strict());
+
+    internal static Widget Preview(Arch arch)
+        => (arch.Ring.IsSome ? Faces(arch, s_beds) : Widget.Empty) + Contour(arch, s_live);
 
     private static Widget Pressure(WidgetState<ArchState> state) {
         Seq<ArchState> targets = (state.Value.Thrust, state.Held) switch {
@@ -413,24 +428,24 @@ internal static class ArchParts {
 
     private static readonly WidgetStyleSheet s_figures = new(HashMap(
         ((WidgetRole.Readout, Option<uint>.None), new WidgetStyle {
-            Ink = Some<WidgetPaint>(GuideDrawing.Ink), Stroke = Some<WidgetPaint>(GuideDrawing.Caught), Width = Some<Scalar>(0d), Reveal = WidgetReveal.Engaged,
-            Fill = GuideDrawing.Wash(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.72d, 0.58d),
+            Ink = Some<WidgetPaint>(GuideDrawing.Ink), Stroke = Some<WidgetPaint>(GuideDrawing.Active), Width = Some<Scalar>(0d), Reveal = WidgetReveal.Engaged,
+            Fill = GuideDrawing.Wash(GuideDrawing.Ground, 0.72d, 0.58d),
             FontSize = Some<Scalar>(12d), Weight = Font.FontWeight.Normal, Inset = new Vector2d(5d, 3d), Gap = 24d, Shadow = new WidgetShadow(Vector2d.Zero, 0d, 0d),
             States = HashMap((WidgetStyleState.Faulted, new WidgetStyle { Width = Some<Scalar>(0d), Stroke = Some<WidgetPaint>(GuideDrawing.Fault) })),
         }),
-        ((WidgetRole.Caught, Option<uint>.None), new WidgetStyle { Ink = Some<WidgetPaint>(GuideDrawing.Caught), Stroke = Some<WidgetPaint>(GuideDrawing.Caught) })));
+        ((WidgetRole.Caught, Option<uint>.None), new WidgetStyle { Ink = Some<WidgetPaint>(GuideDrawing.Active), Stroke = Some<WidgetPaint>(GuideDrawing.Active) })));
 
     private static WidgetDefinition<ArchState> Over(params Seq<Handle<ArchState>> handles) {
         WidgetDefinition<ArchState> parts = new(handles);
         return new WidgetDefinition<ArchState>(state => {
             Widget outline = state.Value.Draft.Map(held => Drafted(state.Value.Arch, held)).IfNone(() => state.Held
-                ? Contour(state.Value.Placed, s_old) + Monoid.combine(state.Targets.Map(static held => Faces(held.Arch, Inked(1.3d))))
+                ? Contour(state.Value.Placed, s_old) + Monoid.combine(state.Targets.Map(static held => Preview(held.Arch)))
                 : Widget.Empty);
             Widget menu = !state.Held && state.Value.Draft.IsNone && state.Document.Views.ActiveView is { } view
                 ? ArchMenu.At(state, view.ActiveViewport) : Widget.Empty;
             return state.Value.Relatives.IsSome && !state.Held
                 ? menu
-                : parts.Of(state).Styled(s_figures) + menu + outline + Pressure(state)
+                : outline + parts.Of(state).Styled(s_figures) + menu + Pressure(state)
                     + (state.Inspecting || state.Held || state.Hovered.IsSome ? ArchDetail.Inspect(state) : Widget.Empty);
         });
     }

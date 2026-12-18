@@ -51,7 +51,13 @@ pub fn region(region: &Region, distance: NonNaNFinite, tolerance: StrictlyPositi
     resulting(stitched.iter().map(|outline| restored.vertices(&outline.polyline)), cut.iter().map(|outline| restored.vertices(&outline.polyline)), tolerance)
 }
 
-fn offset(outline: &IndexedPolyline<f64>, distance: f64, reach: f64, touching_loop_behavior: TouchingLoopBehavior, coincident_segment_behavior: CoincidentSegmentBehavior) -> Vec<polyline::Polyline<f64>> {
+fn offset(
+    outline: &IndexedPolyline<f64>,
+    distance: f64,
+    reach: f64,
+    touching_loop_behavior: TouchingLoopBehavior,
+    coincident_segment_behavior: CoincidentSegmentBehavior,
+) -> Vec<polyline::Polyline<f64>> {
     outline.polyline.parallel_offset_opt(distance, &PlineOffsetOptions {
         aabb_index: Some(&outline.spatial_index),
         handle_self_intersects: false,

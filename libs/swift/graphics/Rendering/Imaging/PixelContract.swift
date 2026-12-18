@@ -175,24 +175,23 @@ public struct PixelContract: Hashable, Sendable {
 
     public func mapHighlights(_ image: CIImage, using mapping: HighlightMapping) throws(RenderingError) -> CIImage {
         switch mapping {
-        case .clip(let peak):
-            return normalizedHDRImage(image, peakHeadroom: peak)
+        case .clip(let peak): return normalizedHDRImage(image, peakHeadroom: peak)
         case .compress(let source, let peak):
             let sourceHeadroom = source ?? image.contentHeadroom
             let targetHeadroom = peak ?? dynamicRange.effectiveHeadroom
             let headroom: ClosedRange<Float> = 1...Float.greatestFiniteMagnitude
             try RenderingError.require(headroom.contains(sourceHeadroom) && headroom.contains(targetHeadroom), .headroom(headroom))
-            switch sourceHeadroom > targetHeadroom {
-            case false: return image
-            case true:
+            let mapped: CIImage?? = (targetHeadroom < sourceHeadroom ? targetHeadroom : nil).map { target in
                 let filter = CIFilter.toneMapHeadroom()
                 filter.inputImage = image
                 filter.sourceHeadroom = sourceHeadroom
-                filter.targetHeadroom = targetHeadroom
-                return switch filter.outputImage {
-                case let output?: output
-                case nil: throw .init(.renderFailed(nil))
-                }
+                filter.targetHeadroom = target
+                return filter.outputImage
+            }
+            return switch mapped {
+            case nil: image
+            case let output??: output
+            case .some(nil): throw .init(.renderFailed(nil))
             }
         }
     }

@@ -138,9 +138,7 @@ public sealed record SolvedTheme {
 public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking, TextCase Case, bool Tabular) {
     internal Fin<float> Stem(Shaping shaping)
         => Face.Family.ToFin(Fault.Of(UIReason.Missing, Face)).Bind(family =>
-            shaping.Matching(family, Face.Weight.IfNone(SKFontStyleWeight.Normal), Face.Width.IfNone(SKFontStyleWidth.Normal),
-                Face.Italic.Exists(identity) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright)
-                .Bind(Measured)
+            Measured(shaping.Typeface(family, Face.Weight.IfNone(SKFontStyleWeight.Normal), Face.Width.IfNone(SKFontStyleWidth.Normal), Face.Italic.Exists(identity)))
                 .Filter(static width => width > 0f)
                 .ToFin(Fault.Of(UIReason.Missing, family)));
 

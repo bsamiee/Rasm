@@ -1,9 +1,8 @@
-import { hash } from 'node:crypto';
 import { availableParallelism, cpus } from 'node:os';
 import { dirname, join, posix, resolve } from 'node:path';
-import process, { arch, platform, versions } from 'node:process';
+import { arch, platform } from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, DateTime, Effect, FileSystem, Formatter, Function, Option, pipe, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Console, DateTime, Effect, FileSystem, Function, Option, pipe, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Csv } from 'effect/encoding';
 import { BenchmarkError } from '#/errors';
 import { Policy } from '#/policy';
@@ -37,12 +36,13 @@ const layout = (project: string) =>
         ),
     );
 
+const baselineFields = { updateBaseline: defaulted(Schema.Boolean, false, 'Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected'), forceBaselineReset: defaulted(Schema.Boolean, false, 'Overrides ratchet validation during baseline updates') };
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const BenchGate = {
     options: <const K extends keyof typeof Policy.thresholds>(defaults: Readonly<Record<K, number>>) => ({
-        updateBaseline: defaulted(Schema.Boolean, false, 'Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected'),
-        forceBaselineReset: defaulted(Schema.Boolean, false, 'Overrides ratchet validation during baseline updates'),
+        ...baselineFields,
         ...pipe(
             Policy.thresholds,
             Record.map(({ schema, description }) => Schema.optionalKey(schema).annotate({ description })),
@@ -50,30 +50,16 @@ const BenchGate = {
         ),
         ...Record.map(defaults, (fallback, name) => defaulted(Policy.thresholds[name].schema, fallback, Policy.thresholds[name].description)),
     }),
-    base: Effect.fnUntraced(function* ({ root, ref, install, cacheDir = join(process.env['CACHE_DIR'] ?? join(root, '.cache'), 'bench') }: { readonly root: string; readonly ref: string; readonly install?: readonly [string, ...string[]]; readonly cacheDir?: string }) {
+    configurations: { update: { updateBaseline: true }, 'update-force': { updateBaseline: true, forceBaselineReset: true } } satisfies Record.ReadonlyRecord<string, { readonly [Field in keyof typeof baselineFields]?: boolean }>,
+    pnpmInstall: (root: string) => run(['pnpm', 'store', 'path'], { cwd: root }).pipe(Effect.map(({ stdout }) => ['pnpm', 'install', '--frozen-lockfile', '--offline', '--frozen-store', '--store-dir', stdout.trim()] as const)),
+    base: Effect.fnUntraced(function* ({ root, ref, install }: { readonly root: string; readonly ref: string; readonly install?: readonly [string, ...string[]] }) {
         const fs = yield* FileSystem.FileSystem;
-        const sha = (yield* run(['git', 'merge-base', 'HEAD', ref], { cwd: root })).stdout.trim();
-        const folder = join(cacheDir, sha);
-        const tree = join(folder, hash('sha256', Formatter.formatJson({ platform, arch, node: versions.node, install }), 'hex'));
-        const prepare = Effect.gen(function* () {
-            yield* fs.makeDirectory(folder, { recursive: true });
-            const staged = yield* fs.makeTempDirectoryScoped({ directory: folder, prefix: '.prepare-' });
-            const checkout = join(staged, 'tree');
-            yield* Effect.forEach(
-                [
-                    ['read-tree', sha],
-                    ['checkout-index', '--all', `--prefix=${checkout}/`],
-                ],
-                (words) => run(['git', ...words], { cwd: root, env: { GIT_INDEX_FILE: join(staged, 'index') }, extendEnv: true }),
-                { discard: true },
-            );
-            yield* Effect.forEach(Array.fromNullishOr(install), (argv) => run(argv, { cwd: checkout }), { discard: true });
-            yield* fs.rename(checkout, tree).pipe(Effect.catch((error) => Effect.flatMap(fs.exists(tree), (exists) => (exists ? Effect.void : Effect.fail(error)))));
-        }).pipe(Effect.scoped);
-        yield* Effect.when(
-            prepare,
-            Effect.map(fs.exists(tree), (ready) => !ready),
-        );
+        const sha = (yield* run(['git', 'merge-base', '--', 'HEAD', ref], { cwd: root })).stdout.trim();
+        const held = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-base-' });
+        const tree = join(held, 'tree');
+        yield* fs.makeDirectory(tree);
+        yield* run(['git', '-c', 'core.splitIndex=false', `--work-tree=${tree}`, 'read-tree', '-m', '-u', '--no-sparse-checkout', '--no-recurse-submodules', sha], { cwd: root, env: { GIT_INDEX_FILE: join(held, 'index') } });
+        yield* UndefinedOr.match(install, { onUndefined: () => Effect.void, onDefined: (argv) => Effect.asVoid(run(argv, { cwd: tree })) });
         return { sha, tree };
     }),
     paired: Effect.fnUntraced(function* <E, R>({ base, head, required, baseCommit }: Readonly<Record<'base' | 'head', (index: number) => Effect.Effect<Suite, E, R>>> & { readonly required: (round: Suite) => number; readonly baseCommit?: string | undefined }) {

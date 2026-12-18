@@ -146,10 +146,12 @@ extension InstanceState {
                 case .success(let exit): (.exited(termination: Termination(exit: exit, report: .completed(nil))), nil)
                 case .failure(let error): (.failed(failure: .init(.system(error))), nil)
                 }
-            return chain([state].async, [pending].compactMap(\.self).async.flatMap { exit in
-                let matched = attempts.compactMap { _ in reportLookup() }.map(Optional.some)
-                return chain(matched, [nil].async).prefix(1).map { found in Self.exited(termination: Termination(exit: exit, report: .completed(found))) }
-            })
+            return chain(
+                [state].async,
+                [pending].compactMap(\.self).async.flatMap { exit in
+                    let matched = attempts.compactMap { _ in reportLookup() }.map(Optional.some)
+                    return chain(matched, [nil].async).prefix(1).map { found in Self.exited(termination: Termination(exit: exit, report: .completed(found))) }
+                })
         }
     }
 }
@@ -359,9 +361,8 @@ extension RunningApplication {
         return InstanceState.lifetime(
             exits: process.exits(), terminated: terminated,
             reportLookup: { [process] in
-                CrashReport.reports(since: Date(timeIntervalSince1970: TimeInterval(process.started / USEC_PER_SEC)), limit: 1) { report in
-                    report.kind == .crash && report.isWritten(by: process)
-                }.reports.first.map(Result.success)
+                CrashReport.reports(since: Date(timeIntervalSince1970: TimeInterval(process.started / USEC_PER_SEC)), limit: 1) { report in report.kind == .crash && report.isWritten(by: process) }
+                    .reports.first.map(Result.success)
             }, clock: clock, reportBackoff: reportBackoff)
     }
 }

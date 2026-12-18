@@ -144,7 +144,7 @@ const plugin = Plugin({
             onEmpty: () => Effect.void,
             onNonEmpty: (configs) => (NxWorkspace.findManifest(context.options.compiler, resolve(workspaceRoot, Array.headNonEmpty(configs))) === undefined ? Effect.fail(new Cause.UnknownError(undefined, `${context.options.compiler} does not resolve in ${workspaceRoot}`)) : Effect.void),
         });
-        const readTsconfig = Tsconfig.createReader(workspaceRoot, owners, namedInputs);
+        const readTsconfig = Tsconfig.createReader(workspaceRoot, owners, namedInputs, context.cacheRoot);
         const programs = Record.fromIterableWith(missedTsconfigs, (config) => [config, readTsconfig(config)] as const);
 
         const oxlintManifest = Array.isReadonlyArrayNonEmpty(missedTsconfigs) || rootMissed ? Option.fromUndefinedOr(NxWorkspace.findManifest('oxlint', base)) : Option.none();
@@ -260,7 +260,8 @@ const plugin = Plugin({
             Struct.get('parent'),
         );
         const emptyStylelint = { check: Option.none<Plugin['TargetRow']>(), fix: Option.none<Plugin['TargetRow']>(), sources: Array.empty<string>(), installed: Array.empty<string>() };
-        const stylelintTargets = (root: string, dependsOn: NonNullable<TargetConfiguration['dependsOn']>, hasOxlint: boolean) =>
+        const stylelintDependsOn = ['...', targetName('codegen'), `^${targetName('codegen')}`];
+        const stylelintTargets = (root: string, hasOxlint: boolean) =>
             Option.match(root !== '.' && cssRoots.has(root) ? stylelintData : Option.none(), {
                 onNone: () => ({ ...emptyStylelint, sources: Option.isSome(stylelintData) && root !== '.' ? [posix.join(escapeGlob(root), STYLESHEETS)] : Array.empty<string>() }),
                 onSome: ({ config, staticInputs, staticSources, staticExternal, dynamic, installed, help: stylelintHelp }) => {
@@ -288,7 +289,7 @@ const plugin = Plugin({
                             verb: 'check',
                             tool: 'stylelint',
                             technology: 'stylelint',
-                            target: { executor: 'nx:run-commands', options: { command: [...baseArgs, STYLESHEETS], cwd: root, env }, dependsOn, cache: true, inputs, metadata: { description: 'Checks project stylesheets with Stylelint', help: stylelintHelp } },
+                            target: { executor: 'nx:run-commands', options: { command: [...baseArgs, STYLESHEETS], cwd: root, env }, dependsOn: stylelintDependsOn, cache: true, inputs, metadata: { description: 'Checks project stylesheets with Stylelint', help: stylelintHelp } },
                         }),
                         fix: Option.some<Plugin['TargetRow']>({
                             verb: 'fix',
@@ -367,7 +368,7 @@ const plugin = Plugin({
             },
         });
         const synced = NxWorkspace.findManifest('@nx/js', base) === undefined ? {} : { syncGenerators: ['@nx/js:typescript-sync'] };
-        const dependsOn = ['...', targetName('codegen'), targetName('typegen'), `^${targetName('codegen')}`, `^${targetName('typegen')}`, `^${targetName('build')}`];
+        const dependsOn = ['...', targetName('codegen'), targetName('typegen'), `^${targetName('codegen')}`, `^${targetName('typegen')}`, `^${targetName('build', 'tsc')}`];
         const tscCheckRow = (program: { readonly commands: readonly Array.NonEmptyReadonlyArray<string>[]; readonly inputs: NonNullable<TargetConfiguration['inputs']>; readonly informed: readonly string[] }, cwd: string): Plugin['TargetRow'] => ({
             verb: 'check',
             tool: 'tsc',
@@ -395,8 +396,8 @@ const plugin = Plugin({
                 const published = root !== '.' && manifest !== undefined && isPublishable(manifest);
                 const publint = published ? NxWorkspace.findManifest('publint', join(workspaceRoot, root, MANIFEST)) : undefined;
                 const linted = activeSub ? Option.flatMap(linter, (forProject) => forProject(root)) : Option.none();
-                const checkDependsOn = emitting ? [...dependsOn, targetName('build')] : dependsOn;
-                const stylelint = stylelintTargets(root, checkDependsOn, Option.isSome(linted));
+                const checkDependsOn = emitting ? [...dependsOn, targetName('build', 'tsc')] : dependsOn;
+                const stylelint = stylelintTargets(root, Option.isSome(linted));
                 const targets: readonly Plugin['TargetRow'][] = [
                     ...(emitting
                         ? [
@@ -406,7 +407,7 @@ const plugin = Plugin({
                                   technology: 'typescript',
                                   target: {
                                       executor: executor('build'),
-                                      options: { commands: program.commands, ...(Array.isReadonlyArrayNonEmpty(program.cleared) && { stale: [...program.cleared, ...program.informed].map((at) => posix.relative(root, at)) }), cwd: root },
+                                      options: { commands: program.commands, ...(Array.isReadonlyArrayNonEmpty(program.cleared) && { stale: program.cleared.map((at) => posix.relative(root, at)) }), cwd: root },
                                       dependsOn,
                                       cache: true,
                                       inputs: Plugin.joinInputs([...program.inputs, { externalDependencies: [...compilerDeps] }]),
@@ -594,7 +595,7 @@ const plugin = Plugin({
                     Option.map((entry) => evaluate({ worker: import.meta.resolve('#/worker'), reply: BenchReply, source: { workspaceRoot, file: posix.join(root, entry) }, task: { kind: 'bench' } }).pipe(Effect.map((declared) => ({ entry, ...declared })))),
                     Effect.transposeOption,
                 );
-                const stylelint = hasTs ? emptyStylelint : stylelintTargets(root, dependsOn, false);
+                const stylelint = hasTs ? emptyStylelint : stylelintTargets(root, false);
                 const cloudflare = posix.join(root, 'cloudflare.config.ts');
                 const config = join(workspaceRoot, cloudflare);
                 const worker = existsSync(config)

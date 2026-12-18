@@ -1,16 +1,11 @@
 <Project>
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Rhino Host">
-        <_IsHostTargetFramework>$([MSBuild]::IsOSPlatform($([MSBuild]::ValueOrDefault('$(TargetPlatformIdentifier)', 'OSX'))))</_IsHostTargetFramework>
-    </PropertyGroup>
-
     <PropertyGroup Label="Rhino In Process" Condition="'$(RhinoInProcess)' == 'true'">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>
         <_RhinoHostHash>$([MSBuild]::StableStringHash('$(AssemblyName)', 'Sha256'))</_RhinoHostHash>
         <RhinoHostId>$(_RhinoHostHash.Substring(0, 8))-$(_RhinoHostHash.Substring(8, 4))-$(_RhinoHostHash.Substring(12, 4))-$(_RhinoHostHash.Substring(16, 4))-$(_RhinoHostHash.Substring(20, 12))</RhinoHostId>
-        <_RhinoArchitecture>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant())</_RhinoArchitecture>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino Test Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' == 'true'">
@@ -26,10 +21,6 @@
 
     <PropertyGroup Label="Rhino Benchmark Host" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' != 'true'">
         <BenchHost>rhino</BenchHost>
-    </PropertyGroup>
-
-    <PropertyGroup Label="Rhino for Windows" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == 'windows' and '$(RhinoApplication)' != ''">
-        <_RhinoResources>$([MSBuild]::NormalizeDirectory($([System.IO.Path]::GetDirectoryName('$(RhinoApplication)')), 'netcore'))</_RhinoResources>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -194,15 +185,8 @@
     </Target>
 
     <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="ResolveRhinoSuppliedFiles" Condition="'$(_IsHostTargetFramework)' == 'true'">
-        <ItemGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == 'windows' and Exists('$(_RhinoResources)../runtimes')">
-            <_RhinoRuntime Include="$([System.IO.Directory]::GetDirectories('$(_RhinoResources)../runtimes', 'win-*'))" /> <!-- Rhino for Windows names the one runtime it runs on, x64 on Arm64 Windows too, and its host process takes that architecture -->
-        </ItemGroup>
-        <PropertyGroup Condition="'@(_RhinoRuntime->Count())' == '1'">
-            <_RhinoRuntimeName>@(_RhinoRuntime->'%(Filename)')</_RhinoRuntimeName>
-            <_RhinoArchitecture>$(_RhinoRuntimeName.Substring(4))</_RhinoArchitecture>
-        </PropertyGroup>
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
-            <RunCommand>$(_RhinoResources)dotnet/$(_RhinoArchitecture)/dotnet</RunCommand>
+            <RunCommand>$(_RhinoResources)dotnet/$(PlatformTarget)/dotnet</RunCommand>
         </PropertyGroup>
         <Exec Command="xcrun clang -print-file-name=libclang_rt.asan_osx_dynamic.dylib" ConsoleToMSBuild="true" StandardOutputImportance="low" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == '' and '$(Configuration)' == 'xcode-asan'">
             <Output TaskParameter="ConsoleOutput" ItemName="_CheckerLibrary" />
@@ -219,7 +203,7 @@
             <RuntimeEnvironmentVariable Include="DYLD_FALLBACK_LIBRARY_PATH;DYLD_FALLBACK_FRAMEWORK_PATH" Value="$(_RhinoFrameworks)" />
         </ItemGroup>
         <PropertyGroup Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == 'windows'">
-            <_DotNetInstall>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\dotnet\Setup\InstalledVersions\$(_RhinoArchitecture)', 'InstallLocation', '', RegistryView.Registry32))</_DotNetInstall>
+            <_DotNetInstall>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\dotnet\Setup\InstalledVersions\$(PlatformTarget)', 'InstallLocation', '', RegistryView.Registry32))</_DotNetInstall>
             <RunCommand Condition="'$(_DotNetInstall)' != ''">$([MSBuild]::NormalizePath('$(_DotNetInstall)', 'dotnet.exe'))</RunCommand>
             <RunCommand Condition="'$(_DotNetInstall)' == ''" />
         </PropertyGroup>

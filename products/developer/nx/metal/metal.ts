@@ -1,18 +1,14 @@
-import { existsSync, globSync, mkdtempDisposableSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { availableParallelism, tmpdir } from 'node:os';
+import { existsSync, globSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, extname, join, matchesGlob, relative, resolve, sep } from 'node:path';
 import process from 'node:process';
-import { text } from 'node:stream/consumers';
 import { debuglog, parseArgs } from 'node:util';
-import { escapeGlob } from '@nx/devkit';
-import { hashObject } from '@nx/devkit/internal';
+import type { SwiftPackage } from '@rasm/nx-swift/swift-package';
 import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
 import { Runtime } from '@rasm/nx/runtime';
-import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Config, Effect, Graph, Number, Option, Record, Schema, Struct, UndefinedOr } from 'effect';
-import { hashMultiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -24,18 +20,11 @@ interface ShaderGroup {
     readonly headers: readonly string[];
 }
 
-type CompilerEnvironment = Record.ReadonlyRecord<(typeof ENVIRONMENT)[number], string | undefined>;
-type MetalManifest = typeof DumpedManifest.Type;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const INCLUDE_ENVIRONMENT = ['CPATH', 'CPLUS_INCLUDE_PATH'] as const;
 const COMPILER_OPTIONS = ['TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'] as const;
 const ENVIRONMENT = [...INCLUDE_ENVIRONMENT, 'DEVELOPER_DIR', ...COMPILER_OPTIONS] as const;
-const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
-const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
-const SPECIAL_MODULES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget' };
-const CLANG_EXTENSIONS = new Set(['.c', '.m', '.mm', '.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx', '.h', '.H', '.hh', '.hpp', '.hxx', '.h++']);
 const DEFINITION = /^define [^@]*@(?<name>"[^"]+"|[\w$.]+)\([^\n]* !dbg (?<scope>!\d+) [\s\S]+?^\}/gmv;
 const CALL = /\bcall\b[^\n@]*@(?<name>"[^"]+"|[\w$.]+)\(/gv;
 const SUBPROGRAM = /^(?<scope>!\d+) = distinct !DISubprogram\([^\n]*? file: (?<file>!\d+), line: (?<line>\d+)/gmv;
@@ -45,63 +34,11 @@ const debug = debuglog('metal');
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Strings = Schema.Array(Schema.String).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])));
-const DependencyTuple = Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.Unknown]), [Schema.Unknown]);
-const DumpedManifest = Schema.Struct({
-    targets: Schema.Array(
-        Schema.Struct({
-            name: Schema.String,
-            type: Schema.String,
-            path: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
-            exclude: Strings,
-            publicHeadersPath: Schema.String.pipe(Schema.NullOr, Schema.optionalKey),
-            settings: Schema.Array(Schema.Struct({ kind: Schema.Struct({ headerSearchPath: Schema.Struct({ value: Schema.String }).pipe(Schema.encodeKeys({ value: '_0' }), Schema.optionalKey) }) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-            dependencies: Schema.Array(Schema.Struct({ byName: Schema.optionalKey(DependencyTuple), target: Schema.optionalKey(DependencyTuple) })).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
-            pluginUsages: Schema.Struct({ plugin: Schema.TupleWithRest(Schema.Tuple([Schema.String, Schema.NullOr(Schema.String)]), [Schema.Unknown]).pipe(Schema.optionalKey) }).pipe(Schema.Array, Schema.NullOr, Schema.withDecodingDefaultKey(Effect.succeed(null))),
-        }),
-    ),
-}).pipe(Schema.fromJsonString);
-const decodeManifest = Schema.decodeEffect(DumpedManifest);
 const decodeSlots = Schema.decodeUnknownOption(Schema.FiniteFromString.check(Schema.isInt(), Schema.isGreaterThan(0)));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const under = (at: string, root: string) => at === root || at.startsWith(`${root}${sep}`);
-const splitNullPaths = (cwd: string, value: string) =>
-    value
-        .split('\0')
-        .filter(Boolean)
-        .map((at) => relative(cwd, resolve(cwd, at)));
-
-const readManifests = (workspaceRoot: string, manifests: readonly string[]) =>
-    Array.match(manifests, {
-        onEmpty: () => Effect.succeed(Array.empty<{ readonly file: string; readonly dumped: MetalManifest }>()),
-        onNonEmpty: Effect.fnUntraced(function* (files) {
-            const cacheRoot = yield* Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache'));
-            const hashes = yield* Effect.tryPromise({
-                try: () =>
-                    hashMultiGlobWithWorkspaceContext(
-                        workspaceRoot,
-                        files.map((file) => [escapeGlob(file), join(escapeGlob(dirname(file)), 'Package@swift-*.swift')]),
-                    ),
-                catch: (cause) => new Cause.UnknownError(cause, 'Failed to hash Swift package manifests for Metal analysis'),
-            });
-            const dumpCache = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-metal-manifests', schema: Schema.String });
-            return yield* Effect.forEach(
-                Array.zip(files, hashes),
-                Effect.fnUntraced(function* ([file, manifestHash]) {
-                    const folder = dirname(file);
-                    const raw = yield* dumpCache.read(
-                        { file },
-                        hashObject([manifestHash]),
-                        Effect.map(run(['swift', 'package', '--package-path', folder, '--scratch-path', join(cacheRoot, 'swiftpm', folder, '.build'), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot }), Struct.get('stdout')),
-                    );
-                    return { file, dumped: yield* decodeManifest(raw) };
-                }),
-                { concurrency: 'unbounded' },
-            );
-        }),
-    });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -114,42 +51,26 @@ const Metal = {
     variables: ENVIRONMENT,
     environment: COMPILER_OPTIONS.map((env) => ({ env })),
     configuration: Config.all(Record.map(Struct.Record(ENVIRONMENT, Config.String), (string, name) => Config.option(string(name)).pipe(Config.map(Option.getOrUndefined)))),
-    readManifests,
-    cacheable: (workspace: string, { config, group, environment }: { readonly config: string; readonly group: ShaderGroup; readonly environment: CompilerEnvironment }) => {
+    cacheable: (workspace: string, { config, group, environment }: { readonly config: string; readonly group: ShaderGroup; readonly environment: Record.ReadonlyRecord<(typeof ENVIRONMENT)[number], string | undefined> }) => {
         const root = realpathSync(workspace);
         return !INCLUDE_ENVIRONMENT.some((name) => Boolean(environment[name])) && [config, ...group.includes, ...group.units, ...group.headers].every((file) => under(existsSync(resolve(root, file)) ? realpathSync(resolve(root, file)) : resolve(root, file), root));
     },
-    groups: (workspace: string, packages: readonly { readonly file: string; readonly dumped: MetalManifest }[], { probes, includes, headers }: { readonly probes: readonly string[]; readonly includes: readonly string[]; readonly headers: readonly string[] }): readonly ShaderGroup[] => {
+    groups: (workspace: string, packages: readonly { readonly file: string; readonly decoded: SwiftPackage }[], { probes, includes, headers }: { readonly probes: readonly string[]; readonly includes: readonly string[]; readonly headers: readonly string[] }): readonly ShaderGroup[] => {
         const absolute = (at: string) => resolve(workspace, at);
         const isDirectory = (at: string) => statSync(absolute(at), { throwIfNoEntry: false })?.isDirectory() === true;
-        const libraries = packages.flatMap(({ file, dumped }) => {
-            const folder = dirname(file);
-            const singleRegular = dumped.targets.filter(({ type }) => type === 'regular' || type === 'executable').length === 1;
-            const resolved = dumped.targets.map((target) => {
-                const special = SPECIAL_DIRS[target.type];
-                const candidates: Array.NonEmptyReadonlyArray<string> = special === undefined ? [`Sources/${target.name}`, ...DEFAULT_SOURCE_DIRS.slice(1).map((d) => `${d}/${target.name}`), ...(singleRegular ? DEFAULT_SOURCE_DIRS : [])] : [`${special}/${target.name}`, special];
-                const targetDir = join(folder, target.path ?? candidates.find((c) => existsSync(resolve(workspace, folder, c))) ?? candidates[0]);
-                const fixedModule = Record.get(SPECIAL_MODULES, target.type);
-                const absDir = absolute(targetDir);
-                const excluded = target.exclude.map((entry) => join(targetDir, entry));
-                const files =
-                    Option.isNone(fixedModule) && existsSync(absDir)
-                        ? globSync('**/*', { cwd: absDir, withFileTypes: true })
-                              .filter((e) => e.isFile() || e.isSymbolicLink())
-                              .map((e) => join(targetDir, relative(absDir, join(e.parentPath, e.name))))
-                              .filter((f) => !excluded.some((skip) => under(f, skip)))
-                        : [];
-                const isClang = !files.some((f) => extname(f) === '.swift') && files.some((f) => CLANG_EXTENSIONS.has(extname(f)));
-                return { target, targetDir, moduleType: Option.getOrElse(fixedModule, () => (isClang ? ('ClangTarget' as const) : ('SwiftTarget' as const))), metalSources: files.filter((f) => extname(f) === '.metal') };
+        const libraries = packages.flatMap(({ file, decoded }) => {
+            const resolved = decoded.targets.map((target) => {
+                const targetDir = join(dirname(file), target.path);
+                return { target, targetDir, moduleType: target.moduleType, metalSources: target.sources.filter((at) => extname(at) === '.metal').map((at) => join(targetDir, at)) };
             });
             const byName = new Map(resolved.map((entry) => [entry.target.name, entry] as const));
             const metalRoot = ({ targetDir }: { readonly targetDir: string }) => join(targetDir, 'Metal');
-            const direct = ({ target }: (typeof resolved)[number]) => target.dependencies.flatMap(({ byName: named, target: dep }) => Array.fromNullishOr(named?.[0] ?? dep?.[0]).flatMap((n) => Array.fromNullishOr(byName.get(n))));
+            const direct = ({ target }: (typeof resolved)[number]) => target.targetDependencies.flatMap((name) => Array.fromNullishOr(byName.get(name)));
             const isNative = ({ moduleType }: (typeof resolved)[number]) => moduleType === 'ClangTarget' || moduleType === 'SystemLibraryTarget';
             const searchPaths = new Map(resolved.filter(({ moduleType }) => moduleType === 'ClangTarget').map(({ target, targetDir }) => [target.name, target.settings.flatMap(({ kind: { headerSearchPath } }) => Array.fromNullishOr(headerSearchPath).map(({ value }) => join(targetDir, value)))] as const));
             const headerRoots = new Map(resolved.filter(isNative).map((e) => [e.target.name, e.moduleType === 'ClangTarget' ? join(e.targetDir, e.target.publicHeadersPath ?? 'include') : e.targetDir] as const));
             return resolved
-                .filter(({ target }) => target.pluginUsages?.some(({ plugin }) => plugin?.[0] === 'MetalShaderPlugin') === true)
+                .filter(({ target }) => target.pluginUsages.some(({ plugin }) => plugin?.[0] === 'MetalShaderPlugin'))
                 .map((entry): ShaderGroup => {
                     const root = metalRoot(entry);
                     const linked = direct(entry)
@@ -210,7 +131,7 @@ const Metal = {
                               Effect.map(({ stdout }) => {
                                   const rules = stdout.split(/^shader: /mv).slice(1);
                                   return rules.length === indirect.length
-                                      ? indirect.filter((_, index) =>
+                                      ? indirect.filter((_path, index) =>
                                             (rules[index] ?? '')
                                                 .split('\n\n')
                                                 .slice(1)
@@ -241,14 +162,13 @@ const Metal = {
                 .map((chunk) => ({ compiler, chunk }))
                 .toArray(),
         );
-        using compiled = mkdtempDisposableSync(join(tmpdir(), 'metal-'));
-        const tasks = jobs.flatMap((job, index) => [{ ...job, code: undefined }, ...job.chunk.map((unit, at) => ({ ...job, chunk: [unit], code: join(compiled.path, `${index}-${at}.ll`) }))]);
+        const tasks = jobs.flatMap((job) => [{ ...job, lowered: false }, ...job.chunk.map((unit) => ({ ...job, chunk: [unit], lowered: true }))]);
         const reports = yield* Effect.forEach(
             tasks,
-            ({ compiler, chunk, code }) =>
-                run([...compiler, ...(code === undefined ? ['--analyze'] : ['-S', '-emit-llvm', '-gline-tables-only', '-o', code]), ...chunk], { cwd }).pipe(
-                    Effect.map(({ stderr }) => {
-                        const recursive = UndefinedOr.match(code === undefined ? undefined : readFileSync(code, 'utf-8'), {
+            ({ compiler, chunk, lowered }) =>
+                run([...compiler, ...(lowered ? ['-S', '-emit-llvm', '-gline-tables-only', '-o', '-'] : ['--analyze']), ...chunk], { cwd }).pipe(
+                    Effect.map(({ stdout, stderr }) => {
+                        const recursive = UndefinedOr.match(lowered ? stdout : undefined, {
                             onUndefined: () => [],
                             onDefined: (air) => {
                                 const captured = (pattern: RegExp) => [...air.matchAll(pattern)].map((match) => match.groups ?? {});
@@ -287,30 +207,19 @@ const Metal = {
 if (import.meta.main) {
     Effect.gen(function* () {
         const {
-            values: { config, trigger = [], manifest = [], include = [], header = [], slots: rawSlots },
+            values: { config, trigger = [], include = [], header = [], slots: rawSlots },
             positionals,
-        } = parseArgs({ allowPositionals: true, options: { config: { type: 'string' }, trigger: { type: 'string', multiple: true }, manifest: { type: 'string', multiple: true }, include: { type: 'string', multiple: true }, header: { type: 'string', multiple: true }, slots: { type: 'string' } } });
+        } = parseArgs({ allowPositionals: true, options: { config: { type: 'string' }, trigger: { type: 'string', multiple: true }, include: { type: 'string', multiple: true }, header: { type: 'string', multiple: true }, slots: { type: 'string' } } });
         const configPath = yield* Effect.fromNullishOr(config).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: '--config path' }, 'metal')));
-        const cwd = process.cwd();
-        const [selection = '', related = ''] = (manifest.length > 0 ? yield* Effect.promise(() => text(process.stdin)) : '').split('\0\0');
-        const changes =
-            manifest.length > 0
-                ? new Set(splitNullPaths(cwd, selection))
-                : yield* Config.schema(Metal.files, Metal.scope.env).pipe(
-                      Config.withDefault(null),
-                      Config.map((files) => (files === null ? null : new Set(files))),
-                  );
-        const eligible = new Set([...splitNullPaths(cwd, selection), ...splitNullPaths(cwd, related)].filter((file) => file.endsWith('.metal') && existsSync(file)));
-        const groups: readonly ShaderGroup[] = yield* Array.match(manifest, {
-            onEmpty: () => Effect.succeed([{ units: positionals.filter(existsSync), includes: include, headers: header }]),
-            onNonEmpty: (manifests) =>
-                Array.match([...eligible], { onEmpty: () => Effect.succeed([]), onNonEmpty: (probes) => readManifests(cwd, manifests).pipe(Effect.map((pkgs) => Metal.groups(cwd, pkgs, { probes, includes: include, headers: header }).map((g) => ({ ...g, units: g.units.filter((u) => eligible.has(u)) })))) }),
-        });
+        const changes = yield* Config.schema(Metal.files, Metal.scope.env).pipe(
+            Config.withDefault(null),
+            Config.map((files) => (files === null ? null : new Set(files))),
+        );
         const slots = Option.fromUndefinedOr(rawSlots).pipe(
             Option.flatMap(decodeSlots),
             Option.getOrElse(() => 1),
         );
-        const { diagnostics, passed } = yield* Metal.analyze({ cwd, config: configPath, groups, triggers: [...trigger, ...manifest], changes, slots });
+        const { diagnostics, passed } = yield* Metal.analyze({ cwd: process.cwd(), config: configPath, groups: [{ units: positionals.filter(existsSync), includes: include, headers: header }], triggers: trigger, changes, slots });
         process.stderr.write(diagnostics);
         process.exitCode = passed ? 0 : 1;
     }).pipe(

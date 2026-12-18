@@ -97,4 +97,6 @@ pub use error::{Attachment, StdioError};
 pub use error::{McpError, Next, Remedy, ToolError, fail, refuse};
 pub use handles::{Ending, Handle, HandleError, Handles};
 pub use report::{Call, Report, Row};
+#[cfg(feature = "http")]
+pub use shared::streamable_http;
 pub use shared::{Connection, Hub, resync};

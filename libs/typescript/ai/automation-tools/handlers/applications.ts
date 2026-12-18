@@ -177,9 +177,9 @@ const Applications = {
                                       instances.filter(({ instance, url, state }) => !shownInstances.has(instance) && !Record.has(bundles, url.href) && presenting(state)),
                                       ({ url }) => url.href,
                                   ),
-                              ).map((instances) => {
-                                  const [first] = instances;
-                                  return { name: first.name ?? first.identifier, url: first.url, instances, drivenBy: claimedBy(first.identifier), opens: [] };
+                              ).map((group) => {
+                                  const [first] = group;
+                                  return { name: first.name ?? first.identifier, url: first.url, instances: group, drivenBy: claimedBy(first.identifier), opens: [] };
                               })
                             : [];
                         return {

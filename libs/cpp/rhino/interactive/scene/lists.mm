@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/hosts/attachments.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
@@ -143,13 +144,11 @@ auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     });
     const bool replacing = list.defined != 0U;
     static_cast<List_snapshot&>(list) = std::move(next);
-    if (replacing) {
-        rhino_display_event event{};
-        event.kind = rhino_display_event_kind_adopted;
-        list.registration.notify(event);
-    }
+    const auto adoption = replacing ? std::optional{gestures::Event{.kind = rhino_display_event_kind_adopted}} : std::nullopt;
+    std::ranges::for_each(adoption, [&list](const gestures::Event& event) { gestures::notify(list, event); });
     const std::shared_ptr<const Scene> state = list.state.lock();
-    std::ranges::for_each(values::borrowed(state.get()), [&list](const Scene& held) { std::ranges::for_each(hosts_of(held, list.handle) | std::views::values, &Host::redefined); });
+    std::ranges::for_each(values::borrowed(state.get()),
+        [&list, now](const Scene& held) { std::ranges::for_each(hosts_of(held, list.handle) | std::views::values, [now](const std::shared_ptr<Host>& host) { host->redefined(now); }); });
 }
 
 auto decode(const Scene& state, const rhino_display_list& spec, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {

@@ -34,9 +34,21 @@ def fold($label; $answer; $open; body): "<details\({"true": " open"}[$open | tos
 
 # --- [DEPLOY] ---------------------------------------------------------------------------
 
+def deployed($history; $run_id):
+    (first(.[] | select(.id == $run_id)) // error("Current Deploy run missing from workflow history")) as $current
+    # Older pushes covered code and older Doppler runs covered apps. Current applies cover both.
+    | INDEX($history | to_entries[]; .value) as $ancestors
+    | map(select(.conclusion == "success" and $ancestors[.head_sha] != null)) as $successful
+    | ($successful | map(select(.event == "push" or .display_title == $current.display_title)) | min_by($ancestors[.head_sha].key)) as $base
+    | if $base == null then "commit="
+      else ($successful | map(select(.event == "repository_dispatch" or .display_title == $current.display_title)) | max_by(.run_number)) as $synced
+      | "commit=\($base.head_sha)", "secrets=\(any(.[]; .event == "repository_dispatch" and ($synced == null or .run_number > $synced.run_number)))"
+      end;
+
 def disable_for($nx_plugins): [$nx::nx[0].plugins[] | (strings // .plugin) | scan("^(?:@[^/]+/)?nx-(.+)$")[]] | unique - ["workspace"] - $nx_plugins | join(",");
 
-def stacks($infra; $operation): "projects=\(join(","))", "infra=\(any(. == $infra))", "apps=\(. - [$infra] | join(","))", "title=\($operation) \(length | count("stack"))";
+def stacks($program):
+    "projects=\(join(","))", (.[] | select(. == $program) | "infra=\(.)"), "apps=\(. - [$program] | join(","))", "title=Preview \(length | count("stack"))";
 
 def stack_summary($projects):
     map(.project) as $reached

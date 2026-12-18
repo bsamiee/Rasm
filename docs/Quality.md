@@ -107,19 +107,18 @@ Checks that need types, symbols, or resolved names use a rule API. Syntax patter
 
 New rules go to the first owner of their language able to express them, and each row names the file holding them, a name without a folder sitting under `.config/` or at root:
 
-| [INDEX] | [LANGUAGE] | [COMPILER]                 | [LINTER]                        | [CUSTOM_RULES]                    | [FORMATTER]          |
-| :-----: | :--------- | :------------------------- | :------------------------------ | :-------------------------------- | :------------------- |
-|  [01]   | TypeScript | `tsconfig.base.json`       | `oxlint.config.ts`              | Oxlint plugin product             | `.oxfmtrc.json`      |
-|  [02]   | CSS        | None                       | `stylelint.config.ts`           | Stylelint plugin product          | `dprint.json`        |
-|  [03]   | C#         | `Directory.Build.props`    | `dotnet/.globalconfig`          | Roslyn analyzer product           | `.editorconfig`      |
-|  [04]   | Rust       | `[workspace.lints.rust]`   | `[workspace.lints.clippy]`      | Dylint library product            | `.rustfmt.toml`      |
-|  [05]   | Python     | `[tool.ty]`, `[tool.mypy]` | `[tool.ruff.lint]`              | Refurb plugin product, `ast-grep` | `[tool.ruff]`        |
-|  [06]   | Swift      | `swiftSettings`            | `swiftlint.yml`                 | `ast-grep`                        | `.swift-format`      |
-|  [07]   | C++        | `cmake/package.cmake`      | `.clang-tidy`                   | `CustomChecks`, `ast-grep`        | `.clang-format`      |
-|  [08]   | Java       | `javac` step of `hk`       | `pmd.xml`                       | PMD `XPathRule`                   | `google-java-format` |
-|  [09]   | Shell      | None                       | `shellcheck`                    | `ast-grep`                        | `shfmt`              |
-|  [10]   | PowerShell | None                       | `PSScriptAnalyzerSettings.psd1` | None                              | `Invoke-Formatter`   |
-|  [11]   | Metal      | `metal.cfg`                | Metal static analyzer           | `ast-grep`                        | `.clang-format`      |
+| [INDEX] | [LANGUAGE] | [COMPILER]                 | [LINTER]                   | [CUSTOM_RULES]                    | [FORMATTER]          |
+| :-----: | :--------- | :------------------------- | :------------------------- | :-------------------------------- | :------------------- |
+|  [01]   | TypeScript | `tsconfig.base.json`       | `oxlint.config.ts`         | Oxlint plugin product             | `.oxfmtrc.json`      |
+|  [02]   | CSS        | None                       | `stylelint.config.ts`      | Stylelint plugin product          | `dprint.json`        |
+|  [03]   | C#         | `Directory.Build.props`    | `dotnet/.globalconfig`     | Roslyn analyzer product           | `.editorconfig`      |
+|  [04]   | Rust       | `[workspace.lints.rust]`   | `[workspace.lints.clippy]` | Dylint library product            | `.rustfmt.toml`      |
+|  [05]   | Python     | `[tool.ty]`, `[tool.mypy]` | `[tool.ruff.lint]`         | Refurb plugin product, `ast-grep` | `[tool.ruff]`        |
+|  [06]   | Swift      | `swiftSettings`            | `swiftlint.yml`            | `ast-grep`                        | `.swift-format`      |
+|  [07]   | C++        | `cmake/package.cmake`      | `.clang-tidy`              | `CustomChecks`, `ast-grep`        | `.clang-format`      |
+|  [08]   | Java       | `javac` step of `hk`       | `pmd.xml`                  | PMD `XPathRule`                   | `google-java-format` |
+|  [09]   | Shell      | None                       | `shellcheck`               | `ast-grep`                        | `shfmt`              |
+|  [10]   | Metal      | `metal.cfg`                | Metal static analyzer      | `ast-grep`                        | `.clang-format`      |
 
 Settings with an owner outside their linter:
 - `.editorconfig` states charset, line ending, and indentation, and `editorconfig-checker` reports breaks in files no formatter owns
@@ -223,10 +222,12 @@ Remaining file kinds hold one checker each:
 - CI runs no check, as both runners give the same result locally
 
 `hk` steps share one form:
-- `cache_inputs` invalidates cached results when a checker configuration changes. Use `--all` to include unchanged files
+- `cache_inputs` replaces the selected files in an hk cache key. Include the step's source globs, configuration and tool version pins
+- Use `hk check --all` to include unchanged files after configuration changes
+- hk hashes CMake definition contents. Keep gersemi's own cache off because a definition can change at the same path
 - PMD reads the class files from `javac`, so `pmd` depends on `javac` in both hooks
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
-- Cache file-only checks by the selected files and their declared configuration inputs
+- Leave result caching off when file contents cannot capture the inputs, including file modes, Git index entries and online lookups
 - Tools skip paths their own configuration ignores, and a step derives an `exclude` only where a tool fails a run whose files it all ignores
 - `diagnostic_format` prefers SARIF, then the builtin's format, then `gcc` where the tool writes a trailing rule id
 - Builtin tests run in an empty folder, so a step naming a repository config writes that config into each case

@@ -41,9 +41,33 @@ const FACE_LAYER = Layer.provideMerge(Face.layer(4), Digest.layerWebCrypto);
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('ShapedText', (methods) => {
     methods.effect.each([
-        { text: 'AB', direction: Option.none(), kerning: 'metrics' as const, glyphs: [{ glyph: 1, cluster: 0, xAdvance: 10, xOffset: 0 }, { glyph: 2, cluster: 1, xAdvance: 5, xOffset: -2.5 }] },
-        { text: 'AB', direction: Option.none(), kerning: 'none' as const, glyphs: [{ glyph: 1, cluster: 0, xAdvance: 12.5, xOffset: 0 }, { glyph: 2, cluster: 1, xAdvance: 7.5, xOffset: 0 }] },
-        { text: 'AB', direction: Option.some('RTL' as const), kerning: 'none' as const, glyphs: [{ glyph: 2, cluster: 1, xAdvance: 7.5, xOffset: 0 }, { glyph: 1, cluster: 0, xAdvance: 12.5, xOffset: 0 }] },
+        {
+            text: 'AB',
+            direction: Option.none(),
+            kerning: 'metrics' as const,
+            glyphs: [
+                { glyph: 1, cluster: 0, xAdvance: 10, xOffset: 0 },
+                { glyph: 2, cluster: 1, xAdvance: 5, xOffset: -2.5 },
+            ],
+        },
+        {
+            text: 'AB',
+            direction: Option.none(),
+            kerning: 'none' as const,
+            glyphs: [
+                { glyph: 1, cluster: 0, xAdvance: 12.5, xOffset: 0 },
+                { glyph: 2, cluster: 1, xAdvance: 7.5, xOffset: 0 },
+            ],
+        },
+        {
+            text: 'AB',
+            direction: Option.some('RTL' as const),
+            kerning: 'none' as const,
+            glyphs: [
+                { glyph: 2, cluster: 1, xAdvance: 7.5, xOffset: 0 },
+                { glyph: 1, cluster: 0, xAdvance: 12.5, xOffset: 0 },
+            ],
+        },
     ])(
         'places $text at size 20 under $kerning kerning and direction $direction as hb-shape positions the kern table pair A B of -250 units',
         Effect.fnUntraced(function* ({ text, direction, kerning, glyphs }) {
@@ -91,10 +115,46 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('ShapedText', (methods) => {
     );
 
     methods.effect.each([
-        { text: 'AB', tracking: 0.125, wordSpacing: 0, glyphs: [{ xAdvance: 15, xOffset: 0 }, { xAdvance: 10, xOffset: 0 }] },
-        { text: 'A B', tracking: 0, wordSpacing: 0.25, glyphs: [{ xAdvance: 12.5, xOffset: 0 }, { xAdvance: 10, xOffset: 0 }, { xAdvance: 7.5, xOffset: 0 }] },
-        { text: 'A B', tracking: 0.125, wordSpacing: 0.25, glyphs: [{ xAdvance: 15, xOffset: 0 }, { xAdvance: 12.5, xOffset: 0 }, { xAdvance: 10, xOffset: 0 }] },
-        { text: '\u0628\u0628 \u0628', tracking: 0.125, wordSpacing: 0, glyphs: [{ xAdvance: 12.5, xOffset: 0 }, { xAdvance: 7.5, xOffset: 2.5 }, { xAdvance: 12.5, xOffset: 0 }, { xAdvance: 12.5, xOffset: 0 }] },
+        {
+            text: 'AB',
+            tracking: 0.125,
+            wordSpacing: 0,
+            glyphs: [
+                { xAdvance: 15, xOffset: 0 },
+                { xAdvance: 10, xOffset: 0 },
+            ],
+        },
+        {
+            text: 'A B',
+            tracking: 0,
+            wordSpacing: 0.25,
+            glyphs: [
+                { xAdvance: 12.5, xOffset: 0 },
+                { xAdvance: 10, xOffset: 0 },
+                { xAdvance: 7.5, xOffset: 0 },
+            ],
+        },
+        {
+            text: 'A B',
+            tracking: 0.125,
+            wordSpacing: 0.25,
+            glyphs: [
+                { xAdvance: 15, xOffset: 0 },
+                { xAdvance: 12.5, xOffset: 0 },
+                { xAdvance: 10, xOffset: 0 },
+            ],
+        },
+        {
+            text: '\u0628\u0628 \u0628',
+            tracking: 0.125,
+            wordSpacing: 0,
+            glyphs: [
+                { xAdvance: 12.5, xOffset: 0 },
+                { xAdvance: 7.5, xOffset: 2.5 },
+                { xAdvance: 12.5, xOffset: 0 },
+                { xAdvance: 12.5, xOffset: 0 },
+            ],
+        },
     ])(
         'spaces $text at size 20 by letter-spacing $tracking em after each typographic character unit outside cursive joins and word-spacing $wordSpacing em after each word separator',
         Effect.fnUntraced(function* ({ text, tracking, wordSpacing, glyphs }) {
@@ -108,10 +168,38 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('ShapedText', (methods) => {
     );
 
     methods.effect.each([
-        { direction: 'LTR' as const, offset: 0, glyphs: [{ glyph: 1, xAdvance: 12.5, xOffset: 0 }, { glyph: 2, xAdvance: 7.5, xOffset: 0 }] },
-        { direction: 'LTR' as const, offset: 1, glyphs: [{ glyph: 1, xAdvance: 16.5, xOffset: 0 }, { glyph: 2, xAdvance: 7.5, xOffset: 0 }] },
-        { direction: 'LTR' as const, offset: 2, glyphs: [{ glyph: 1, xAdvance: 12.5, xOffset: 0 }, { glyph: 2, xAdvance: 11.5, xOffset: 0 }] },
-        { direction: 'RTL' as const, offset: 1, glyphs: [{ glyph: 2, xAdvance: 7.5, xOffset: 0 }, { glyph: 1, xAdvance: 16.5, xOffset: 4 }] },
+        {
+            direction: 'LTR' as const,
+            offset: 0,
+            glyphs: [
+                { glyph: 1, xAdvance: 12.5, xOffset: 0 },
+                { glyph: 2, xAdvance: 7.5, xOffset: 0 },
+            ],
+        },
+        {
+            direction: 'LTR' as const,
+            offset: 1,
+            glyphs: [
+                { glyph: 1, xAdvance: 16.5, xOffset: 0 },
+                { glyph: 2, xAdvance: 7.5, xOffset: 0 },
+            ],
+        },
+        {
+            direction: 'LTR' as const,
+            offset: 2,
+            glyphs: [
+                { glyph: 1, xAdvance: 12.5, xOffset: 0 },
+                { glyph: 2, xAdvance: 11.5, xOffset: 0 },
+            ],
+        },
+        {
+            direction: 'RTL' as const,
+            offset: 1,
+            glyphs: [
+                { glyph: 2, xAdvance: 7.5, xOffset: 0 },
+                { glyph: 1, xAdvance: 16.5, xOffset: 4 },
+            ],
+        },
     ])(
         'adds 4 units after the character ending at offset $offset of AB set $direction, nothing before its start',
         Effect.fnUntraced(function* ({ direction, offset, glyphs }) {
@@ -134,9 +222,30 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('ShapedText', (methods) => {
     );
 
     methods.effect.each([
-        { caps: 'small-caps' as const, smallCaps: 'auto' as const, glyphs: [{ glyph: 1, xAdvance: 12.5, scale: [1, 1] }, { glyph: 1, xAdvance: 9.375, scale: [0.75, 0.75] }] },
-        { caps: 'all-small-caps' as const, smallCaps: 'auto' as const, glyphs: [{ glyph: 1, xAdvance: 9.375, scale: [0.75, 0.75] }, { glyph: 1, xAdvance: 9.375, scale: [0.75, 0.75] }] },
-        { caps: 'small-caps' as const, smallCaps: 'none' as const, glyphs: [{ glyph: 1, xAdvance: 12.5, scale: [1, 1] }, { glyph: 3, xAdvance: 10, scale: [1, 1] }] },
+        {
+            caps: 'small-caps' as const,
+            smallCaps: 'auto' as const,
+            glyphs: [
+                { glyph: 1, xAdvance: 12.5, scale: [1, 1] },
+                { glyph: 1, xAdvance: 9.375, scale: [0.75, 0.75] },
+            ],
+        },
+        {
+            caps: 'all-small-caps' as const,
+            smallCaps: 'auto' as const,
+            glyphs: [
+                { glyph: 1, xAdvance: 9.375, scale: [0.75, 0.75] },
+                { glyph: 1, xAdvance: 9.375, scale: [0.75, 0.75] },
+            ],
+        },
+        {
+            caps: 'small-caps' as const,
+            smallCaps: 'none' as const,
+            glyphs: [
+                { glyph: 1, xAdvance: 12.5, scale: [1, 1] },
+                { glyph: 3, xAdvance: 10, scale: [1, 1] },
+            ],
+        },
     ])(
         'sets Aa in $caps without smcp or c2sc in the face, synthesized as capitals scaled by 0.75 under font-synthesis-small-caps $smallCaps',
         Effect.fnUntraced(function* ({ caps, smallCaps, glyphs }) {

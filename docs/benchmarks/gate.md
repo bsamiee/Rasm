@@ -15,7 +15,7 @@ Nx plugins infer `bench` without caching or parallelism and tag its project `ben
 |  [05]   | `smoke`         | Each case once with its checks                  | Nothing     |
 
 - `nx bench <project> -c smoke -- <flags>` passes runner flags, which runs compared with a baseline refuse as partial
-- `paired` checks the merge base of `baseRef` (`origin/main`) out into `.cache/.build/bench/<sha>/`, cached per commit
+- `paired` checks out the merge base of `HEAD` and `baseRef` (`origin/main` by default) into a temporary directory shared by every round. The run removes the checkout when its scope closes.
 - Executor schemas state thresholds (`alpha`, `minDeltaRatio`, `allocTolerance`) as options with defaults per language
 - Gate computes rounds and pairs from `alpha` and the number of series in the first round
 - Runs fail on errored, skipped, or empty cases, and on a digest, case list, unit, or sampling differing from the baseline

@@ -1,8 +1,9 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include <metal_stdlib>
 #include <simd/matrix_types.h>
+
+#include <metal_stdlib>
 #else
 #include <simd/types.h>
 #include <simd/vector_types.h>

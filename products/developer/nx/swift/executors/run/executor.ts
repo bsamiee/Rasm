@@ -4,10 +4,6 @@ import { Array, Console, Effect, FileSystem, Schema, Sink, Stdio, Stream } from 
 import { CommandLine } from 'effect/process';
 import { runSanitized } from '#/run-sanitized';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const isCrossDevice = Schema.is(Schema.Struct({ code: Schema.Literal('EXDEV') }));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const run = executor(
@@ -23,9 +19,16 @@ const run = executor(
     function* ({ runs, checks, results = [], sdk, log, dryRun, __unparsed__: unparsed }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const terminal = (yield* Stdio.Stdio).stdout({ endOnDone: false });
-        const stage = yield* fs.makeTempDirectoryScoped();
         const logged = Array.fromNullishOr(log).map((at) => resolve(root, at));
-        const bundles = results.map((at, index) => ({ written: join(stage, `${index}.xcresult`), kept: resolve(root, at) }));
+        const bundles = yield* Effect.forEach(results, (at, index) => {
+            const kept = resolve(root, at);
+            return dryRun
+                ? Effect.succeed({ written: kept, kept })
+                : fs.makeDirectory(dirname(kept), { recursive: true }).pipe(
+                      Effect.andThen(fs.makeTempDirectoryScoped({ directory: dirname(kept) })),
+                      Effect.map((stage) => ({ written: join(stage, `${index}.xcresult`), kept })),
+                  );
+        });
         const sdkFlags =
             sdk !== undefined && [...runs, ...checks].some(([program]) => basename(program) === 'clang-tidy')
                 ? (yield* Effect.all([Effect.map(runSanitized(['xcrun', '--sdk', sdk, '--show-sdk-path'], { cwd: root }), ({ stdout }) => ['-isysroot', stdout.trim()]), Effect.map(runSanitized(['xcrun', '--sdk', sdk, 'clang', '-print-resource-dir'], { cwd: root }), ({ stdout }) => ['-resource-dir', stdout.trim()])], {
@@ -34,7 +37,7 @@ const run = executor(
                 : [];
         const invocation = Effect.fnUntraced(function* ([program, ...args]: Array.NonEmptyReadonlyArray<string>, index: number) {
             const bundle = bundles[index];
-            const resultFlags = bundle === undefined ? [] : ['-resultBundlePath', dryRun ? bundle.kept : bundle.written];
+            const resultFlags = bundle === undefined ? [] : ['-resultBundlePath', bundle.written];
             const compilerFlags = sdkFlags.length > 0 && basename(program) === 'clang-tidy' ? [...(args.includes('--') ? [] : ['--']), ...sdkFlags] : [];
             const output = Array.match(basename(program) === 'xcodebuild' ? logged : [], {
                 onEmpty: () => 'inherit' as const,
@@ -53,24 +56,7 @@ const run = executor(
             : Effect.all([Effect.forEach(bundles, ({ kept }) => fs.remove(kept, { recursive: true, force: true }), { concurrency: 'unbounded', discard: true }), Effect.forEach(logged, (at) => fs.makeDirectory(dirname(at), { recursive: true }).pipe(Effect.andThen(fs.writeFileString(at, ''))), { discard: true })], {
                   concurrency: 'unbounded',
                   discard: true,
-              }).pipe(
-                  Effect.andThen(execute),
-                  Effect.ensuring(
-                      Effect.forEach(
-                          bundles,
-                          ({ written, kept }) =>
-                              fs.makeDirectory(dirname(kept), { recursive: true }).pipe(
-                                  Effect.andThen(fs.rename(written, kept)),
-                                  Effect.catchIf(
-                                      ({ reason }) => reason._tag === 'Unknown' && isCrossDevice(reason.cause),
-                                      () => fs.copy(written, kept).pipe(Effect.andThen(fs.remove(written, { recursive: true, force: true }))),
-                                  ),
-                                  Effect.when(fs.exists(written)),
-                              ),
-                          { discard: true },
-                      ).pipe(Effect.orDie),
-                  ),
-              );
+              }).pipe(Effect.andThen(execute), Effect.ensuring(Effect.forEach(bundles, ({ written, kept }) => fs.rename(written, kept).pipe(Effect.when(fs.exists(written))), { discard: true }).pipe(Effect.orDie)));
     },
 );
 

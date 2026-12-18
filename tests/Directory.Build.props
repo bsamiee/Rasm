@@ -9,6 +9,13 @@
         <OutputType Condition="'$(IsTestApplication)' == 'true' or $(MSBuildProjectName.EndsWith('.Benchmarks'))">Exe</OutputType>
     </PropertyGroup>
 
+    <PropertyGroup Label="Runtime Assets" Condition="'$(OutputType)' == 'Exe'">
+        <_MacOSRuntimeIdentifier>osx-arm64</_MacOSRuntimeIdentifier>
+        <_WindowsRuntimeIdentifiers>win-arm64;win-x64</_WindowsRuntimeIdentifiers>
+        <RuntimeIdentifiers>$(_MacOSRuntimeIdentifier);$(_WindowsRuntimeIdentifiers);linux-arm64;linux-x64</RuntimeIdentifiers> <!-- NuGet records the same runtime graphs in the lock on every supported host -->
+        <RuntimeIdentifier>$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier> <!-- The SDK derives artifact paths before it applies UseCurrentRuntimeIdentifier -->
+    </PropertyGroup>
+
     <PropertyGroup Label="Verify"> <!-- Verify targets alone read these, and a property condition cannot read the PackageReference list that would scope them to its consumers -->
         <SolutionDir>$(RepositoryRoot)</SolutionDir>
         <SolutionName>Workspace</SolutionName>

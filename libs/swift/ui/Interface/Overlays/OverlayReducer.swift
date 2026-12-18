@@ -231,7 +231,7 @@ private struct OverlayRouteState: Equatable, Sendable {
 
     func slot(containing id: UUID) -> UUID? { slots.first { _, entries in entries[id: id] != nil }?.key }
 
-    func replacement(of id: UUID) -> OverlayRequestState? { waiting.first { request in request.replacement?.targetID == id } }
+    func waitingReplacement(of id: UUID) -> OverlayRequestState? { waiting.first { request in request.replacement?.targetID == id } }
 }
 
 public struct OverlaySnapshot: Equatable, Sendable {
@@ -450,9 +450,12 @@ public enum OverlayReducer: Sendable {
                 default: break
                 }
             case .requestDismissUnlessBeingReplaced(let id, _):
-                switch state.location(of: id) {
-                case let location? where state.routes[location.route]?.replacement(of: id) != nil: break
-                default: requestDismiss(id: id, reason: .programmatic)
+                let location = state.location(of: id)
+                let queue = location.flatMap { state.routes[$0.route] }
+                let successors = location.flatMap { queue?.slots[$0.slotID] }?.reversed().prefix { $0.id != id }
+                switch queue?.waitingReplacement(of: id) != nil || successors?.contains(where: \.phase.isLive) == true {
+                case true: break
+                case false: requestDismiss(id: id, reason: .programmatic)
                 }
             case .cancel(let id, let disablesAnimations, _): cancel(id: id, disablesAnimations: disablesAnimations)
             case .dismissAll(let lane, let disablesAnimations, _): dismissAll(in: lane, disablesAnimations: disablesAnimations)
@@ -547,7 +550,7 @@ public enum OverlayReducer: Sendable {
             let target = submitted.replacement?.targetID
             let queuedTarget = target.flatMap { queue.waiting[id: $0] }
             let liveTarget = target.flatMap { id in queue.slots.values.first { entries in entries.last?.id == id && entries.last?.phase.isLive == true }?.last }
-            let previousReservation = liveTarget.flatMap { target in queue.replacement(of: target.id) }
+            let previousReservation = liveTarget.flatMap { target in queue.waitingReplacement(of: target.id) }
             let debounceTarget =
                 submitted.debounce > .zero ? queue.waiting.first { request in request.debounce > .zero && request.debounceKey == submitted.debounceKey && request.replacement == nil } : nil
             let displaced = queuedTarget ?? previousReservation ?? (liveTarget == nil ? debounceTarget : nil)
@@ -751,7 +754,7 @@ public enum OverlayReducer: Sendable {
         }
 
         private mutating func settleReplacement(for entry: OverlaySlotEntry, route: OverlayRoute, slot: UUID) {
-            switch state.routes[route]?.replacement(of: entry.id) {
+            switch state.routes[route]?.waitingReplacement(of: entry.id) {
             case let successor?:
                 switch successor.replacement {
                 case .required: removeWaiter(successor.id, route: route, reason: .replacementUnavailable)

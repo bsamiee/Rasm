@@ -27,11 +27,7 @@ typedef enum rhino_morph_kind : uint32_t {
 
 typedef enum rhino_stretch_reach_kind : uint32_t { rhino_stretch_reach_kind_point, rhino_stretch_reach_kind_length } rhino_stretch_reach_kind;
 
-typedef enum rhino_morph_subject_kind : uint32_t {
-    rhino_morph_subject_kind_points,
-    rhino_morph_subject_kind_planes,
-    rhino_morph_subject_kind_geometries
-} rhino_morph_subject_kind;
+typedef enum rhino_morph_subject_kind : uint32_t { rhino_morph_subject_kind_points, rhino_morph_subject_kind_planes, rhino_morph_subject_kind_geometries } rhino_morph_subject_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

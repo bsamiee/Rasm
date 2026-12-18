@@ -16,10 +16,7 @@ const WHITE = Color.of(SRGB, [1, 1, 1]);
 const LABELLED = Face.Source.make({
     data: syntheticFont(
         {},
-        {
-            names: { 1: 'Palettes', 2: 'Regular', 6: 'Palettes-Regular', 256: 'Daylight', 257: 'Ink', 258: 'Accent' },
-            tables: { CPAL: [1, 2, 2, 4, 0, 28, 0, 2, 0, 44, 0, 52, 0, 56, Uint8Array.of(0, 0, 0xff, 0xff, 0xff, 0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0xff, 0xff), 0, 1, 0, 2, 256, 0xff_ff, 257, 258] },
-        },
+        { names: { 1: 'Palettes', 2: 'Regular', 6: 'Palettes-Regular', 256: 'Daylight', 257: 'Ink', 258: 'Accent' }, tables: { CPAL: [1, 2, 2, 4, 0, 28, 0, 2, 0, 44, 0, 52, 0, 56, Uint8Array.of(0, 0, 0xff, 0xff, 0xff, 0, 0, 0xff, 0, 0xff, 0, 0xff, 0, 0xff, 0xff, 0xff), 0, 1, 0, 2, 256, 0xff_ff, 257, 258] } },
     ),
 });
 const GRAYS = Face.Source.make({ data: syntheticFont({ palettes: [['#000000'], ['#ffffff']] }) });
@@ -61,14 +58,28 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Palettes', (methods) => {
     );
 
     methods.effect.each([
-        { mix: [{ palette: { base: 0 }, weight: 0.75 }, { palette: { base: 1 }, weight: 0.25 }] as const, gray: 0.1314994, alpha: 1 },
+        {
+            mix: [
+                { palette: { base: 0 }, weight: 0.75 },
+                { palette: { base: 1 }, weight: 0.25 },
+            ] as const,
+            gray: 0.1314994,
+            alpha: 1,
+        },
         { mix: [{ palette: { base: 0 }, weight: 0.75 }, { palette: { base: 1 } }] as const, gray: 0.1314994, alpha: 1 },
-        { mix: [{ palette: { base: 0 }, weight: 0.3 }, { palette: { base: 1 }, weight: 0.2 }] as const, gray: 0.2806042, alpha: 0.5 },
+        {
+            mix: [
+                { palette: { base: 0 }, weight: 0.3 },
+                { palette: { base: 1 }, weight: 0.2 },
+            ] as const,
+            gray: 0.2806042,
+            alpha: 0.5,
+        },
     ])(
         'mixes black into white by $mix in OKLab as palette-mix() does, a weight sum under 1 scaling alpha',
         Effect.fnUntraced(function* ({ mix, gray, alpha }, context) {
             const mixed = (yield* Face.open(GRAYS)).palettes.select({ mix });
-            const nearGray = context.expect.closeTo(gray, 6);
+            const nearGray: unknown = context.expect.closeTo(gray, 6);
 
             context.expect(mixed.map((color) => ({ coords: color.to(SRGB).coords, alpha: color.alpha }))).toStrictEqual([{ coords: [nearGray, nearGray, nearGray], alpha }]);
         }),

@@ -256,7 +256,7 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
     ) throws(RenderingError) { try encode(source: source, image: nil, coverage: nil, destination: destination, context: context, budget: budget, session: session, into: &graph) }
 
     public func encode(
-        source: any MTLTexture, image: (any MTLTexture)? = nil, coverage: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
+        source: any MTLTexture, image: (any MTLTexture)?, coverage: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
         into graph: inout PassGraph
     ) throws(RenderingError) {
         try RenderingError.require(limit.coverage.picture == nil || coverage != nil, .requiredInput)

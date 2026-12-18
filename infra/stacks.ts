@@ -74,7 +74,7 @@ const localBackend = Effect.gen(function* () {
     const stateHome = yield* Config.NonEmptyString('XDG_STATE_HOME').pipe(Config.withDefault(join(homedir(), '.local', 'state')));
     const backend = join(stateHome, 'pulumi');
     yield* fs.makeDirectory(backend, { recursive: true });
-    return { PULUMI_BACKEND_URL: pathToFileURL(backend).href, PULUMI_CONFIG_PASSPHRASE: '' };
+    return { PULUMI_BACKEND_URL: pathToFileURL(backend).href, PULUMI_CONFIG_PASSPHRASE: '', PULUMI_DIY_BACKEND_DISABLE_CHECKPOINT_BACKUPS: 'true' };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -20,6 +20,27 @@ public sealed class CameraViewTests {
     private static readonly Tolerances s_tolerances = Tolerances.Validated(1e-6d, 1e-6d, 1e-6d).ThrowIfFail();
 
     [Fact]
+    public void MovingPerspectiveClipPlanesPreservesTheFrameOnlyWhenAllFourRaysMatch() {
+        CameraView refitted = s_view with { Window = new FrustumWindow(-2, 8, -4, 2, 2, 100) };
+        Assert.True(s_view.SameFraming(refitted));
+        Assert.False(s_view.SameProjection(refitted));
+        Assert.False(s_view.SameFraming(refitted with { Window = refitted.Window with { Left = -1, Right = 9 } }));
+        Assert.False(s_view.SameFraming(refitted with { Window = refitted.Window with { Top = 3 } }));
+        Assert.False(s_view.SameFraming(refitted with { Pixels = new(10, 6) }));
+        Assert.True(s_view.SameProjection(s_view with { Window = s_view.Window with { Left = double.BitIncrement(s_view.Window.Left) } }));
+    }
+
+    [Fact]
+    public void ParallelFramingPreservesWorldExtentsAndReflectionWhenDepthChanges() {
+        CameraView plan = s_view with { Pose = s_view.Pose with { Lens = new CameraLens.Parallel(2) } };
+        CameraView clipped = plan with { Window = plan.Window with { Near = 2, Far = 100 } };
+        Assert.True(plan.SameFraming(clipped));
+        Assert.False(plan.SameProjection(clipped));
+        Assert.False(plan.SameFraming(clipped with { Pose = plan.Pose with { Lens = new CameraLens.Parallel(2, Reflected: true) } }));
+        Assert.False(plan.SameFraming(clipped with { Window = new FrustumWindow(-2, 8, -4, 2, 2, 100) }));
+    }
+
+    [Fact]
     public void OverscanRoundsHalfPixelMarginsOutwardAndKeepsTheOriginalCropRays()
         => Gen.Int[0, 100].Select(Gen.Int[0, 100]).Sample(static (halfWidth, halfHeight) => {
             System.Drawing.Size pixels = new(2 * halfWidth + 1, 2 * halfHeight + 1);

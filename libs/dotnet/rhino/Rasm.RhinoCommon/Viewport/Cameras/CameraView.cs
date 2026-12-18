@@ -35,7 +35,10 @@ public sealed record FocalBlur(ViewInfoFocalBlurModes Mode, double Distance, dou
 public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixels, LengthUnit Unit) {
     public Option<FocalBlur> Blur { get; init; }
 
-    internal bool SameProjection(CameraView other)
+    public bool SameProjection(CameraView other)
+        => SameFraming(other) && Near(Window.Near, other.Window.Near) && Near(Window.Far, other.Window.Far);
+
+    public bool SameFraming(CameraView other)
         => Pixels == other.Pixels && Unit == other.Unit && Blur == other.Blur
         && Pose.Frame.EpsilonEquals(other.Pose.Frame, RhinoMath.ZeroTolerance)
         && Pose.Target.EpsilonEquals(other.Pose.Target, RhinoMath.ZeroTolerance)
@@ -43,9 +46,12 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
             parallel: static (a, b) => Near(a.Extent, b.Extent),
             perspective: static (a, b) => Near(a.Radians, b.Radians),
             twoPoint: static (a, b) => Near(a.Radians, b.Radians) && a.Up.EpsilonEquals(b.Up, RhinoMath.ZeroTolerance)).IfNone(noneValue: false)
-        && Near(Window.Left, other.Window.Left) && Near(Window.Right, other.Window.Right)
-        && Near(Window.Bottom, other.Window.Bottom) && Near(Window.Top, other.Window.Top)
-        && Near(Window.Near, other.Window.Near) && Near(Window.Far, other.Window.Far);
+        && SameWindow(WindowAt(1d), other.WindowAt(1d));
+
+    private static bool SameWindow((Interval X, Interval Y) left, (Interval X, Interval Y) right)
+        => left.X.IsIncreasing && left.Y.IsIncreasing && right.X.IsIncreasing && right.Y.IsIncreasing
+        && Near(left.X.T0, right.X.T0) && Near(left.X.T1, right.X.T1)
+        && Near(left.Y.T0, right.Y.T0) && Near(left.Y.T1, right.Y.T1);
 
     private static bool Near(double left, double right)
         => RhinoMath.EpsilonEquals(left, right, RhinoMath.ZeroTolerance * double.Max(1d, double.Max(double.Abs(left), double.Abs(right))));

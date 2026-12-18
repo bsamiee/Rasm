@@ -368,7 +368,7 @@ class Paragraph extends Data.Class<{
                             },
                         });
                         const shaped = ShapedText.of(shaping.font, ShapedText.Run.make({ text: `${leaders} `, direction: Option.some('LTR') }), shaping.style);
-                        const filled = ShapedText.make({ ...shaped, glyphs: shaped.glyphs.map((glyph, glyphAt) => (glyphAt === shaped.glyphs.length - 1 ? { ...glyph, xAdvance: glyph.xAdvance + room - shaped.advance() } : glyph)) });
+                        const filled = ShapedText.make({ ...shaped, text, span, glyphs: shaped.glyphs.map((glyph, glyphAt) => ({ ...glyph, cluster: span.start, xAdvance: glyphAt === shaped.glyphs.length - 1 ? glyph.xAdvance + room - shaped.advance() : glyph.xAdvance })) });
                         return [position + room, Line.Run.cases.Shaped.make({ shaped: filled, face: shaping.face, font: shaping.font.font, ratios: desired, level, source, span: spanOf(span) })] as const;
                     },
                 }),

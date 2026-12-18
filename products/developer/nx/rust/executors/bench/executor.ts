@@ -125,6 +125,7 @@ const bench = Object.assign(
                 return { name, targetProfile, suite, folder, gate: yield* BenchGate.open({ root, project: project.data.root, ecosystem: 'rust', suite, toolchain, diagnostic: profile === 'smoke' || profile === 'paired', words: __unparsed__, artifact: join(folder, 'suite.json'), ...gating }) };
             });
             const suites = yield* Effect.forEach(selected, openSuite);
+            const mergeBase = yield* Effect.cached(BenchGate.base({ root, ref: baseRef }).pipe(Effect.map(({ sha, tree }) => ({ sha, cwd: resolve(tree, cwd) }))));
             yield* fs.remove(out, { recursive: true, force: true });
             yield* fs.makeDirectory(out, { recursive: true });
 
@@ -134,9 +135,10 @@ const bench = Object.assign(
                 yield* fs.makeDirectory(folder, { recursive: true });
 
                 const runTango = Effect.fnUntraced(function* () {
-                    const { baseline, sha } = yield* pairedBaseline === undefined
-                        ? Effect.flatMap(BenchGate.base({ root, ref: baseRef }), (base) => buildBinary(command, resolve(base.tree, cwd)).pipe(Effect.map((binary) => ({ baseline: binary, sha: base.sha }))))
-                        : Effect.succeed({ baseline: resolve(root, pairedBaseline), sha: undefined });
+                    const { baseline, sha } = yield* UndefinedOr.match(pairedBaseline, {
+                        onUndefined: () => Effect.flatMap(mergeBase, (base) => Effect.map(buildBinary(command, base.cwd), (built) => ({ baseline: built, sha: base.sha }))),
+                        onDefined: (binary) => Effect.succeed({ baseline: resolve(root, binary), sha: undefined }),
+                    });
                     const candidate = yield* buildBinary(command, directory);
                     const [priorNames, candidateNames] = yield* Effect.all([listTango(baseline, directory), listTango(candidate, directory)]);
                     const dropped = Array.difference(priorNames, candidateNames);
@@ -161,11 +163,11 @@ const bench = Object.assign(
                 });
 
                 const runCriterionPaired = Effect.fnUntraced(function* () {
-                    const base = yield* BenchGate.base({ root, ref: baseRef });
-                    const [baseBin, headBin] = yield* Effect.all([buildBinary(command, resolve(base.tree, cwd)), buildBinary(command, directory)]);
+                    const { sha, cwd: baseCwd } = yield* mergeBase;
+                    const [baseBin, headBin] = yield* Effect.all([buildBinary(command, baseCwd), buildBinary(command, directory)]);
                     const side = (binary: string, runCwd: string, label: string) => (round: number) =>
                         run([binary, '--bench'], { cwd: runCwd, env: { CRITERION_HOME: join(folder, `${label}-${round}`) }, stdout: 'inherit', stderr: 'inherit' }).pipe(Effect.andThen(readCriterion(join(folder, `${label}-${round}`))), Effect.flatMap(measured));
-                    yield* gate.paired({ baseCommit: base.sha, base: side(baseBin, resolve(base.tree, cwd), 'base'), head: side(headBin, directory, 'head') });
+                    yield* gate.paired({ baseCommit: sha, base: side(baseBin, baseCwd, 'base'), head: side(headBin, directory, 'head') });
                 });
 
                 const runInstructions = Effect.fnUntraced(function* () {

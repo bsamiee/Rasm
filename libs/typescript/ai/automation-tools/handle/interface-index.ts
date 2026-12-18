@@ -203,7 +203,17 @@ class InterfaceIndex extends Data.Class<{
                             Array.isReadonlyArrayNonEmpty,
                         ),
                     ),
-                    Option.map((matched) => (matched.length > 1 && Array.isReadonlyArrayEmpty(above) ? Option.getOrElse(Option.liftPredicate(matched.filter((each) => Array.isReadonlyArrayEmpty(each.above)), Array.isReadonlyArrayNonEmpty), () => matched) : matched)),
+                    Option.map((matched) =>
+                        matched.length > 1 && Array.isReadonlyArrayEmpty(above)
+                            ? Option.getOrElse(
+                                  Option.liftPredicate(
+                                      matched.filter((each) => Array.isReadonlyArrayEmpty(each.above)),
+                                      Array.isReadonlyArrayNonEmpty,
+                                  ),
+                                  () => matched,
+                              )
+                            : matched,
+                    ),
                     Option.filter(Predicate.isTupleOf(1)),
                     Option.map(Array.headNonEmpty),
                     Option.filter((opener) => !Option.exists(Option.fromUndefinedOr(opener.element.opens), (opened) => Option.exists(InterfaceIndex.get(index, opened), ({ element }) => element.ref === opened && Array.isReadonlyArrayNonEmpty(element.children) && (element._tag !== 'container' || !element.truncated)))),

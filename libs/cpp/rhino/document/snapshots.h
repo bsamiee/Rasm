@@ -21,11 +21,7 @@ typedef enum rhino_snapshot_change_kind : uint32_t {
     rhino_snapshot_change_kind_client_partial_restore
 } rhino_snapshot_change_kind;
 
-typedef enum rhino_snapshot_read_kind : uint32_t {
-    rhino_snapshot_read_kind_clients,
-    rhino_snapshot_read_kind_client_data,
-    rhino_snapshot_read_kind_thumbnail
-} rhino_snapshot_read_kind;
+typedef enum rhino_snapshot_read_kind : uint32_t { rhino_snapshot_read_kind_clients, rhino_snapshot_read_kind_client_data, rhino_snapshot_read_kind_thumbnail } rhino_snapshot_read_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -208,7 +208,10 @@ class Frame extends Schema.Class<Frame, { readonly brand: unique symbol }>('Fram
                                                 Option.match({
                                                     onNone: () => total,
                                                     onSome: (at) => {
-                                                        const ceiling = Array.match(blocked(left, Array.getUnsafe(spread(total), at)), { onEmpty: () => Array.getUnsafe(lines, at).baseline, onNonEmpty: (spans) => Array.min(Array.map(spans, Struct.get('minY')), Order.Number) - box.y - Array.getUnsafe(lines, at).slot.line.descent });
+                                                        const ceiling = Array.match(blocked(left, Array.getUnsafe(spread(total), at)), {
+                                                            onEmpty: () => Array.getUnsafe(lines, at).baseline,
+                                                            onNonEmpty: (spans) => Array.min(Array.map(spans, Struct.get('minY')), Order.Number) - box.y - Array.getUnsafe(lines, at).slot.line.descent,
+                                                        });
                                                         return fit(greatest(total, (amount) => Array.getUnsafe(spread(amount), at).baseline > ceiling));
                                                     },
                                                 }),

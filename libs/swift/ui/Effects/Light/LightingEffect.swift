@@ -40,7 +40,7 @@ public enum LightingEffect: DrawnEffect {
             public let spectrum: ColorGradient
             fileprivate let samples: [SIMD4<Float>]
 
-            public init(gain: Float = 1, spectrum: ColorGradient, sampleCount: Int = 65) {
+            public init(spectrum: ColorGradient, gain: Float = 1, sampleCount: Int = 65) {
                 self.gain = gain
                 self.spectrum = spectrum
                 let last = spectrum.stops.count == 1 ? 0 : min(max(2, sampleCount), 4097) - 1
@@ -54,11 +54,11 @@ public enum LightingEffect: DrawnEffect {
                     }
             }
 
-            public static let hotspot = Self(gain: exp2(1.4), spectrum: linear([SIMD3(1, 0.96, 0.88), SIMD3(1, 0.72, 0.38)]))
-            public static let starburst = Self(gain: exp2(0.3), spectrum: linear([SIMD3(1, 0.94, 0.84), SIMD3(0.78, 0.88, 1)]))
-            public static let bar = Self(gain: exp2(-0.3), spectrum: linear([SIMD3(0.58, 0.86, 1), SIMD3(0.14, 0.42, 1)]))
-            public static let ring = Self(gain: exp2(-3.3), spectrum: linear([SIMD3(0.82, 0.90, 1)]))
-            public static let ghosts = Self(gain: exp2(-3.35), spectrum: linear([SIMD3(0.26, 0.82, 0.78), SIMD3(0.74, 0.32, 0.92), SIMD3(1, 0.58, 0.22)]))
+            public static let hotspot = Self(spectrum: linear([SIMD3(1, 0.96, 0.88), SIMD3(1, 0.72, 0.38)]), gain: exp2(1.4))
+            public static let starburst = Self(spectrum: linear([SIMD3(1, 0.94, 0.84), SIMD3(0.78, 0.88, 1)]), gain: exp2(0.3))
+            public static let bar = Self(spectrum: linear([SIMD3(0.58, 0.86, 1), SIMD3(0.14, 0.42, 1)]), gain: exp2(-0.3))
+            public static let ring = Self(spectrum: linear([SIMD3(0.82, 0.90, 1)]), gain: exp2(-3.3))
+            public static let ghosts = Self(spectrum: linear([SIMD3(0.26, 0.82, 0.78), SIMD3(0.74, 0.32, 0.92), SIMD3(1, 0.58, 0.22)]), gain: exp2(-3.35))
 
             private static func linear(_ colors: [SIMD3<Double>]) -> ColorGradient {
                 let last = Double(max(1, colors.count - 1))

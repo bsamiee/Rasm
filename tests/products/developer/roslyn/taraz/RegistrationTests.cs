@@ -21,14 +21,14 @@ public sealed class RegistrationTests {
     public void EveryRuleHasItsPage()
         => Assert.Empty(s_rules
             .Where(static rule => !File.Exists(Path.Join([
-                MetadataReferences.RepositoryRoot,
+                AppContext.BaseDirectory,
                 .. new Uri(rule.HelpLinkUri).Segments.SkipWhile(static segment => !segment.Contains('@', StringComparison.Ordinal)).Skip(1),
             ])))
             .Select(static rule => rule.HelpLinkUri));
 
     [Fact]
-    public async Task TemplatesCompileUnderTheirOwnImports() {
-        Compilation templates = TemplateRows.Compile(new(await ReferencedAsync(), new([]), []), TestContext.Current.CancellationToken);
+    public void TemplatesCompileUnderTheirOwnImports() {
+        Compilation templates = TemplateRows.Compile(new(Referenced(), new([]), []), TestContext.Current.CancellationToken);
 
         Assert.Equal(
             typeof(CSharpCodeFix).Assembly.GetManifestResourceNames().Count(static name => name.EndsWith(".cs", StringComparison.Ordinal)) + 1,
@@ -37,16 +37,16 @@ public sealed class RegistrationTests {
     }
 
     [Fact]
-    public async Task TemplateRowsMissingFromTheRuleTableAreRegistrationFaults() {
-        CompilationStart host = new(await ReferencedAsync(), new([]), []);
+    public void TemplateRowsMissingFromTheRuleTableAreRegistrationFaults() {
+        CompilationStart host = new(Referenced(), new([]), []);
 
         Assert.NotEmpty(new TemplateRule().Actions(host, TestContext.Current.CancellationToken).ToImmutableArray());
         Assert.Contains(Descriptors.Fill.Id, host.Unresolved, StringComparer.Ordinal);
     }
 
     [Fact]
-    public async Task ListedIdsResolve() {
-        CompilationStart host = new(await ReferencedAsync(), new([]), [.. s_rules]);
+    public void ListedIdsResolve() {
+        CompilationStart host = new(Referenced(), new([]), [.. s_rules]);
 
         Assert.Empty(
             from directory in MetadataReferences.TableDirectories
@@ -57,12 +57,9 @@ public sealed class RegistrationTests {
             select $"{Path.GetFileName(list)}: {id}");
     }
 
-    private static async Task<Compilation> ReferencedAsync()
+    private static Compilation Referenced()
         => CSharpCompilation.Create(
             nameof(RegistrationTests),
-            references: [
-                .. await MetadataReferences.Runtime.ResolveAsync(LanguageNames.CSharp, TestContext.Current.CancellationToken),
-                .. MetadataReferences.Packages,
-            ],
+            references: [.. MetadataReferences.Runtime, .. MetadataReferences.Packages],
             options: new(OutputKind.DynamicallyLinkedLibrary));
 }

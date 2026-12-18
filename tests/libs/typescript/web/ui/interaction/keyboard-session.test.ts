@@ -72,7 +72,10 @@ it.effect(
     'reads the current browser layout and uses the US layout when the browser reports no keys',
     Effect.fnUntraced(function* () {
         const keyboard = {
-            getLayoutMap: vi.fn(() => Promise.resolve(new Map<string, string>())).mockResolvedValueOnce(new Map([['KeyQ', 'a']])),
+            getLayoutMap: vi
+                .fn<() => Promise<Map<string, string>>>()
+                .mockResolvedValue(new Map())
+                .mockResolvedValueOnce(new Map([['KeyQ', 'a']])),
         };
         const { character } = yield* KeyboardSession.layout(keyboard);
 

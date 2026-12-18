@@ -63,7 +63,7 @@ extension ActionStep {
                         timing: policy.inputTiming)
                 )
             }
-            let shifts = chunks.reductions(Duration.zero) { shift, chunk in shift + (chunk.events.last?.offset ?? .zero) }
+            let shifts = chunks.reductions(Duration.zero) { shift, chunk in shift + (chunk.events.last?.offset ?? .zero) + (chunk.events.isEmpty ? .zero : policy.inputTiming.textStrokeSpacing) }
             let partials = chunks.indexed().compactMap { index, chunk -> (index: Int, edge: ActionStep.Edge, clickState: Int64)? in
                 let (input, events) = chunk
                 let lastClick = events.last { sample in

@@ -69,15 +69,15 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
             }
         }
 
-        fileprivate func joining(_ first: Node, _ second: Node, collapse: Branch?) -> Node {
+        fileprivate func joining(_ first: Node, _ second: Node, ratio: Double? = nil, collapse: Branch?) -> Node {
             switch (first, second) {
             case (.empty, _): second
             case (_, .empty): first
-            default: .split(Self(axis: axis, first: first, second: second, ratio: ratio, id: id, collapsedBranch: collapse))
+            default: .split(Self(axis: axis, first: first, second: second, ratio: ratio ?? self.ratio, id: id, collapsedBranch: collapse))
             }
         }
 
-        fileprivate func joining(_ first: Node, _ second: Node) -> Node { joining(first, second, collapse: collapsedBranch) }
+        fileprivate func joining(_ first: Node, _ second: Node, ratio: Double? = nil) -> Node { joining(first, second, ratio: ratio, collapse: collapsedBranch) }
 
         fileprivate func partition(_ bounds: CGRect) -> (slice: CGRect, remainder: CGRect) {
             let horizontal = axis == .horizontal
@@ -236,9 +236,7 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
             admitted: root.fold(
                 empty: .empty, leaf: Node.leaf,
                 split: { split, first, second in
-                    let ratio = collapsedBranch == nil ? ratio : split.ratio
-                    return split.id == splitID
-                        ? .split(Split(axis: split.axis, first: first, second: second, ratio: ratio, id: splitID, collapsedBranch: collapsedBranch)) : split.joining(first, second)
+                    split.id == splitID ? split.joining(first, second, ratio: collapsedBranch == nil ? ratio : nil, collapse: collapsedBranch) : split.joining(first, second)
                 }), zoomedPane: zoomedPane)
     }
 
@@ -265,16 +263,17 @@ public struct SplitTree<PaneID: Hashable & Sendable>: Equatable, Sendable {
 
     public func equalized() -> Self {
         let equalized = root.fold(
-            empty: (Node.empty, CGSize.zero), leaf: { pane in (Node.leaf(pane), CGSize(width: 1, height: 1)) },
+            empty: (node: Node.empty, weight: CGSize.zero), leaf: { pane in (.leaf(pane), CGSize(width: 1, height: 1)) },
             split: { split, first, second in
-                let width = split.axis == .horizontal ? first.1.width + second.1.width : max(first.1.width, second.1.width)
-                let height = split.axis == .vertical ? first.1.height + second.1.height : max(first.1.height, second.1.height)
-                let weight = CGSize(width: width, height: height)
                 let axis = split.axis.lanes.length
-                let ratio = first.1[keyPath: axis] / max(1, weight[keyPath: axis])
-                return (.split(Split(axis: split.axis, first: first.0, second: second.0, ratio: ratio, id: split.id)), weight)
+                let crossAxis = split.axis.opposite.lanes.length
+                let firstLength = first.weight[keyPath: axis]
+                let length = firstLength + second.weight[keyPath: axis]
+                let breadth = max(first.weight[keyPath: crossAxis], second.weight[keyPath: crossAxis])
+                let weight = split.axis == .horizontal ? CGSize(width: length, height: breadth) : CGSize(width: breadth, height: length)
+                return (split.joining(first.node, second.node, ratio: Double(firstLength / length)), weight)
             })
-        return Self(admitted: equalized.0, zoomedPane: zoomedPane)
+        return Self(admitted: equalized.node, zoomedPane: zoomedPane)
     }
 
     func insertion(beside target: PaneID?, allows: (PaneID, SplitPlacement) -> Bool) -> (PaneID, SplitPlacement)? {

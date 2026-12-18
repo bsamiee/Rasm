@@ -1,10 +1,11 @@
 import { dirname, extname, join, posix, relative, resolve } from 'node:path';
 import { escapeGlob } from '@nx/devkit';
-import { hashFile, hashObject } from '@nx/devkit/internal';
+import { hashFile, hashObject, isCI } from '@nx/devkit/internal';
+import { NxError } from '@rasm/nx/errors';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { Xcconfig } from '@rasm/nx/xcconfig';
 import { run } from '@rasm/process/child/run';
-import { Array, Cause, Config, Effect, FileSystem, Option, Record, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Clock, Config, Duration, Effect, FileSystem, Option, Record, Schema, String, Struct, UndefinedOr } from 'effect';
 import { hashMultiGlobWithWorkspaceContext, multiGlobWithWorkspaceContext } from 'nx/src/utils/workspace-context';
 import which from 'which';
 import { runSanitized } from '#/run-sanitized';
@@ -17,6 +18,7 @@ const FIXED_MODULE_TYPES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 
 const C_FAMILY_EXTENSIONS = new Set(['.c', '.m', '.mm', '.C', '.cc', '.cp', '.cpp', '.cxx', '.c++', '.cppm', '.ixx']);
 const COMPILER_RELEASE = /Swift version (?<major>\d+)\.(?<minor>\d+)/v;
 const TOOLS_RELEASE = /^\/\/ ?swift-tools-version: ?(?<major>\d+)\.(?<minor>\d+)/v;
+const TOOLCHAIN_ENVIRONMENT = ['DEVELOPER_DIR', 'TOOLCHAINS', 'EXTERNAL_TOOLCHAINS_DIR'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -76,22 +78,20 @@ const resolveTargetPath = Effect.fnUntraced(function* (workspaceRoot: string, fo
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const scratch = Config.NonEmptyString('CACHE_DIR').pipe(
-    Config.withDefault('.cache'),
-    Config.map((root) => (folder: string) => join(root, 'swiftpm', folder, '.build')),
-);
-
 const buildCache = Effect.fnUntraced(function* (workspaceRoot: string) {
     const xcconfig = yield* Config.option(Config.NonEmptyString('XCODE_XCCONFIG_FILE'));
     const limit = yield* Option.match(xcconfig, { onNone: () => Effect.succeedNone, onSome: (at) => Xcconfig.setting(workspaceRoot, at, 'COMPILATION_CACHE_LIMIT_SIZE') });
     return (casPath: string) => ['--enable-build-caching', '--build-cache-path', casPath, ...Option.toArray(limit).flatMap((size) => ['--build-cache-size-limit', size]), '--enable-build-cache-prefix-mapping'];
 });
 
+const scratch = (cacheRoot: string) => (folder: string) => join(cacheRoot, 'swiftpm', folder, '.build');
+
 const toolchain = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
-    const [developer, swift, selected, compilerVersion, toolchains, externalToolchains] = yield* Effect.all(
+    const selection = yield* Config.all(Record.map(Struct.Record(TOOLCHAIN_ENVIRONMENT, Config.NonEmptyString), (read, name) => Config.option(read(name))));
+    const [developer, swift, selected, compilerVersion] = yield* Effect.all(
         [
-            Effect.firstSuccessOf([Config.option(Config.NonEmptyString('DEVELOPER_DIR')).pipe(Effect.flatMap(Effect.fromOption)), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())]).pipe(Effect.tap(fs.access), Effect.option),
+            Effect.firstSuccessOf([Effect.fromOption(selection.DEVELOPER_DIR), fs.readLink('/var/db/xcode_select_link'), Effect.map(runSanitized(['xcode-select', '--print-path']), ({ stdout }) => stdout.trim())]).pipe(Effect.tap(fs.access), Effect.option),
             Effect.tryPromise({ try: () => which('swift', { nothrow: true }), catch: (cause) => new Cause.UnknownError(cause, 'Failed to locate swift') }).pipe(Effect.flatMap(Effect.fromNullishOr), Effect.option),
             Effect.map(runSanitized(['xcrun', '--sdk', 'macosx', '--find', 'swift']), ({ stdout }) => stdout.trim()).pipe(
                 Effect.filterOrFail(String.isNonEmpty, () => new Cause.NoSuchElementError('xcrun returned empty swift path')),
@@ -103,32 +103,28 @@ const toolchain = Effect.gen(function* () {
                 Effect.map(Struct.get('compilerVersion')),
                 Effect.option,
             ),
-            Config.option(Config.NonEmptyString('TOOLCHAINS')),
-            Config.option(Config.NonEmptyString('EXTERNAL_TOOLCHAINS_DIR')),
         ],
         { concurrency: 'unbounded' },
     );
     const installed = Option.match(Option.all([developer, swift]), { onNone: Array.empty<string>, onSome: ([dev, bin]) => Array.dedupe([join(dev, '..', 'version.plist'), bin, ...Option.toArray(selected)]) });
-    return {
-        developer,
-        installed,
-        compiler: Option.flatMap(compilerVersion, released(COMPILER_RELEASE)),
-        stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ['TOOLCHAINS', Option.getOrNull(toolchains)], ['EXTERNAL_TOOLCHAINS_DIR', Option.getOrNull(externalToolchains)]]),
-    };
+    return { developer, installed, compiler: Option.flatMap(compilerVersion, released(COMPILER_RELEASE)), stamp: hashObject([...installed.map((at) => [at, hashFile(at)]), ['compilerVersion', Option.getOrNull(compilerVersion)], ...Record.toEntries(Record.map(selection, Option.getOrNull))]) };
 });
 
 const SwiftPackage = {
+    environment: TOOLCHAIN_ENVIRONMENT,
+    cacheRoot: Config.NonEmptyString('CACHE_DIR'),
     scratch,
     products: (scratchDir: string, configuration: 'Debug' | 'Release') => join(scratchDir, 'out', 'Products', configuration),
     traited: (scratchDir: string, traits: readonly string[]) => Array.match(traits, { onEmpty: () => ({ scratch: scratchDir, flags: Array.empty<string>() }), onNonEmpty: (enabled) => ({ scratch: `${scratchDir}-${enabled.join('-')}`, flags: ['--traits', enabled.join(',')] }) }),
     buildCache,
-    toolchain,
     NewerToolsError,
-    open: Effect.fnUntraced(function* (workspaceRoot: string, manifests: readonly string[]) {
-        const [{ developer, installed, compiler, stamp }, scratchFor, sources] = yield* Effect.all(
+    open: Effect.fnUntraced(function* ({ workspaceRoot, manifests, cacheRoot }: { readonly workspaceRoot: string; readonly manifests: readonly string[]; readonly cacheRoot: string }) {
+        const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_SWIFT_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
+        const deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(limit);
+        const expired = (file: string) => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(limit)}, NX_SWIFT_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, file);
+        const [{ developer, installed, compiler, stamp }, sources] = yield* Effect.all(
             [
                 toolchain,
-                scratch,
                 Effect.tryPromise({
                     try: () =>
                         hashMultiGlobWithWorkspaceContext(
@@ -139,11 +135,25 @@ const SwiftPackage = {
                 }),
             ],
             { concurrency: 'unbounded' },
-        );
+        ).pipe(Effect.timeoutOrElse({ duration: limit, orElse: () => expired(workspaceRoot) }));
         const sourceHashes = new Map(Array.zip(manifests, sources));
+        const scratchFor = scratch(cacheRoot);
         const dumps = NxWorkspace.cache({ workspaceRoot, name: 'rasm-nx-swift-manifests', schema: Schema.String });
         const dump = (file: string) =>
-            dumps.read({ file }, hashObject([sourceHashes.get(file) ?? '', stamp]), Effect.map(run(['swift', 'package', '--package-path', dirname(file), '--scratch-path', scratchFor(dirname(file)), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot }), Struct.get('stdout')));
+            dumps.read(
+                { file },
+                hashObject([sourceHashes.get(file) ?? '', stamp]),
+                Clock.monotonicTimeNanos.pipe(
+                    Effect.map((now) => deadline - now),
+                    Effect.filterOrFail(
+                        (left) => left > 0n,
+                        () => expired(file),
+                    ),
+                    Effect.flatMap((left) => run(['swift', 'package', '--package-path', dirname(file), '--scratch-path', scratchFor(dirname(file)), '--experimental-skip-acquiring-lock', 'dump-package'], { cwd: workspaceRoot, within: Duration.nanos(left) })),
+                    Effect.catchTag('TimeoutError', () => expired(file)),
+                    Effect.map(Struct.get('stdout')),
+                ),
+            );
         return {
             developer,
             installed,

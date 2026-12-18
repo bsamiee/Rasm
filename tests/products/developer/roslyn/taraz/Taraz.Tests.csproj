@@ -2,6 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
+        <TarazRoot>$(RepositoryRoot)products/developer/roslyn/taraz/</TarazRoot>
         <Description>Taraz rules, suppressors, and code fixes over inline sources</Description>
     </PropertyGroup>
 
@@ -20,8 +21,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../../../../products/developer/roslyn/taraz/Taraz.CSharp/Taraz.CSharp.csproj" />
-        <ProjectReference Include="../../../../../products/developer/roslyn/taraz/Taraz.Rhino/Taraz.Rhino.csproj" />
+        <ProjectReference Include="$(TarazRoot)Taraz.CSharp/Taraz.CSharp.csproj" />
+        <ProjectReference Include="$(TarazRoot)Taraz.Rhino/Taraz.Rhino.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Compiler Fixtures">
@@ -53,14 +54,20 @@
     </ItemGroup>
 
     <ItemGroup Label="Registration">
-        <AssemblyMetadata Include="AdditionalReference.Microsoft.macOS" Value="$(PkgMicrosoft_macOS_Ref_net10_0_26_0)/ref/$(_PlatformReferenceFramework)/Microsoft.macOS.dll" />
-        <AssemblyMetadata Include="RepositoryRoot" Value="$(RepositoryRoot)" />
-        <AssemblyMetadata Include="RuntimePack" Value="Microsoft.NETCore.App.Ref|$(DotNetRuntimeVersion)|net$([System.Version]::Parse('$(DotNetRuntimeVersion)').Major).0" />
+        <None Include="$(TarazRoot)*/buildTransitive/*.txt;$(TarazRoot)*/rules/*.md" Link="$([MSBuild]::MakeRelative('$(RepositoryRoot)', '%(FullPath)'))" CopyToOutputDirectory="PreserveNewest" />
+        <AssemblyMetadata Include="TarazRoot" Value="$([MSBuild]::MakeRelative('$(RepositoryRoot)', '$(TarazRoot)'))" />
+        <AssemblyMetadata Include="TargetFramework" Value="$(TargetFramework)" />
+        <_FixturePack Include="Microsoft.NETCore.App.Ref" NuGetPackageId="%(Identity)" NuGetPackageVersion="$(DotNetRuntimeVersion)" Folder="ref/$(ToolTargetFramework)" Group="Runtime" />
+        <_FixturePack Include="NETStandard.Library" NuGetPackageId="%(Identity)" NuGetPackageVersion="2.0.3" Folder="build/netstandard2.0/ref" Group="Standard" />
+        <PackageDownload Include="@(_FixturePack)" Version="[%(NuGetPackageVersion)]" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="EmitCompilerFixtures" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="ResolvePackageAssets;ResolveTargetingPackAssets">
+    <Target Name="ResolveCompilerFixtures" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveTargetingPackAssets">
+        <GetPackageDirectory Items="@(_FixturePack)" PackageFolders="@(AssetsFilePackageFolder)">
+            <Output TaskParameter="Output" ItemName="_ResolvedFixturePack" />
+        </GetPackageDirectory>
         <JoinItems Left="@(ResolvedCompileFileDefinitions)" LeftKey="NuGetPackageId" Right="@(PackageReference->WithMetadataValue('AdditionalReference', 'true'))" ItemSpecToUse="Left">
             <Output TaskParameter="JoinResult" ItemName="_AdditionalReference" />
         </JoinItems>
@@ -68,10 +75,12 @@
             <Output TaskParameter="JoinResult" ItemName="_AdditionalAnalyzer" />
         </JoinItems>
         <ItemGroup>
-            <AssemblyMetadata Include="TargetingPack" Value="@(TargetingPack->WithMetadataValue('Identity', 'Microsoft.NETCore.App')->'%(NuGetPackageId)|%(NuGetPackageVersion)|%(TargetFramework)')" />
-            <AssemblyMetadata Include="AdditionalReference.%(_AdditionalReference.Filename)" Value="%(_AdditionalReference.FullPath)" />
-            <AssemblyMetadata Include="AdditionalAnalyzer.%(_AdditionalAnalyzer.Filename)" Value="%(_AdditionalAnalyzer.FullPath)" />
-            <AssemblyMetadata Include="TableDirectory.%(ProjectReference.Filename)" Value="%(ProjectReference.RootDir)%(ProjectReference.Directory)buildTransitive" />
+            <_AdditionalReference Include="@(Reference->WithMetadataValue('Filename', 'Microsoft.macOS'))" />
+            <_CompilerFixture Include="@(Reference->WithMetadataValue('FrameworkReferenceName', 'Microsoft.NETCore.App'))" Group="Framework" />
+            <_CompilerFixture Include="%(_ResolvedFixturePack.PackageDirectory)/%(_ResolvedFixturePack.Folder)/*.dll" Group="%(_ResolvedFixturePack.Group)" />
+            <_CompilerFixture Include="@(_AdditionalReference)" Group="Packages" />
+            <_CompilerFixture Include="@(_AdditionalAnalyzer)" Group="Analyzers" />
+            <None Include="@(_CompilerFixture)" Link="Fixtures/%(Group)/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         </ItemGroup>
     </Target>
 </Project>

@@ -24,6 +24,7 @@
     "dependencies": {
         "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
+        "@rasm/nx-swift": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:"
     },

@@ -99,10 +99,7 @@ extension ApplicationSession {
             let row: InstanceState.Window? = windowID.flatMap { number in InstanceState.Window.described(number, in: connection) }.flatMap { row in
                 row.onScreen && row.owner == instance.process.pid ? row : nil
             }
-            switch row.map({ row in reconciliation.rows.contains { held in held.number == row.number } }) {
-            case false?: refresh()
-            case true?, nil: ()
-            }
+            _ = row.map { row in reconciliation.rows.contains { held in held.number == row.number } } == false ? refresh() : nil
             let listing: Int? = handleStore.owners[root.id].flatMap { ref in handleStore.locators.firstIndex(of: Locator(steps: Array(handleStore.locators[ref].steps.dropLast()))) }
             let opener: (control: Control, container: Int)? = [control?.ref, listing, root.values[.parent]?.element.flatMap { parent in handleStore.owners[parent] }].firstNonNil { ref in
                 ref.flatMap { ref in handleStore.controls[ref] }
@@ -174,9 +171,7 @@ extension ApplicationSession {
         case let back?:
             activation.active = true
             let activations = messages()
-            let frontChanges = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in
-                try connection.notifications(for: [.frontmostApplicationChanged])
-            }
+            let frontChanges = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try connection.notifications(for: [.frontmostApplicationChanged]) }
             let backWindow = InstanceState.Window.front(among: InstanceState.Window.listed(in: connection, of: back.process.pid), in: connection)
             let restored: Bool =
                 switch ProcessSerial.of(back.process.pid).map({ target in Result { () throws(WindowServerError) in try target.bringForward(showing: backWindow) } }) {
@@ -191,9 +186,7 @@ extension ApplicationSession {
                 case let restored?: restored
                 case nil:
                     switch try await Task.race(
-                        { () async throws(AutomationError) -> Bool? in
-                            try await self.next({ change in change[case: \.frontmost] == false ? true : nil }, in: activations, clock: clock)
-                        },
+                        { () async throws(AutomationError) -> Bool? in try await self.next({ change in change[case: \.frontmost] == false ? true : nil }, in: activations, clock: clock) },
                         until: { () async -> Result<Bool?, AutomationError>? in
                             var others = frontChanges.filter { event in
                                 switch event {
@@ -302,11 +295,7 @@ extension ApplicationSession {
             let matchedOpener = opener(along: steps, at: index, by: opening)
             let anchored = matchedOpener.map { opener in open.values.filter { held in held.anchored(under: opener.control) } } ?? []
             let frames = await menuFrames(for: anchored)
-            return
-                switch matchedOpener.map({ opener in
-                    (opener, anchored.first { held in opener.terminal || validating ? drawn(held, frames: frames) : usable(held, frames: frames) })
-                })
-            {
+            return switch matchedOpener.map({ opener in (opener, anchored.first { held in opener.terminal || validating ? drawn(held, frames: frames) : usable(held, frames: frames) }) }) {
             case nil: []
             case (let opener, let standing?)? where opener.terminal:
                 switch try await cancel(standing.ref, clock: clock) {
@@ -355,14 +344,8 @@ extension ApplicationSession {
         let existingFrames = await menuFrames(for: open.values)
         let existing = Set(open.filter { _, held in drawn(held, frames: existingFrames) }.keys)
         let collapsed: Bool = shown.flag(.expanded) == false
-        let standing: Set<Int>
-        switch terminal {
-        case false: standing = []
-        case true:
-            let shownNow = try await presented(by: control, collapsed: collapsed)
-            let standingFrames = await menuFrames(for: shownNow)
-            standing = Set(shownNow.filter { held in drawn(held, frames: standingFrames) }.map(\.ref))
-        }
+        let shownNow: (containers: [Container], frames: [Int: CGRect]) = try await terminal ? presented(by: control, collapsed: collapsed) : ([], [:])
+        let standing = Set(shownNow.containers.filter { held in drawn(held, frames: shownNow.frames) }.map(\.ref))
         let (replies, reply) = AsyncStream<Result<AXError, AutomationError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
         func pressAndWait() async throws(AutomationError) -> ([Container]?, Result<AXError, AutomationError>) {
             async let pressed = { () async -> Result<AXError, AutomationError> in
@@ -419,7 +402,7 @@ extension ApplicationSession {
         return Level(container: container, activation: activation, keeping: keeping && terminal && container != nil)
     }
 
-    private func presented(by opener: Control, collapsed: Bool) async throws(AutomationError) -> [Container] {
+    private func presented(by opener: Control, collapsed: Bool) async throws(AutomationError) -> (containers: [Container], frames: [Int: CGRect]) {
         let shown: AccessibilityElement? =
             switch handleStore.element(opener.ref) {
             case let element?:
@@ -445,13 +428,16 @@ extension ApplicationSession {
         try await menus.async.forEach { menu async throws(AutomationError) in _ = try await track(menu, openedBy: opener) }
         let presenting: Bool = bars.values.contains { bar in bar.kind == .statusItem && opener.locator.steps.starts(with: bar.locator.steps) }
         let frames = await menuFrames(for: open.values)
-        return open.values.filter { held in
-            usable(held, frames: frames) && (held.anchored(under: opener) || handleStore.located[held.ref].map(related.contains) == true || (presenting && held.kind != .menu && held.parent == nil))
-        }
+        return (
+            open.values.filter { held in
+                usable(held, frames: frames)
+                    && (held.anchored(under: opener) || handleStore.located[held.ref].map(related.contains) == true || (presenting && held.kind != .menu && held.parent == nil))
+            }, frames
+        )
     }
 
     private func changed(by opener: Control, from standing: Set<Int>, after existing: Set<Int>, collapsed: Bool) async throws(AutomationError) -> [Container]? {
-        let shown = try await presented(by: opener, collapsed: collapsed)
+        let shown = try await presented(by: opener, collapsed: collapsed).containers
         let ready = shown.filter { held in !existing.contains(held.ref) }
         return switch (ready.count, standing.isSubset(of: shown.map(\.ref))) {
         case (0, true): nil

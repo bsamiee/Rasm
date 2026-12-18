@@ -1,4 +1,5 @@
 using Rasm.Data.Server.Valkey;
+using Rasm.Testing;
 using Testcontainers.Redis;
 using Xunit;
 
@@ -9,7 +10,7 @@ public sealed class ValkeyServers : IAsyncLifetime {
     private readonly RedisContainer _evicting;
 
     public ValkeyServers() {
-        RedisBuilder server = new("valkey/valkey:9.2.2@sha256:1789cb9924bde095461d6d1f4543deefa5929aaff7808a86f4b8f0f275a60b91");
+        RedisBuilder server = new(ContainerImages.Pinned.Valkey);
         _durable = server.Build();
         _evicting = server.WithCommand("valkey-server", "--maxmemory-policy", "allkeys-lru").Build();
     }

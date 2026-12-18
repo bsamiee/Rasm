@@ -9,7 +9,7 @@ import { type ExecutorContext, type NxJsonConfiguration, type NxPlugin, type Pro
 import { type FileMapCache, getLastValueFromAsyncIterableIterator, readNxJsonFromDisk, resetWorkspaceContext, setWorkspaceRoot } from '@nx/devkit/internal';
 import { Release } from '@rasm/nx/release';
 import { NxWorkspace } from '@rasm/nx/workspace';
-import { Array, Cause, DateTime, Duration, Effect, Exit, Option, Predicate, Record, Schema, Scope, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, DateTime, Duration, Effect, Option, Predicate, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Zip } from 'effect/encoding';
 import type { VersionActions } from 'nx/release';
 import { daemonClient } from 'nx/src/daemon/client/client';
@@ -42,7 +42,6 @@ const decodeManifest = Schema.decodeUnknownSync(Schema.Struct({ name: Schema.Str
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const enter = (root: string, variables: NodeJS.ProcessEnv) => {
-    const left = { root: process.env['NX_WORKSPACE_ROOT'] ?? workspaceRoot, variables: Record.map(variables, (_, name) => process.env[name]) };
     Record.toEntries(variables).forEach(([name, value]) =>
         UndefinedOr.match(value, {
             onUndefined: () => {
@@ -56,14 +55,7 @@ const enter = (root: string, variables: NodeJS.ProcessEnv) => {
     setWorkspaceRoot(root);
     resetWorkspaceContext();
     daemonClient.reset();
-    return left;
 };
-
-const entered = (root: string) =>
-    Effect.acquireRelease(
-        Effect.sync(() => enter(root, { NX_DAEMON: 'false', ...NxWorkspace.isolatedDirectories(join(root, '.cache', 'nx')), NX_WORKSPACE_ROOT: root, ...(process.env['NX_WORKSPACE_ROOT'] !== root && { CACHE_DIR: join(root, '.cache') }) })),
-        (left) => Effect.sync(() => enter(left.root, left.variables)),
-    );
 
 const scheduled = ({ graph, project, target, configuration }: Task) => {
     const tasks = createTaskGraph(graph, {}, [project], [target], configuration, {});
@@ -83,14 +75,30 @@ const strings = (value: unknown, field: string): readonly { readonly field: stri
 class Workspace {
     // --- [LIFECYCLE]
 
-    readonly #held = new DisposableStack();
+    readonly #held;
+    readonly #environment;
+    readonly #entered = Effect.acquireDisposable(Effect.sync(() => this.#enter()));
     readonly #fileMaps = new WeakMap<ProjectGraph, FileMapCache>();
-    readonly root = realpathSync(this.#held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-workspace-'))).path);
+    readonly root;
 
     constructor() {
-        const scope = Scope.makeUnsafe();
-        this.#held.defer(() => Effect.runSync(Scope.close(scope, Exit.void)));
-        entered(this.root).pipe(Scope.provide(scope), Effect.runSync);
+        using held = new DisposableStack();
+        this.root = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-workspace-'))).path;
+        const temporary = held.use(mkdtempDisposableSync(join(TEMP_ROOT, 'nx-temporary-'))).path;
+        this.#environment = { NX_DAEMON: 'false', ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')), TMPDIR: temporary, TMP: temporary, TEMP: temporary };
+        held.use(this.#enter());
+        this.#held = held.move();
+    }
+
+    #enter() {
+        using state = new DisposableStack();
+        const active = process.env['NX_WORKSPACE_ROOT'];
+        const root = active ?? workspaceRoot;
+        const variables: NodeJS.ProcessEnv = { ...this.#environment, NX_WORKSPACE_ROOT: this.root, ...(active !== this.root && { CACHE_DIR: join(this.root, '.cache') }) };
+        const previous = Record.map(variables, (_, name) => process.env[name]);
+        state.defer(() => enter(root, previous));
+        enter(this.root, variables);
+        return state.move();
     }
 
     static readonly it = test
@@ -186,7 +194,7 @@ class Workspace {
     }
     environment(set: NodeJS.ProcessEnv = {}) {
         const inherited = Record.filter(process.env, (value, name): value is string => Predicate.isString(value) && !['NX_', 'VITEST', 'npm_'].some((prefix) => name.startsWith(prefix)) && !['NODE_ENV', 'NO_COLOR', 'VIRTUAL_ENV', 'GITHUB_ACTIONS'].includes(name));
-        return { ...inherited, NX_DAEMON: 'false', NX_TUI: 'false', ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')), NUGET_PACKAGES, FORCE_COLOR: '0', PATH: [join(this.root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter), ...set };
+        return { ...inherited, ...this.#environment, NX_TUI: 'false', NUGET_PACKAGES, FORCE_COLOR: '0', PATH: [join(this.root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter), ...set };
     }
     spawned<O extends SpawnSyncOptions = SpawnSyncOptionsWithBufferEncoding>(file: string, args: readonly string[], options?: O) {
         const current = TestRunner.getCurrentTest<RunnerTestCase | undefined>();
@@ -201,7 +209,7 @@ class Workspace {
 
     graph<T>({ createNodes, createDependencies }: Pick<NxPlugin<T>, 'createNodes' | 'createDependencies'>, options?: T, previous?: ProjectGraph): Promise<ProjectGraph> {
         return Effect.gen({ self: this }, function* () {
-            yield* entered(this.root);
+            yield* this.#entered;
             const specifiedPlugins = [
                 new LoadedNxPlugin(
                     { name: 'plugin-under-test', ...(createNodes !== undefined && { createNodes: [createNodes[0], (matched, _, context) => createNodes[1](matched, options, context)] }), ...(createDependencies !== undefined && { createDependencies: (_, context) => createDependencies(options, context) }) },
@@ -247,12 +255,12 @@ class Workspace {
     }
     hashed(task: Task, variables: NodeJS.ProcessEnv = process.env) {
         const { tasks, task: found } = scheduled(task);
-        return entered(this.root).pipe(Effect.andThen(Effect.promise(() => createTaskHasher(task.graph, readNxJsonFromDisk(this.root)).hashTask(found, tasks, variables, this.root))), Effect.map(Struct.get('value')), Effect.scoped, Effect.runPromise);
+        return this.#entered.pipe(Effect.andThen(Effect.promise(() => createTaskHasher(task.graph, readNxJsonFromDisk(this.root)).hashTask(found, tasks, variables, this.root))), Effect.map(Struct.get('value')), Effect.scoped, Effect.runPromise);
     }
     planned(task: Task) {
         const { target, id } = scheduled(task).task;
         return Effect.gen({ self: this }, function* () {
-            yield* entered(this.root);
+            yield* this.#entered;
             const inspector = new HashPlanInspector(task.graph, this.root);
             yield* Effect.promise(() => inspector.init());
             return yield* Effect.fromOption(Record.get(inspector.inspectTaskInputs(target, {}, {}, false), id), () => new Cause.NoSuchElementError(`${id} has no hash plan`));

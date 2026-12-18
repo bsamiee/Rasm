@@ -136,12 +136,14 @@ extension ProcessInstance {
             try checkPOSIX(unsafe posix_spawn_file_actions_init(&actions))
             defer { _ = unsafe posix_spawn_file_actions_destroy(&actions) }
 
-            switch discardStandardIO ? "/dev/null" : nil {
-            case let nullPath?:
-                try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, nullPath, O_RDONLY, 0))
-                try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, nullPath, O_WRONLY, 0))
-                try checkPOSIX(unsafe posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, nullPath, O_WRONLY, 0))
-            case nil: ()
+            for (descriptor, access) in [(STDIN_FILENO, O_RDONLY), (STDOUT_FILENO, O_WRONLY), (STDERR_FILENO, O_WRONLY)] {
+                let status =
+                    if discardStandardIO {
+                        unsafe posix_spawn_file_actions_addopen(&actions, descriptor, _PATH_DEVNULL, access, 0)
+                    } else {
+                        unsafe posix_spawn_file_actions_addinherit_np(&actions, descriptor)
+                    }
+                try checkPOSIX(status)
             }
             switch workingDirectory {
             case let directory?: try checkPOSIX(unsafe directory.withPlatformString { path in unsafe posix_spawn_file_actions_addchdir(&actions, path) })

@@ -42,7 +42,7 @@ internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKin
     public int Moment { get; init; }
 }
 
-internal sealed record ViewportStyleKey(Option<Guid> Session, Guid Viewport, CameraView Camera, Guid Mode, DocumentStamp Scene, (long Mode, long Basis) Appearance);
+internal sealed record ViewportStyleKey(Option<Guid> Session, Guid Viewport, CameraView Camera, Guid Mode, DocumentStamp Scene, long Appearance);
 
 // --- [CACHE] ---------------------------------------------------------------------------
 
@@ -58,6 +58,9 @@ internal sealed class PictureCache : IDisposable {
 
     private readonly IScopedAsyncCache<ViewportStyleKey, TextureLease> _styles =
         new ConcurrentLruBuilder<ViewportStyleKey, TextureLease>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+
+    private readonly Atom<Option<(Option<Guid> Session, Guid Viewport, CameraView Camera)>> _styleCamera =
+        Atom(Option<(Option<Guid>, Guid, CameraView)>.None);
 
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
     private readonly Atom<(Seq<Guid> Entries, Option<NodaTime.Instant> Updated, long Revision, HashMap<Guid, CameraView> Cameras)> _prints =
@@ -77,6 +80,11 @@ internal sealed class PictureCache : IDisposable {
     public IO<TextureLease> GetOrRender(PictureKey key, Func<IO<TextureLease>> render)
         => Used(key, () => render().Map(static texture => new Rendered(texture, None)),
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
+
+    internal IO<CameraView> StyleCamera(ViewportComparison comparison, CameraView camera)
+        => _styleCamera.SwapIO(prior => prior.Filter(held => held.Session == comparison.Session && held.Viewport == comparison.ViewportId
+            && held.Camera.SameFraming(camera)) | Some((comparison.Session, Viewport: comparison.ViewportId, Camera: camera)))
+            .Map(held => held.Map(static value => value.Camera).IfNone(camera));
 
     internal IO<TextureLease> GetOrCapture(ViewportStyleKey key, Func<IO<TextureLease>> capture)
         => use(Lease(_styles, key, () => capture().Map(texture => {
@@ -223,11 +231,13 @@ internal static class RenderPicture {
                    from source in PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height)
                    from bound in PixelExtent.Validated(size.Width, size.Height)
                    select source.Fitted(bound))
-               let framed = camera with { Pixels = new Size(extent.Width, extent.Height) }
+               let cache = PictureCache.Of(room.Document)
+               from stable in cache.StyleCamera(comparison, camera)
+               let framed = stable with { Pixels = new Size(extent.Width, extent.Height) }
                from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
                let key = new ViewportStyleKey(comparison.Session, comparison.ViewportId, framed, choice.Id, scene, comparison.Appearance(choice))
                let capture = new ViewportCapture(comparison.Target, framed, choice.Id)
-               from texture in PictureCache.Of(room.Document).GetOrCapture(key, () =>
+               from texture in cache.GetOrCapture(key, () =>
                    from picture in choice.Style.Match(
                        Some: style => DisplayModes.Keys(style).Bind(basis => capture.Read(room.Document, style, basis, Copied)),
                        None: () => capture.Read(room.Document, Copied))

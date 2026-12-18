@@ -31,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 
 use self::relay::Relay;
 use self::upstream::Upstream;
+use crate::Timeouts;
 use crate::command::{Command, GRACE, Launch};
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -44,14 +45,16 @@ enum RouteRefusal {
     InputRequired,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct IdleTimeout {
-    pub(crate) ratio: u32,
-    pub(crate) floor: Duration,
-    pub(crate) ceiling: Duration,
+#[derive(Debug, Serialize, derive_more::Display, derive_more::Error)]
+#[display(rename_all = "kebab-case")]
+#[serde(rename_all = "kebab-case")]
+enum RootRefusal {
+    Unaddressed,
+    Unoffered,
+    Unusable,
 }
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
 pub(crate) struct Status {
@@ -219,6 +222,8 @@ enum ProxyError {
     Lost,
     #[error("{method} unrouted: {reason}")]
     Unrouted { method: String, reason: RouteRefusal },
+    #[error("session roots unresolved: {reason}")]
+    Unrooted { reason: RootRefusal },
     #[error("{outage}: {}", cause.iter().format(", "))]
     #[serde(untagged)]
     Unavailable {
@@ -240,13 +245,14 @@ impl Remedy for ProxyError {
     fn next(&self) -> Option<Next> {
         match self {
             Self::Unavailable { .. } | Self::Lost | Self::Unrouted { reason: RouteRefusal::CallerAmbiguous, .. } => Some(Next::Retry),
-            Self::Unrouted { reason: RouteRefusal::Idle | RouteRefusal::InputRequired, .. } => None,
+            Self::Unrouted { reason: RouteRefusal::Idle | RouteRefusal::InputRequired, .. } | Self::Unrooted { .. } => None,
         }
     }
 
     fn code(&self) -> ErrorCode {
         match self {
             Self::Unrouted { .. } => ErrorCode::METHOD_NOT_FOUND,
+            Self::Unrooted { .. } => ErrorCode::INVALID_REQUEST,
             Self::Unavailable { .. } | Self::Lost => ErrorCode::INTERNAL_ERROR,
         }
     }
@@ -256,6 +262,7 @@ impl Remedy for ProxyError {
 
 pub(crate) struct Proxy {
     hub: Arc<Hub<Relay>>,
+    timeouts: Timeouts,
     pub(crate) http: StreamableHttpService<Connection<Relay>, LocalSessionManager>,
     pub(crate) stopping: CancellationToken,
 }
@@ -263,14 +270,14 @@ pub(crate) struct Proxy {
 impl Proxy {
     // --- [LIFECYCLE]
 
-    pub(crate) async fn new(command: Command, idle: IdleTimeout, bound: SocketAddr, stopping: CancellationToken) -> Arc<Self> {
+    pub(crate) async fn new(command: Command, timeouts: Timeouts, bound: SocketAddr, stopping: CancellationToken) -> Arc<Self> {
         let now = Instant::now();
         let state = State { touched: now, heard: now, .. };
         let build =
-            async |notifier| Ok::<_, !>(Relay { command, idle, launch: Mutex::default(), state: watch::Sender::new(state), demand: Notify::new(), progress: ProgressDispatcher::new(), notifier });
+            async |notifier| Ok::<_, !>(Relay { command, launch: Mutex::default(), state: watch::Sender::new(state), demand: Notify::new(), progress: ProgressDispatcher::new(), notifier });
         let hub = Hub::new(build).await.into_ok();
         let http = hub.http(bound, Arc::default(), StreamableHttpServerConfig::default());
-        Arc::new(Self { hub, http, stopping })
+        Arc::new(Self { hub, http, timeouts, stopping })
     }
 
     #[must_use]
@@ -300,14 +307,14 @@ impl Proxy {
         let Launch { binary, search, .. } = relay.launch.get_cloned();
         let located = OptionFuture::from(binary.map(async |launched| relay.command.locate(search).await.map(|found| found != launched))).await.transpose();
         let replaced =
-            located.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), program = %relay.command.program.display(), "server program unread")).is_ok_and(|moved| {
+            located.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), program = %relay.command.endpoint.program.display(), "server program unread")).is_ok_and(|moved| {
                 moved == Some(true)
                     && relay.state.send_if_modified(|held| match &mut held.server {
                         Server::Up { linger } => linger.take().is_some(),
                         Server::Idle { .. } | Server::Starting | Server::Down { .. } | Server::Stopped => false,
                     })
             });
-        replaced.then(|| tracing::info!(program = %relay.command.program.display(), "server program resolves to another file, server replaced"));
+        replaced.then(|| tracing::info!(program = %relay.command.endpoint.program.display(), "server program resolves to another file, server replaced"));
     }
 
     pub(crate) async fn run(self: Arc<Self>) {
@@ -326,7 +333,6 @@ impl Proxy {
     async fn serve(&self) -> Result<(), NEVec<Cause>> {
         const TAIL: usize = 8;
         const LINE: u64 = 4 << 10;
-        const HANDSHAKE: Duration = Duration::from_secs(30);
         let relay = self.hub.service();
         let (started, stop) = (Instant::now(), self.stopping.child_token());
         relay.state.send_modify(|held| {
@@ -345,7 +351,7 @@ impl Proxy {
                 let connecting = serve_client_with_lifecycle_and_ct(Upstream(self.hub.clone()), (reader, writer), lifecycle, stop.clone());
                 let mut session = pin!(maybe_done(async {
                     let _ended = stop.drop_guard_ref();
-                    let opened = match time::timeout(HANDSHAKE, connecting).await {
+                    let opened = match time::timeout(self.timeouts.startup_timeout, connecting).await {
                         Ok(Ok(running)) => running.peer_info().zip(Some(running)).ok_or(Either::Right(ClientInitializeError::ExpectedInitResult(None))),
                         Ok(Err(refused)) => Err(Either::Right(refused)),
                         Err(elapsed) => Err(Either::Left(elapsed)),
@@ -354,7 +360,7 @@ impl Proxy {
                     let (peer, cost) = (running.peer().clone(), started.elapsed());
                     tracing::debug!(protocol = %info.protocol_version, ?cost, "server linked");
                     relay.state.send_modify(|held| {
-                        held.server = Server::Up { linger: Some(cost.saturating_mul(relay.idle.ratio).clamp(relay.idle.floor, relay.idle.ceiling)) };
+                        held.server = Server::Up { linger: Some(self.timeouts.linger(cost)) };
                         held.uplink = Some(Uplink { peer: peer.clone(), info, cost, start: held.starts });
                         held.touched = Instant::now();
                         held.heard = held.touched;
@@ -405,4 +411,5 @@ where
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod relay;
+pub(crate) mod session;
 mod upstream;

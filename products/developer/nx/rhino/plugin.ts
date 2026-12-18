@@ -25,7 +25,10 @@ const plugin = Plugin({
         const { options, workspaceRoot } = context;
         const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx/msbuild'));
         return Result.match(yield* MSBuild.evaluate(workspaceRoot, missed), {
-            onFailure: ({ stamp }) => (file: string) => stamp(posix.dirname(file), { files: [file] }),
+            onFailure:
+                ({ stamp }) =>
+                (file: string) =>
+                    stamp(posix.dirname(file), { files: [file] }),
             onSuccess: ({ report, stamp }) => {
                 const buildName = context.targetName('build');
                 const packName = context.targetName('pack');
@@ -69,7 +72,15 @@ const plugin = Plugin({
                                                             target: { executor: context.executor('install'), options: { name }, dependsOn: [packName], inputs: [{ dependentTasksOutputFiles: '**/[!.]*.yak' }], parallelism: false, metadata: { description: `Installs ${name} into Rhino through yak install` } },
                                                         },
                                                         ...(released
-                                                            ? [context.publish({ technology: 'yak', dependsOn: [packName], files: ['**/[!.]*.yak'], options: { commands: [`YAK_TOKEN="$${options.yakCredential}" yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`], credentials: [options.yakCredential] }, description: `Publishes ${name} .yak archives to the Rhino Yak server` })]
+                                                            ? [
+                                                                  context.publish({
+                                                                      technology: 'yak',
+                                                                      dependsOn: [packName],
+                                                                      files: ['**/[!.]*.yak'],
+                                                                      options: { commands: [`YAK_TOKEN="$${options.yakCredential}" yak push {args.file}${options.yakSource === undefined ? '' : ` --source ${quoteShellArg(options.yakSource)}`}`], credentials: [options.yakCredential] },
+                                                                      description: `Publishes ${name} .yak archives to the Rhino Yak server`,
+                                                                  }),
+                                                              ]
                                                             : []),
                                                     ],
                                                 },

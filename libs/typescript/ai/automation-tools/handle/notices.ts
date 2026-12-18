@@ -56,22 +56,24 @@ const Notices = {
                         },
                     }),
             ),
-            Stream.mapEffect(Effect.fnUntraced(function* ({ event, ...observed }: Observed) {
-                const held = HashMap.get(observed.before, event.instance);
-                const live = Record.get(Instance.byInstance(yield* SubscriptionRef.get(server.running)), event.instance);
-                const application = Option.getOrElse(Option.firstSomeOf([Option.flatMap(held, Struct.get('name')), Option.map(live, (row) => row.name ?? row.identifier)]), () => event.instance);
-                const stalled = Option.flatMap(held, Struct.get('unresponsive'));
-                return yield* encodeNotice({ application, instance: event.instance, change: event.change, unresponsiveSince: Event.InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change) ? stalled : Option.none() }).pipe(
-                    Effect.orDie,
-                    Effect.map((notice) => ({ ...observed, event, stalled, notice, live })),
-                );
-            })),
+            Stream.mapEffect(
+                Effect.fnUntraced(function* ({ event, ...observed }: Observed) {
+                    const held = HashMap.get(observed.before, event.instance);
+                    const live = Record.get(Instance.byInstance(yield* SubscriptionRef.get(server.running)), event.instance);
+                    const application = Option.getOrElse(Option.firstSomeOf([Option.flatMap(held, Struct.get('name')), Option.map(live, (row) => row.name ?? row.identifier)]), () => event.instance);
+                    const stalled = Option.flatMap(held, Struct.get('unresponsive'));
+                    return yield* encodeNotice({ application, instance: event.instance, change: event.change, unresponsiveSince: Event.InstanceEvent.fields.change.isAnyOf(['status', 'reported', 'sampled'])(event.change) ? stalled : Option.none() }).pipe(
+                        Effect.orDie,
+                        Effect.map((notice) => ({ ...observed, event, stalled, notice, live })),
+                    );
+                }),
+            ),
         );
         yield* served.events({
             stream,
             route: ({ event: { instance, sequence, at, change }, before, after, targets, stalled, notice, live }, state) => {
                 const target = Context.get(state, Target);
-                const known = Option.firstSomeOf([Option.map(live, Struct.get('url')), Option.flatMap(HashMap.get(after, instance), Struct.get('url')), Option.flatMap(HashMap.get(before, instance), Struct.get('url'))]);
+                const known = Option.firstSomeOf([Option.map(live, Struct.get('url')), after.pipe(HashMap.get(instance), Option.flatMap(Struct.get('url'))), before.pipe(HashMap.get(instance), Option.flatMap(Struct.get('url')))]);
                 const narrated = HashSet.has(target.holding, instance);
                 const held = Context.get(state, InterfaceIndex.Last).pipe(Option.filter((read) => read.instance === instance));
                 const stated = (container: number, reported: number) => Option.exists(held, ({ snapshots }) => HashMap.get(snapshots, container).pipe(Option.exists((read) => reported <= read.sequence)));
@@ -83,7 +85,10 @@ const Notices = {
                               opened: ({ container, kind }) =>
                                   Match.value(kind).pipe(
                                       Match.when(DIALOG, () => notify({ key: `${instance}/${container}` })),
-                                      Match.when((kind) => WINDOWED(kind) && !stated(container, sequence), () => notify()),
+                                      Match.when(
+                                          (each) => WINDOWED(each) && !stated(container, sequence),
+                                          () => notify(),
+                                      ),
                                       Match.option,
                                   ),
                               closed: (closing) => {

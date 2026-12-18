@@ -7,14 +7,14 @@ import type { Inventory } from '#/inventory';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const caches = { nixCache: { protect: true, abortMultipartUpload: Duration.days(2) }, nxCache: { protect: true, abortMultipartUpload: Duration.days(1), expire: { '': Duration.days(30) } }, ciCache: { protect: false, abortMultipartUpload: Duration.days(1), expire: { '': Duration.days(14) } } };
+const caches = { nixCache: { abortMultipartUpload: Duration.days(2) }, nxCache: { abortMultipartUpload: Duration.days(1), expire: { '': Duration.days(30) } } };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const createBuildCaches = ({ domain, cloudflare: { accountId, buckets: bucketNames }, zoneId }: Pick<Inventory, 'domain' | 'cloudflare'> & { readonly zoneId: Input<string> }) => {
-    const buckets = Record.map(caches, ({ protect, ...rules }, cache) => {
+    const buckets = Record.map(caches, (rules, cache) => {
         const name = bucketNames[cache];
-        const bucket = new R2Bucket(name, { accountId, name, forceDestroy: !protect }, { protect });
+        const bucket = new R2Bucket(name, { accountId, name }, { protect: true });
         createR2BucketRules(`${name}-lifecycle`, bucket, rules);
         return { bucket, ...createR2Credentials(`${name}-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${name} R2` }) };
     });
@@ -44,7 +44,7 @@ const createBuildCaches = ({ domain, cloudflare: { accountId, buckets: bucketNam
             },
         ],
     });
-    return { ...buckets, ciCacheReadCredentials: createR2Credentials(`${bucketNames.ciCache}-read-r2`, { buckets: [buckets.ciCache.bucket], access: ['Read'], title: `${bucketNames.ciCache} Read R2` }), nixCacheDomain, nixCacheRules };
+    return { ...buckets, nixCacheDomain, nixCacheRules };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

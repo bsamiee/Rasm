@@ -23,11 +23,11 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 [SupportedOSPlatform("macos")]
 internal abstract unsafe class WidgetPeer : IDisposable {
     internal abstract IO<rhino_status> On(rhino_display_event raised);
-    internal abstract rhino_status Adopted();
+    internal abstract rhino_status Adopted(uint hovered);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     protected static rhino_status Raised(void* context, rhino_display_event* raised) => Native.Dispatch<WidgetPeer>(context,
-        peer => raised->kind == rhino_display_event_kind.adopted ? Fin.Succ(peer.Adopted()) : Session.Run(peer.On(*raised)));
+        peer => raised->kind is rhino_display_event_kind.adopted ? peer.Adopted(raised->held) : Session.Run(peer.On(*raised)));
 
     public abstract void Dispose();
 
@@ -102,13 +102,14 @@ internal sealed unsafe class WidgetPeer<TState>(
         }
     }
 
-    internal override rhino_status Adopted()
-        => Interlocked.Exchange(ref _pending, null) is { } adopted ? Publish(adopted) : rhino_status.done;
+    internal override rhino_status Adopted(uint hovered)
+        => Interlocked.Exchange(ref _pending, value: null) is { } adopted ? Publish(adopted, Some(hovered)) : rhino_status.done;
 
-    private rhino_status Publish(Definition fresh) {
+    private rhino_status Publish(Definition fresh, Option<uint> hovered = default) {
         Option<Definition> prior = _shown.Value;
         _shown.Swap(_ => Some(fresh));
         pictures.Swap(_ => fresh.Pictures);
+        hovered.Map(fresh.List.Hovered).Filter(key => key != source.Hovered.Value).Iter(key => ignore(source.Hovered.Swap(_ => key)));
         prior.Map(static held => held.List.Cleared()).Iter(cleared => ignore(_spare.Swap(_ => Some(cleared))));
         return rhino_status.done;
     }
@@ -120,7 +121,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             from failed in IO.fail<T>(error)
             select failed).As();
 
-    public override void Dispose() => ignore((Interlocked.Exchange(ref _pending, null), _shown.Swap(static _ => None), _spare.Swap(static _ => None), _environment.Swap(static _ => None)));
+    public override void Dispose() => ignore((Interlocked.Exchange(ref _pending, value: null), _shown.Swap(static _ => None), _spare.Swap(static _ => None), _environment.Swap(static _ => None)));
 
     // --- [LOWERING]
 
@@ -271,7 +272,7 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     internal override IO<rhino_status> On(rhino_display_event raised)
         => IO.lift(Conversions.Known(raised.kind)).Bind(kind => kind switch {
-            rhino_display_event_kind.adopted => IO.lift(Adopted),
+            rhino_display_event_kind.adopted => IO.lift(() => Adopted(raised.held)),
             rhino_display_event_kind.scrub => Shown.Bind(shown => IO.lift(shown.Scrubbed(raised.held, raised.point, source.Theme.Value))).Map(value => {
                 *raised.scrubbed = value;
                 return rhino_status.done;

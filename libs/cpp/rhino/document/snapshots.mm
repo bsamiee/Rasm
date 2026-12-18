@@ -110,9 +110,7 @@ auto change_snapshot(const std::expected<std::reference_wrapper<CRhinoDocPropert
             },
             [&](magic_enum::enum_constant<rhino_snapshot_change_kind_client_partial_restore>) {
                 const auto& stated = change.data.client_partial_restore;
-                return on_snapshot([&](CRhinoDocProperties& held) {
-                    return accepted(held.SnapshotsEnableClientForPartialRestore(name, std::bit_cast<ON_UUID>(stated.client), stated.partial));
-                });
+                return on_snapshot([&](CRhinoDocProperties& held) { return accepted(held.SnapshotsEnableClientForPartialRestore(name, std::bit_cast<ON_UUID>(stated.client), stated.partial)); });
             }
         });
 }

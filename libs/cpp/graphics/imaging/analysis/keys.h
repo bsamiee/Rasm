@@ -13,11 +13,7 @@ typedef enum Level_channel_code : uint32_t {
     level_channel_code_alpha
 } Level_channel_code;
 
-typedef enum Geometry_key_code : uint32_t {
-    geometry_key_code_distance,
-    geometry_key_code_elevation,
-    geometry_key_code_facing
-} Geometry_key_code;
+typedef enum Geometry_key_code : uint32_t { geometry_key_code_distance, geometry_key_code_elevation, geometry_key_code_facing } Geometry_key_code;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -116,15 +116,15 @@ public struct GroundCover: Sendable {
         let phase = gusts.evolution * time
         try RenderingError.require(
             validSpecies && patches.x > 0 && patches.y > 0 && UInt64(patches.x) * UInt64(patches.y) <= UInt64(UInt32.max / 32) && 1...32 ~= bladesPerPatch && scalar.allSatisfy(\.isFinite)
-                && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0 && clumpSize >= 0 && 0...1 ~= swayFloor && 0...1 ~= farThinning && cover.picture == nil
-                && wavelength.isFinite && wavelength > 0 && origin.x.isFinite && origin.y.isFinite && phase.isFinite && 0...1 ~= terrainAlignment, .parameters)
+                && worldBoundsXZ.z > 0 && worldBoundsXZ.w > 0 && lodDistance > 0 && clumpSize >= 0 && 0...1 ~= swayFloor && 0...1 ~= farThinning && cover.picture == nil && wavelength.isFinite
+                && wavelength > 0 && origin.x.isFinite && origin.y.isFinite && phase.isFinite && 0...1 ~= terrainAlignment, .parameters)
         let traits = species.map { item in SIMD4(item.height.lowerBound, item.height.upperBound, item.halfWidth, item.flexibility) }
         let colors = species.map { item in SIMD4(item.color.x, item.color.y, item.color.z, 1) }
         let columns = (1...Int(Double(bladesPerPatch).squareRoot())).last { bladesPerPatch.isMultiple(of: $0) } ?? 1
         let record = GroundCoverRecord(
             cover: cover.record(at: Double(time)), clip: clipFromWorld, bounds: worldBoundsXZ, viewer: SIMD4(camera, lodDistance), wind: wind, gust_origin: origin, patches: patches,
-            blades: UInt32(bladesPerPatch), species: UInt32(species.count), columns: UInt32(columns), seed: seed, clump: clumpSize, sway: swayFloor, thinning: farThinning,
-            gust_wavelength: wavelength, gust_phase: phase, terrain_alignment: terrainAlignment)
+            blades: UInt32(bladesPerPatch), species: UInt32(species.count), columns: UInt32(columns), seed: seed, clump: clumpSize, sway: swayFloor, thinning: farThinning, gust_wavelength: wavelength,
+            gust_phase: phase, terrain_alignment: terrainAlignment)
         let frame = try graph.scratch.allocate(record).binding
         let growth = try graph.scratch.allocate(traits.span).binding
         let palette = try graph.scratch.allocate(colors.span).binding

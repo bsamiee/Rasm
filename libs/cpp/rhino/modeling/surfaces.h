@@ -18,13 +18,7 @@ extern "C" {
 
 // --- [LOFTS]
 
-typedef enum rhino_loft_kind : uint32_t {
-    rhino_loft_kind_normal,
-    rhino_loft_kind_loose,
-    rhino_loft_kind_tight,
-    rhino_loft_kind_straight,
-    rhino_loft_kind_uniform
-} rhino_loft_kind;
+typedef enum rhino_loft_kind : uint32_t { rhino_loft_kind_normal, rhino_loft_kind_loose, rhino_loft_kind_tight, rhino_loft_kind_straight, rhino_loft_kind_uniform } rhino_loft_kind;
 
 typedef enum rhino_loft_condition : uint32_t {
     rhino_loft_condition_tight,
@@ -34,11 +28,7 @@ typedef enum rhino_loft_condition : uint32_t {
     rhino_loft_condition_tangent
 } rhino_loft_condition;
 
-typedef enum rhino_loft_simplification : uint32_t {
-    rhino_loft_simplification_none,
-    rhino_loft_simplification_rebuild,
-    rhino_loft_simplification_refit
-} rhino_loft_simplification;
+typedef enum rhino_loft_simplification : uint32_t { rhino_loft_simplification_none, rhino_loft_simplification_rebuild, rhino_loft_simplification_refit } rhino_loft_simplification;
 
 // --- [BLENDS]
 

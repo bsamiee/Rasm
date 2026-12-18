@@ -110,15 +110,29 @@ package final class ProcessAXWorker: Sendable {
     // --- [TYPES]
 
     private enum Circuit: Sendable {
+        enum Observation: Sendable {
+            case answered
+            case failed(Int)
+            case ignored
+
+            func combined(with other: Self) -> Self {
+                switch (self, other) {
+                case (.answered, _), (_, .answered): .answered
+                case (.failed(let left), .failed(let right)): .failed(left + right)
+                case (.ignored, _): other
+                case (_, .ignored): self
+                }
+            }
+        }
+
         case closed(failures: Int)
         case open(until: ContinuousClock.Instant)
 
         func tripped(_ threshold: Int, by count: Int, until deadline: ContinuousClock.Instant) -> Self {
-            let increment = max(1, count)
             let failures =
                 switch self {
-                case .closed(let failures): failures + increment
-                case .open: increment
+                case .closed(let failures): failures + count
+                case .open: count
                 }
             return failures >= threshold ? .open(until: deadline) : .closed(failures: failures)
         }
@@ -345,42 +359,30 @@ package final class ProcessAXWorker: Sendable {
     package func performBatch<Key: Hashable & Sendable, Value: Sendable>(
         of subjects: [Key], priority: AXCallPriority = .medium, maxConcurrent: Int? = nil, _ operation: @escaping @Sendable (Key) throws(WindowServerError) -> Value
     ) async -> [Result<Value, WindowServerError>] {
-        let unique = Array(OrderedSet(subjects))
-        let tripped = Atomic<Int>(0)
-        let settled: [(outcome: Result<Value, WindowServerError>, elapsed: Duration)] =
-            switch unique.isEmpty ? nil : preflight() {
-            case let refused?: unique.map { _ in (.failure(refused), .zero) }
-            case nil:
-                await unique.concurrentMap(maxConcurrent: max(1, maxConcurrent ?? policy.maxConcurrentRequests)) { [self] subject in
-                    let scheduled = await schedule(priority: priority) { [self] () -> Result<(outcome: Result<Value, WindowServerError>, elapsed: Duration), WindowServerError> in
-                        switch tripped.load(ordering: .relaxed) >= policy.circuitBreakerFailureThreshold {
-                        case true: return .success((.failure(WindowServerError(.unresponsive(stall: .zero))), .zero))
-                        case false:
-                            let started = currentInstant()
-                            let outcome = Result { () throws(WindowServerError) in try operation(subject) }
-                            let elapsed = started.duration(to: currentInstant())
-                            switch outcome {
-                            case .failure(let error) where tripsCircuit(error, elapsed: elapsed): tripped.add(1, ordering: .relaxed)
-                            case .success, .failure: ()
-                            }
-                            return .success((outcome, elapsed))
-                        }
-                    }
-                    return switch scheduled {
-                    case .success(let entry): entry
-                    case .failure(let error): (.failure(error), .zero)
-                    }
-                }
+        guard !subjects.isEmpty else { return [] }
+        if let refusal = preflight() {
+            recordCircuit(observeCircuitFailure(refusal, elapsed: .zero))
+            return subjects.map { _ in .failure(refusal) }
+        }
+        let unique = OrderedSet(subjects)
+        let failures = Atomic<Int>(0)
+        let settled: [(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation)] = await unique.concurrentMap(
+            maxConcurrent: max(1, maxConcurrent ?? policy.maxConcurrentRequests)
+        ) { [self] subject in
+            let scheduled = await schedule(priority: priority) { [self] () -> Result<(outcome: Result<Value, WindowServerError>, observation: Circuit.Observation), WindowServerError> in
+                guard failures.load(ordering: .relaxed) < policy.circuitBreakerFailureThreshold else { return .success((.failure(WindowServerError(.unresponsive(stall: .zero))), .ignored)) }
+                let started = currentInstant()
+                let outcome = Result(catching: { () throws(WindowServerError) in try operation(subject) })
+                let observation = observeCircuit(outcome, elapsed: started.duration(to: currentInstant()))
+                if case .failed(let count) = observation { failures.add(count, ordering: .relaxed) }
+                return .success((outcome, observation))
             }
-        let answered = settled.contains { entry in entry.outcome[case: \.success] != nil }
-        let tripping: [(error: WindowServerError, elapsed: Duration)] = settled.compactMap { entry in
-            entry.outcome[case: \.failure].flatMap { error in tripsCircuit(error, elapsed: entry.elapsed) ? (error: error, elapsed: entry.elapsed) : nil }
+            return switch scheduled {
+            case .success(let entry): entry
+            case .failure(let error): (.failure(error), .ignored)
+            }
         }
-        switch (answered, tripping.first) {
-        case (true, _): recordCircuit(for: Result<Void, WindowServerError>.success(()))
-        case (false, let failure?): recordCircuit(for: Result<Void, WindowServerError>.failure(failure.error), elapsed: failure.elapsed, count: tripping.count)
-        case (false, nil): ()
-        }
+        recordCircuit(settled.reduce(Circuit.Observation.ignored) { observation, entry in observation.combined(with: entry.observation) })
         let outcomes = Dictionary(zip(unique, settled.map(\.outcome))) { first, _ in first }
         return subjects.compactMap { subject in outcomes[subject] }
     }
@@ -451,37 +453,37 @@ package final class ProcessAXWorker: Sendable {
         }
     }
 
-    private func tripsCircuit(_ error: WindowServerError, elapsed: Duration) -> Bool {
+    private func observeCircuitFailure(_ error: WindowServerError, elapsed: Duration) -> Circuit.Observation {
         switch error.reason {
-        case .unresponsive: true
-        case .unanswered, .unansweredMayHaveRun: elapsed >= policy.messagingTimeout / 2 || stalled
+        case .unresponsive: .failed(1)
+        case .unanswered, .unansweredMayHaveRun: elapsed >= policy.messagingTimeout / 2 || stalled ? .failed(1) : .ignored
         case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .attempts, .noSuchProcess, .circuitOpen, .noBackingStore,
             .cancelled:
-            false
+            .ignored
         }
     }
 
-    private func recordCircuit<Value>(for outcome: Result<Value, WindowServerError>, elapsed: Duration = .zero, count: Int = 1) {
-        let tripped =
-            switch outcome {
-            case .success: false
-            case .failure(let error): tripsCircuit(error, elapsed: elapsed)
-            }
-        let deadline = currentInstant().advanced(by: policy.circuitBreakerCooldown)
-        state.withLock { held in
-            held.circuit =
-                switch (outcome, tripped) {
-                case (.success, _): .closed(failures: 0)
-                case (.failure, true): held.circuit.tripped(policy.circuitBreakerFailureThreshold, by: count, until: deadline)
-                case (.failure, false): held.circuit
-                }
+    private func observeCircuit<Value>(_ outcome: Result<Value, WindowServerError>, elapsed: Duration) -> Circuit.Observation {
+        switch outcome {
+        case .success: .answered
+        case .failure(let error): observeCircuitFailure(error, elapsed: elapsed)
+        }
+    }
+
+    private func recordCircuit(_ observation: Circuit.Observation) {
+        switch observation {
+        case .answered: resetCircuit()
+        case .failed(let count):
+            let deadline = currentInstant().advanced(by: policy.circuitBreakerCooldown)
+            state.withLock { held in held.circuit = held.circuit.tripped(policy.circuitBreakerFailureThreshold, by: count, until: deadline) }
+        case .ignored: ()
         }
     }
 
     private func execute<Value: Sendable>(_ operation: () throws(WindowServerError) -> Value) -> Result<Value, WindowServerError> {
         let started = currentInstant()
         let outcome = preflight().map(Result<Value, WindowServerError>.failure) ?? Self.$entered.withValue(Self.entered.union([ObjectIdentifier(self)])) { Result(catching: operation) }
-        recordCircuit(for: outcome, elapsed: started.duration(to: currentInstant()))
+        recordCircuit(observeCircuit(outcome, elapsed: started.duration(to: currentInstant())))
         return outcome
     }
 

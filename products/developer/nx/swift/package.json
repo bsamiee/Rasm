@@ -22,6 +22,7 @@
         "./generators.json": "./generators.json",
         "./generators/*/generator": "./generators/*/generator.ts",
         "./version-actions": "./version-actions.ts",
+        "./swift-package": "./swift-package.ts",
         "./xcode-project": "./xcode-project.ts",
         "./package.json": "./package.json"
     },

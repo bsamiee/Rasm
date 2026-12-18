@@ -204,16 +204,16 @@ internal sealed unsafe class DisplayList {
             return default;
         });
 
-    private uint First(Bound bound)
-        => _bounds.TryGetValue(bound.Key, out (Bound Bound, uint First, BoundComponents Codec) held) ? held.First
-        : Settled(BoundComponents.For(bound).Map(codec => {
-            uint first = (uint)_values.Rows.Length;
-            _values.Add(codec.Values(bound).AsSpan());
-            _bounds[bound.Key] = (bound, first, codec);
-            return first;
-        }));
+    private uint First(Bound bound) => Run(bound).first;
 
-    private rhino_range Run(Bound bound) => new() { first = First(bound), count = (uint)_bounds[bound.Key].Codec.Count };
+    private rhino_range Run(Bound bound)
+        => Settled<rhino_range>(_bounds.TryGetValue(bound.Key, out (Bound Bound, uint First, BoundComponents Codec) held)
+            ? new rhino_range { first = held.First, count = (uint)held.Codec.Count }
+            : BoundComponents.For(bound).Map(codec => {
+                rhino_range added = _values.Add(codec.Values(bound).AsSpan());
+                _bounds[bound.Key] = (bound, added.first, codec);
+                return added;
+            }));
 
     private uint Edited(StateEdit edit) => _edits.TryGetValue(edit, out uint at) ? at : _edits[edit] = (uint)_edits.Count;
 
@@ -955,6 +955,7 @@ internal sealed unsafe class DisplayList {
 
     public bool Shaped(DisplayList other)
         => Pool.Equal(in _header, in other._header)
+        && _laid.Select(static row => row.Part.HoverKey).SequenceEqual(other._laid.Select(static row => row.Part.HoverKey))
         && _crossings.Count == other._crossings.Count
         && _crossings.Zip(other._crossings).All(static pair => ReferenceEquals(pair.First.Key, pair.Second.Key)
             && pair.First.Value.Crc.IsSome && pair.First.Value.Crc == pair.Second.Value.Crc)

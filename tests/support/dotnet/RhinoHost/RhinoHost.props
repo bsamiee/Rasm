@@ -12,6 +12,21 @@
         <TargetFramework />
         <TargetFrameworks>$(RepoTargetFramework);$(RepoTargetFramework)-windows</TargetFrameworks>
         <EnableWindowsTargeting>true</EnableWindowsTargeting>
+        <RuntimeIdentifier Condition="'$(TargetFramework)' == ''" />
+        <RuntimeIdentifiers /> <!-- NuGet combines the runtime lists from the inner builds -->
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino Platform" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(TargetFramework)' != ''">
+        <_RhinoPlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</_RhinoPlatform>
+        <_IsHostTargetFramework>$([MSBuild]::IsOSPlatform($([MSBuild]::ValueOrDefault('$(_RhinoPlatform)', 'OSX'))))</_IsHostTargetFramework>
+        <RuntimeIdentifiers Condition="'$(_RhinoPlatform)' == ''">$(_MacOSRuntimeIdentifier)</RuntimeIdentifiers>
+        <RuntimeIdentifiers Condition="'$(_RhinoPlatform)' == 'windows'">$(_WindowsRuntimeIdentifiers)</RuntimeIdentifiers>
+        <RuntimeIdentifier Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == ''">$(_MacOSRuntimeIdentifier)</RuntimeIdentifier>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino Compilation" Condition="'$(_IsHostTargetFramework)' == 'false'">
+        <RuntimeIdentifier />
+        <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
     </PropertyGroup>
 
     <PropertyGroup Label="Rhino for Mac" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`OSX`))">
@@ -27,6 +42,13 @@
 
     <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoApplication)' == '' and $([MSBuild]::IsOSPlatform(`Windows`))">
         <RhinoApplication>$([MSBuild]::GetRegistryValueFromView('HKEY_LOCAL_MACHINE\SOFTWARE\McNeel\Rhinoceros\$(RhinoSdkMajor).0\Install', 'CoreDllPath', '', RegistryView.Registry64))</RhinoApplication>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Rhino for Windows" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == 'windows' and '$(RhinoApplication)' != ''">
+        <_RhinoSystem>$([System.IO.Path]::GetDirectoryName('$(RhinoApplication)'))</_RhinoSystem>
+        <_RhinoResources>$([MSBuild]::NormalizeDirectory('$(_RhinoSystem)', 'netcore'))</_RhinoResources>
+        <_RhinoRuntimes Condition="Exists('$(_RhinoSystem)/runtimes')">$([System.IO.Directory]::GetDirectories('$(_RhinoSystem)/runtimes', 'win-*'))</_RhinoRuntimes>
+        <RuntimeIdentifier Condition="'$(_RhinoRuntimes)' != '' and !$(_RhinoRuntimes.Contains(';'))">$([System.IO.Path]::GetFileName('$(_RhinoRuntimes)'))</RuntimeIdentifier> <!-- A single runtime identifies Rhino's architecture, including x64 Rhino on Arm64 Windows -->
     </PropertyGroup>
 
     <PropertyGroup Label="Configurations" Condition="'$(RhinoInProcess)' == 'true'">

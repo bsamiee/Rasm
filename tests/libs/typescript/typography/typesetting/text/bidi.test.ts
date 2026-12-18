@@ -91,15 +91,8 @@ it.each([
     );
 });
 
-it.prop(
-    'orders every UTF-16 code unit of mixed-direction text exactly once',
-    { characters: Schema.Array(Schema.Literals(['a', 'b', ' ', '1', '2', '(', ')', 'م', 'ر', '\u{5D0}', '\u{1F600}', '\u{2067}', '\u{2069}', '\u{2029}'])).check(Schema.isBetweenLength(1, 24)) },
-    ({ characters }) => {
-        const text = characters.join('');
-        const info = BidiInfo.of(text, Option.none());
-        assert.deepStrictEqual(
-            { units: info.levels.length, order: Array.sort(info.visual(Span.of(text)), Order.Number) },
-            { units: text.length, order: Array.makeBy(text.length, Function.identity) },
-        );
-    },
-);
+it.prop('orders every UTF-16 code unit of mixed-direction text exactly once', { characters: Schema.Array(Schema.Literals(['a', 'b', ' ', '1', '2', '(', ')', 'م', 'ر', '\u{5D0}', '\u{1F600}', '\u{2067}', '\u{2069}', '\u{2029}'])).check(Schema.isBetweenLength(1, 24)) }, ({ characters }) => {
+    const text = characters.join('');
+    const info = BidiInfo.of(text, Option.none());
+    assert.deepStrictEqual({ units: info.levels.length, order: Array.sort(info.visual(Span.of(text)), Order.Number) }, { units: text.length, order: Array.makeBy(text.length, Function.identity) });
+});

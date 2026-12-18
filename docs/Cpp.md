@@ -43,7 +43,7 @@ Generated paths, which Git ignores:
 |  [02]   | `.artifacts/cmake/<preset>/prefix/`                    | Install prefix of `install` without `--prefix`    |
 |  [03]   | `.artifacts/cmake/<preset>/fixes/`                     | Fixes `fix` and `xcode-fix` export                |
 |  [04]   | `.artifacts/cmake/unreal<engine root>/`                | Build tree of preset `unreal` per engine          |
-|  [05]   | `.artifacts/cmake/{llvm,xcode}/vcpkg_installed/`       | Ports one family's plain presets share            |
+|  [05]   | `.artifacts/cmake/{llvm,xcode}/vcpkg_installed/`       | Ports used by the family’s build presets            |
 |  [06]   | `.artifacts/cmake/projects/<project>/`                 | `bench/` results and `cpack/` archives            |
 |  [07]   | `.artifacts/crashes/`                                  | Crash inputs of fuzzers                           |
 |  [08]   | `.cache/.build/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg    |
@@ -115,7 +115,7 @@ Family toolchains:
 - `macos/__config_site` turns on libc++ availability annotations, so `xcode` headers call no symbol the macOS libc++ lacks
 - `macos/project.cmake` runs after each `project()` and sets `-fatal_warnings`, as CMake passes LLD the GNU spelling on macOS
 - `clang.cmake` compiles and links `Release` with ThinLTO where `TOOLCHAIN_LTO_CACHE_DIR` is set
-- `package.cmake` passes member links that cache and its `TOOLCHAIN_LTO_CACHE_EXPIRATION` pruning, so a configure applies new values
+- `package.cmake` sets a day since last access (`TOOLCHAIN_LTO_CACHE_EXPIRATION`) and an 8 GiB budget (`TOOLCHAIN_LTO_CACHE_BYTES`) for LLD on both release presets. Apple `ld` takes `TOOLCHAIN_LTO_CACHE_PERCENT` instead. Linkers prune during links at their scan interval
 - `unreal.cmake` compiles as the engine at `UNREAL_ENGINE_ROOT` does (`-fvisibility-ms-compat`, `-fno-rtti`), and preset `unreal` sets its standard
 - `unreal.cmake` builds both macOS architectures with `/usr/bin/clang++` at the lower deployment target of the engine's `Mac_SDK.json`
 - `unreal.cmake` builds Linux against the `LINUX_MULTIARCH_ROOT` sysroot, else the engine's, with `-fno-exceptions` and its static libc++
@@ -198,8 +198,8 @@ Settings in force beyond tool defaults:
 Presets:
 - Hidden preset `tree` sets vcpkg's toolchain file, which chainloads the family toolchain, and writes compile databases for clangd and clang-tidy
 - `VCPKG_INSTALL_OPTIONS` stages ports per preset under `.cache/.build/vcpkg/<preset>`, and concurrent configures never share a build folder
-- Family presets share one `VCPKG_INSTALLED_DIR`, where the first configure installs each port and the others wait on vcpkg's lock
-- Sanitizer presets set `VCPKG_INSTALLED_DIR` to null and select triplet `<family>-<sanitizer>`, giving instrumented ports their own ABI hash
+- Build presets in a family share installed ports. Analysis presets use their own install folders so a port upgrade during a build leaves the analyzer’s headers intact
+- Sanitizer presets select triplet `<family>-<sanitizer>` so instrumented ports have their own ABI hash
 - Build preset `report` passes Ninja `-k 0`, and one failing unit leaves every other unit's findings in the log
 - Test preset `report` prints output on failure, runs tests on every processor, and fails a run finding no tests
 - Test preset `asan` alone sets `LSAN_OPTIONS` `detect_leaks`, which Apple's ASan aborts under, and `xcode-tsan` inherits test preset `tsan`
@@ -243,15 +243,16 @@ Clang tooling:
 `@rasm/nx-cpp` matches `**/CMakePresets.json`, with `CMakeUserPresets.json` beside it, and builds the graph from CMake's File API:
 - `configure` runs `cmake --preset` with a File API query (codemodel, cmakeFiles, toolchains, cache) and records each reply under Nx workspace data
 - Each configure that runs ends with `ninja -t cleandead`, removing every output no rule of the new build file writes
-- Graph creation reads recorded replies and runs no configure, and a clone or `nx reset` lists no C++ project until `nx run rasm:configure`
+- Graph creation reads recorded replies. Before a package preset has a reply, Nx follows literal `add_subdirectory` calls and gives versioned projects an uncached `pack`. After configure, the File API and generated CPack files determine membership and inputs
 - Projects are `project()` folders with a target and installed overlay ports named by port, and root `rasm` owns tree-wide targets
 - Each visible configure preset holding a project is one Nx configuration, and each visible workflow preset adds one running its own steps
 - Each target defaults to the first configuration holding the project, and `test` to the first with a test preset
 - Preset `condition` on `${hostSystemName}` sets project `metadata.platforms`
 - Link, compile, object, and order dependencies draw edges, and imported port targets draw an edge to their port
-- Task hashes cover presets, CMake inputs the reply lists, triplets, linked headers, `CMAKE_SYSTEM_ENVIRONMENT_ID`, and tool versions
-- One Nx run configures each preset once, and a run passing extra arguments configures again
-- Configures warn with the paths of a stale tree (an input vanished, changed, or newly globbed), installed ports excluded
+- Task hashes cover presets, CMake inputs the reply lists, triplets, linked headers, `CMAKE_SYSTEM_ENVIRONMENT_ID`, `MACOSX_DEPLOYMENT_TARGET`, and tool versions
+- Nx groups compatible tasks by tree, preset, and arguments. One lock covers the binary directory through configure, the combined build, and any tests, install or packaging steps. An explicit `configure` always runs CMake
+- On a configured Ninja tree, Ninja updates `build.ninja` before the executor selects targets. A new File API index replaces the earlier target list
+- Graph creation warns with the paths of a stale tree (an input vanished, changed, or newly globbed), installed ports excluded
 
 Executables are classified once from the link graph:
 - Hosted executables reach a `.metal` source, a Metal, MetalFX, AppKit, or UIKit link, app frameworks, a GPU API, or a `hostPackages` entry

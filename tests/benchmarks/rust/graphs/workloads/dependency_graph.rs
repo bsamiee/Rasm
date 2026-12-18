@@ -134,9 +134,11 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let node = |block: usize, offset: usize| NodeIndex::new(3 * block + offset);
             let blocks = count / 2;
             Wiring {
-                evaluation: must(evaluation(StableDiGraph::from_elements(
-                    iter::repeat_n(Element::Node { weight: () }, 3 * blocks).chain((0..blocks).map(|block| Element::Edge { source: node(block, 1).index(), target: node(block, 2).index(), weight: () })),
-                ))),
+                evaluation: must(evaluation(StableDiGraph::from_elements(iter::repeat_n(Element::Node { weight: () }, 3 * blocks).chain((0..blocks).map(|block| Element::Edge {
+                    source: node(block, 1).index(),
+                    target: node(block, 2).index(),
+                    weight: (),
+                }))))),
                 edges: iproduct!(0..blocks, offsets).map(|(block, [source, target])| (node(block, source), node(block, target))).collect(),
                 inputs,
                 replaced: blocks * replaced,

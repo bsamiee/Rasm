@@ -16,12 +16,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rhino_path_fill_kind : uint32_t {
-    rhino_path_fill_kind_none,
-    rhino_path_fill_kind_color,
-    rhino_path_fill_kind_gradient,
-    rhino_path_fill_kind_texture
-} rhino_path_fill_kind;
+typedef enum rhino_path_fill_kind : uint32_t { rhino_path_fill_kind_none, rhino_path_fill_kind_color, rhino_path_fill_kind_gradient, rhino_path_fill_kind_texture } rhino_path_fill_kind;
 
 typedef enum rhino_drawing_kind : uint32_t { rhino_drawing_kind_bitmap, rhino_drawing_kind_path } rhino_drawing_kind;
 

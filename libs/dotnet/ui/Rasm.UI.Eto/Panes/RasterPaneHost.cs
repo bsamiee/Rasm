@@ -653,6 +653,17 @@ public sealed partial class RasterPaneHost : IPaneHost {
         if (surface.IsMouseCaptured) surface.ReleaseMouseCapture();
     }
 
+    private void Cancelled(Drawable surface)
+        => (from key in _pressed
+            from pane in _panes.Find(key)
+            let seat = Seated(pane)
+            where ReferenceEquals(seat.Surface, surface)
+            select (Key: key, At: _pointed.Map(held => At(held.At, SKPoint.Empty - seat.Local)).IfNone(SKPoint.Empty)))
+            .Iter(press => {
+                Released(surface);
+                ignore(Sent(new HostSignal.Received(press.Key, new InputEvent.Pointer(EditPhase.Cancel, press.At, PointerButton.Primary, 0))));
+            });
+
     private Option<(Key Pane, SKPoint At)> Aimed(Option<Key> window, PointF location, Touches takes)
         => window.Map(key => (Pane: key, At: At(location, SKPoint.Empty)))
            || _pressed.Bind(key => _panes.Find(key).Map(pane => (Pane: key, At: At(location, SKPoint.Empty - Seated(pane).Local))))
@@ -705,11 +716,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             HashMap<Keys, (Key Pane, KeyName Name)> down = _down;
             _down = [];
             down.Iter((_, held) => ignore(Sent(new HostSignal.Received(held.Pane, new InputEvent.Released(held.Name)))));
-            _pressed.Bind(_panes.Find).Filter(pane => ReferenceEquals(Seated(pane).Surface, surface)).Iter(pane => {
-                SKPoint at = _pointed.Map(held => At(held.At, SKPoint.Empty - Seated(pane).Local)).IfNone(SKPoint.Empty);
-                _pressed.Iter(key => ignore(Sent(new HostSignal.Received(key, new InputEvent.Pointer(EditPhase.Cancel, at, PointerButton.Primary, 0)))));
-                Released(surface);
-            });
+            Cancelled(surface);
             Keyboard(window).Iter(pane => ignore(Sent(new HostSignal.Received(pane, new InputEvent.Unfocused()))));
             Staged();
         };
@@ -717,9 +724,9 @@ public sealed partial class RasterPaneHost : IPaneHost {
             _pointed = (window, args.Location);
             Option<Key> taken = Pointed(window, EditPhase.Begin, clicks, args);
             args.Handled = taken.IsSome;
-            taken.Filter(_ => args.Buttons.HasFlag(MouseButtons.Primary)).Iter(pane => {
+            taken.Filter(pane => args.Buttons.HasFlag(MouseButtons.Primary) && _panes.ContainsKey(pane)).Iter(pane => {
                 _pressed = pane;
-                ignore(surface.CaptureMouse());
+                if (!surface.CaptureMouse()) Cancelled(surface);
             });
         }
 

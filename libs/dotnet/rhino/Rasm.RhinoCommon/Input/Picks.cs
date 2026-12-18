@@ -158,7 +158,10 @@ public static class Picks {
             select captured);
 
     public static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client)
-        => Within(viewport, new PickRequest(new PickRegion.At(client)) { PickGroupsEnabled = false, SubObjectSelectionEnabled = true }, Faces);
+        => IO.lift(() => new System.Drawing.Rectangle(System.Drawing.Point.Empty, viewport.Size).Contains(client))
+            .Bind(inside => inside
+                ? Within(viewport, new PickRequest(new PickRegion.At(client)) { PickGroupsEnabled = false, SubObjectSelectionEnabled = true }, Faces)
+                : IO.pure(Option<FaceHit>.None)).OnMainThread;
 
     private static IO<Option<FaceHit>> Faces(PickContext context)
         => from doc in Calls.Of(() => context.View?.Document)

@@ -8,7 +8,7 @@ class Inventory extends Schema.Opaque<Inventory>()(
     Schema.Struct({
         domain: Schema.NonEmptyString,
         flakeRepository: Schema.NonEmptyString,
-        cloudflare: Schema.Struct({ accountId: Schema.NonEmptyString, buckets: Schema.Struct(Struct.Record(['nixCache', 'nxCache', 'ciCache'], Schema.NonEmptyString)) }),
+        cloudflare: Schema.Struct({ accountId: Schema.NonEmptyString, buckets: Schema.Struct(Struct.Record(['nixCache', 'nxCache'], Schema.NonEmptyString)) }),
         chromeWebStore: Schema.Struct({ publisherId: Schema.NonEmptyString }),
         hosts: Schema.Record(Schema.NonEmptyString, Schema.Struct({ records: Schema.Struct(Struct.Record(['A', 'AAAA'], Schema.Array(Schema.NonEmptyString))), cnames: Schema.Array(Schema.NonEmptyString) })),
         selfHostedRunners: Schema.Record(Schema.NonEmptyString, Schema.Struct({ repository: Schema.NonEmptyString, tempDir: Schema.NonEmptyString })),
@@ -20,7 +20,7 @@ class Inventory extends Schema.Opaque<Inventory>()(
         ciRunners: Schema.JsonObject,
         repositories: Schema.Record(
             Schema.NonEmptyString,
-            Schema.Struct({ doppler: Schema.Struct(Struct.Record(['project', 'config'], Schema.NonEmptyString)), environments: Schema.Record(Schema.NonEmptyString, Schema.Union([Schema.Struct({ branchPattern: Schema.NonEmptyString }), Schema.Struct({ tagPattern: Schema.NonEmptyString })])), ciCache: Schema.Boolean }),
+            Schema.Struct({ doppler: Schema.Struct(Struct.Record(['project', 'config'], Schema.NonEmptyString)), environments: Schema.Record(Schema.NonEmptyString, Schema.Union([Schema.Struct({ branchPattern: Schema.NonEmptyString }), Schema.Struct({ tagPattern: Schema.NonEmptyString })])) }),
         ),
     }),
 ) {

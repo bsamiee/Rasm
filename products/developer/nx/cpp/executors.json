@@ -1,6 +1,12 @@
 {
     "executors": {
-        "cmake": { "implementation": "./dist/executors/cmake/executor#runCmake", "schema": "./executors/cmake/schema.json", "description": "Configures CMake presets, records File API replies, optionally builds project targets, applies the clang-tidy fixes a built preset exports, and runs follow-up commands" },
+        "cmake": {
+            "implementation": "./dist/executors/cmake/executor#runCmake",
+            "batchImplementation": "./dist/executors/cmake/executor#runCmake",
+            "preferBatch": true,
+            "schema": "./executors/cmake/schema.json",
+            "description": "Configures CMake presets, records File API replies, builds the targets of batched projects sharing a tree, preset, and arguments in one cmake --build, applies the clang-tidy fixes a built preset exports, and runs follow-up commands"
+        },
         "bench": { "implementation": "./dist/executors/bench/executor#runBench", "schema": "./executors/bench/schema.json", "description": "Builds Release Google Benchmark executables, gates their counts against a committed baseline or the parent commit, and compares timing as paired builds" }
     }
 }

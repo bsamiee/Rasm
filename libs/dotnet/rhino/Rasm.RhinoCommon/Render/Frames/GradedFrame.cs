@@ -259,7 +259,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => Serialized(from light in _light.ValueIO
                       let target = size.Map(Extent.Fitted).IfNone(Extent)
                       from graph in Graph(run with {
-                          Working = _run.Working, Camera = run.Camera || Some(Camera), PreviousCamera = run.PreviousCamera || _run.PreviousCamera,
+                          Working = _run.Working,
+                          Camera = run.Camera || Some(Camera),
+                          PreviousCamera = run.PreviousCamera || _run.PreviousCamera,
                       }, target)
                       select (graph, new FramePixels(target) { Frame = light, Guides = toHashMap(_guides.Map(static guide => (guide.Role, guide.Frame))) }));
 
@@ -479,12 +481,11 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => Graph(_run with { Stack = stack }, size);
 
     private IO<EffectGraph> Graph(StackRun run, PixelExtent size, EffectNeeds? needs = null, Option<Rectangle> window = default)
-        => from scene in !run.Rendering && run.Stack.Effects.Exists(static effect => effect.Runs)
+        => (!run.Rendering && run.Stack.Effects.Exists(static effect => effect.Runs)
                && !run.Stack.Effects.Exists(static effect => effect is Effect<Denoise>)
                ? Cleaned.Map(static frame => frame.Map(PixelPass.Of))
-               : IO.pure(Option<PixelPass>.None)
-           from graph in run.Graph(Extent, size, Held, ForegroundMask.Read(_light.Value), needs, window, scene)
-           select graph;
+               : IO.pure(Option<PixelPass>.None))
+           .Bind(scene => run.Graph(Extent, size, Held, ForegroundMask.Read(_light.Value), needs, window, scene));
 
     private IO<Option<PixelFrame>> Cleaned
         => _clean.Match(Some: IO.pure, None: () =>
@@ -498,7 +499,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private IO<Option<PixelFrame>> Denoised(Denoise denoise)
         => from light in _light.ValueIO
-           let guides = _guides.Filter(guide => denoise.Guides.Roles.Contains(guide.Role)).Strict()
+           let guides = _guides.Filter(guide => denoise.Guides.Roles.Exists(role => role == guide.Role)).Strict()
            let context = new EffectContext(Extent, Working, _run.Display) {
                Guides = toHashMap(guides.Map(guide => (guide.Role, guide.Role.Measured(new PixelPass.Guide(guide.Role), Extent, None)))),
            }

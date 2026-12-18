@@ -159,9 +159,7 @@ pub(crate) fn visible(frame: &Frame, scene: &Scene, lines: &Lines, tolerance: St
         .filter(|&seed| bounding(seed))
         .filter_map(|seed| seed.face().data().filter(|_| !seed.data().replace(true)).map(|sample| (seed, sample)))
         .map(|(seed, Sample { key, point, normal })| {
-            let ring = iter::successors(Some(seed), |&edge| after(edge))
-                .map(|edge| edge.from().data().point)
-                .collect::<Vec<_>>();
+            let ring = iter::successors(Some(seed), |&edge| after(edge)).map(|edge| edge.from().data().point).collect::<Vec<_>>();
             (key, ((point, normal), BezPath::from_path_segments(ring.into_iter().circular_array_windows().map(|[from, to]| PathSeg::Line(Line::new(from, to))))))
         })
         .filter(|(_, (_, outline))| 2.0 * outline.area().abs() > reach * outline.perimeter(reach))

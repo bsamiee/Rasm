@@ -42,7 +42,8 @@ curl -fsS -o /dev/null -w '%{redirect_url}' --get --data-urlencode 'slug=rhino-f
 - Slugs end in `latest`, `latest/rc`, or `wip` after the major
 - Pinned Windows builds install with no slug from `https://files.mcneel.com/dujour/exe/<yyyymmdd>/rhino_<build>.exe`
 - Take the build from the RhinoCommon version the tests restore, and convert its third field from `yyddd` to `yyyymmdd` for the directory
-- Mac and Windows builds of one daily differ in their fourth field
+- Choose the Mac app independently of the Windows SDK installer. Match the SDK major and meet the minimum build in `RhinoSdkLine`
+- Compare build dates before calling the releases one nightly. The final version field alone cannot establish a shared date
 
 Linux installs from McNeel's apt repository:
 
@@ -60,7 +61,7 @@ apt-get update && apt-get install -y "rhino3d=<version>" && apt-mark hold rhino3
 1. Checkout without persisted credentials
 2. .NET SDK install, `global.json` selecting Microsoft.Testing.Platform for `dotnet test`
 3. NuGet cache keyed on lock files
-4. Install a Rhino no older than the restored RhinoCommon version on Windows, or use the signed-in macOS installation
+4. Install the pinned Windows build or use the signed-in macOS installation
 5. Verify the installed build and core path before starting the host
 6. Test project build in `Headless` or `Interface`, by suite
 7. `dotnet test --configuration <mode> --no-build --results-directory <absolute-dir>` with `RHINO_TOKEN` on the Windows Server step

@@ -6,9 +6,13 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 
 [Deploy](../.github/workflows/deploy.yml) applies cloud stacks from `main`.
 
-- Pushes with non-Markdown changes select affected stacks through Nx against the last successful push apply
-- Dispatch previews every stack by default, and the Doppler `deploy` webhook applies hosted apps after secret changes
-- Infrastructure applies first because hosted apps read its secrets. The webhook skips infrastructure to avoid sending itself another event
+- Non-Markdown pushes, Doppler webhooks and manual applies share one queue. A new pending apply replaces the previous pending apply
+- Manual dispatch previews every stack by default. Previews use a separate queue and never advance the comparison base
+- Each apply checks out current `main` and finds the newest first-parent commit covered by a successful apply, including `HEAD`
+- Git lists paths touched since that commit, including reversions. Nx selects the affected deployment targets
+- Deploy tracks Doppler changes separately. A dispatch after the last successful app reconciliation adds every hosted app's configuration to the changed paths, even when another run replaced the dispatch
+- Missing history for the current run stops selection. With no successful ancestor, Deploy warns and selects every stack
+- Infrastructure applies first because hosted apps read its secrets. A failed infrastructure update stops app deployment
 - Google workload identity uses environment `deploy`. Pulumi records stack operations in the job summary
 
 ## [02]-[RELEASE]

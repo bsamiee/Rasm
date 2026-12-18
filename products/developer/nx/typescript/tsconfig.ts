@@ -29,7 +29,7 @@ const isUnderAny = (target: string, folders: readonly string[]): boolean => fold
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const Tsconfig = {
-    createReader: (workspaceRoot: string, owners: Map<string, string>, namedInputs: Record.ReadonlyRecord<string, unknown>) => {
+    createReader: (workspaceRoot: string, owners: Map<string, string>, namedInputs: Record.ReadonlyRecord<string, unknown>, cacheRoot: string) => {
         const disk = new Map<string, { readonly text: string; readonly path: string }>();
         const relativize = (abs: string) => NxWorkspace.relativize(workspaceRoot, abs);
         const upstreamManifest = 'manifest' in namedInputs ? '^manifest' : '^{projectRoot}/package.json';
@@ -46,6 +46,11 @@ const Tsconfig = {
                         },
                     });
                     const entryDir = dirname(file);
+                    const { options } = parsed;
+                    const incremental = options.incremental ?? options.composite ?? false;
+                    const named = join(entryDir, basename(file, '.json'));
+                    const state = incremental && options.noEmit === true && options.tsBuildInfoFile === undefined ? resolve(workspaceRoot, cacheRoot, 'tsc', `${relativize(named)}.tsbuildinfo`) : undefined;
+                    const informed = incremental ? [relativize(state ?? options.tsBuildInfoFile ?? `${UndefinedOr.match(options.outDir, { onUndefined: () => named, onDefined: (out) => resolve(out, options.rootDir === undefined ? basename(named) : relative(options.rootDir, named)) })}.tsbuildinfo`)] : [];
                     const { files, include, exclude } = decodePaths(parsed.raw);
                     const paths = (values: readonly string[]) => values.map((at) => resolve(entryDir, at.replaceAll('${configDir}', entryDir)));
                     return {
@@ -56,7 +61,9 @@ const Tsconfig = {
                         exclude: paths(exclude ?? []),
                         references: (parsed.projectReferences ?? []).map(({ path }) => resolve(extname(path) === '.json' ? path : join(path, TSCONFIG))),
                         isSolution: files?.length === 0 && (include?.length ?? 0) === 0,
-                        options: parsed.options,
+                        options,
+                        state,
+                        informed,
                     };
                 },
                 catch: (cause) => new Cause.UnknownError(cause, `${relativize(file)} does not parse as a tsconfig`),
@@ -88,7 +95,7 @@ const Tsconfig = {
                             const checked = rootCfg.isSolution && holding.length + rootCfg.references.length === 0 ? [rootCfg] : [];
                             const externalDirs = Array.dedupe(external.map(({ file }) => dirname(file)));
 
-                            const placed = holding.map(({ file, options }) => {
+                            const placed = holding.map(({ file, options, informed }) => {
                                 const configDir = dirname(file);
                                 const isComposite = options.composite === true;
                                 const isNoEmit = options.noEmit === true;
@@ -99,14 +106,9 @@ const Tsconfig = {
                                 const scripts = isNoEmit || options.emitDeclarationOnly === true ? [] : [join(emitBase, `**/*.{js,cjs,mjs,jsx}${options.sourceMap === true ? '{,.map}' : ''}`), ...(distinctOut && resolveJson ? [join(emitBase, '**/*.json')] : [])];
                                 const declarations = isNoEmit || (options.declaration !== true && !isComposite) ? [] : [join(options.declarationDir ?? emitBase, `**/*.{d.ts,d.cts,d.mts}${options.declarationMap === true ? '{,.map}' : ''}`)];
                                 const emitted = [...scripts, ...declarations].map(relativize);
-                                const named = join(configDir, basename(file, '.json'));
-                                const informed =
-                                    options.incremental === true || isComposite
-                                        ? [relativize(options.tsBuildInfoFile ?? `${UndefinedOr.match(options.outDir, { onUndefined: () => named, onDefined: (out) => (options.rootDir === undefined ? join(out, basename(named)) : resolve(out, relative(options.rootDir, named))) })}.tsbuildinfo`)]
-                                        : [];
                                 const cleared = Array.isReadonlyArrayEmpty(emitted) || [emitBase, options.declarationDir ?? emitBase].some((at) => NxWorkspace.isContained(relative(at, configDir))) ? [] : emitted;
                                 const excludeDir = (dir: string | undefined) => UndefinedOr.match(dir, { onUndefined: Array.empty<string>, onDefined: (at) => (normalizePath(at) === normalizePath(configDir) ? [] : Option.toArray(toExcludeGlob(workspaceRoot, at)).map((g) => `!{workspaceRoot}/${g}`)) });
-                                return { emitted, informed, cleared, outputExcludes: [...excludeDir(options.outDir), ...excludeDir(options.declarationDir), ...informed.map((at) => `!${NxWorkspace.fileset(at)}`)] };
+                                return { emitted, informed, cleared: Array.isReadonlyArrayEmpty(cleared) ? [] : [...cleared, ...informed], outputExcludes: [...excludeDir(options.outDir), ...excludeDir(options.declarationDir), ...informed.map((at) => `!${NxWorkspace.fileset(at)}`)] };
                             });
 
                             const [workspaceConfigs, installedConfigs] = Array.partition(Array.dedupe(entries.flatMap(Struct.get('chain'))), (at) => Result.liftPredicate(relativize(at), NxWorkspace.isWorkspacePath, () => at));
@@ -171,15 +173,15 @@ const Tsconfig = {
                                 holding,
                                 holding.flatMap((cfg) => cfg.references.flatMap((ref) => Array.fromNullishOr(byPath.get(ref)).map((upstream) => [upstream, cfg] as const))),
                             ).topo();
-                            const commands = (checked.length > 0 ? checked : ordered).map(({ file }): Array.NonEmptyReadonlyArray<string> => {
+                            const commands = (checked.length > 0 ? checked : ordered).map(({ file, state }): Array.NonEmptyReadonlyArray<string> => {
                                 const named = normalizePath(relative(home, file));
-                                return named === TSCONFIG ? ['tsc'] : ['tsc', '-p', named];
+                                return ['tsc', ...(named === TSCONFIG ? [] : ['-p', named]), ...(state === undefined ? [] : ['--tsBuildInfoFile', normalizePath(relative(home, state))])];
                             });
                             return {
                                 sources: Array.dedupe([...workspaceConfigs, ...missing.values().map(relativize).filter(NxWorkspace.isWorkspacePath), ...trackedFiles.flatMap(Struct.get('tracedSources')), posix.join(owner, 'package.json')]).map(escapeGlob),
                                 commands,
                                 outputs: Array.dedupe(placed.flatMap(Struct.get('emitted'))),
-                                informed: Array.dedupe(placed.flatMap(Struct.get('informed'))),
+                                informed: Array.dedupe([...placed, ...checked].flatMap(Struct.get('informed'))),
                                 cleared: Array.dedupe(placed.flatMap(Struct.get('cleared'))),
                                 inputs: Plugin.joinInputs([
                                     'manifest' in namedInputs ? 'manifest' : NxWorkspace.fileset(posix.join(owner, 'package.json')),

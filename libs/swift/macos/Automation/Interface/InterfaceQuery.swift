@@ -386,8 +386,9 @@ extension InterfaceQuery {
             case (true, let refused?, _): .refused(refused)
             case (false, _, _), (true, nil, _): nil
             }
-        let evidence = Dictionary(batch.slots.map { slot in (slot.attribute, slot.observation) }) { first, _ in first }
-            .merging(observedSubrole.map { observation in [.subrole: observation] } ?? [:]) { first, _ in first }
+        let evidence = Dictionary(batch.slots.map { slot in (slot.attribute, slot.observation) }) { first, _ in first }.merging(observedSubrole.map { observation in [.subrole: observation] } ?? [:]) {
+            first, _ in first
+        }
         let incomplete =
             withheld != nil && filters.contains { key in !metadata.contains(key) }
             || evidence.contains { attribute, observation in

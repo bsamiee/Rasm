@@ -73,13 +73,13 @@ public static class Instances {
 
     private static IO<Seq<Guid>> Replaced(RhinoDoc doc, Seq<Guid> instances, Seq<ExplodedPiece> pieces, bool deleteInstances)
         => from ids in pieces.Map(static (piece, index) => (Piece: piece, Index: index)).MapM(item => item.Piece.Piece switch {
-                InstanceObject nestedInstance => IO.lift(() => Conversions.Required(nestedInstance.InstanceDefinition, item.Index).Bind(definition =>
-                    Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index,
-                        item.Piece.Xform * nestedInstance.InstanceXform, item.Piece.Attributes)), item.Index, item.Piece.Instance))),
-                var shape => use(EditStage.Geometry<GeometryBase>().Apply(shape.Geometry, [Step.Transformed<GeometryBase>(item.Piece.Xform)]))
-                    .Bind(copy => ObjectEdits.Add(doc, [new GeometryPair(copy, Some(item.Piece.Attributes))]))
-                    .Bind(added => IO.lift(Conversions.Required(added.Head, item.Index))).Bracket(),
-            })
+            InstanceObject nestedInstance => IO.lift(() => Conversions.Required(nestedInstance.InstanceDefinition, item.Index).Bind(definition =>
+                Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index,
+                    item.Piece.Xform * nestedInstance.InstanceXform, item.Piece.Attributes)), item.Index, item.Piece.Instance))),
+            var shape => use(EditStage.Geometry<GeometryBase>().Apply(shape.Geometry, [Step.Transformed<GeometryBase>(item.Piece.Xform)]))
+                .Bind(copy => ObjectEdits.Add(doc, [new GeometryPair(copy, Some(item.Piece.Attributes))]))
+                .Bind(added => IO.lift(Conversions.Required(added.Head, item.Index))).Bracket(),
+        })
            from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(instances), Prune.Delete).Map(unit)).As()
            select ids;
 

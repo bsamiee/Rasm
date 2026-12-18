@@ -132,7 +132,7 @@ internal sealed record HitMap {
                             from spanned in text.Written.Spans.At(place)
                             from part in spanned.Part
                             select (Layout: layout, Part: part))
-           from bounds in (Sampled.Find(tree.Pane).Bind(shown => shown.Frame(path)) | tree.Frame(path))
+           from bounds in Sampled.Find(tree.Pane).Bind(shown => shown.Frame(path)) | tree.Frame(path)
            select new PartOwner(path, owned.Layout, owned.Part, bounds);
 
     internal Option<PartOwner> EnabledPartAt(Seq<Key> path) => PartAt(path).Filter(static owner => owner.Enabled);

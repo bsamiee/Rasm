@@ -12,7 +12,7 @@ const member = (name: string, dependencies: object, targets: readonly string[] =
 
 const test = Workspace.it
     .extend('rooted', { auto: true }, ({ workspace }) => {
-        vi.stubEnv('COLIMA_HOME', undefined);
+        vi.stubEnv('COLIMA_HOME', join(workspace.root, '.cache/colima'));
         vi.stubEnv('COLIMA_CACHE_HOME', undefined);
         vi.stubEnv('CACHE_DIR', join(workspace.root, '.cache'));
         workspace.write({ 'nx.json': '{}', '.gitignore': '.cache/\n.bin/\n', 'package.json': Formatter.formatJson({ name: 'repository', private: true, workspaces: ['*'] }) });
@@ -31,10 +31,13 @@ describe('a package depending on an engine client', () => {
         { client: 'a client itself', dependencies: { devDependencies: { testcontainers: '12.2.2' } }, starts: ['docker:serve'] },
         { client: 'an installed package that depends on a client', dependencies: { devDependencies: { '@testcontainers/postgresql': '12.2.2' } }, starts: ['docker:serve'] },
         { client: 'no client', dependencies: { devDependencies: { vitest: '5.0.0' } }, starts: [] },
-    ])('starts $starts before its tests and installs for $client', async ({ dependencies: stated, starts }, { workspace, dependencies }) => {
-        const graph = await workspace.write({ 'node_modules/@testcontainers/postgresql/package.json': '{ "name": "@testcontainers/postgresql", "dependencies": { "testcontainers": "12.2.2" } }', ...member('suite', stated) }).graph(docker);
+    ])('starts only a workspace Colima VM before tests and installs for $client', async ({ dependencies: stated, starts }, { workspace, dependencies }) => {
+        const colima = await workspace.write({ 'node_modules/@testcontainers/postgresql/package.json': '{ "name": "@testcontainers/postgresql", "dependencies": { "testcontainers": "12.2.2" } }', ...member('suite', stated) }).graph(docker);
+        vi.stubEnv('COLIMA_HOME', undefined);
+        const system = await workspace.graph(docker);
 
-        expect(['test', 'install'].map((target) => dependencies(graph, 'suite', target))).toStrictEqual([starts, starts]);
+        expect(['test', 'install'].map((target) => dependencies(colima, 'suite', target))).toStrictEqual([starts, starts]);
+        expect(['test', 'install'].map((target) => dependencies(system, 'suite', target))).toStrictEqual([[], []]);
     });
 
     test('starts docker:serve before the tests a root config discovers, declared by no manifest or own config, when its devDependencies reach a client', async ({ workspace, dependencies }) => {
@@ -134,7 +137,6 @@ describe('clean of a workspace Colima', () => {
         { machine: 'running', status: 0, configuration: 'cache', ran: ['colima delete --data --force', 'colima prune --force'] },
     ])('runs $ran on a $machine machine under configuration $configuration, starting none', async ({ status, configuration, ran }, { workspace, dependencies }) => {
         vi.spyOn(console, 'log').mockReturnValue(undefined);
-        vi.stubEnv('COLIMA_HOME', join(workspace.root, '.cache/colima'));
         vi.stubEnv('COLIMA_CACHE_HOME', join(workspace.root, '.cache/downloads'));
         const recorded = join(workspace.root, '.cache/commands');
         const graph = await workspace.write({ '.cache/commands': '' }).graph(docker);

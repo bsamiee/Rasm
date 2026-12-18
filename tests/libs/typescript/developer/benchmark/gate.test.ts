@@ -1,12 +1,12 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
-import { basename, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { execPath } from 'node:process';
 import { BenchGate } from '@rasm/benchmark/gate';
 import { Suite } from '@rasm/benchmark/suite';
 import { Runtime } from '@rasm/nx/runtime';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Effect, MutableRef, Option, Order, Stream, Struct } from 'effect';
+import { Array, Effect, MutableRef, Option, Stream, Struct } from 'effect';
 import { Csv } from 'effect/encoding';
 import { describe, expect, vi } from 'vitest';
 import { suiteOf } from '#/suite-builders';
@@ -50,18 +50,22 @@ describe('benchmark gate', () => {
         expect(Option.map(artifact, Struct.get('benchmarks'))).toStrictEqual(Option.some(measured(1300, 100).benchmarks));
     });
 
-    it('separates prepared merge-base checkouts and leaves no partial checkout after a failed install', async ({ workspace }) => {
+    it('isolates merge-base checkouts and removes them after success or a failed install', async ({ workspace }) => {
         workspace.write({ 'package.txt': 'committed input' }).committed();
         const options = { root: workspace.root, ref: 'HEAD' };
-        const plain = await Runtime(BenchGate.base(options));
         const install = [execPath, '-e', 'require("node:fs").writeFileSync("prepared", "ready")'] as const;
+        const failedInstall = join(workspace.root, 'failed-install');
 
-        await expect(Runtime(BenchGate.base({ ...options, install: [execPath, '-e', 'process.exit(1)'] }))).rejects.toThrow(/exited 1/v);
+        await expect(Runtime(BenchGate.base({ ...options, install: [execPath, '-e', 'require("node:fs").writeFileSync(process.argv[1], process.cwd()); process.exit(1)', failedInstall] }))).rejects.toThrow(/exited 1/v);
 
-        const prepared = await Runtime(BenchGate.base({ ...options, install }));
+        const { plain, prepared, read } = await Runtime(
+            Effect.all({ plain: BenchGate.base(options), prepared: BenchGate.base({ ...options, install }) }).pipe(
+                Effect.map((bases) => ({ ...bases, read: { committed: readFileSync(join(bases.prepared.tree, 'package.txt'), 'utf-8'), prepared: readFileSync(join(bases.prepared.tree, 'prepared'), 'utf-8'), plain: existsSync(join(bases.plain.tree, 'prepared')) } })),
+            ),
+        );
 
-        expect({ sha: prepared.sha, committed: readFileSync(join(prepared.tree, 'package.txt'), 'utf-8'), prepared: readFileSync(join(prepared.tree, 'prepared'), 'utf-8'), plain: existsSync(join(plain.tree, 'prepared')) }).toStrictEqual({ sha: plain.sha, committed: 'committed input', prepared: 'ready', plain: false });
-        expect(readdirSync(join(plain.tree, '..')).toSorted(Order.String)).toStrictEqual([plain.tree, prepared.tree].map((tree) => basename(tree)).toSorted(Order.String));
+        expect({ sha: prepared.sha, ...read }).toStrictEqual({ sha: plain.sha, committed: 'committed input', prepared: 'ready', plain: false });
+        expect([plain.tree, prepared.tree, readFileSync(failedInstall, 'utf-8')].map((tree) => existsSync(dirname(tree)))).toStrictEqual([false, false, false]);
     });
 
     it.for([

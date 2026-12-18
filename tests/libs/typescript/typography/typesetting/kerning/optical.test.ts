@@ -14,11 +14,7 @@ const LOWERCASE = [
     { name: 'o', unicode: 0x6f, advance: 500, left: 50, right: 450, top: 500 },
     { name: 'x', unicode: 0x78, advance: 500, left: 50, right: 450, top: 500 },
 ];
-const REFERENCED = Face.Source.make({
-    data: syntheticFont({
-        glyphs: [...LOWERCASE, { name: 'n', unicode: 0x6e, advance: 500, left: 50, right: 450, top: 500 }, { name: 'H', unicode: 0x48, advance: 750, left: 100, right: 650, top: 750 }, { name: 'O', unicode: 0x4f, advance: 750, left: 100, right: 650, top: 750 }],
-    }),
-});
+const REFERENCED = Face.Source.make({ data: syntheticFont({ glyphs: [...LOWERCASE, { name: 'n', unicode: 0x6e, advance: 500, left: 50, right: 450, top: 500 }, { name: 'H', unicode: 0x48, advance: 750, left: 100, right: 650, top: 750 }, { name: 'O', unicode: 0x4f, advance: 750, left: 100, right: 650, top: 750 }] }) });
 const UNREFERENCED = Face.Source.make({ data: syntheticFont({ glyphs: LOWERCASE }) });
 const PRIOR = { depth: 0.25, scale: 0.5, residual: 0 };
 const FACE_LAYER = Layer.provideMerge(Face.layer(2), Digest.layerWebCrypto);

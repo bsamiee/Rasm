@@ -29,11 +29,15 @@ class CMakeLists extends Data.Class<{ readonly text: string; readonly file: stri
         return this.#tokens.some((token, at, tokens) => token.name !== undefined && names.includes(token.name) && tokens[at + 1]?.opens === true);
     }
 
-    get project() {
+    arguments(name: string) {
         const tokens = this.#tokens;
-        const command = tokens.findIndex((token, at) => token.name === 'project' && tokens[at + 1]?.opens === true);
-        const closes = tokens.findIndex(({ depth }, at) => at > command + 1 && depth === 0);
-        return command === -1 || closes === -1 ? [] : tokens.slice(command + 2, closes).map(({ start, end }) => ({ start, end, value: this.text.slice(start, end) }));
+        return tokens.flatMap((token, command) =>
+            token.name === name && tokens[command + 1]?.opens === true ? Option.toArray(Array.findFirstIndex(tokens, ({ depth }, at) => at > command + 1 && depth === 0)).map((closes) => tokens.slice(command + 2, closes).map(({ start, end }) => ({ start, end, value: this.text.slice(start, end) }))) : [],
+        );
+    }
+
+    get project() {
+        return this.arguments('project')[0] ?? [];
     }
 
     get version() {

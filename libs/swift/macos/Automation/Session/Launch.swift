@@ -118,7 +118,7 @@ extension SessionRegistry {
                     case .failure(let failure)?: emit(.failed(failure: failure))
                     case .success?, nil: ()
                     }
-                    let final: InstanceState? = await created || activate ? session.update() : settled
+                    let final: InstanceState? = await created || activate ? session.update(reconciling: created) : settled
                     switch final != settled ? final : nil {
                     case let refreshed?: emit(.state(state: refreshed))
                     case nil: ()

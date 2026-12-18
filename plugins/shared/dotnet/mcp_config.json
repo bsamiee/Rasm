@@ -1,0 +1,5 @@
+{
+    "mcpServers": {
+        "roslyn-codelens": { "url": "http://127.0.0.1:7492/roslyn-codelens-mcp?DOTNET_GCConserveMemory=5&DOTNET_CLI_TELEMETRY_OPTOUT=1&DOTNET_ROLL_FORWARD=Major", "headers": { "Mcp-Muxer-Directory": "roots" }, "disabledTools": ["load_solution", "unload_solution", "set_active_solution"], "timeoutSeconds": 600 }
+    }
+}

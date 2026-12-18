@@ -124,8 +124,7 @@ public struct EffectDraw: Sendable {
         let palette = (colors.isEmpty ? [.zero] : colors).map { color in SIMD4<Float16>(Self.stored(color, in: context, for: destination.pixelFormat)) }
         let pass = EffectLibrary.pass(
             "image_\(function.name)", textures: [destination, source, texture, coverage],
-            buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(limit?.record ?? Self.whole)],
-            constants: constants)
+            buffers: [.value(frame), .bytes(Array(record), accesses: []), .array(palette), .value(limit?.record ?? Self.whole)], constants: constants)
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(function.name)")
     }
 }

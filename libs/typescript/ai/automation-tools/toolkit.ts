@@ -85,21 +85,23 @@ const AutomationTools = {
         readonly settings?: Flags;
         readonly app: (context: { readonly identifier: string }) => Layer.Layer<never, E, R>;
     }) =>
-        Effect.gen(function* () {
-            const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Launchd;
+        Launchd.use(({ identifier, version, executable, address, descriptors, exitTimeout, preferences }) => {
             const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
-            const { layer: application, ended } = yield* AutomationClient.fromBundle(executable, exitWindow);
-            return yield* Cli.serve({
-                manifest: { description, version, identifier },
-                instructions,
-                settings: [...AutomationTools.settings, ...(settings ?? Array.empty<never>())],
-                address,
-                descriptors,
-                gracefulShutdownTimeout: exitWindow,
-                provider: preferences,
-                app: app({ identifier }).pipe(Layer.provideMerge(application)),
-                ending: ended,
-            });
+            return AutomationClient.fromBundle(executable, exitWindow).pipe(
+                Effect.flatMap((client) =>
+                    Cli.serve({
+                        manifest: { description, version, identifier },
+                        instructions,
+                        settings: [...AutomationTools.settings, ...(settings ?? Array.empty<never>())],
+                        address,
+                        descriptors,
+                        gracefulShutdownTimeout: exitWindow,
+                        provider: preferences,
+                        app: app({ identifier }).pipe(Layer.provideMerge(client.layer)),
+                        ending: client.ended,
+                    }),
+                ),
+            );
         }).pipe(Effect.provide(darwin)),
 };
 

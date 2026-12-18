@@ -33,7 +33,15 @@ it.effect.prop(
         const offsets = breaks.map(({ offset }) => offset);
         assert.deepStrictEqual(
             { offsets, last: Array.last(breaks) },
-            { offsets: Array.dedupe(Array.sort(offsets.filter((offset) => offset > 0), Order.Number)), last: Option.some(Mandatory({ offset: text.length })) },
+            {
+                offsets: Array.dedupe(
+                    Array.sort(
+                        offsets.filter((offset) => offset > 0),
+                        Order.Number,
+                    ),
+                ),
+                last: Option.some(Mandatory({ offset: text.length })),
+            },
         );
     }),
 );
@@ -62,7 +70,12 @@ it.effect.each([
     { text: 'hyphen\u{AD}ation', language: 'en', style: ParagraphStyle.make({ hyphens: 'auto' }), breaks: [Hyphenation({ offset: 7, explicit: true }), Mandatory({ offset: 12 })] },
     { text: 'hyphen\u{AD}ation', language: 'en', style: ParagraphStyle.make({ hyphens: 'manual', lineBreak: { strictness: 'Anywhere', words: 'Normal' } }), breaks: [...Array.range(1, 11).map((offset) => Opportunity({ offset })), Mandatory({ offset: 12 })] },
     { text: 'représentation', language: 'fr', style: ParagraphStyle.make({ hyphens: 'auto' }), breaks: [Hyphenation({ offset: 2, explicit: false }), Hyphenation({ offset: 5, explicit: false }), Hyphenation({ offset: 8, explicit: false }), Hyphenation({ offset: 10, explicit: false }), Mandatory({ offset: 14 })] },
-    { text: 'repre\u{301}sentation', language: 'fr', style: ParagraphStyle.make({ hyphens: 'auto' }), breaks: [Hyphenation({ offset: 2, explicit: false }), Hyphenation({ offset: 6, explicit: false }), Hyphenation({ offset: 9, explicit: false }), Hyphenation({ offset: 11, explicit: false }), Mandatory({ offset: 15 })] },
+    {
+        text: 'repre\u{301}sentation',
+        language: 'fr',
+        style: ParagraphStyle.make({ hyphens: 'auto' }),
+        breaks: [Hyphenation({ offset: 2, explicit: false }), Hyphenation({ offset: 6, explicit: false }), Hyphenation({ offset: 9, explicit: false }), Hyphenation({ offset: 11, explicit: false }), Mandatory({ offset: 15 })],
+    },
 ])(
     'hyphenates $text in language $language under hyphens $style.hyphens, line-break $style.lineBreak.strictness, and word-break $style.lineBreak.words (CSS Text hyphens, TeX hyphenation patterns)',
     Effect.fnUntraced(function* ({ text, language, style, breaks }) {

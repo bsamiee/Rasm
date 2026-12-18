@@ -99,10 +99,7 @@ extension ApplicationSession {
         let mapped = zip(ids, outcomes).map { id, outcome in outcome.map { observation in remap(observation.element, source: observation.handles, to: id) } }
         let owned = zip(requests, mapped).compactMap { request, outcome in request.element.process == instance.process.pid ? outcome : nil }
         let answered = owned.contains { read in read[case: \.success] != nil }
-        switch answered || owned.contains(where: { read in read[case: \.failure]?.reason == .unanswered }) {
-        case true: recordAccessibilityReply(answered, asked: asked)
-        case false: ()
-        }
+        _ = answered || owned.contains(where: { read in read[case: \.failure]?.reason == .unanswered }) ? recordAccessibilityReply(answered, asked: asked) : nil
         return mapped
     }
 
@@ -136,8 +133,7 @@ extension ApplicationSession {
     ) {
         let top: AccessibilityElement.ID = intern(applicationElement)
         let initial = starts.map { start in WalkEntry(id: start.id, parent: nil, reach: start.reach, depth: start.depth) }
-        let walked = try await walkWave(
-            frontier: initial, elements: [:], expanded: [:], stamped: [:], truncated: [], top: top, page: page, preferNewSurfaces: preferNewSurfaces, prioritized: [])
+        let walked = try await walkWave(frontier: initial, elements: [:], expanded: [:], stamped: [:], truncated: [], top: top, page: page, preferNewSurfaces: preferNewSurfaces, prioritized: [])
         reconciliation.walked.merge(Task.isCancelled ? [:] : walked.stamped) { _, latest in latest }
         let headers = Set(walked.elements.keys.filter { id in walked.expanded[id] == nil })
         return (walked.elements, headers, walked.truncated, walked.prioritized)
@@ -243,19 +239,18 @@ extension ApplicationSession {
                     return item.entry.parent != nil && role.map { role in Self.discoveredSurfaceRoles.contains(role) } == true && !known
                 }.map { item, reading in (entry: item.entry, absorbed: reading) } : []
             let nextUnanswered = unanswered + batch.count { result in result[case: \.failure]?.reason.isUnanswered == true }
-            switch discovered.isEmpty {
-            case false:
+            switch discovered.isEmpty ? nil : discovered {
+            case let discovered?:
                 let discoveredIDs = Set(discovered.map(\.entry.id))
                 let parentMap = Dictionary(elements.compactMap { id, node in node.values[.parent]?.element.map { parent in (id, parent) } }) { first, _ in first }
-                let ancestorIDs = Set(
-                    discovered.compactMap(\.entry.parent).flatMap { start in Array(Swift.sequence(first: start) { node in parentMap[node] }.prefix(elements.count + 1)) })
+                let ancestorIDs = Set(discovered.compactMap(\.entry.parent).flatMap { start in Array(Swift.sequence(first: start) { node in parentMap[node] }.prefix(elements.count + 1)) })
                 let kept = elements.filter { id, _ in ancestorIDs.contains(id) }.merging(discovered.compactMap { item in item.absorbed.stored.map { node in (node.id, node) } }) { _, read in read }
                 return try await walkWave(
                     frontier: discovered.flatMap(\.absorbed.next), elements: kept,
                     expanded: Dictionary(discovered.compactMap { item in item.absorbed.depth.map { depth in (item.entry.id, depth) } }) { held, read in max(held, read) },
                     stamped: Dictionary(discovered.map { item in (item.entry.id, asked) }) { _, latest in latest }, truncated: discovered.flatMap(\.absorbed.truncated), top: top, page: page,
                     preferNewSurfaces: false, prioritized: discoveredIDs, unanswered: nextUnanswered)
-            case true:
+            case nil:
                 let reached: [(node: AccessibilityElement, depth: Int?)] = absorbed.compactMap { entry in entry.stored.map { node in (node, entry.depth) } }
                 return try await walkWave(
                     frontier: absorbed.flatMap(\.next), elements: elements.merging(reached.map { entry in (entry.node.id, entry.node) }) { _, read in read },
@@ -287,8 +282,7 @@ extension ApplicationSession {
         let read = AccessibilitySnapshot(
             elements: Array(walked.elements.values), roots: windows.elements + bars, windows: self.windows(blocking: false), documents: Array(openCommandDocuments),
             regular: instance.activationPolicy == .regular, focused: app.values[.focusedUIElement]?.element, truncated: walked.truncated, bars: app.menuBars,
-            listedWindows: app.values[.windows]?.list.map { _ in Set(windows) }, full: effectiveFull,
-            headers: effectiveHeaders, prioritized: !walked.prioritized.isEmpty, runs: runs, page: page)
+            listedWindows: app.values[.windows]?.list.map { _ in Set(windows) }, full: effectiveFull, headers: effectiveHeaders, prioritized: !walked.prioritized.isEmpty, runs: runs, page: page)
         let (described, hosts, _) = read.coverage(within: policy.windowFrameMatchTolerance)
         let remote: [InstanceState.Window] = read.windows.filter { row in row.remote != nil && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }
         let records: [WindowRecord] = remote.isEmpty ? [] : connection.windows()
@@ -330,9 +324,8 @@ extension ApplicationSession {
         ) { first, _ in first }
         let assembled = AccessibilitySnapshot(
             elements: linkedElements, roots: read.roots + unhosted, windows: read.windows, documents: read.documents, regular: read.regular, focused: read.focused,
-            truncated: read.truncated + remoteWalked.truncated, bars: read.bars, listedWindows: read.listedWindows, full: read.full.union(unhosted),
-            headers: read.headers.union(remoteWalked.headers), prioritized: read.prioritized,
-            runs: read.runs, page: read.page, anchors: anchors)
+            truncated: read.truncated + remoteWalked.truncated, bars: read.bars, listedWindows: read.listedWindows, full: read.full.union(unhosted), headers: read.headers.union(remoteWalked.headers),
+            prioritized: read.prioritized, runs: read.runs, page: read.page, anchors: anchors)
         let recognized: [CGWindowID: [RecognizedText]] =
             switch labels {
             case let labels?: try await recognizeText(in: assembled.coverage(within: policy.windowFrameMatchTolerance).drawn.filter(\.popUp).map(\.window.number), labels: labels)
@@ -372,14 +365,14 @@ extension ApplicationSession {
         let partial = Set(contents.filter(\.truncated).compactMap(scope)).union(snapshot.truncated).union(snapshot.headers)
         let complete = snapshot.full.subtracting(partial)
         sequence += fresh.values.contains { container in open[container.ref] != container } ? 1 : 0
+        let listed = snapshot.listedWindows ?? []
         let departed = snapshot.listedWindows.map { listed in reconciliation.listedWindows.subtracting(listed) } ?? []
         let existingWindows = Set(snapshot.windows.map(\.number))
         shut(
             open.values.filter { container in
                 let id = handleStore.located[container.ref]
-                let vanished =
-                    !departed.isDisjoint(with: [id, root(of: container.locator)].compactMap(\.self)) && container.window.map(existingWindows.contains) != true
-                let scoped = scope(container).map(complete.contains) == true
+                let vanished = !departed.isDisjoint(with: [id, root(of: container.locator)].compactMap(\.self)) && container.window.map(existingWindows.contains) != true
+                let scoped = id.map(listed.contains) == true ? id.map(complete.contains) == true : scope(container).map(complete.contains) == true
                 return container.kind != .menu && current[container.ref] == nil && (vanished || scoped)
             })
         reconciliation.listedWindows = snapshot.listedWindows ?? reconciliation.listedWindows

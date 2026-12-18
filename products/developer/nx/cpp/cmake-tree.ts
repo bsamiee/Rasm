@@ -3,13 +3,13 @@ import { basename, delimiter, dirname, isAbsolute, join, posix, resolve } from '
 import process from 'node:process';
 import { parseArgs } from 'node:util';
 import { hashArray } from '@nx/devkit';
-import { FileLock, globWithWorkspaceContext, hashObject } from '@nx/devkit/internal';
-import { CMakeLists } from '@rasm/nx/cmake-lists';
+import { FileLock, hashObject } from '@nx/devkit/internal';
 import { NxError } from '@rasm/nx/errors';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
 import { Array, Cause, Data, Effect, Exit, FileSystem, Function, identity, Match, Option, Order, type PlatformError, Predicate, Record, Result, Schema, SchemaTransformation, String, Struct } from 'effect';
+import { CMakeLists } from '#/cmake-lists';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -137,9 +137,8 @@ const collectStrings = (value: unknown): readonly string[] =>
         Match.when(Predicate.isReadonlyObject, (v) => Record.values(v).flatMap(collectStrings)),
         Match.orElse(Array.empty<string>),
     );
-const envRefs = (text: string) => [...text.matchAll(ENV_REF)].flatMap(({ groups = {} }) => Array.fromNullishOr(groups['name']).map((name) => ({ name, penv: groups['kind'] === 'penv' })));
 const externalEnv = (value: unknown, own: ReadonlySet<string>) => {
-    const refs = collectStrings(value).flatMap(envRefs);
+    const refs = collectStrings(value).flatMap((text) => [...text.matchAll(ENV_REF)].flatMap(({ groups = {} }) => Array.fromNullishOr(groups['name']).map((name) => ({ name, penv: groups['kind'] === 'penv' }))));
     return Array.dedupe(refs.filter((e) => e.penv || !own.has(e.name)).map(Struct.get('name')));
 };
 const presetLineage = (byName: ReadonlyMap<string, PresetEntry>, name: string, visited: ReadonlySet<string> = new Set()): readonly PresetEntry[] => {
@@ -382,10 +381,6 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             return [allocated.union(new Set([name])), { ...w, name }] as const;
         },
     );
-    const includedPenv = Record.values(read)
-        .flatMap(({ include = [] }) => include.flatMap(envRefs))
-        .filter(Struct.get('penv'))
-        .map(Struct.get('name'));
     return {
         read,
         user,
@@ -400,11 +395,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             const effective = mergedEnv('test', test, configure);
             return externalEnv(Record.values(effective).filter(Predicate.isString), new Set(Record.keys(Record.filter(effective, Predicate.isString))));
         },
-        record: (name: string) => {
-            const chain = Array.dedupe(presetLineage(kinds.configure, name));
-            const variables = Array.dedupe([...includedPenv, ...externalEnv(chain.map(Struct.get('preset')), new Set(chain.flatMap(({ preset: { environment = {} } }) => Record.keys(environment))))]).toSorted();
-            return join(records, `${hashArray([tree, name, ...variables.map((each) => `${each}=${process.env[each] ?? ''}`)])}.json`);
-        },
+        record: (name: string) => join(records, `${hashArray([name])}.json`),
         environment: Array.dedupe([...externalEnv(read, new Set()), ...Record.values(OVERLAYS)]),
     };
 });
@@ -469,10 +460,7 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
     return {
         ...located,
         buildType: Option.getOrUndefined(variable('CMAKE_BUILD_TYPE')),
-        cleanDead: Option.filter(variable('CMAKE_GENERATOR'), String.startsWith('Ninja')).pipe(
-            Option.flatMap(() => variable('CMAKE_MAKE_PROGRAM')),
-            Option.map((ninja) => [ninja, '-C', located.folder, '-t', 'cleandead'] as const),
-        ),
+        ninja: Option.filter(variable('CMAKE_GENERATOR'), String.startsWith('Ninja')).pipe(Option.flatMap(() => variable('CMAKE_MAKE_PROGRAM'))),
         installPrefix: variable('CMAKE_INSTALL_PREFIX'),
         source,
         built,
@@ -483,9 +471,9 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
         targets: defined,
         imported,
         byId,
-        staleInputs: Effect.fnUntraced(function* <E>(list: (globs: readonly string[]) => Effect.Effect<readonly (readonly string[])[], E>, contentInputs: readonly string[] = recorded) {
+        staleInputs: Effect.fnUntraced(function* <E>(list: (globs: readonly string[]) => Effect.Effect<readonly (readonly string[])[], E>) {
             const configured = yield* fs.stat(join(located.reply, located.index));
-            const inputs = new Set(contentInputs);
+            const inputs = new Set(graphInputs);
             const listed = globbed.filter(({ glob }) => NxWorkspace.isContained(glob));
             const [held, found] = yield* Effect.all(
                 [
@@ -554,6 +542,7 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tree: string }> {
+    static readonly identity = ['CMAKE_SYSTEM_ENVIRONMENT_ID', 'MACOSX_DEPLOYMENT_TARGET'] as const;
     static readonly PresetStep = Schema.Struct({ configure: Schema.String.annotate({ description: 'Configure preset run first' }), build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }) });
 
     get records() {
@@ -587,7 +576,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
         return Effect.gen({ self: this }, function* () {
             const fs = yield* FileSystem.FileSystem;
             const orphaned = yield* Effect.forEach(
-                yield* NxWorkspace.list(records),
+                (yield* NxWorkspace.list(records)).filter((entry) => entry.endsWith('.json')),
                 (entry) =>
                     NxWorkspace.decodeFile(RecordFile, entry, { root: records }).pipe(
                         Effect.flatMap(({ preset, folder }) =>
@@ -607,30 +596,8 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
         });
     }
 
-    exclusive<A, E, R>(operation: Effect.Effect<A, E, R>, scope?: string) {
-        const path = scope === undefined ? `${this.records}.lock` : `${this.records}-${hashArray([scope])}.lock`;
-        return Effect.acquireRelease(
-            Effect.gen(function* () {
-                yield* FileSystem.FileSystem.use((fs) => fs.makeDirectory(dirname(path), { recursive: true }));
-                const lock = new FileLock(path);
-                yield* Effect.repeat(
-                    Effect.sync(() => lock.tryLock()),
-                    {
-                        until: (held) =>
-                            held ||
-                            Effect.as(
-                                Effect.promise(() => lock.wait()),
-                                false,
-                            ),
-                    },
-                );
-                return lock;
-            }),
-            (lock) => Effect.sync(() => lock.unlock()),
-        ).pipe(Effect.andThen(operation), Effect.scoped);
-    }
-
-    configure(root: string, preset: string, words: readonly string[]) {
+    configure(preset: string, requested?: readonly string[]) {
+        const words = requested ?? [];
         const { workspaceRoot, tree, presets } = this;
         const cwd = join(workspaceRoot, tree);
         return Effect.gen({ self: this }, function* () {
@@ -642,20 +609,25 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 cwd,
                 Option.getOrElse(cliBuildDir, () => configuration.binaryDir(preset)),
             );
-            const stamp =
-                words.length === 0 ? hashArray([record, hashObject(configuration.read), ...Array.dedupe([...configuration.environment, 'CMAKE_SYSTEM_ENVIRONMENT_ID', 'CC', 'CXX', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'VCPKG_BINARY_SOURCES']).map((name) => `${name}=${process.env[name] ?? ''}`)]) : undefined;
-            const prepared = yield* stamp === undefined
+            const path = join(binaryDir, '.cmake', CLIENT, 'build.lock');
+            yield* fs.makeDirectory(dirname(path), { recursive: true });
+            const lock = new FileLock(path);
+            yield* Effect.uninterruptibleMask((restore) =>
+                Effect.sync(() => lock.tryLock()).pipe(
+                    Effect.tap((held) => (held ? Effect.void : restore(Effect.promise(() => lock.wait())))),
+                    Effect.repeat({ until: (held) => held }),
+                    Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
+                ),
+            );
+            const stamp = words.length === 0 ? hashArray([record, hashObject(configuration.read), ...Array.dedupe([...configuration.environment, ...CMakeTree.identity, 'CC', 'CXX', 'SDKROOT', 'DEVELOPER_DIR', 'TOOLCHAINS', 'VCPKG_BINARY_SOURCES']).map((name) => `${name}=${process.env[name] ?? ''}`)]) : undefined;
+            const prepared = yield* requested !== undefined || stamp === undefined
                 ? Effect.succeedNone
                 : NxWorkspace.decodeFile(RecordFile, record).pipe(
                       Effect.filterOrFail((e) => e.stamp === stamp && e.rejected !== true),
                       Effect.flatMap(() => this.reply(record).pipe(Effect.filterOrFail((latest) => latest.failed === undefined))),
-                      Effect.tap(({ staleInputs }) =>
-                          Effect.filterOrFail(
-                              staleInputs((patterns) => Effect.forEach(patterns, (q) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, [q])))),
-                              Array.isReadonlyArrayEmpty,
-                          ),
+                      Effect.tap(({ folder, manifest, ninja }) =>
+                          Effect.forEach([join(folder, 'CMakeCache.txt'), join(folder, 'CMakeFiles'), ...Option.toArray(ninja).map(() => join(folder, 'build.ninja')), ...Option.toArray(manifest).map(({ installed }) => resolve(workspaceRoot, installed))], (p) => fs.access(p), { discard: true }),
                       ),
-                      Effect.tap(({ folder, manifest }) => Effect.forEach([join(folder, 'CMakeCache.txt'), join(folder, 'CMakeFiles'), ...Option.toArray(manifest).map(({ installed }) => resolve(workspaceRoot, installed))], (p) => fs.access(p), { discard: true })),
                       Effect.option,
                   );
             const writeRecord = Effect.fnUntraced(function* (entry: typeof RecordFile.Type) {
@@ -664,9 +636,25 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                 yield* fs.writeFileString(`${record}.tmp`, encoded);
                 yield* fs.rename(`${record}.tmp`, record);
             });
+            const regenerated = this.reply(record).pipe(
+                Effect.tap(({ ninja, folder }) =>
+                    ninja.pipe(
+                        Option.map((program) => run([program, '-C', folder, '-t', 'cleandead'], { cwd, stdout: 'inherit', stderr: 'inherit' })),
+                        Effect.transposeOption,
+                    ),
+                ),
+            );
             const { folder, projects, targets, tidy, installPrefix } = yield* Option.match(prepared, {
-                onSome: Effect.succeed,
-                onNone: Effect.fnUntraced({ self: this }, function* () {
+                onSome: (previous) =>
+                    Option.match(previous.ninja, {
+                        onNone: () => Effect.succeed(previous),
+                        onSome: (program) =>
+                            run([program, '-C', previous.folder, 'build.ninja'], { cwd }).pipe(
+                                Effect.andThen(locate(record)),
+                                Effect.flatMap(({ index }) => (index === previous.index ? Effect.succeed(previous) : regenerated)),
+                            ),
+                    }),
+                onNone: Effect.fnUntraced(function* () {
                     const queryDir = join(binaryDir, '.cmake/api/v1/query', CLIENT);
                     yield* fs.makeDirectory(queryDir, { recursive: true });
                     yield* Effect.forEach(KINDS, (kind) => fs.writeFileString(join(queryDir, kind), ''), { ...UNBOUNDED, discard: true });
@@ -679,23 +667,23 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
                             ),
                         ),
                     );
-                    const configured = yield* this.reply(record);
-                    yield* configured.cleanDead.pipe(
-                        Option.map((argv) => run(argv, { cwd, stdout: 'inherit', stderr: 'inherit' })),
-                        Effect.transposeOption,
-                    );
-                    return configured;
+                    return yield* regenerated;
                 }),
             });
-            const own = targets.filter((t) => t.root === root && t.abstract !== true);
-            const languages = new Set(own.flatMap(({ compileGroups = [] }) => compileGroups.map(Struct.get('language'))));
-            const members = Array.dedupe([...own.flatMap((t) => Array.fromNullishOr(t.paths?.build)).map((at) => resolve(folder, at)), ...projects.filter((p) => p.root === root).map(({ directory }) => resolve(workspaceRoot, directory))]);
-            const ownNames = Array.dedupe(own.map(Struct.get('name')));
             return {
                 installPrefix,
-                fixesDirs: Array.dedupe(tidy.filter(({ fixesDir, language }) => fixesDir !== undefined && (languages.size === 0 || languages.has(language))).flatMap(({ fixesDir = '' }) => (isAbsolute(fixesDir) ? [fixesDir] : members.map((dir) => resolve(dir, fixesDir))))),
-                build: (held: readonly string[], forwarded: readonly string[]) =>
-                    Array.isReadonlyArrayNonEmpty(ownNames) ? run(['cmake', '--build', ...held, '--target', ...ownNames, ...forwarded], { cwd, stdout: 'inherit', stderr: 'inherit' }) : Effect.fail(new Cause.NoSuchElementError(`${folder}: configure adds no target of ${root}`)),
+                member: (root: string) => {
+                    const declared = targets.filter((t) => t.root === root);
+                    const own = declared.filter((t) => t.abstract !== true);
+                    const languages = new Set(own.flatMap(({ compileGroups = [] }) => compileGroups.map(Struct.get('language'))));
+                    const members = Array.dedupe([...own.flatMap((t) => Array.fromNullishOr(t.paths?.build)).map((at) => resolve(folder, at)), ...projects.filter((p) => p.root === root).map(({ directory }) => resolve(workspaceRoot, directory))]);
+                    return {
+                        buildless: own.length === 0 && projects.some((project) => project.root === root),
+                        targets: Result.liftPredicate(Array.dedupe(own.map(Struct.get('name'))), Array.isReadonlyArrayNonEmpty<string>, () => new Cause.NoSuchElementError(`${folder}: configure adds no target of ${root}`)),
+                        fixesDirs: Array.dedupe(tidy.filter(({ fixesDir, language }) => fixesDir !== undefined && (languages.size === 0 || languages.has(language))).flatMap(({ fixesDir = '' }) => (isAbsolute(fixesDir) ? [fixesDir] : members.map((dir) => resolve(dir, fixesDir))))),
+                    };
+                },
+                build: (held: readonly string[], names: Array.NonEmptyReadonlyArray<string>, forwarded: readonly string[]) => run(['cmake', '--build', ...held, '--target', ...names, ...forwarded], { cwd, stdout: 'inherit', stderr: 'inherit' }),
             };
         });
     }

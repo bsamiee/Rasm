@@ -536,9 +536,7 @@ auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board, std:
             return Priced{.cost = option.cost + price(option.anchor.box), .option = index};
         }),
             {},
-            [&](const Priced& option) {
-                return std::pair{!candidate.stands && option.cost > budget, option.cost - (candidate.chosen == option.option ? settled : 0.0)};
-            });
+            [&](const Priced& option) { return std::pair{!candidate.stands && option.cost > budget, option.cost - (candidate.chosen == option.option ? settled : 0.0)}; });
     };
     const auto place = [&](Candidate& candidate) {
         const bool stands = candidate.stands;

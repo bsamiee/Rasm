@@ -15,7 +15,7 @@ const runBenchmarks = <const Name extends string, const Mode extends string, E, 
     ecosystem,
     modes,
     suites,
-    install = ['pnpm', 'install', '--frozen-lockfile', '--offline'],
+    install,
 }: {
     readonly project: string;
     readonly ecosystem: string;
@@ -42,7 +42,11 @@ const runBenchmarks = <const Name extends string, const Mode extends string, E, 
             const artifacts = join(root, '.artifacts/bench', ecosystem);
             yield* paired && role !== 'gated' ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'a paired --base-ref run takes a gated mode' }, mode)) : Effect.void;
             const staged = yield* baseRef.pipe(
-                Option.map((ref) => BenchGate.base({ root, ref, install })),
+                Option.map(
+                    Effect.fnUntraced(function* (ref: string) {
+                        return yield* BenchGate.base({ root, ref, install: install ?? (yield* BenchGate.pnpmInstall(root)) });
+                    }),
+                ),
                 Effect.transposeOption,
             );
             yield* Effect.validate(
@@ -67,7 +71,7 @@ const runBenchmarks = <const Name extends string, const Mode extends string, E, 
                 }),
                 { discard: true },
             ).pipe(Effect.catch(flow(Array.map(Cause.makeFailReason), Cause.fromReasons, Effect.failCause)));
-        }),
+        }, Effect.scoped),
     ).pipe(Command.withDescription('Measure benchmark suites against their committed baselines or a Git ref'), Command.run({ version: '0.1.0' }));
 };
 

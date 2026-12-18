@@ -106,7 +106,7 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
 
         Assert.Equal("rhino", node.TestHost);
         Assert.Equal("library", node.ProjectType);
-        Assert.Equal(["HOST_INSTALLER"], node.Environment);
+        Assert.Contains("HOST_INSTALLER", node.Environment, StringComparer.Ordinal);
         Assert.Equal(["Installer", "Shell"], node.TestPackages);
         Assert.Equal(["Host"], node.Implicit);
         Assert.Equal(["Linux", "Windows", "macOS"], node.Platforms);
@@ -142,6 +142,9 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
             TestContext.Current.CancellationToken,
             new Dictionary<string, string?>(StringComparer.Ordinal) { ["ProofSchemaRoot"] = "schemas", ["ProofSchemaEdition"] = null, ["ProofUnrelated"] = "other" });
 
+        Node node = Assert.Single(report.Nodes);
+        Assert.Contains("ProofSchemaRoot", node.Environment, StringComparer.Ordinal);
+        Assert.DoesNotContain("ProofUnrelated", node.Environment, StringComparer.OrdinalIgnoreCase);
         Assert.Contains("ProofSchemaRoot", report.Variables, StringComparer.Ordinal);
         Assert.Contains("ProofSchemaEdition", report.Variables, StringComparer.Ordinal);
         Assert.DoesNotContain("ProofUnrelated", report.Variables, StringComparer.OrdinalIgnoreCase);

@@ -37,7 +37,6 @@ harness = false
 [dev-dependencies]
 arrow        = { workspace = true }
 bytes        = { workspace = true }
-criterion    = { workspace = true }
 futures      = { workspace = true }
 gungraun     = { workspace = true }
 itertools    = { workspace = true }

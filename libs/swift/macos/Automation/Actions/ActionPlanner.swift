@@ -2,6 +2,7 @@ internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
+internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import CoreGraphics
 internal import Desktop
@@ -20,9 +21,12 @@ extension ActionStep {
     fileprivate struct Planner {
         // --- [CONTEXT]
 
+        private static let windowChromeSubroles: Set<NSAccessibility.Subrole> = [.closeButton, .minimizeButton, .zoomButton, .fullScreenButton]
+
         let step: ActionStep
         let element: AXUIElement
         let read: AccessibilityElement
+        let handles: [AXUIElement]
         let session: ApplicationSession
         let presented: Bool
         let policy: ActionPolicy
@@ -37,6 +41,7 @@ extension ActionStep {
         var masked: Bool { read.subrole == .secureTextField }
         var emptyAllowsNewline: Bool { read.role == .textArea || asyncValueWrite }
         var asyncValueWrite: Bool { read.values[.chromeAXNodeId] != nil || read.values[.domIdentifier] != nil || element.isRemoteWebContent }
+        var nonAtomicEditable: Bool { read.values[.chromeAXNodeId] != nil && read.values[.editableAncestor] != nil && (!read.children.isEmpty || (read.role != .textField && read.role != .textArea)) }
         var attribute: NSAccessibility.Attribute { read.role == .row ? .selected : .value }
         var shown: AttributeValue.Scalar? { read.values[attribute]?.scalar }
         var increment: Double? { read.values[.valueIncrement]?.number.flatMap { increment in increment > 0 ? increment : nil } }
@@ -45,7 +50,7 @@ extension ActionStep {
 
         var receiving: InputRoute {
             get throws(AutomationError) {
-                switch element.drawingWindow(using: session.connection.windows()) {
+                switch try element.inputWindow(using: session.connection.windows(), fallback: located) {
                 case let number?: .window(number: number)
                 case nil: throw .init(.absent)
                 }
@@ -53,24 +58,26 @@ extension ActionStep {
         }
 
         func click() throws(AutomationError) -> ExecutionPlan {
-            let revealed: ActionStep.Sample? =
-                switch sample {
-                case let sample?: sample
-                case nil:
-                    switch try element.offers(.scrollToVisibleAction) ? element.performAction(.scrollToVisibleAction) : nil {
-                    case .success?: ActionStep.Sample.aimed(within: element.frame, at: element.attributeBatch([.activationPoint]).values[.activationPoint]?.point)
-                    case .some, nil: nil
-                    }
+            let revealed: ActionStep.Sample?
+            switch sample {
+            case let sample?: revealed = sample
+            case nil:
+                switch try element.offers(.scrollToVisibleAction) ? element.performAction(.scrollToVisibleAction) : nil {
+                case .success?:
+                    let batch = element.attributeBatch([.activationPoint, .position, .size])
+                    revealed = ActionStep.Sample.aimed(within: batch.values.frame, at: batch.values[.activationPoint]?.point)
+                case .some, nil: revealed = nil
                 }
-            return switch (revealed, located ?? element.drawingWindow(using: session.connection.windows())) {
+            }
+            return switch (revealed, try element.inputWindow(using: session.connection.windows(), fallback: located)) {
             case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), at: [sample])], readBack: .change)
             case (nil, _), (.some, nil): throw .init(.absent)
             }
         }
 
-        func opened<Value>(_ target: AXUIElement, by action: NSAccessibility.Action, then: () throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
+        func opened<Value>(_ target: AXUIElement, by action: NSAccessibility.Action, then: () async throws(AutomationError) -> Value) async throws(AutomationError) -> Value {
             switch try await session.press(target, action: action) {
-            case .success: try then()
+            case .success: try await then()
             case let refused: throw .init(refused, process: target.process, call: .action)
             }
         }
@@ -92,7 +99,7 @@ extension ActionStep {
             case .attributeUnsupported, .notImplemented, nil:
                 switch try click() {
                 case .posting(let route, let clicked, _): Planned(window: located, plan: .posting(route: route, inputs: clicked + typed, readBack: readBack), tried: tried, focusRef: step.action.ref)
-                case .proven, .answered, .opening: throw .init(.refused)
+                case .proven, .answered, .pressing, .opening: throw .init(.refused)
                 }
             case let refused?: throw .init(refused, process: element.process, call: .action)
             }
@@ -101,9 +108,22 @@ extension ActionStep {
         // --- [PRESSING]
 
         func press(_ action: NSAccessibility.Action) async throws(AutomationError) -> Planned {
-            let pressable: [AXUIElement] =
-                try !presented && accessible && action == .press && !read.actions.contains(.press) && read.role != .row
-                ? element.elements(.children).filter { child throws(AutomationError) in try child.offers(.press) } : []
+            let children: [AXUIElement] = !presented && accessible && action == .press && !read.actions.contains(.press) && read.role != .row ? read.children.map { id in handles[id.rawValue] } : []
+            let checks =
+                children.isEmpty
+                ? []
+                : await session.axWorkers.accessBatch(of: children) { target throws(WindowServerError) -> Bool in
+                    let listed = target.actions()
+                    return try listed.answer.answered(listed.actions, process: target.process)?.contains(.press) == true
+                }
+            let pressable: [AXUIElement] = try zip(children, checks).map { child, outcome throws(AutomationError) -> AXUIElement? in
+                switch outcome {
+                case .success(true): child
+                case .success(false): nil
+                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: nil
+                case .failure(let failure): throw AutomationError(failure)
+                }
+            }.compactMap(\.self)
             return switch (action, from, pressable.count) {
             case _ where presented: planned(.proven(.change))
             case (_, _, 1): try await delegated(to: pressable[0])
@@ -121,7 +141,7 @@ extension ActionStep {
             let inner = try await step.plan(on: child, in: session, presented: presented, policy: policy)
             return switch inner.plan {
             case .opening(let opening): Planned(window: inner.window ?? located, plan: try await opened(child, by: opening) { () -> ExecutionPlan in .answered(.change) })
-            case .proven, .answered, .posting: inner
+            case .proven, .answered, .pressing, .posting: inner
             }
         }
 
@@ -134,7 +154,10 @@ extension ActionStep {
                     case .success: selecting.filter(names.names.contains)
                     case let refused: throw ancestor.failure(refused)
                     }
-                return try listed.isEmpty ? nil : (element: ancestor, attribute: zip(listed, listed.map(ancestor.settable)).first { _, settable in settable }?.0)
+                let writable: NSAccessibility.Attribute? = try listed.lazy.map { attribute in Result { () throws(AutomationError) in try ancestor.settable(attribute) ? attribute : nil } }.first {
+                    outcome in outcome != .success(nil)
+                }.flatMap { outcome throws(AutomationError) in try outcome.get() }
+                return listed.isEmpty ? nil : (element: ancestor, attribute: writable)
             }
             let failure: AutomationError? =
                 switch owner {
@@ -155,23 +178,31 @@ extension ActionStep {
         }
 
         func perform(_ action: NSAccessibility.Action) async throws(AutomationError) -> Planned {
-            let answer = try await session.press(element, action: action)
-            let pressing: AXUIElement? =
-                try answer == .actionUnsupported && action == .press
-                ? ActionStep.nearest(along: element.parentChain.dropFirst()) { ancestor throws(AutomationError) -> AXUIElement?? in
-                    switch ancestor.role {
-                    case .some(.window), .some(.application), .some(.webAreaRole): .some(nil)
-                    case _ where try ancestor.offers(.press): .some(ancestor)
-                    case .some, nil: nil
-                    }
-                }.flatMap(\.self) : nil
-            return switch (answer, action, pressing) {
-            case (.success, _, _): planned(.proven(changed(by: action) ? .value : .accepted))
-            case (.actionUnsupported, .press, let ancestor?):
-                try await acknowledged(session.press(ancestor, action: .press), by: ancestor, after: [.accessibility(.init(answer, process: element.process, call: .action))])
-            case (.actionUnsupported, .press, nil): planned(try click(), [.accessibility(.init(answer, process: element.process, call: .action))])
-            case (.actionUnsupported, _, _): try await namedAction(after: action)
-            case (let result, _, _): try acknowledged(result, by: element)
+            let expectation = PressExpectation(checkMark: read.role == .menuItem, beforeMark: read.text(.menuItemMarkChar), beforeValue: read.values[.value]?.scalar)
+            let deferred: ExecutionPlan? =
+                action == .press && read.actions.contains(.press) && (read.role == .menuItem || read.subrole.map(Self.windowChromeSubroles.contains) == true)
+                ? .pressing(element: AXElementHandle(element), action: action, readBack: nil, expectation: expectation) : nil
+            switch deferred {
+            case let plan?: return planned(plan)
+            case nil:
+                let answer = try await session.press(element, action: action)
+                let pressing: AXUIElement? =
+                    try answer == .actionUnsupported && action == .press
+                    ? ActionStep.nearest(along: element.parentChain.dropFirst()) { ancestor throws(AutomationError) -> AXUIElement?? in
+                        switch ancestor.role {
+                        case .some(.window), .some(.application), .some(.webAreaRole): .some(nil)
+                        case _ where try ancestor.offers(.press): .some(ancestor)
+                        case .some, nil: nil
+                        }
+                    }.flatMap(\.self) : nil
+                return switch (answer, action, pressing) {
+                case (.success, _, _): planned(.proven(element.changed(by: action, expectation: expectation) ? .value : .accepted))
+                case (.actionUnsupported, .press, let ancestor?):
+                    try await acknowledged(session.press(ancestor, action: .press), by: ancestor, after: [.accessibility(.init(answer, process: element.process, call: .action))])
+                case (.actionUnsupported, .press, nil): planned(try click(), [.accessibility(.init(answer, process: element.process, call: .action))])
+                case (.actionUnsupported, _, _): try await namedAction(after: action)
+                case (let result, _, _): try acknowledged(result, by: element)
+                }
             }
         }
 
@@ -185,14 +216,6 @@ extension ActionStep {
                 default: throw failure
                 }
             }
-        }
-
-        private func changed(by action: NSAccessibility.Action) -> Bool {
-            let mark: (answer: AXError, value: AttributeValue?)? = action == .press && read.role == .menuItem ? element.value(.menuItemMarkChar) : nil
-            let shown: (answer: AXError, value: AttributeValue?)? = action == .press && read.values[.value] != nil ? element.value(.value) : nil
-            let marked = mark.map { mark in (mark.answer == .success || mark.answer == .noValue) && mark.value?.text.flatMap { text in text.isEmpty ? nil : text } != read.text(.menuItemMarkChar) }
-            let valued = shown.map { shown in shown.answer == .success && shown.value?.scalar != read.values[.value]?.scalar }
-            return marked == true || valued == true
         }
 
         private func namedAction(after requested: NSAccessibility.Action) async throws(AutomationError) -> Planned {
@@ -217,8 +240,8 @@ extension ActionStep {
                 case .date: try target.text.map { text throws(AutomationError) -> AttributeValue.Scalar in .date(try AutomationError.foundation { try Date(text, strategy: .iso8601) }) } ?? target
                 case .text, .rect, nil: target
                 }
-            let settable = try accessible ? element.settable(attribute) : false
-            let menus = try accessible && !settable && target.text != nil ? element.menus(maxDepth: policy.menuDepth) : []
+            let settable = try accessible && !(nonAtomicEditable && target.text != nil) ? element.settable(attribute) : false
+            let menus = try await accessible && !settable && target.text != nil ? element.menus(maxDepth: policy.menuDepth, using: session.axWorkers) : []
             let opening: NSAccessibility.Action? =
                 switch read.role {
                 case _ where read.actions.contains(.showMenu): .showMenu
@@ -231,7 +254,7 @@ extension ActionStep {
                 throw .init(.unmatched(SearchError(subject: "value", query: value.description, candidates: allowed.map(\.description))))
             case (.bool, let held?, _, _) where held.states(value): planned(.proven(.unchanged))
             case _ where settable:
-                switch try written(value) {
+                switch try await written(value) {
                 case nil: planned(.proven(.value))
                 case let failure? where asyncValueWrite && stepping == nil && failure.reason.is(\.readBack):
                     planned(.answered(.value(attribute: attribute, before: shown, after: value, masked: masked)))
@@ -250,7 +273,7 @@ extension ActionStep {
             }
         }
 
-        func written(_ value: AttributeValue.Scalar) throws(AutomationError) -> AutomationError? {
+        func written(_ value: AttributeValue.Scalar) async throws(AutomationError) -> AutomationError? {
             let answer: AXError =
                 switch value.accessibility {
                 case let boxed?: element.writeAttribute(attribute, value: boxed)
@@ -259,7 +282,8 @@ extension ActionStep {
             let after = try answer == .success ? element.value(attribute)?.scalar : nil
             let tokenized: Bool =
                 switch (answer, after, value) {
-                case (.success, .text(let shown)?, .text(let goal)) where !goal.isEmpty && shown.contains("\u{FFFC}"): try tokens().contains { token in token.localizedCaseInsensitiveContains(goal) }
+                case (.success, .text(let shown)?, .text(let goal)) where !goal.isEmpty && shown.contains("\u{FFFC}"):
+                    try await tokens().contains { token in token.localizedCaseInsensitiveContains(goal) }
                 default: false
                 }
             return switch (answer, after, tokenized) {
@@ -270,27 +294,49 @@ extension ActionStep {
             }
         }
 
-        private func tokens() throws(AutomationError) -> [String] {
+        private func tokens() async throws(AutomationError) -> [String] {
             let children: [AXUIElement] = try element.elements(.children)
-            let nested: [AXUIElement] = Array(try children.map { child throws(AutomationError) -> [AXUIElement] in try child.elements(.children) }.joined())
-            return (children + nested).flatMap { token in
-                let values = token.attributeBatch([.title, .value, .description]).values
-                return [values[.title]?.text, values[.value]?.text, values[.description]?.text].compactMap(\.self)
+            let childReads = children.isEmpty ? [] : await session.axWorkers.readAttributes(of: children, attributes: [.children, .title, .value, .description])
+            let decoded: [(labels: [String], nested: [AXUIElement])] = try childReads.map { outcome throws(AutomationError) in
+                switch outcome {
+                case .success(let read):
+                    (
+                        labels: [read.values[.title]?.text, read.values[.value]?.text, read.values[.description]?.text].compactMap(\.self),
+                        nested: (read.values[.children]?.elements ?? []).map { id in read.handles[id.rawValue] }
+                    )
+                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: ([], [])
+                case .failure(let failure): throw AutomationError(failure)
+                }
             }
+            let nested = decoded.flatMap(\.nested)
+            let nestedReads = nested.isEmpty ? [] : await session.axWorkers.readAttributes(of: nested, attributes: [.title, .value, .description])
+            let nestedLabels: [String] = Array(
+                try nestedReads.map { outcome throws(AutomationError) -> [String] in
+                    switch outcome {
+                    case .success(let read): [read.values[.title]?.text, read.values[.value]?.text, read.values[.description]?.text].compactMap(\.self)
+                    case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: []
+                    case .failure(let failure): throw AutomationError(failure)
+                    }
+                }.joined())
+            return decoded.flatMap(\.labels) + nestedLabels
         }
 
         func entered(_ value: AttributeValue.Scalar, as target: AttributeValue.Scalar, at ref: Int, after tried: [StepOutcome.Attempt]) async throws(AutomationError) -> Planned {
             let commit: [Input] = read.role == .textArea || read.values[.chromeAXNodeId] != nil || read.values[.domIdentifier] != nil ? [] : [Input(.key(.special(.return)))]
-            return switch (target.text, value) {
+            switch (target.text, value) {
             case (let text?, _):
-                try aim(
-                    [Input(.key(.character("a")), modifiers: [.command]), Input(entering: text)] + commit, readBack: .value(attribute: attribute, before: shown, after: target, masked: masked),
-                    tried: tried)
+                let current: AttributeValue.Scalar? =
+                    switch (nonAtomicEditable, shown) {
+                    case (true, nil), (true, .text("")): try element.markedText().map(AttributeValue.Scalar.text) ?? shown
+                    default: shown
+                    }
+                let clear: [Input] = current.map { current in current.states(.text(""), emptyAllowsNewline: emptyAllowsNewline) } == true ? [] : [Input(.key(.character("a")), modifiers: [.command])]
+                return try aim(clear + [Input(entering: text)] + commit, readBack: .value(attribute: attribute, before: current, after: target, masked: masked), tried: tried)
             case (nil, .bool):
                 switch try await ActionStep(action: .press(ref: ref, action: .press), from: step.from).plan(on: element, in: session, presented: presented, policy: policy).reading(
                     .value(attribute: attribute, before: shown, after: value), after: tried)
                 {
-                case let planned?: planned
+                case let planned?: return planned
                 case nil: throw .init(.readBack(shown))
                 }
             case (nil, .number), (nil, .text), (nil, .date), (nil, .rect): throw tried.last?.failure ?? .init(.readBack(shown))
@@ -327,16 +373,22 @@ extension ActionStep {
         // --- [MENUS]
 
         func choose(_ item: String, listing menus: [AXUIElement], opening action: NSAccessibility.Action?) async throws(AutomationError) -> Planned {
-            let listed = try menus.items()
+            let listed = try await menus.items(using: session.axWorkers)
             return switch listed.isEmpty && !presented ? action : nil {
             case let opening? where opening == .showMenu || read.opensPopup: planned(.opening(action: opening))
-            case let opening?: try await pick(item, among: listed, revealed: opened(element, by: opening) { () throws(AutomationError) in try element.menus(maxDepth: policy.menuDepth) })
-            case nil: try pick(item, among: listed, revealed: nil)
+            case let opening?:
+                try await pick(
+                    item, among: listed, revealed: opened(element, by: opening) { () async throws(AutomationError) in try await element.menus(maxDepth: policy.menuDepth, using: session.axWorkers) })
+            case nil: try await pick(item, among: listed, revealed: nil)
             }
         }
 
-        func pick(_ item: String, among listed: [(element: AXUIElement, label: String?)], revealed: [AXUIElement]?) throws(AutomationError) -> Planned {
-            let entries = try revealed?.items() ?? listed
+        func pick(_ item: String, among listed: [(element: AXUIElement, label: String?)], revealed: [AXUIElement]?) async throws(AutomationError) -> Planned {
+            let entries: [(element: AXUIElement, label: String?)] =
+                switch revealed {
+                case let revealed?: try await revealed.items(using: session.axWorkers)
+                case nil: listed
+                }
             let matches = entries.filter { entry in entry.label == item }.map(\.element)
             return switch (matches.count, matches.first, entries.isEmpty) {
             case (1, let match?, _):
@@ -346,14 +398,21 @@ extension ActionStep {
                 case (let refused, _): throw .init(refused, process: match.process, call: .action)
                 }
             case (_, _, false): throw unlisted(item, cancelling: revealed ?? [], among: entries.compactMap(\.label))
-            case (_, _, true): try navigate(to: item, cancelling: revealed.map { _ in [element] } ?? [])
+            case (_, _, true): try await navigate(to: item, cancelling: revealed.map { _ in [element] } ?? [])
             }
         }
 
-        func navigate(to item: String, cancelling menus: [AXUIElement]) throws(AutomationError) -> Planned {
-            let owned = try [element].items().filter { entry in entry.label != nil }
-            let selected: [AXUIElement] = try element.elements(.selectedChildren)
-            let value: AttributeValue? = try element.value(.value)
+        func navigate(to item: String, cancelling menus: [AXUIElement]) async throws(AutomationError) -> Planned {
+            let owned = try await [element].items(using: session.axWorkers).filter { entry in entry.label != nil }
+            let state = element.attributeBatch([.selectedChildren, .value])
+            let stateValues: [NSAccessibility.Attribute: AttributeValue] =
+                switch state.answer {
+                case .success: state.values
+                case let refused where refused.isAbsent: [:]
+                case let refused: throw element.failure(refused)
+                }
+            let selected: [AXUIElement] = (stateValues[.selectedChildren]?.elements ?? []).map { id in state.handles[id.rawValue] }
+            let value: AttributeValue? = stateValues[.value]
             let current = owned.firstIndex(where: { entry in selected.contains(entry.element) }) ?? owned.firstIndex(where: { entry in entry.label == value?.text })
             let targets = owned.indices.filter { index in owned[index].label == item }
             return switch (current, targets.count == 1 ? targets.first : nil) {
@@ -468,8 +527,14 @@ extension ActionStep {
 extension ActionStep {
     // --- [PLANNING]
 
+    private static let planRequest = AXElementRequest(
+        attributes: [
+            .role, .subrole, .position, .size, .activationPoint, .window, .enabled, .chromeAXNodeId, .domIdentifier, .editableAncestor, .hasPopup, .value, .selected, .valueIncrement, .allowedValues,
+            .selectedTextRange, .selectedText, .menuItemMarkChar, .children
+        ], includeActions: true, includeSettableValue: true, includeRowCount: false, includeWindowID: true)
+
     func plan(on element: AXUIElement, in session: ApplicationSession, presented: Bool, policy: ActionPolicy) async throws(AutomationError) -> Planned {
-        let (read, handles) = try element.element()
+        let (read, handles) = try element.element(requesting: Self.planRequest)
         let window = read.values[.window]?.element.map { id in handles[id.rawValue] }
         let modal = await session.modalWindow(for: action.ref)
         let named = modal ?? read.window ?? element.drawingWindowID ?? window?.drawingWindowID
@@ -482,7 +547,8 @@ extension ActionStep {
                 }
             case (.some, _, _), (nil, nil, _), (nil, .some, nil): nil
             }
-        let planner = Planner(step: self, element: element, read: read, session: session, presented: presented, policy: policy, sample: sample, located: named ?? drawn?.number, drawn: drawn)
+        let planner = Planner(
+            step: self, element: element, read: read, handles: handles, session: session, presented: presented, policy: policy, sample: sample, located: named ?? drawn?.number, drawn: drawn)
         return switch (action, read.secured, read.disabled) {
         case (.set, let reason?, _), (.select, let reason?, _), (.replace, let reason?, _), (.input, let reason?, _), (.arrange, let reason?, _), (.press, _, let reason?), (.set, _, let reason?),
             (.select, _, let reason?), (.replace, _, let reason?):
@@ -501,6 +567,9 @@ extension ActionStep {
 extension ApplicationSession {
     // --- [SESSION_PLANNING]
 
+    private static let placeRequest = AXElementRequest(
+        attributes: [.role, .subrole, .enabled, .position, .size], includeActions: false, includeSettableValue: true, includeRowCount: false, includeWindowID: true)
+
     func plan(_ step: ActionStep, on ref: Int, presented: Bool, policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
         let element = try await resolve(ref)
         return switch step.action {
@@ -512,7 +581,7 @@ extension ApplicationSession {
     }
 
     private func place(_ element: AXUIElement, at frame: CGRect, within workAreas: [Display.WorkArea], policy: ActionPolicy) async throws(AutomationError) -> ActionStep.Planned {
-        let read = try element.element().element
+        let read = try element.element(requesting: Self.placeRequest).element
         let named: CGWindowID? = read.window ?? element.drawingWindowID
         let window: CGWindowID? = read.role == .window ? element.drawingWindow(using: connection.windows()) : nil
         let target: CGWindowID =
@@ -523,7 +592,7 @@ extension ApplicationSession {
             }
         let owned: CGWindowID? = element.process == instance.process.pid ? window : nil
         arrangement = owned.map { number in arrangement.holding(element, at: number) } ?? arrangement
-        let initial: CGRect? = owned.flatMap { number in arrangement.windowLedger.entries[number]?.lastAppliedFrame } ?? element.frame
+        let initial: CGRect? = owned.flatMap { number in arrangement.windowLedger.entries[number]?.lastAppliedFrame } ?? read.frame
         let restorations = Mutex<[AutomationError]>([])
         let written = await Result { () async throws(AutomationError) -> CGRect in
             try await applyFrame(frame, to: target, on: element, role: read.role, workAreas: workAreas, policy: policy.frameWrite) { failure in restorations.withLock { held in held.append(failure) } }
@@ -598,32 +667,95 @@ extension AccessibilityElement {
 }
 
 extension AXUIElement {
+    func inputWindow(using records: [WindowRecord], fallback: CGWindowID?) throws(AutomationError) -> CGWindowID? {
+        let raw: CGWindowID? =
+            switch drawingWindowID {
+            case let id?: id
+            case nil: try elements(.window).first?.drawingWindowID
+            }
+        let direct: CGWindowID? = raw.flatMap { id in records.first { row in row.id == id }.flatMap { row in row.ownerPID == actualProcess || row.ownerPID == process ? id : nil } }
+        return direct ?? drawingWindow(using: records) ?? fallback
+    }
+
+    func markedText() throws(AutomationError) -> String? {
+        try (parameterized(.textMarkerRangeForUIElement, self) as CFTypeRef?).flatMap { (whole: CFTypeRef) throws(AutomationError) -> CFTypeRef? in try parameterized(.stringForTextMarkerRange, whole)
+        } as? String
+    }
+
+    func changed(by action: NSAccessibility.Action, expectation: ActionStep.PressExpectation) -> Bool {
+        let attributes: [NSAccessibility.Attribute] = (action == .press && expectation.checkMark ? [.menuItemMarkChar] : []) + (action == .press && expectation.beforeValue != nil ? [.value] : [])
+        return (attributes.isEmpty ? nil : attributeBatch(attributes)).map { batch in
+            let marked: Bool =
+                attributes.contains(.menuItemMarkChar)
+                && batch.slots.first { slot in slot.attribute == .menuItemMarkChar }.map { slot in
+                    switch slot.observation {
+                    case .value(let value): value.text.flatMap { text in text.isEmpty ? nil : text } != expectation.beforeMark
+                    case .refused(.noValue): expectation.beforeMark != nil
+                    case .refused, .unanswered, .malformed: false
+                    }
+                } == true
+            let valued: Bool = attributes.contains(.value) && batch.values[.value].map { value in value.scalar != expectation.beforeValue } == true
+            return marked || valued
+        } ?? false
+    }
+
     func acceptsKeyboardFocus() throws(AutomationError) -> Bool {
-        let holders: [AXUIElement] = try process.map { process throws(AutomationError) in try AXUIElementCreateApplication(process).elements(.focusedUIElement) } ?? []
-        let windowRef: [AXUIElement] = try drawingWindowID == nil ? elements(.window) : []
-        let ownWindow = drawingWindowID ?? windowRef.first?.drawingWindowID
-        return switch holders.contains(where: { holder in holder.ancestors.contains(self) }) {
-        case true: true
-        case false:
-            try value(.focused)?.bool == true
-                && holders.allSatisfy { holder in
-                    let window = holder.role == .window ? holder : holder.rawAttribute(.window).value.flatMap(Self.decode)
-                    return ancestors.contains(holder)
-                        || window.map { window in window.drawingWindowID != ownWindow && window.value(.subrole).value?.text.map(NSAccessibility.Subrole.init(rawValue:)) != .standardWindow } == true
+        let processHolders: [AXUIElement] = try process.map { pid throws(AutomationError) in try AXUIElementCreateApplication(pid).elements(.focusedUIElement) } ?? []
+        let remoteHolders: [AXUIElement] =
+            try processHolders.isEmpty
+            ? ([actualProcess, process.flatMap { pid in Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: pid) })[case: \.success] }].compactMap(\.self).first { pid in
+                pid != process
+            }.map { pid throws(AutomationError) in try AXUIElementCreateApplication(pid).elements(.focusedUIElement) } ?? []) : []
+        let holders = processHolders.isEmpty ? remoteHolders : processHolders
+        switch holders.contains(self) ? nil : attributeBatch([.focused, .window, .editableAncestor]) {
+        case nil: return true
+        case let ownRead?:
+            let ownValues: [NSAccessibility.Attribute: AttributeValue] =
+                switch ownRead.answer {
+                case .success: ownRead.values
+                case let refused where refused.isAbsent: [:]
+                case let refused: throw failure(refused)
                 }
+            let ownEditable: AXUIElement? = ownValues[.editableAncestor]?.element.map { id in ownRead.handles[id.rawValue] }
+            let holderReads: [(holder: AXUIElement, role: NSAccessibility.Role?, window: AXUIElement?, editable: AXUIElement?)] = holders.map { holder in
+                let read = holder.attributeBatch([.role, .window, .editableAncestor])
+                let role = read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:))
+                let window = role == .window ? holder : read.values[.window]?.element.map { id in read.handles[id.rawValue] }
+                let editable = read.values[.editableAncestor]?.element.map { id in read.handles[id.rawValue] }
+                return (holder, role, window, editable)
+            }
+            let holderTargets: Bool =
+                ownEditable.map(holders.contains) == true
+                || holderReads.contains { entry in entry.editable == self || (ownEditable != nil && entry.editable == ownEditable) || entry.holder.ancestors.contains(self) }
+            let ownWindow: CGWindowID? = holderTargets ? nil : (drawingWindowID ?? ownValues[.window]?.element.map { id in ownRead.handles[id.rawValue] }?.drawingWindowID)
+            return holderTargets
+                || (ownValues[.focused]?.bool == true
+                    && holderReads.allSatisfy { entry in
+                        ancestors.contains(entry.holder)
+                            || entry.window.map { window in window.drawingWindowID != ownWindow && window.value(.subrole).value?.text.map(NSAccessibility.Subrole.init(rawValue:)) != .standardWindow }
+                                == true
+                    })
         }
     }
 
-    fileprivate func menus(maxDepth depth: Int) throws(AutomationError) -> [AXUIElement] {
-        try depth > 0
-            ? Array(
-                elements(.children).map { child throws(AutomationError) -> [AXUIElement] in
-                    switch child.role {
-                    case .some(.menu), .some(.list): [child]
-                    case .some(.scrollArea): try child.menus(maxDepth: depth - 1)
-                    case .some, .none: []
-                    }
-                }.joined().uniqued()) : []
+    fileprivate func menus(maxDepth depth: Int, using axWorkers: ProcessAXWorkerPool) async throws(AutomationError) -> [AXUIElement] {
+        let children: [AXUIElement] = try depth > 0 ? elements(.children) : []
+        let reads = children.isEmpty ? [] : await axWorkers.readAttributes(of: children, attributes: [.role])
+        let classified: [(element: AXUIElement, role: NSAccessibility.Role?)] = try zip(children, reads).map { child, outcome throws(AutomationError) in
+            switch outcome {
+            case .success(let read): (child, read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)))
+            case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: (child, nil)
+            case .failure(let failure): throw AutomationError(failure)
+            }
+        }
+        let direct = classified.compactMap { entry in entry.role == .menu || entry.role == .list ? entry.element : nil }
+        let scrollAreas = classified.compactMap { entry in entry.role == .scrollArea ? entry.element : nil }
+        let nested: [[AXElementHandle]] = try await Array(
+            scrollAreas.map(AXElementHandle.init).async.map { area in
+                await Result { () async throws(AutomationError) in try await area.element.menus(maxDepth: depth - 1, using: axWorkers).map(AXElementHandle.init) }
+            }
+        ).map { outcome throws(AutomationError) in try outcome.get() }
+        return Array((direct + nested.joined().map(\.element)).uniqued())
     }
 
     fileprivate func index(of marker: AXTextMarker) throws(AutomationError) -> Int? {
@@ -633,14 +765,37 @@ extension AXUIElement {
 }
 
 extension [AXUIElement] {
-    fileprivate func items() throws(AutomationError) -> [(element: AXUIElement, label: String?)] {
-        try map { container throws(AutomationError) in try container.elements(.children) }.joined().map { entry throws(AutomationError) -> (element: AXUIElement, label: String?) in
-            let read = entry.attributeBatch([.title, .description, .value])
-            return switch (read.answer, [read.values[.title]?.text, read.values[.description]?.text].compactMap(\.self).first(where: { text in !text.isEmpty })) {
-            case (.success, let titled?): (entry, titled)
-            case (.success, .none): (entry, try entry.elements(.titleUIElement).first?.value(.value)?.text ?? read.values[.value]?.text)
-            case (let refused, _): throw entry.failure(refused)
+    fileprivate func items(using axWorkers: ProcessAXWorkerPool) async throws(AutomationError) -> [(element: AXUIElement, label: String?)] {
+        let containerReads = isEmpty ? [] : await axWorkers.readAttributes(of: self, attributes: [.children])
+        let entries: [AXUIElement] = Array(
+            try containerReads.map { outcome throws(AutomationError) -> [AXUIElement] in
+                switch outcome {
+                case .success(let read): (read.values[.children]?.elements ?? []).map { id in read.handles[id.rawValue] }
+                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: []
+                case .failure(let failure): throw AutomationError(failure)
+                }
+            }.joined())
+        let entryReads = entries.isEmpty ? [] : await axWorkers.readAttributes(of: entries, attributes: [.title, .description, .value, .titleUIElement])
+        let decoded: [(element: AXUIElement, titled: String?, titleElement: AXUIElement?, value: String?)] = try zip(entries, entryReads).map { entry, outcome throws(AutomationError) in
+            switch outcome {
+            case .success(let read):
+                let titled = [read.values[.title]?.text, read.values[.description]?.text].compactMap(\.self).first { text in !text.isEmpty }
+                let titleElement = titled == nil ? read.values[.titleUIElement]?.elements.first.map { id in read.handles[id.rawValue] } : nil
+                return (entry, titled, titleElement, read.values[.value]?.text)
+            case .failure(let failure): throw AutomationError(failure)
             }
         }
+        let titleElements = decoded.compactMap(\.titleElement)
+        let titleReads = titleElements.isEmpty ? [] : await axWorkers.readAttributes(of: titleElements, attributes: [.value])
+        let titleTexts: [AXUIElement: String] = Dictionary(
+            try zip(titleElements, titleReads).map { titleElement, outcome throws(AutomationError) -> (AXUIElement, String)? in
+                switch outcome {
+                case .success(let read): read.values[.value]?.text.map { text in (titleElement, text) }
+                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent: nil
+                case .failure(let failure): throw AutomationError(failure)
+                }
+            }.compactMap(\.self)
+        ) { first, _ in first }
+        return decoded.map { entry in (entry.element, entry.titled ?? entry.titleElement.flatMap { element in titleTexts[element] } ?? entry.value) }
     }
 }

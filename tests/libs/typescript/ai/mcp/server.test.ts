@@ -228,17 +228,17 @@ describe('notices delivered through handle results', () => {
     );
 
     it.effect(
-        'holds notices while two calls use the handle and delivers them after the other call completes',
+        'drains queued notices to the first shared-handle call that answers and delivers them once',
         Effect.fnUntraced(function* () {
             const { client, select, emit, read, entered, finish } = yield* noticeSession(8);
             const handle = yield* select('alpha');
             const running = yield* Effect.forkChild(client.callTool({ name: 'hold_selection', arguments: { handle } }));
             yield* Deferred.await(entered);
             yield* emit({ value: 'held notice' });
-            assert.deepStrictEqual(SampleServer.lines(yield* read(handle)), ['alpha']);
-            yield* Deferred.succeed(finish, undefined);
-            const [leading, selection] = SampleServer.lines(yield* Fiber.join(running));
+            const [leading, selection] = SampleServer.lines(yield* read(handle));
             assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Leading)(leading), selection], [{ notices: ['held notice'] }, 'alpha']);
+            yield* Deferred.succeed(finish, undefined);
+            assert.deepStrictEqual(SampleServer.lines(yield* Fiber.join(running)), ['alpha']);
             assert.deepStrictEqual(SampleServer.lines(yield* read(handle)), ['alpha']);
         }),
     );

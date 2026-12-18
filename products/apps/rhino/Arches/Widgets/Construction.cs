@@ -76,7 +76,7 @@ internal static class Construction {
             }) { Role = WidgetRole.Measure, Style = new WidgetStyle { Reveal = WidgetReveal.Always } }
             + new WidgetPart(new Primitive.Path(face.PointAt(-0.72d * span, height), face.PointAt(0.72d * span, height))) {
                 Style = s_line with {
-                    Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(caught, [new GradientStop(0d, Ink), new GradientStop(1d, Caught)])),
+                    Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(caught, [new GradientStop(0d, Ink), new GradientStop(1d, Active)])),
                     Opacity = Some<Scalar>(0.78d),
                 },
             }
@@ -162,11 +162,11 @@ internal static class Construction {
             PickboxRadius = 8d,
             FontSize = Some<Scalar>(12d),
             Opacity = Some<Scalar>(other.IsSome ? 0.9d : 0.83d),
-            Fill = Wash(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.54d, 0.48d),
+            Fill = Wash(Ground, 0.54d, 0.48d),
             Inset = new Vector2d(5d, 2.5d),
             States = HashMap(
-                (WidgetStyleState.Hover, new WidgetStyle { Ink = Some<WidgetPaint>(Mint), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Medium }),
-                (WidgetStyleState.Selected, new WidgetStyle { Ink = Some<WidgetPaint>(Caught), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Semibold })),
+                (WidgetStyleState.Hover, new WidgetStyle { Ink = Some<WidgetPaint>(Active), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Medium }),
+                (WidgetStyleState.Selected, new WidgetStyle { Ink = Some<WidgetPaint>(Active), Opacity = Some<Scalar>(1d), Weight = Font.FontWeight.Semibold })),
         };
         Readout difference = current == mark.At ? mark.Title : (current > mark.At ? "Down " : "Up ") + Readout.Length(double.Abs(current - mark.At));
         WidgetPart target = new(new Primitive.Label(mark.Title, Point3d.Origin) {
@@ -195,7 +195,7 @@ internal static class Construction {
             Point3d from = neighbor.Top;
             Point3d toe = from.DistanceTo(left) < from.DistanceTo(right) ? left : right;
             WidgetStyle reached = s_line with {
-                Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(hot.Max(2d * caught), [new GradientStop(0d, Ink), new GradientStop(1d, Mint), new GradientStop(2d, Caught)])),
+                Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(hot.Max(caught), [new GradientStop(0d, Ink), new GradientStop(1d, Active)])),
                 Opacity = Some(0.72d + 0.28d * hot.Max(caught)),
                 Width = Some<Scalar>(1.25d),
             };
@@ -204,7 +204,7 @@ internal static class Construction {
                     Role = WidgetRole.Handle, Style = reached with { Point = PointStyle.Circle, Extent = Some<Scalar>(6.4d), Width = Some<Scalar>(1.2d) },
                 };
         }).IfNone(Widget.Empty);
-        WidgetStyle trial = s_line with { Stroke = Some<WidgetPaint>(Mint), Width = Some<Scalar>(1.55d) };
+        WidgetStyle trial = s_line with { Stroke = Some<WidgetPaint>(Active), Width = Some<Scalar>(1.55d) };
         Widget preview = (named ? held.Risen(signed).ToOption() : None).Map(next =>
             new WidgetPart(new Primitive.Path(left, right),
                 new Primitive.Path(next.Arch.Shape.Profile.Line.Sampled().Map(at => (ScalarPoint)next.Arch.At(at)).Strict())) {
@@ -222,18 +222,18 @@ internal static class Construction {
     // --- [COMPASS]
 
     private static Seq<Handle> CompassPulls(WidgetState<ArchState> state, Bound<double> rise, Scale scale, Scalar unit, Readout follows) {
-        HashMap<Complex, ColorBinding> paints = CompassPaints(state.Value.Arch.Shape.Profile.Arcs);
-        return Centers(state.Value.Arch, rise, scale, unit, paints).Map(pin => pin with { Follows = follows }) + Radii(state, scale, unit, paints);
+        Func<Complex, ColorBinding> paint = CompassPaints(state.Value.Arch.Shape.Profile.Arcs);
+        return Centers(state.Value.Arch, rise, scale, unit, paint).Map(pin => pin with { Follows = follows }) + Radii(state, scale, unit, paint);
     }
 
-    private static Seq<Handle> Centers(Arch arch, Bound<double> rise, Scale scale, Scalar unit, HashMap<Complex, ColorBinding> paints) {
+    private static Seq<Handle> Centers(Arch arch, Bound<double> rise, Scale scale, Scalar unit, Func<Complex, ColorBinding> paint) {
         Seq<(double Rise, Complex Center)> samples = SettingOut.Centers(arch.Shape, scale.Rescaled(1d / arch.Length));
         return samples.Map(static (sample, index) => (Sample: sample, Index: index))
             .Find(row => row.Sample.Rise == double.Abs(arch.Shape.Rise))
             .Filter(_ => samples.Count > 1)
             .ToSeq()
             .Bind(current => (SettingOut.Axis(current.Sample.Center) ? Seq(1d) : Seq(1d, -1d)).Choose(side =>
-                Pinned(arch, rise, unit, samples, current, side, paints.Find(current.Sample.Center).IfNone(Mint))))
+                Pinned(arch, rise, unit, samples, current, side, paint(current.Sample.Center))))
             .Strict();
     }
 
@@ -256,7 +256,7 @@ internal static class Construction {
             }, arch, tangent, ink));
     }
 
-    private static Seq<Handle> Radii(WidgetState<ArchState> state, Scale scale, Scalar unit, HashMap<Complex, ColorBinding> paints) {
+    private static Seq<Handle> Radii(WidgetState<ArchState> state, Scale scale, Scalar unit, Func<Complex, ColorBinding> paint) {
         Arch arch = state.Value.Arch;
         return arch.Shape.Profile.Arcs.Map((arc, index) => (Arc: arc, Index: index)).Bind(row => {
             CircularArc arc = row.Arc;
@@ -282,7 +282,7 @@ internal static class Construction {
                             Style = s_pull with { PickboxRadius = 7d, Opacity = Some((1d - new Scalar.Proximity(grip) / 100d).Max(0.47d)) },
                             Shown = Some(vector.Length >= 54d * unit),
                         });
-                        return Marked(pull, arch, along, paints.Find(arc.Center).IfNone(Mint)) with {
+                        return Marked(pull, arch, along, paint(arc.Center)) with {
                             Follows = Readout.Of($"Rise  {Readout.Length(double.Abs(arch.Rise))}"),
                             Baseline = Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.On(plane, at, 21d * unit)),
                             Graduations = Graduation.Linear(state.Units),

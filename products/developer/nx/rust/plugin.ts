@@ -3,6 +3,7 @@ import { join, posix, resolve } from 'node:path';
 import process from 'node:process';
 import { DependencyType, escapeGlob, hashArray, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
 import { getNamedInputs, hashObject, mergeTargetConfigurations } from '@nx/devkit/internal';
+import { BenchGate } from '@rasm/benchmark/gate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -383,8 +384,9 @@ const plugin = Plugin({
                 const checkInputs = [...SOURCES, ...Array.take(nearest(CONFIGS.clippy, clippyDirs[0] ?? root), 1).map((at) => NxWorkspace.fileset(at)), ...lintInputs];
                 const selection = [...features, ...COMPILER_FLAGS];
                 const benchConfigs = {
+                    ...BenchGate.configurations,
                     ...Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]),
-                    ...Record.fromIterableWith(counted, (mode) => [`update-${mode}`, { profile: mode, updateBaseline: true }]),
+                    ...Record.fromIterableWith(counted, (mode) => [`update-${mode}`, { profile: mode, ...BenchGate.configurations.update }]),
                     ...(benchProfiles.includes('timing') && { smoke: { profile: 'smoke' }, ...(!benchProfiles.includes('paired') && { paired: { profile: 'paired' } }) }),
                 };
                 const benchOutputDir = context.resolveOutput(options.benchOutputPath ?? posix.join(targetDir, 'bench', '{projectName}'), root, projectName);

@@ -567,9 +567,7 @@ public actor SessionRegistry {
             switch found {
             case .success(let report):
                 let reached = (await held ?? [:]).filter { process, _ in report.isWritten(by: process) }.values.map(\.session)
-                await withDiscardingTaskGroup { group in
-                    reached.forEach { session in group.addTask { await session.emit(.reported(report: report)) } }
-                }
+                await withDiscardingTaskGroup { group in reached.forEach { session in group.addTask { await session.emit(.reported(report: report)) } } }
             case .failure(let failure): logger.warning("Diagnostic report could not be read", error: failure)
             }
         }

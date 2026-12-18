@@ -30,7 +30,7 @@ description: "Use when reading, annotating, or emulating a binary through Ghidra
 - Install: `make -C <decompiler>/src/decompile/cpp ARCH_TYPE= ghidra_opt` builds `ghidra_opt`, moved to `<decompiler>/os/<platform>/decompile`
 - Install: `<platform>` is `<os>_<arch>` (`mac_arm_64`, `linux_x86_64`)
 - Help: `$GHIDRA_INSTALL_DIR/support/analyzeHeadlessREADME.md` lists every headless flag
-- Project: `$GHIDRA_PROJECT_DIR` names a folder in the platform's per-user cache, as imports abort on a path component opening with a dot
+- `$GHIDRA_PROJECT_DIR` holds saved analysis under the Mac user's Library or the Linux user's development folder. Ghidra rejects a path component starting with a dot
 - Project: `<name>/<folder>` as the project argument imports to `/<folder>` and processes programs there, one folder per slice or release
 - Program: Folders refuse a second import of one file name, `-overwrite` replaces the program and its edits
 - Lock: One JVM opens a project, `-readOnly` included, a second run aborts with `LockException` while that JVM lives

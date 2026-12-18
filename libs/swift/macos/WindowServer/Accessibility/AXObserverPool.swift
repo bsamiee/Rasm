@@ -162,8 +162,7 @@ package final class AXObserverSession: Sendable {
             case .add(let held):
                 let register = { [observer] in unsafe AXObserverAddNotification(observer, target.element, target.name.rawValue as CFString, held.context.context) }
                 let initial = register()
-                let retired =
-                    initial == .notificationAlreadyRegistered ? AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString) : nil
+                let retired = initial == .notificationAlreadyRegistered ? AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString) : nil
                 let replaced =
                     switch retired {
                     case .success?, .notificationNotRegistered?: register()

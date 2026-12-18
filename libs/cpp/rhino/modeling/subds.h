@@ -37,11 +37,7 @@ typedef enum rhino_subd_edit_kind : uint32_t {
     rhino_subd_edit_kind_delete_on_plane
 } rhino_subd_edit_kind;
 
-typedef enum rhino_subd_symmetry_kind : uint32_t {
-    rhino_subd_symmetry_kind_reflect,
-    rhino_subd_symmetry_kind_rotate,
-    rhino_subd_symmetry_kind_reflect_and_rotate
-} rhino_subd_symmetry_kind;
+typedef enum rhino_subd_symmetry_kind : uint32_t { rhino_subd_symmetry_kind_reflect, rhino_subd_symmetry_kind_rotate, rhino_subd_symmetry_kind_reflect_and_rotate } rhino_subd_symmetry_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

@@ -44,11 +44,13 @@ struct Image {
         -> std::vector<std::array<float, 4>> {
         static_assert(offsetof(Instruction<Parameters>, parameters) == sizeof(metal_step_header));
         const Instruction<Parameters> step{.header = {.stride = sizeof(Instruction<Parameters>), .reserved = {}}, .parameters = parameters};
-        return test::metal::rgba32f_pass(gpu, {.entry = "color_program", .grid = extent,
-            .buffers = {{.index = 0, .buffer = checked(gpu.upload(std::array{step}))}, {.index = 1, .buffer = checked(gpu.upload(std::array{metal_grid_origin{}}))}},
-            .textures = {{.index = 1, .texture = plane(input, extent.width)}},
-            .indirect_resources = std::move(reads),
-            .stitched = Stitched_graph{.function_name = "color_run", .steps = {std::move(function)}}});
+        return test::metal::rgba32f_pass(gpu,
+            {.entry = "color_program",
+                .grid = extent,
+                .buffers = {{.index = 0, .buffer = checked(gpu.upload(std::array{step}))}, {.index = 1, .buffer = checked(gpu.upload(std::array{metal_grid_origin{}}))}},
+                .textures = {{.index = 1, .texture = plane(input, extent.width)}},
+                .indirect_resources = std::move(reads),
+                .stitched = Stitched_graph{.function_name = "color_run", .steps = {std::move(function)}}});
     }
 };
 

@@ -3,6 +3,7 @@ internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
 internal import Foundation
+internal import Keyboard
 internal import Synchronization
 internal import TestSupport
 internal import Testing
@@ -120,5 +121,53 @@ struct PointerTests {
         }
         expectNoDifference(refused[case: \.failure]?.reason, refusal.reason)
         expectNoDifference(posted.withLock(\.self), [])
+    }
+
+    @Test func authenticatesPointerAndRemoteOwnerEventsAgainstWindowOwnerConnection() async throws {
+        let owner = ProcessInfo.processInfo.processIdentifier
+        let authenticated = Mutex<[(type: CGEventType, pid: pid_t, version: UInt32)]>([])
+        let posted = Mutex<[(type: CGEventType, pid: pid_t, window: Int64)]>([])
+        let window: WindowRecord = {
+            var record = WindowRecord(id: 41, ownerPID: owner, bounds: CGRect(x: 100, y: 200, width: 64, height: 48))
+            record.ownerConnection = 77
+            return record
+        }()
+        let windowField = try #require(CGEventField.windowNumber)
+        let connection = try ServerConnection(
+            transport: ServerTransport(
+                connectionIdentity: { cid in cid == 77 ? (owner, 99) : nil },
+                authenticateEvent: { event, pid, version in
+                    authenticated.withLock { held in held.append((event.type, pid, version)) }
+                    return true
+                }, postEvent: { event, pid in posted.withLock { held in held.append((event.type, pid, event.getIntegerValueField(windowField))) } },
+                windows: { _, ids, _ in [window].filter { record in ids.isEmpty || ids.contains(record.id) } }))
+        var generator = SystemRandomNumberGenerator()
+        let clickSource = try #require(CGEventSource(stateID: .privateState))
+        let click = Input(
+            contact: .button(.left), path: [ActionStep.Sample(at: SIMD2(120, 220))], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero),
+            edges: Set(ActionStep.Edge.allCases))
+        let clickEvents = try click.timeline(
+            doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: clickSource)
+        let clickResult = try await InputRoute.window(number: 41).post(
+            Input.Timeline(source: clickSource, events: clickEvents, partials: []), for: owner &+ 1, connection: connection, clock: ScheduledClock(), matching: { _ in })
+        expectNoDifference(clickResult.posted, 3)
+        expectNoDifference(authenticated.withLock { held in held.map(\.pid) }, [owner, owner, owner])
+        expectNoDifference(authenticated.withLock { held in held.map(\.version) }, [99, 99, 99])
+        expectNoDifference(posted.withLock { held in held.map(\.type) }, [.mouseMoved, .leftMouseDown, .leftMouseUp])
+        expectNoDifference(posted.withLock { held in held.map(\.window) }, [41, 41, 41])
+
+        authenticated.withLock { held in held.removeAll() }
+        posted.withLock { held in held.removeAll() }
+        let keySource = try #require(CGEventSource(stateID: .privateState))
+        let key = Input(contact: .key(.code(0)), path: [], hold: .zero, modifiers: [], schedule: Input.Schedule(count: 1, every: nil, jitter: .zero), edges: Set(ActionStep.Edge.allCases))
+        let keyEvents = try key.timeline(
+            doubleClick: .milliseconds(500), keyRepeat: nil, frame: { _ in .milliseconds(8) }, layout: { _, _ in nil }, clickState: 1, using: &generator, source: keySource)
+        let keyResult = try await InputRoute.window(number: 41).post(
+            Input.Timeline(source: keySource, events: keyEvents, partials: []), for: owner &+ 1, connection: connection, clock: ScheduledClock(), matching: { _ in })
+        expectNoDifference(keyResult.posted, 2)
+        expectNoDifference(authenticated.withLock { held in held.map(\.pid) }, [owner, owner])
+        expectNoDifference(authenticated.withLock { held in held.map(\.version) }, [99, 99])
+        expectNoDifference(posted.withLock { held in held.map(\.pid) }, [owner, owner])
+        expectNoDifference(posted.withLock { held in held.map(\.window) }, [41, 41])
     }
 }

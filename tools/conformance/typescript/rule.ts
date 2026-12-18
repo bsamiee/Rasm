@@ -7,8 +7,7 @@ import { matchOutputPaths } from 'nx/src/native';
 
 const exportTargets = (value: unknown): readonly string[] =>
     Match.value(value).pipe(
-        Match.when(Array.isArray, (entries) => entries.flatMap(exportTargets)),
-        Match.when(Predicate.isReadonlyObject, (entries) => Object.values(entries).flatMap(exportTargets)),
+        Match.when(Predicate.isObjectOrArray, (entries) => Object.values(entries).flatMap(exportTargets)),
         Match.when(Predicate.isString, (target) => (target.startsWith('./') && !target.includes('*') ? [target] : [])),
         Match.orElse(Array.empty<string>),
     );

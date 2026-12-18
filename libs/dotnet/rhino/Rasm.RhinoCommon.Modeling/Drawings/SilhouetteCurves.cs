@@ -30,10 +30,10 @@ public closed record SilhouetteCurves : IOperation<GeometryBase, SilhouetteShape
             from valid in IO.lift(() => this switch {
                 Draft draft => Fault.Unless(draft.Pull.IsValid && !draft.Pull.IsZero && RhinoMath.IsValidDouble(draft.Angle), RhinoReason.Invalid, draft),
                 Seen seen => Fault.Unless(seen.Eye switch {
-                        Point3d eye => eye.IsValid,
-                        Vector3d direction => direction.IsValid && !direction.IsZero,
-                        ViewportInfo view => view.IsValidCamera,
-                    }, RhinoReason.Invalid, seen.Eye)
+                    Point3d eye => eye.IsValid,
+                    Vector3d direction => direction.IsValid && !direction.IsZero,
+                    ViewportInfo view => view.IsValidCamera,
+                }, RhinoReason.Invalid, seen.Eye)
                     .Bind(_ => Calls.Each(seen.Clips, static (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)).Map(static _ => unit)),
             })
             from traced in IO.lift(() => Conversions.Required(this switch {

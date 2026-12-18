@@ -16,8 +16,8 @@ internal sealed record EffectPlate(View Caption, View Picture, Factor Aspect, bo
 
     public override View Drawn(Context context) {
         float pitch = context.Theme.Control;
-        float compact = float.Min(context.Width, 3f * pitch);
-        float preferred = float.Clamp(context.Width * 0.59f, compact, 7f * pitch);
+        float compact = float.Min(context.Width, 4f * pitch);
+        float preferred = float.Clamp(context.Width * 0.55f, compact, 7f * pitch);
         return new View.Fitted(
             Beside(preferred),
             Beside(compact),
@@ -27,21 +27,26 @@ internal sealed record EffectPlate(View Caption, View Picture, Factor Aspect, bo
 
         View Beside(float width)
             => new View.Flex(PhysicalAxis.Horizontal,
-                Caption with { BoxSizing = new BoxSizing(Sizing.Fill with { Limits = new(new Metric.Controls(2.35f), None) }, Sizing.Content) },
+                Caption with { BoxSizing = new BoxSizing(Sizing.Fill with { Limits = new(new Metric.Controls(3f), None) }, Sizing.Content) },
                 Sized(width)) { Gap = Gap.Inner, Align = UnitPoint.Center }.Stretched(PhysicalAxis.Horizontal);
     }
 
     private View.Layers Sized(float width) {
         ColorValue edge = Near && Enabled ? new ColorValue.Hue(PaletteHue.Mark)
-            : DarkroomInterface.Inked(Fraction.Create(Enabled ? 0.32f : 0.10f));
+            : DarkroomInterface.Inked(Fraction.Create(Enabled ? 0.23f : 0.10f));
         View card = new View.Layers(Picture.Grown() with {
             Style = Picture.Style with { Opacity = Enabled ? Fraction.MaxValue : Fraction.Create(0.1f) },
         }) {
             Style = new(s_edge) {
-                Rules = new([(s_edge, ViewStyle.Unpainted with {
+                Rules = new([
+                (s_edge, ViewStyle.Unpainted with {
                     Strokes = Seq(new Stroke(edge)),
                     Lengths = [(StyleLength.Stroke, new Metric.Points(Near ? 1.5f : 1f)), (StyleLength.Radius, new Metric.Points(0f))],
-                })]),
+                }),
+                (StyleRole.Well, ViewStyle.Unpainted with {
+                    Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.14f)))),
+                }),
+            ])
             },
         };
         return ProjectedCard.Fit(Aspect, s_tilt, new SKSize(width, width))

@@ -99,7 +99,7 @@ internal static class EffectRows {
         Bound<float> light = LightPoint.Light.In(form.State);
         Seq<View> histogram = room.Picture.Levels.Map<View>(levels =>
             DarkroomStrip.Histogram(levels, light,
-            static (range, samples) => new Figure.Bars(range, samples) { Width = Fraction.Create(0.8f) }, room.View.Probe) with {
+            static (range, samples) => new Figure.Bars(range, samples) { Width = Fraction.Create(0.66f) }, room.View.Probe) with {
                 Guides = Some(Seq(new Guide(PhysicalAxis.Horizontal))),
                 Hovered = Some<Func<Option<Vector2>, IO<Unit>>>(at => DarkroomState.Write(room.Document,
                     view => view with { Probe = at.Map(static point => point.X) })),
@@ -186,7 +186,7 @@ internal static class EffectRows {
         }
 
         View title = Title(room, form.State);
-        View identity = (room.View.Naming.IsSome ? title : Identity(room, title)).Stretched(PhysicalAxis.Horizontal);
+        View identity = (room.View.Naming.IsSome ? title : Identity(room, title, form.State.Hovered)).Stretched(PhysicalAxis.Horizontal);
         View footer = new View.Flex(PhysicalAxis.Horizontal,
             new Toggle(Property.Of(static (DarkroomState state) => state.View.Plain).In(form.State)) {
                 Form = ControlForm.Momentary, Icon = DarkroomPanes.IconFor("Original"), Content = [new View.Text(DarkroomWords.Write(LocalText.Culture, "Picture.Original"))],
@@ -279,7 +279,7 @@ internal static class EffectRows {
             });
     }
 
-    private static View.Flex Identity(DarkroomState room, View title) {
+    private static View.Flex Identity(DarkroomState room, View title, Option<Key> hover) {
         string cameras = DarkroomWords.Write(LocalText.Culture, "Picture.All");
         return new View.Flex(PhysicalAxis.Horizontal,
             new View.Flex(PhysicalAxis.Vertical, [
@@ -289,6 +289,7 @@ internal static class EffectRows {
                     ("width", frame.Extent.Width), ("height", frame.Extent.Height))) { Role = TypeRole.Note }).ToSeq(),
             ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
             new ViewRows.Plan(room) {
+                Hover = hover,
                 Behavior = Behavior.None with {
                     Part = new Part.Press(_ => DarkroomState.Write(room.Document, static view => view with { Wall = new WallState.Every(view.Wall.Seen) })),
                     Help = new View.Text(cameras),
@@ -474,6 +475,11 @@ internal static class EffectRows {
         internal Option<Property<Effect>> Strength => kind.Main || Some<Property<Effect>>(s_mix).Filter(_ => kind.Mixes);
     }
 
+    private static (Property<Effect> Value, bool Varied) DisplayedStrength(Effect effect, Property<Effect> main) {
+        Property<Effect, (double First, double Second)> endpoints = PicturePart.Endpoints(main);
+        return endpoints.Read(effect).IsSome ? (endpoints, true) : (main, false);
+    }
+
     private static Operation<Effect> Variation(DarkroomState room, Key setting)
         => Row.Run<Effect>(DarkroomWords.Write(LocalText.Culture, "Picture.Two"), held => PicturePart.OpenVariation(room, held, setting)) with {
             Icon = DarkroomPanes.IconFor("Two"),
@@ -527,9 +533,7 @@ internal static class EffectRows {
                         }),
                     }),
                     Value = strength.Map(main => {
-                        Property<Effect, (double First, double Second)> pair = PicturePart.Endpoints(main);
-                        bool varied = pair.Read(effect).IsSome;
-                        Property<Effect> shown = varied ? pair : main;
+                        (Property<Effect> shown, bool varied) = DisplayedStrength(effect, main);
                         return shown.Open(new Readout(shown, effect.Kind.Name, name, open, varied, ink));
                     }),
                     Presentation = Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts => {
@@ -577,6 +581,8 @@ internal static class EffectRows {
     }
 
     internal sealed record Exploded(DarkroomState Room, Form<DarkroomState> Panel) : View.Component {
+        private static readonly StyleRole s_dot = new();
+
         private static Key Identity(Option<Effect> layer) => layer.Map(static effect => DarkroomInterface.KeyOf(effect.Id)).IfNone(DarkroomInterface.Picture);
 
         public override View Drawn(Context context) {
@@ -594,14 +600,12 @@ internal static class EffectRows {
                      select room.Tooled(Some<PictureTool>(tool with { Hidden = tool.Hidden.SymmetricExcept([layer]) }))).IfNone(room)),
             };
             PictureCache cache = PictureCache.Of(Room.Document);
-            Arrangement.Sheets sheets = DarkroomInterface.Sheets;
+            HashSet<Key> hidden = Room.View.Held<PictureTool.Layers>().Map(static tool => tool.Hidden).IfNone([]);
+            Factor aspect = Room.Picture.Frame.Map(static frame => FrameAspect(frame.Extent)).IfNone(Factor.Unit);
             bool light = !context.Theme.Dark;
             View proofs = new CollectionView<Option<Effect>>(layers, Face, Identity) {
                 Key = key,
-                Arrangement = sheets with {
-                    Aspect = Room.Picture.Frame.Map(static frame => FrameAspect(frame.Extent)).IfNone(sheets.Aspect),
-                    WidthShare = Fraction.Create(0.6f),
-                },
+                Arrangement = new Arrangement.List { Height = Sizing.Fill },
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
                 Hover = snapshot.Hovered,
                 Ordered = false,
@@ -615,7 +619,7 @@ internal static class EffectRows {
                 })),
             };
             View title = new View.Flex(PhysicalAxis.Vertical,
-                new View.Text(name) { Role = TypeRole.Title, MaxLines = 1 },
+                new View.Text(name) { Role = TypeRole.Title },
                 new View.Text(DarkroomWords.Write(culture, "Layers.Order", ("count", effects.Count))) { Role = TypeRole.Note }) {
                 Gap = Gap.Inner,
             }.Stretched(PhysicalAxis.Horizontal);
@@ -625,25 +629,63 @@ internal static class EffectRows {
                 proofs) { Gap = Gap.Group }.Grown();
 
             Item<Option<Effect>> Face(Option<Effect> layer) {
-                bool hidden = Room.View.Held<PictureTool.Layers>().Exists(tool => tool.Hidden.Contains(Identity(layer)));
+                Key id = Identity(layer);
+                bool visible = !hidden.Contains(id);
+                bool near = snapshot.Hovered.Exists(hover => hover.Within(id));
                 return layer.Match(
                     Some: effect => {
-                        bool hover = snapshot.Hovered == Some(Identity(layer));
-                        return new Item<Option<Effect>>(effect.Kind.Name) {
-                            Omitted = hidden || !effect.On,
-                            Note = DarkroomWords.FilmCaption(effect, Room.Picture.Reaches.Find(effect.Id), hover, culture),
-                            Picture = Some<ItemPicture>(new ItemPicture.Live((Room.Picture.SourceId, Room.Picture.Revision, stack, effect.Id, hover, light),
-                                size => RenderPicture.Film(cache, Room with { Stack = stack }, effect, DarkroomWords.FilmGain(hover), light, size)
-                                    .Map(static film => film.Image))),
-                        };
+                        bool amplified = near || effect.Kind.Scale == EffectScale.Fine;
+                        string note = effect.Kind.Strength.Filter(_ => visible && effect.On && !near)
+                            .Map(main => DisplayedStrength(effect, main).Value.Said(effect, snapshot.Format))
+                            .IfNone(() => visible ? DarkroomWords.FilmCaption(effect, Room.Picture.Reaches.Find(effect.Id), amplified, culture)
+                                : DarkroomWords.Write(culture, "Picture.FilmOff"));
+                        return Plate(effect.Kind.Name, note,
+                            new ItemPicture.Live((Room.Picture.SourceId, Room.Picture.Revision, stack, effect.Id, amplified, light),
+                                size => RenderPicture.Film(cache, Room with { Stack = stack }, effect with { On = true }, DarkroomWords.FilmGain(amplified), light, size)
+                                    .Map(static film => film.Image)), visible && effect.On, near);
                     },
-                    None: () => new Item<Option<Effect>>(DarkroomWords.Write(culture, "Files.Layer.Render")) {
-                        Omitted = hidden,
-                        Note = DarkroomWords.Write(culture, "Layers.Base"),
-                        Picture = Some<ItemPicture>(new ItemPicture.Live((Room.Picture.SourceId, Room.Picture.Revision, stack),
-                            size => RenderPicture.Frame(cache, Room, EffectChain.Validated(stack.Effects.Filter(stack.IsBase)), None, size))),
-                    });
+                    None: () => Plate(DarkroomWords.Write(culture, "Files.Layer.Render"),
+                        Room.Chosen.Filter(entry => entry.Id == Room.Picture.SourceId).Bind(_ => RenderTiming(Room, culture))
+                            .IfNone(() => DarkroomWords.Write(culture, "Layers.Base")),
+                        new ItemPicture.Live((Room.Picture.SourceId, Room.Picture.Revision, stack),
+                            size => RenderPicture.Frame(cache, Room, EffectChain.Validated(stack.Effects.Filter(stack.IsBase)), None, size)), visible, near));
             }
+
+            Item<Option<Effect>> Plate(string label, string note, ItemPicture.Live picture, bool enabled, bool near)
+                => new(label) {
+                    Omitted = !enabled,
+                    Picture = Some<ItemPicture>(picture),
+                    Presentation = Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts =>
+                        new View.Flex(PhysicalAxis.Vertical,
+                            new EffectPlate(Caption(label, note, enabled), parts.Picture.IfNone(static () => new View.Layers()), aspect, enabled, near)
+                                .Stretched(PhysicalAxis.Horizontal)) {
+                            Align = UnitPoint.Center,
+                            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = new(new Metric.Controls(3f), None) }),
+                        }),
+                };
+        }
+
+        private static View Caption(string label, string note, bool enabled) {
+            ColorValue ink = new ColorValue.Ink(Ink.Strong);
+            Sizing dot = new Sizing.Fixed(Gap.Inset);
+            return new View.Flex(PhysicalAxis.Horizontal,
+                new View.Layers {
+                    BoxSizing = new BoxSizing(dot, dot),
+                    Style = new(s_dot) {
+                        Rules = new([(s_dot, ViewStyle.Unpainted with {
+                        Shape = new Shape.Capsule(),
+                        Strokes = enabled ? [] : Seq(new Stroke(ink)),
+                        Fills = enabled ? Seq<Material>(new Material.Solid(ink)) : [],
+                        Lengths = [(StyleLength.Stroke, new Metric.Stems(1f))],
+                    })])
+                    },
+                },
+                new View.Flex(PhysicalAxis.Vertical,
+                    new View.Text(label) { Role = TypeRole.Label },
+                    new View.Text(note) { Role = TypeRole.Note }) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal)) {
+                Align = UnitPoint.Center,
+                Gap = Gap.Inner,
+            }.Stretched(PhysicalAxis.Horizontal);
         }
     }
 

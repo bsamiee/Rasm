@@ -1,6 +1,7 @@
 import { posix, resolve } from 'node:path';
 import { platform } from 'node:process';
 import { DependencyType, escapeGlob, type ProjectGraphExternalNode, type RawProjectGraphDependency, type TargetConfiguration } from '@nx/devkit';
+import { BenchGate } from '@rasm/benchmark/gate';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
 import { NxWorkspace } from '@rasm/nx/workspace';
@@ -32,7 +33,8 @@ const plugin = Plugin({
     nodes: Effect.fnUntraced(function* (missed, context) {
         const { options, workspaceRoot } = context;
         const { MSBuild } = yield* Effect.promise(() => import('@rasm/nx/msbuild'));
-        return yield* Result.match(yield* MSBuild.evaluate(workspaceRoot, missed), {
+        const solutions = context.configFiles.filter((file) => !isProject(file));
+        return yield* Result.match(yield* MSBuild.evaluate(workspaceRoot, missed, Array.difference(solutions, missed)), {
             onFailure: Effect.fnUntraced(function* ({ error, stamp }) {
                 const required = yield* Config.Boolean(REQUIRE_GRAPH).pipe(Config.option);
                 yield* missed.some(isProject) ? Option.match(required, { onNone: () => Effect.logWarning(error.message), onSome: (refuses) => (refuses ? error : Effect.void) }) : Effect.void;
@@ -71,15 +73,31 @@ const plugin = Plugin({
                     edges.filter(([, target]) => !target.released),
                 );
                 const missedSet = new Set(missed);
-                const solutionRoots = new Set(Record.keys(report.solutions).map((file) => posix.dirname(file)));
+                const solutionRoots = new Set(solutions.map((file) => posix.dirname(file)));
                 const workloadOwner = UndefinedOr.map(options.workloads, (at) => NxWorkspace.ancestorsOrSelf(posix.dirname(at)).find((folder) => solutionRoots.has(folder)));
                 const buildName = context.targetName('build');
                 const packName = context.targetName('pack');
+                const restoreName = context.targetName('restore');
                 const buildDependencies = [`^${buildName}`];
+                const restore = (subject: string, cwd: string, modes: readonly string[], inputs: NonNullable<TargetConfiguration['inputs']>) => {
+                    const command = ['dotnet', 'restore', subject, ...(isProject(subject) ? ['--no-dependencies'] : [])];
+                    return {
+                        verb: 'restore',
+                        target: {
+                            executor: context.nxExecutor('run'),
+                            options: { commands: [command], cwd },
+                            configurations: Record.fromIterableWith(modes, (configuration) => [configuration.toLowerCase(), { commands: [[...command, `-p:Configuration=${configuration}`]] }] as const),
+                            cache: false,
+                            parallelism: false,
+                            inputs,
+                            metadata: { description: `Restores NuGet packages for ${posix.basename(subject)}, writing its lock files outside CI` },
+                        },
+                    };
+                };
                 const formatDirectory = UndefinedOr.map(options.formatTempDir, (directory) => ({ directories: [directory], env: { TMPDIR: directory } }));
                 const results = {
                     ...Record.fromIterableWith(report.failures, ({ file, message }) => [file, () => new Cause.UnknownError(file, message)] as const),
-                    ...Record.map(report.solutions, ({ members: stated, inputs, upgrade }, file) => () => {
+                    ...Record.map(report.solutions, ({ members: stated, inputs, upgrade, configurations }, file) => () => {
                         const members = stated.filter(NxWorkspace.isContained);
                         const root = posix.dirname(file);
                         const solution = posix.basename(file);
@@ -92,17 +110,7 @@ const plugin = Plugin({
                                     name: context.readProjectName(root, posix.parse(file).name),
                                     clean: { cacheCommands: [{ command: Array.make('dotnet', 'build-server', 'shutdown'), cwd: root }, clear] },
                                     targets: [
-                                        {
-                                            verb: 'check',
-                                            tool: 'dotnet',
-                                            target: {
-                                                executor: 'nx:run-commands',
-                                                options: { command: ['dotnet', 'restore', solution], cwd: root },
-                                                cache: true,
-                                                inputs: [...declared, { runtime: 'dotnet --version' }],
-                                                metadata: { description: `Restores NuGet packages for ${solution}, writing its lock files outside CI` },
-                                            },
-                                        },
+                                        restore(solution, root, configurations, [...declared, { runtime: 'dotnet --version' }]),
                                         context.upgrade({
                                             options: { cwd: root, commands: [upgradeSolution(root, solution, rolled), { apply: ['dotnet', 'restore', solution, '--force-evaluate'] }] },
                                             inputs: Array.dedupe([...declared, ...[...upgrade, ...Array.fromNullishOr(rolled)].map((at) => NxWorkspace.fileset(at))]),
@@ -133,7 +141,7 @@ const plugin = Plugin({
                                         .filter((at) => at !== '' && NxWorkspace.isContained(at))
                                         .map((at) => `!${posix.join('{projectRoot}', escapeGlob(at), '**')}`),
                                     { runtime: 'dotnet --version' },
-                                    ...Array.dedupe(node.environment).map((name) => ({ env: name })),
+                                    ...Array.dedupe(['DOTNET_ROOT', ...closure.flatMap(Struct.get('environment'))]).map((name) => ({ env: name })),
                                     ...Array.dedupe(node.runtime)
                                         .values()
                                         .filter((runtime) => runtime !== 'dotnet --version')
@@ -143,11 +151,13 @@ const plugin = Plugin({
                                 const configure = (settings: (mode: (typeof node)['evaluated']) => object) => ({ options: settings(node.evaluated), configurations: Record.fromIterableWith(node.declared, (mode) => [mode.configuration.toLowerCase(), settings(mode)] as const) });
                                 const compile = (owned: readonly string[], command: (mode: (typeof node)['evaluated']) => object): TargetConfiguration => ({
                                     executor: context.executor('build'),
-                                    ...configure((mode) => ({ project: node.file, artifacts: node.artifacts, ...command(mode) })),
+                                    ...configure((mode) => ({ project: node.file, artifacts: node.artifacts, buildProjectReferences: false, ...command(mode) })),
                                     cache: true,
                                     inputs: readInputs([...inputs, ...Array.fromNullishOr(node.releases).flatMap(({ shipped, unshipped }) => [shipped, unshipped])], ...owned, '^default', context.platformInput),
                                 });
                                 const referenced = closure.filter((other) => other !== node).map(Struct.get('name'));
+                                const restorer = Array.head(node.solutions).pipe(Option.map((solution) => context.readProjectName(posix.dirname(solution), posix.parse(solution).name)));
+                                const prerequisites = [...buildDependencies, Option.match(restorer, { onNone: () => restoreName, onSome: (owner) => ({ projects: [owner], target: restoreName }) })];
                                 const supportsFormatting = posix.extname(node.file).toLowerCase() !== '.fsproj';
                                 const cleanPatterns = Array.dedupe([...(String.isNonEmpty(node.artifactsName) ? [posix.join(escapeGlob(node.artifacts), '*', escapeGlob(node.artifactsName))] : node.bases), ...(node.test && String.isNonEmpty(node.testResults) ? [node.testResults] : [])]);
                                 const ownImports = Array.dedupe(closure.flatMap(Struct.get('imports')));
@@ -164,18 +174,19 @@ const plugin = Plugin({
                                             ...(cleanPatterns.length > 0 && { clean: { patterns: cleanPatterns } }),
                                             ...(node.released && { release: { version: { versionActionsOptions: { manifests: [posix.basename(node.file)], releases } } } }),
                                             targets: [
+                                                ...Option.match(restorer, { onNone: () => [restore(node.file, '.', node.declared.map(Struct.get('configuration')), [NxWorkspace.fileset(node.file), { runtime: 'dotnet --version' }])], onSome: () => [] }),
                                                 {
                                                     verb: 'build',
                                                     target: {
                                                         ...compile(['default'], ({ configuration, outputs, published, documents }) => {
                                                             const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
                                                             return {
-                                                                command: [build, '--configuration', configuration],
+                                                                command: [build, '--configuration', configuration, '--no-restore'],
                                                                 outputs: [...outputs.map(escapeGlob), ...published.map(escapeGlob), ...documents],
                                                                 solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
                                                             };
                                                         }),
-                                                        dependsOn: buildDependencies,
+                                                        dependsOn: prerequisites,
                                                         metadata: { description: `Runs dotnet ${build} on ${node.name}` },
                                                     },
                                                 },
@@ -204,9 +215,9 @@ const plugin = Plugin({
                                                               merge: true,
                                                               target: {
                                                                   executor: context.nxExecutor('run'),
-                                                                  options: { commands: [['dotnet', 'format', node.file]], ...formatDirectory },
+                                                                  options: { commands: [['dotnet', 'format', node.file, '--no-restore']], ...formatDirectory },
                                                                   parallelism: false,
-                                                                  dependsOn: buildDependencies,
+                                                                  dependsOn: prerequisites,
                                                                   inputs: formatInputs,
                                                                   metadata: { description: `Applies formatting, style, and analyzer fixes to ${node.name}` },
                                                               },
@@ -219,7 +230,7 @@ const plugin = Plugin({
                                                               verb: hosted ? 'test-host' : 'test',
                                                               target: {
                                                                   executor: context.executor('test'),
-                                                                  ...configure(({ configuration, testFrameworks }) => ({ project: node.file, configuration, resultsDirectory: node.testResults, frameworks: testFrameworks, ...(String.isNonEmpty(node.assetsFile) && { assetsFile: node.assetsFile }) })),
+                                                                  ...configure(({ configuration, testFrameworks }) => ({ project: node.file, configuration, resultsDirectory: node.testResults, frameworks: testFrameworks })),
                                                                   dependsOn: [buildName, ...(node.testPackages.length > 0 ? [{ projects: [...node.testPackages], target: packName }] : [])],
                                                                   cache: !hosted,
                                                                   parallelism: !hosted,
@@ -240,7 +251,7 @@ const plugin = Plugin({
                                                             suite: [node.name, suite].filter(String.isNonEmpty).join('.'),
                                                         });
                                                         const row = Plugin.bench(context, {
-                                                            dependsOn: buildDependencies,
+                                                            dependsOn: prerequisites,
                                                             inputs: readInputs(inputs, 'default', '^default', context.platformInput),
                                                             options: {
                                                                 project: node.file,
@@ -249,6 +260,7 @@ const plugin = Plugin({
                                                                 ...(node.benchHost !== null && { benchHost: node.benchHost }),
                                                             },
                                                             configurations: {
+                                                                ...BenchGate.configurations,
                                                                 paired: { paired: true },
                                                                 ...Record.fromIterableWith(
                                                                     benchProfiles(node.benchHost ?? undefined).filter((profile) => profile !== 'default'),
@@ -267,7 +279,7 @@ const plugin = Plugin({
                                                               verb: 'pack',
                                                               release: node.released,
                                                               target: {
-                                                                  ...compile(['default', '{projectRoot}/README.md'], ({ configuration, packed }) => ({ command: ['pack', '--no-build', '-restore', '--configuration', configuration], outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')] })),
+                                                                  ...compile(['default', '{projectRoot}/README.md'], ({ configuration, packed }) => ({ command: ['pack', '--no-build', '--configuration', configuration], outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')] })),
                                                                   dependsOn: [buildName],
                                                                   metadata: { description: `Packs ${node.name} into a NuGet package` },
                                                               },
@@ -297,8 +309,8 @@ const plugin = Plugin({
                                         ...node.packages.filter(({ direct }) => direct).map((reference): RawProjectGraphDependency => ({ source: node.root, target: formatExternalName(reference), type: DependencyType.implicit })),
                                         ...node.packages.flatMap((reference) => Array.flatMapNullishOr(reference.dependencies, (id) => locked.get(id.toLowerCase())).map((target): RawProjectGraphDependency => ({ source: formatExternalName(reference), target, type: DependencyType.static }))),
                                     ],
-                                    ...stamp(node.root, { files: [node.file, ...ownImports, ...node.locks, ...closure.map(Struct.get('file'))], installed: node.restored.map((at) => resolve(workspaceRoot, at)), environment: [REQUIRE_GRAPH, ...node.environment] }),
-                                    ...(listings.length > 0 && { listings }),
+                                    ...stamp(node.root, { files: [node.file, ...ownImports, ...node.locks, ...solutions, ...closure.map(Struct.get('file'))], installed: node.restored.map((at) => resolve(workspaceRoot, at)), environment: [REQUIRE_GRAPH] }),
+                                    listings: [...listings, '**/*.{sln,slnx}'],
                                 };
                             },
                         ],

@@ -21,7 +21,7 @@ public sealed class RustFs : IAsyncLifetime {
         string access = Guid.NewGuid().ToString("N");
         string secret = Guid.NewGuid().ToString("N");
         _credentials = new BasicAWSCredentials(access, secret);
-        _server = new ContainerBuilder("rustfs/rustfs:1.0.7")
+        _server = new ContainerBuilder(ContainerImages.Pinned.RustFs)
             .WithPortBinding(Port, assignRandomHostPort: true)
             .WithEnvironment("RUSTFS_VOLUMES", "/data")
             .WithEnvironment("RUSTFS_ACCESS_KEY", access)

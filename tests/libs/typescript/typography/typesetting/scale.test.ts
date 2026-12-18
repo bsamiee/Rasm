@@ -27,27 +27,24 @@ it('steps a static scale by its ratio and holds leading and tracking at the oute
 });
 
 it('interpolates a fluid scale between its viewport widths in container query units, leading and tracking following each end size', () => {
-    assert.deepStrictEqual(
-        TypeScale.make({ ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 32 }, ratio: { min: 1.25, max: 2 }, relativeTo: 'container' }, range: { negative: 0, positive: 1 } }).steps(),
-        [
-            {
-                step: 0,
-                size: { min: 16, max: 32 },
-                clamp: 'clamp(1rem, 0.6667rem + 1.6667cqi, 2rem)',
-                leading: { min: 1.6875, max: 1.4375, clamp: 'clamp(1.6875rem, 1.2917rem + 1.9792cqi, 2.875rem)' },
-                tracking: { min: -0.0078125, max: -0.0390625, clamp: 'clamp(-0.0781rem, 0.0156rem + -0.1172cqi, -0.0078rem)' },
-                violation: Option.none(),
-            },
-            {
-                step: 1,
-                size: { min: 20, max: 64 },
-                clamp: 'clamp(1.25rem, 0.3333rem + 4.5833cqi, 4rem)',
-                leading: { min: 1.625, max: 1.25, clamp: 'clamp(2.0313rem, 1.0417rem + 4.9479cqi, 5rem)' },
-                tracking: { min: -0.015625, max: -0.0625, clamp: 'clamp(-0.25rem, 0.0573rem + -0.3841cqi, -0.0195rem)' },
-                violation: Option.some({ from: 975, to: 2211 }),
-            },
-        ],
-    );
+    assert.deepStrictEqual(TypeScale.make({ ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: 320, max: 1280 }, size: { min: 16, max: 32 }, ratio: { min: 1.25, max: 2 }, relativeTo: 'container' }, range: { negative: 0, positive: 1 } }).steps(), [
+        {
+            step: 0,
+            size: { min: 16, max: 32 },
+            clamp: 'clamp(1rem, 0.6667rem + 1.6667cqi, 2rem)',
+            leading: { min: 1.6875, max: 1.4375, clamp: 'clamp(1.6875rem, 1.2917rem + 1.9792cqi, 2.875rem)' },
+            tracking: { min: -0.0078125, max: -0.0390625, clamp: 'clamp(-0.0781rem, 0.0156rem + -0.1172cqi, -0.0078rem)' },
+            violation: Option.none(),
+        },
+        {
+            step: 1,
+            size: { min: 20, max: 64 },
+            clamp: 'clamp(1.25rem, 0.3333rem + 4.5833cqi, 4rem)',
+            leading: { min: 1.625, max: 1.25, clamp: 'clamp(2.0313rem, 1.0417rem + 4.9479cqi, 5rem)' },
+            tracking: { min: -0.015625, max: -0.0625, clamp: 'clamp(-0.25rem, 0.0573rem + -0.3841cqi, -0.0195rem)' },
+            violation: Option.some({ from: 975, to: 2211 }),
+        },
+    ]);
 });
 
 it.each([
@@ -81,14 +78,8 @@ it.prop(
 );
 
 it.effect.each([
-    {
-        scale: { ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: 640, max: 640 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 } }, range: { negative: 0, positive: 0 } },
-        issues: [{ path: ['progression', 'width'], message: 'Expected min < max' }],
-    },
-    {
-        scale: { ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: 800, max: 640 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 } }, range: { negative: 0, positive: 0 } },
-        issues: [{ path: ['progression', 'width'], message: 'Expected min < max' }],
-    },
+    { scale: { ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: 640, max: 640 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 } }, range: { negative: 0, positive: 0 } }, issues: [{ path: ['progression', 'width'], message: 'Expected min < max' }] },
+    { scale: { ...LEADING_AND_TRACKING, progression: { _tag: 'Fluid', width: { min: 800, max: 640 }, size: { min: 16, max: 20 }, ratio: { min: 1.2, max: 1.25 } }, range: { negative: 0, positive: 0 } }, issues: [{ path: ['progression', 'width'], message: 'Expected min < max' }] },
     {
         scale: {
             ...LEADING_AND_TRACKING,

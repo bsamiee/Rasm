@@ -35,10 +35,10 @@ Files of the Swift workspace and the change each owns:
 Layout rules:
 - Use `docs/architecture/Swift.md` for module categories, target folders, and suite placement
 - Apps are a library target at their product folder and an `.xcodeproj` that links its library product and builds the bundle
-- SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build`, or `<package>/.build` where `package.json` `files` publishes a product
+- SwiftPM scratch goes to `$CACHE_DIR/swiftpm/<package path>/.build` for every package
 - Benchmark builds with traits write a sibling scratch, `.build-AllocationCounting` for counted runs
 - SwiftPM builds share the Xcode CAS, capped at the `COMPILATION_CACHE_LIMIT_SIZE` of the file `XCODE_XCCONFIG_FILE` names
-- Nx outputs go to `.artifacts/swift/<project>`, and Xcode builds write `$CACHE_DIR/xcode/{DerivedData,Analysis,SourcePackages,CAS,Installation}`
+- Nx outputs go to `.artifacts/swift/<project>`, and Xcode builds write `$CACHE_DIR/xcode/{DerivedData,Analysis,SourcePackages,CAS}`
 
 ## [02]-[TOOLCHAIN]
 
@@ -197,7 +197,7 @@ Metal compilation:
 | [INDEX] | [PROJECT]                   | [ROOT]                           | [TARGETS]                                                       |
 | :-----: | :-------------------------- | :------------------------------- | :-------------------------------------------------------------- |
 |  [01]   | `Rasm-Package`              | `.config/xcode/Rasm.xcworkspace` | `build`, `check`, `test`, `upgrade`, `clean`                    |
-|  [02]   | `Relay`, `Rasad`, `Atelier` | App folder                       | `codegen`, `build`, `check`, `install`, `pack`, `clean`         |
+|  [02]   | `Relay`, `Rasad`, `Atelier` | App folder                       | `codegen`, `build`, `check`, `install`, `archive`, `pack`, `clean` |
 |  [03]   | Suites on a shader target   | Suite folder                     | `test-host`, with `metadata.host` `metal`                       |
 |  [04]   | Benchmark packages          | Package folder                   | `upgrade`, `clean`                                              |
 |  [05]   | Benchmark executables       | Target folder                    | `build`, `bench`, with `metadata.host` `metal` when Metal-bound |
@@ -207,7 +207,8 @@ Metal compilation:
 Inference rules:
 - Root package projects merge into `Rasm-Package`, and packages a workspace scheme builds get no `swift build` or `swift test` target
 - Xcode targets pass `-onlyUsePackageVersionsFromResolvedFile`, `-skipMacroValidation`, `-skipPackagePluginValidation`, and this Mac's arch
-- App `build` defaults to the scheme's launch configuration, and its `release` configuration archives the archive configuration
+- App `build` defaults to the scheme's launch configuration, and `release` builds Release without archiving
+- `archive` writes each scheme’s `.xcarchive` and `pack` consumes it. Nx runs Xcode tasks exclusively because the schemes share DerivedData and package checkouts
 - Archived apps are release projects that take `attach`, and apps with a Sparkle feed take `nx-release-publish`
 - `xcode-project.ts` reads project files, schemes, test plans, xcconfig layers, `SUFeedURL`, and `MARKETING_VERSION` for the plugin
 - Sync generator `package-schemes` writes scheme build entries, default plan `testTargets`, and workspace `FileRef` rows from manifests
@@ -225,10 +226,10 @@ Commands:
 - `nx build Rasm-Package` -> compiles the root package and its test targets
 - `nx test Rasm-Package` -> runs the root test plan, with optional `-c asan` or `-c tsan`
 - `nx test Rasm-Package -- '-only-testing:<Target>/<Suite>/<test>()'` -> runs one test
-- `nx test-host <Target>Tests` -> runs one suite on a shader target through the default test plan, uncached
+- `nx test-host <Target>Tests` -> runs the suite uncached in its default plan or its named plans when none is the default. Use `-c <plan>` to select a named plan
 - `nx check <container>` -> cleans and analyzes each scheme in `$CACHE_DIR/xcode/Analysis`, then runs `swiftlint analyze` over that compiler log
-- `nx build <App>` / `nx build <App> -c release` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
-- `nx install <App>` -> installs the build in `$CACHE_DIR/xcode/Installation/<scheme>/<configuration>`, `-c debug` an unstripped Debug build
+- `nx build <App>` / `nx archive <App>` -> builds the launch configuration, or archives into `.artifacts/swift/<App>/archives/<scheme>/`
+- `nx install <App>` -> reuses intermediates in `.artifacts/swift/<App>/installation/<scheme>/<configuration>` and stages a fresh app and symbols for each install. Use `-c debug` for an unstripped Debug build
 - `nx bench <benchmark target>` -> runs one gated suite, `-c stacks` recording allocation stacks
 - `nx upgrade Rasm-Package` -> moves catalog lower bounds to the newest tags, prereleases included, and runs `swift package update`
 - Its upgrade then relinks the workspace lock to the root lock, resolves through `xcodebuild`, and runs both clean commands
@@ -241,7 +242,7 @@ Suites, fixtures, and runs:
 - Suites use Swift Testing alone, as the plan's strict interop mode refuses XCTest
 - `TestSupport` holds fixtures, traits (`.temporaryDirectory`, `.socketDirectory`, `.metal(_:)`), and offscreen view rendering
 - Suites needing a Metal 4 GPU take trait `.metal4`
-- Suites depending directly on a shader target run in `Rasm-Package` `test` and as their own `test-host` project through `-only-testing`
+- Suites depending directly on a shader target run as their own `test-host` project through `-only-testing`, and `test` skips them
 - Test plan `Rasm-Package` holds one configuration, as each configuration reruns every test
 - Sanitizers run as `test` configurations `asan` (Address and Undefined Behavior) and `tsan` through `xcodebuild` switches
 - Results go to `.artifacts/swift/<project>/results/<scheme>-<plan>[-<configuration>].xcresult`
@@ -340,7 +341,7 @@ Cases that cost sessions time:
 - `ALWAYS_SEARCH_USER_PATHS`, `MTL_MATH_MODE`, or `MTL_MATH_FP32_FUNCTIONS` row deleted as a default -> keep each, as xcspec defaults differ
 - Sanitizer test plan copying the default plan -> run `test -c asan` or `-c tsan`
 - `swift build --show-bin-path` in scripts -> derive products from the scratch path, as each call leaves a swift-driver temporary folder
-- `.build` in a package folder whose `package.json` `files` publishes no product -> delete it, as a run without `--scratch-path` wrote it
+- `.build` in a package folder or the checkout root -> delete it, as a run without `--scratch-path` wrote it
 - `Package.resolved` edited by hand, or the workspace lock replaced by a file -> run `nx upgrade`, which keeps the symlink
 - `.product(name:package:)` written in a target -> add the product to its `catalog` row and name it as a string
 - Soft-deprecation or type-check scope errors -> replace the call with its successor or split the expression, keeping both flags

@@ -18,11 +18,7 @@ const LABELS = ['updating memory', 'dreaming'] as const;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Outcome = Data.taggedEnum<Outcome>();
-const markOf = Outcome.$match({
-    Captured: ({ changes }): Mark => ({ line: ['memory ', ...changes], color: 'success' }),
-    Recalled: ({ count }): Mark => ({ line: [`memory cued ${count}`], color: 'suggestion' }),
-    Skipped: (): Mark => ({ line: ['memory unchanged'], color: 'inactive' }),
-});
+const markOf = Outcome.$match({ Captured: ({ changes }): Mark => ({ line: ['memory ', ...changes], color: 'success' }), Recalled: ({ count }): Mark => ({ line: [`memory cued ${count}`], color: 'suggestion' }), Skipped: (): Mark => ({ line: ['memory unchanged'], color: 'inactive' }) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

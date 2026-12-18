@@ -19,7 +19,6 @@ const sameState = Schema.toEquivalence(Instance.State);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const descend = (read: InterfaceIndex, ref: typeof Element.Ref.Type): ReturnType<typeof InterfaceIndex.list> => Option.toArray(InterfaceIndex.get(read, ref)).flatMap((node) => [node, ...node.element.children.flatMap((child) => descend(read, child.ref))]);
-const segments = ({ above, name }: Pick<ReturnType<typeof InterfaceIndex.list>[number], 'above' | 'name'>) => [...above, ...Option.toArray(name)];
 const scopeFor = (node: Effect.Success<ReturnType<typeof InterfaceIndex.reach>>, from: number): Option.Option<typeof Element.ReadScope.Type> =>
     Match.value(node).pipe(
         Match.when({ live: true, element: { _tag: 'control', kind: 'collection' } }, ({ element }) => Option.some({ _tag: 'rows' as const, ref: element.ref, from, count: Tools.rows })),
@@ -41,7 +40,6 @@ const Inspect = {
         const searched = find !== undefined || kind !== undefined || unopened;
         const before = yield* InterfaceIndex.lastOf(live.instance);
         const quiet = Option.none<typeof Event.InstanceEvent.Type>();
-        const changed = (read: InterfaceIndex) => Option.match(before, { onNone: () => read.tree.sequence > 0 || read.tree.elements.some((element) => element._tag === 'container' && !InterfaceIndex.Kinds.menus(element.kind)), onSome: ({ tree }) => read.tree.sequence > tree.sequence && !sameTree(read.tree, tree) });
         const current = (event: typeof quiet) => Effect.map(InterfaceIndex.read(target), (read) => ({ read, event }));
         const attempt = (event: typeof quiet) =>
             current(event).pipe(
@@ -75,11 +73,11 @@ const Inspect = {
                     Stream.filterMap(Result.fromOption(Function.constVoid)),
                     Stream.tap(({ read }) => Ref.set(latest, Option.some({ read, event: quiet }))),
                     Stream.prepend(Option.toArray(first)),
-                    Stream.filter(({ read }) => changed(read)),
+                    Stream.filter(({ read }) => Option.match(before, { onNone: () => read.tree.sequence > 0 || read.tree.elements.some((element) => element._tag === 'container' && !InterfaceIndex.Kinds.menus(element.kind)), onSome: ({ tree }) => read.tree.sequence > tree.sequence && !sameTree(read.tree, tree) })),
                     Stream.runHead,
                     Effect.timeoutOption(bound),
                     Effect.map(Option.flatten),
-                    Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => Effect.flatMap(Ref.get(latest), Option.match({ onSome: Effect.succeed, onNone: () => current(quiet) })) })),
+                    Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => latest.pipe(Ref.get, Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => current(quiet) }))) })),
                 );
             }),
         });
@@ -142,7 +140,7 @@ const Inspect = {
             Array.zipWith(recalledNodes, refs, (node, ref) => {
                 const owner = Array.headNonEmpty(node.containers);
                 const holder = Array.head(InterfaceIndex.locate(merged, owner.locator));
-                const label = Array.drop(segments(node), owner.trail.length);
+                const label = Array.drop([...node.above, ...Option.toArray(node.name)], owner.trail.length);
                 return {
                     within: Option.getOrElse(Option.firstSomeOf([Option.flatMap(holder, ({ token }) => token), Option.liftPredicate(owner.trail, Array.isReadonlyArrayNonEmpty).pipe(Option.map(Array.join(' > ')))]), () => owner.kind),
                     item: { ref, kind: node.element.kind, ...(Array.isReadonlyArrayNonEmpty(label) && { label: label.join(' > ') }), ...Option.match(node.value, { onNone: () => ({}), onSome: (value) => ({ value }) }) },
@@ -173,7 +171,7 @@ const Inspect = {
         return {
             ...(!searched && Option.isNone(remembered) && { tree: Option.match(focus, { onNone: () => shown.tree, onSome: ({ element }) => ({ ...shown.tree, elements: [element] }) }) }),
             ...((Array.isReadonlyArrayNonEmpty(shownNodes) || (searched && Record.isEmptyReadonlyRecord(recalled))) && { items: shownNodes.map((element) => ({ ...element, children: [] })) }),
-            ...(Record.isEmptyReadonlyRecord(recalled) ? {} : { remembered: Record.map(recalled, (entries) => entries.map(Struct.get('item'))) }),
+            ...(!Record.isEmptyReadonlyRecord(recalled) && { remembered: Record.map(recalled, (entries) => entries.map(Struct.get('item'))) }),
             ...Option.match(page, { onNone: () => ({}), onSome: (more) => ({ next: more }) }),
             ...Option.match(event, { onNone: () => ({}), onSome: ({ change }) => ({ event: change }) }),
             unread,

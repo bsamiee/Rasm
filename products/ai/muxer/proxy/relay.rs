@@ -27,7 +27,7 @@ use rmcp::{ErrorData, Peer, RoleClient, RoleServer, ServerHandler, ServiceError}
 use tokio::sync::{Notify, broadcast, watch};
 use tokio::time::{self, Instant};
 
-use super::{Caller, Cause, IdleTimeout, Outage, ProxyError, RouteRefusal, Server, State, Uplink};
+use super::{Caller, Cause, Outage, ProxyError, RouteRefusal, Server, State, Uplink};
 use crate::command::{Command, Launch};
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -35,7 +35,6 @@ use crate::command::{Command, Launch};
 #[derive(Debug)]
 pub(crate) struct Relay {
     pub(super) command: Command,
-    pub(super) idle: IdleTimeout,
     pub(super) launch: Mutex<Launch>,
     pub(super) state: watch::Sender<State>,
     pub(super) demand: Notify,

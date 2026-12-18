@@ -7,7 +7,7 @@ Cloud resources, local containers, and NixOS hosts. Hosts and stacks run no back
 [Cloud program](../infra/cloud.ts) manages GitHub, Doppler, Cloudflare, 1Password, Tailscale, and Google Cloud resources of every repository row in Forge's `lib.infrastructure`, read from the input `flake.lock` pins. Pulumi Cloud holds stack `bsamiee/rasm-infra/rasm`.
 
 - `nx dry-run @rasm/infra` previews the stack with Doppler config `deploy` and Google credentials from `gcloud auth login --update-adc`
-- Apps with `hosting.config.ts` deploy their own Cloudflare stack, `nx deploy <project>` as a preview and `-c release` to production
+- For apps with `hosting.config.ts`, `nx deploy <project>` targets production when `origin/main` contains `HEAD` and a preview stack otherwise
 - Doppler config `deploy` supplies provider settings, and `DOPPLER_IAC_TOKEN` authenticates Doppler provider calls
 - Each stack operation writes `$ARTIFACTS_DIR/pulumi/<stack>.json`: project, operation, result, Pulumi summary event, public outputs, and link
 - `App.Binding.Webhook` states the receiver path. The cloud stack registers the Tailscale webhook at that path in the app's production stack
@@ -17,7 +17,7 @@ Cloud resources, local containers, and NixOS hosts. Hosts and stacks run no back
 
 ## [02]-[LOCAL_CONTAINERS]
 
-`nx install @rasm/infra` applies stack `local.rasm.localhost` with Doppler config `dev` once `docker:serve` answers, and Pulumi keeps local state under `$XDG_STATE_HOME/pulumi`.
+`nx install @rasm/infra` applies stack `local.rasm.localhost` with Doppler config `dev`, and Pulumi keeps local state under `$XDG_STATE_HOME/pulumi`.
 
 On macOS, Forge relays Docker’s socket over SSH to the Linux builder. Testcontainers connects to published ports at the VM address Forge supplies through `TESTCONTAINERS_HOST_OVERRIDE`. If the socket works but macOS reports `localNetworkDenied`, enable Local Network for the app launching the tests in System Settings → Privacy & Security.
 
@@ -32,18 +32,17 @@ On macOS, Forge relays Docker’s socket over SSH to the Linux builder. Testcont
 Forge owns installation, activation, services, ports, Traefik routes, Tailscale enrollment, and secret references of each NixOS host. Pulumi applies Cloudflare DNS records from Forge's inventory, HTTPS records announcing HTTP/3 among them, and manages tailnet ACLs, MagicDNS, and HTTPS.
 
 - Use [Parametric Forge](https://github.com/bsamiee/Parametric_Forge) host modules for services each host runs
-- `redeploy deploy <host>` starts `nh-clean` after health checks pass, which retires older generations in the background
+- `redeploy switch` activates the calling host and the declared servers. `redeploy switch <host>` selects one. Derby builds both Linux systems and each host retires older generations after activation
 - Boot loader generation limits cap boot entries
-- `redeploy install <host>` installs a new host or replaced disk through nixos-anywhere
+- `nix run .#install -- <host>` in the Forge checkout installs a new host or replaced disk through nixos-anywhere
 - Unreal jobs mount `UNREAL_RUNNER_TEMP`, Derby runner's temporary directory, at the same path so the host Nix daemon follows job profiles
 
 ## [04]-[CACHES]
 
-- R2 bucket `nix-cache` holds signed Nix paths as an `s3://` store, and Pulumi writes its keys to each repository's environments
-- Forge's `nix-env` action reads the cache from its public URL in every job and uploads with those keys, held by environments `cache` and `registry`
+- R2 bucket `nix-cache` holds signed Nix paths. The locked Forge inventory must declare Forge’s `cache` environment before Pulumi can reconcile the repositories
+- Forge’s `nix-env` action configures public reads. Pulumi supplies upload credentials to Forge’s `cache` environment and Zirbana’s `registry` environment
 - Nx Cache on Derby stores task results in R2 bucket `nx-cache`
-- Forge rows with `ciCache` share R2 bucket `ci-cache` through RunsOn. Actions holds bucket variables and Doppler config `ci` holds keys
-- R2 lifecycles in the cloud program expire cache objects and incomplete uploads
+- R2 aborts incomplete uploads in both buckets. Only `nx-cache` expires objects
 
 ## [05]-[GOOGLE_CLOUD]
 

@@ -97,8 +97,13 @@ inline auto traced(const device uchar* const record, const Map_parameters map, c
     }
 }
 
-template <typename Finish>
-inline auto mapped(const device uchar* const first, const device uchar* const end, const float2 pixel, const float2 output, const float2 source, const float share, const Finish finish) -> float4 {
+struct Mapped_point {
+    const device uchar* record;
+    Map_parameters map;
+    packed_float3 at;
+};
+
+inline auto mapped(const device uchar* const first, const device uchar* const end, const float2 pixel, const float2 output, const float2 source, const float share) -> Mapped_point {
     const float3 still = float3(pixel * (source / output), 1.0F);
     const auto bounded_point = [](const float3 moved, const float2 size, const Map_parameters map) {
         const float2 across = bounded(map.across, map.sampling, moved.x, size.x);
@@ -112,9 +117,9 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
     const auto unwarped = [&] {
         const device uchar* const record = tail(tail, first);
         const Map_parameters map = parameters_of<Map_parameters>(record);
-        return finish(bounded_point(still, source, map), map, record);
+        return Mapped_point{record, map, packed_float3(bounded_point(still, source, map))};
     };
-    const auto followed = [&](const auto& self, const device uchar* const record, const float3 at) -> float4 {
+    const auto followed = [&](const auto& self, const device uchar* const record, const float3 at) -> Mapped_point {
         const Map_parameters map = parameters_of<Map_parameters>(record);
         const device uchar* const next = next_record(record);
         const bool last = next >= end;
@@ -128,9 +133,18 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
         const float3 moved = last && share != 1.0F ? partial() : traveled;
         const bool valid = present(moved);
         const float3 sample = valid ? bounded_point(moved, size, map) : float3(at.xy, 0.0F);
-        return valid && !last ? self(self, next, sample) : finish(sample, map, record);
+        return valid && !last ? self(self, next, sample) : Mapped_point{record, map, packed_float3(sample)};
     };
-    return first < end ? (share == 0.0F ? unwarped() : followed(followed, first, float3(pixel, 1.0F))) : finish(float3(pixel, 0.0F), Map_parameters{}, first);
+    return first < end ? (share == 0.0F ? unwarped() : followed(followed, first, float3(pixel, 1.0F))) : Mapped_point{first, Map_parameters{}, packed_float3(float3(pixel, 0.0F))};
+}
+
+auto warped_sample(const metal::texture2d<float, metal::access::sample> texture, const float2 extent, const Map_parameters map, const float2 point) -> float4 {
+    constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+    constexpr metal::sampler linear_mirror(metal::coord::normalized, metal::filter::linear, metal::address::mirrored_repeat);
+    const bool hardware = map.sampling == metal_sampling_code_linear && map.across == map.down && metal::all(metal::isfinite(point));
+    return hardware && map.across == metal_wrap_mode_code_clamp    ? texture.sample(linear_clamp, point)
+           : hardware && map.across == metal_wrap_mode_code_mirror ? texture.sample(linear_mirror, point / extent)
+                                                                   : sampled_associated(texture, point, map.sampling, map.reach, map.across, map.down);
 }
 
 }
@@ -142,7 +156,6 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
     const device uchar* const buffer [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
-    constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
     constexpr metal::sampler linear_mirror(metal::coord::normalized, metal::filter::linear, metal::address::mirrored_repeat);
     const Warped_parameters parameters = *reinterpret_cast<const device Warped_parameters*>(buffer);
     const uint2 position = grid_position(within, origin);
@@ -153,33 +166,33 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
     const auto weighed = [&](const device uchar* const record) -> metal::float2x4 {
         const float4 gains = float4(parameters_of<Warp_sample_parameters>(record).gains);
         const device uchar* const first = payload_after<Warp_sample_parameters>(record);
-        const auto covered = [&](const float3 at, const Map_parameters map, const device uchar* const last) -> float4 {
-            const bool linear = map.sampling == metal_sampling_code_linear && map.across == map.down;
-            const auto read_input = [&](const float2 point) __attribute__((always_inline)) {
-                const bool hardware = linear && metal::all(metal::isfinite(point));
-                return hardware && map.across == metal_wrap_mode_code_clamp    ? input.sample(linear_clamp, point)
-                       : hardware && map.across == metal_wrap_mode_code_mirror ? input.sample(linear_mirror, point / source)
-                                                                               : sampled_associated(input, point, map.sampling, map.reach, map.across, map.down);
-            };
-            const auto read = [&](const metal_table_texture texture, const float2 point)
-                                  __attribute__((always_inline)) { return sampled_associated(texture, point, map.sampling, map.reach, map.across, map.down); };
+        const auto covered = [&](const Mapped_point step) -> float4 {
+            const float3 at = float3(step.at);
+            const Map_parameters map = step.map;
+            const auto read_input = [&](const float2 point) { return warped_sample(input, source, map, point); };
             const auto sample = [&] { return at.z > 0.0F ? at.z * read_input(at.xy) : float4(0.0F); };
             const auto polar = [&] {
-                const Polar_map_parameters projection = parameters_of<Polar_map_parameters>(last);
+                const Polar_map_parameters projection = parameters_of<Polar_map_parameters>(step.record);
                 return projection.inverse != 0U && share > 0.0F && at.z > 0.0F ? at.z * polar_sample(at.xy, source.x, projection.feather * share, read_input) : sample();
             };
             const auto glass = [&] {
-                const Gradient_map_parameters surface = parameters_of<Gradient_map_parameters>(last);
+                const Gradient_map_parameters surface = parameters_of<Gradient_map_parameters>(step.record);
                 const float2 still = pixel * (source / destination);
                 const auto clear = [&] { return metal::all(source == destination) ? input.read(position) : read_input(still); };
-                const auto refracted = [&](const float2 point) __attribute__((always_inline)) {
-                    const float4 light = read(surface.light, point);
+                const auto refracted = [&](const float2 point) {
+                    const float4 light = sampled_associated(surface.light, point, map.sampling, map.reach, map.across, map.down);
                     return share >= 1.0F ? light : metal::mix(read_input(point), light, metal::saturate(share));
                 };
                 const auto dispersed = [&] {
-                    const float4 green = refracted(at.xy);
                     const float2 fringe = surface.dispersion * (at.xy - still);
-                    return surface.dispersion == 0.0F ? green : float4(refracted(at.xy - fringe).r, green.g, refracted(at.xy + fringe).b, green.a);
+                    const uint count = surface.dispersion == 0.0F ? 1U : 3U;
+                    const auto channel = [&](const auto& self, const float4 held, const uint lane) -> float4 {
+                        const float2 offset = lane == 0U ? float2(0.0F) : lane == 1U ? -fringe : fringe;
+                        const float4 tap = refracted(at.xy + offset);
+                        const float4 next = lane == 0U ? tap : lane == 1U ? float4(tap.r, held.gba) : float4(held.rg, tap.b, held.a);
+                        return lane + 1U < count ? self(self, next, lane + 1U) : next;
+                    };
+                    return channel(channel, float4(0.0F), 0U);
                 };
                 return metal::is_null_texture(surface.light) ? sample() : at.z <= 0.0F || share == 0.0F ? clear() : at.z >= 1.0F ? dispersed() : metal::mix(clear(), dispersed(), at.z);
             };
@@ -208,7 +221,7 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
                 const Map_parameters map = parameters_of<Map_parameters>(first);
                 return map.kind == coordinate_map_code_planar && map.sampling == metal_sampling_code_linear && map.across == metal_wrap_mode_code_mirror && map.down == map.across;
             };
-            return share == 1.0F && first < end && next_record(first) == end && mirrored() ? planar() : mapped(first, end, pixel, destination, source, share, covered);
+            return share == 1.0F && first < end && next_record(first) == end && mirrored() ? planar() : covered(mapped(first, end, pixel, destination, source, share));
         };
         return metal::float2x4(metal::any(gains != 0.0F) ? metal::select(float4(0.0F), gains * contribution(), gains != 0.0F) : float4(0.0F), gains);
     };
@@ -226,8 +239,8 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
     const uint2 position = grid_position(within, origin);
     const float2 source = float2(parameters.width, parameters.height);
     const device uchar* const maps = step_after<St_map_parameters>(buffer);
-    const auto coordinates = [&](const float3 at, const Map_parameters, const device uchar*) -> float4 { return float4(at.x / source.x, 1.0F - at.y / source.y, at.zz); };
-    output.write(mapped(maps + sizeof(metal_step_header), next_record(maps), float2(position) + 0.5F, float2(texture_extent(output)), source, 1.0F, coordinates), position);
+    const float3 at = float3(mapped(maps + sizeof(metal_step_header), next_record(maps), float2(position) + 0.5F, float2(texture_extent(output)), source, 1.0F).at);
+    output.write(float4(at.x / source.x, 1.0F - at.y / source.y, at.zz), position);
 }
 
 [[kernel]] void fitted_edges(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Fitted_edges& parameters [[buffer(0)]], const uint2 position [[thread_position_in_grid]]) {

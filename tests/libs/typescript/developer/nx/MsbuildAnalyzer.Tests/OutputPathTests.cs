@@ -52,7 +52,7 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     public void PublishedAndBuildFoldersMatchTheReleaseFilesWrittenByTheSdk(string project, string area) {
         Mode release = Assert.Single(analyzed.Node(project).Declared, static mode => mode.Configuration.Equals("Release", StringComparison.Ordinal));
         string[] outputs = [.. release.Outputs, .. release.Published];
-        string[] built = [.. analyzed.Built.Where(file => file.StartsWith(area, StringComparison.Ordinal) && !file.Contains("/obj/", StringComparison.Ordinal))];
+        string[] built = [.. analyzed.Built.Where(file => file.StartsWith(area, StringComparison.Ordinal))];
         string[] packed = [.. analyzed.Packed.Where(file => file.StartsWith(area, StringComparison.Ordinal) && file.EndsWith(".nupkg", StringComparison.Ordinal))];
 
         Assert.Contains(built, file => file.EndsWith(".dll", StringComparison.Ordinal) && release.Published.Any(folder => file.StartsWith($"{folder}/", StringComparison.Ordinal)));
@@ -66,19 +66,20 @@ public sealed class OutputPathTests(OutputPathWorkspace analyzed) : IClassFixtur
     [Theory]
     [InlineData("apps/Lib/Lib.csproj", "apps/Lib/")]
     [InlineData("central/src/Core/Core.csproj", "central/")]
-    public void RestoreReportsTheAssetsFileAndEveryGeneratedImport(string project, string area) {
+    public void RestoreOwnsTheAssetsFileAndReportsGeneratedImports(string project, string area) {
         Node node = analyzed.Node(project);
         Assert.Equal(
             analyzed.Restored.Where(file => file.StartsWith(area, StringComparison.Ordinal) && file.Contains(".nuget.g.", StringComparison.Ordinal)).Order(StringComparer.Ordinal),
             node.Restored,
             StringComparer.Ordinal);
-        Assert.Equal(Assert.Single(analyzed.Restored, file => file.StartsWith(area, StringComparison.Ordinal) && file.EndsWith("/project.assets.json", StringComparison.Ordinal)), node.AssetsFile);
+        string assets = Assert.Single(analyzed.Restored, file => file.StartsWith(area, StringComparison.Ordinal) && file.EndsWith("/project.assets.json", StringComparison.Ordinal));
+        Assert.DoesNotContain(node.Evaluated.Outputs, folder => assets.StartsWith($"{folder}/", StringComparison.Ordinal));
     }
 
     // --- [EVALUATION]
 
     [Fact]
-    public void EveryTargetFrameworkAddsItsOwnFolders() => Assert.Equal(["apps/Multi/bin/Debug/net10.0", "apps/Multi/bin/Debug/net9.0"], analyzed.Node("apps/Multi/Multi.csproj").Evaluated.Outputs);
+    public void EveryTargetFrameworkAddsItsOwnFolders() => Assert.Equal(["apps/Multi/bin/Debug/net10.0", "apps/Multi/bin/Debug/net9.0", "apps/Multi/obj/Debug/net10.0", "apps/Multi/obj/Debug/net9.0"], analyzed.Node("apps/Multi/Multi.csproj").Evaluated.Outputs);
 
     [Fact]
     public void UnpublishableProjectReportsNoPublishFolder()

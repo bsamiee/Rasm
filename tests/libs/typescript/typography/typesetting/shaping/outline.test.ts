@@ -34,8 +34,30 @@ const FACE_LAYER = Layer.provideMerge(Face.layer(1), Digest.layerWebCrypto);
 
 it.layer(FACE_LAYER, { excludeTestServices: true })('Outline', (methods) => {
     methods.effect.each([
-        { glyph: 1, rings: [[[0, 0], [0.5, 0], [0.5, 0.75], [0, 0.75], [0, 0]]] },
-        { glyph: 2, rings: [[[0.125, 0], [0.25, 0], [0.25, 0.5], [0.125, 0.5], [0.125, 0]]] },
+        {
+            glyph: 1,
+            rings: [
+                [
+                    [0, 0],
+                    [0.5, 0],
+                    [0.5, 0.75],
+                    [0, 0.75],
+                    [0, 0],
+                ],
+            ],
+        },
+        {
+            glyph: 2,
+            rings: [
+                [
+                    [0.125, 0],
+                    [0.25, 0],
+                    [0.25, 0.5],
+                    [0.125, 0.5],
+                    [0.125, 0],
+                ],
+            ],
+        },
         { glyph: 4, rings: [] },
     ])(
         'draws glyph $glyph in em units as its moveto, its linetos, and the lineto back to the start HarfBuzz adds on close, and nothing past the last glyph',
@@ -50,22 +72,54 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Outline', (methods) => {
             text: 'AB',
             style: CharacterStyle.make({ size: 20 }),
             rings: [
-                [[0, 0], [10, 0], [10, 15], [0, 15], [0, 0]],
-                [[10, 0], [12.5, 0], [12.5, 10], [10, 10], [10, 0]],
+                [
+                    [0, 0],
+                    [10, 0],
+                    [10, 15],
+                    [0, 15],
+                    [0, 0],
+                ],
+                [
+                    [10, 0],
+                    [12.5, 0],
+                    [12.5, 10],
+                    [10, 10],
+                    [10, 0],
+                ],
             ],
         },
         {
             text: 'Aa',
             style: CharacterStyle.make({ size: 20, caps: 'small-caps', smallCapScale: 0.75 }),
             rings: [
-                [[0, 0], [10, 0], [10, 15], [0, 15], [0, 0]],
-                [[12.5, 0], [20, 0], [20, 11.25], [12.5, 11.25], [12.5, 0]],
+                [
+                    [0, 0],
+                    [10, 0],
+                    [10, 15],
+                    [0, 15],
+                    [0, 0],
+                ],
+                [
+                    [12.5, 0],
+                    [20, 0],
+                    [20, 11.25],
+                    [12.5, 11.25],
+                    [12.5, 0],
+                ],
             ],
         },
         {
             text: 'a',
             style: CharacterStyle.make({ size: 20, position: 'super' }),
-            rings: [[[1.25, 7.5], [3.75, 7.5], [3.75, 12.5], [1.25, 12.5], [1.25, 7.5]]],
+            rings: [
+                [
+                    [1.25, 7.5],
+                    [3.75, 7.5],
+                    [3.75, 12.5],
+                    [1.25, 12.5],
+                    [1.25, 7.5],
+                ],
+            ],
         },
     ])(
         'places each glyph outline of $text at its pen, offset, and scale: the kerned B, the synthesized small capital, the synthesized superscript',

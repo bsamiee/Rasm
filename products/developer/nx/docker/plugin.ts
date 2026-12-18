@@ -52,6 +52,7 @@ const plugin = Plugin({
             [
                 {
                     at: context.env('COLIMA_HOME'),
+                    starts: true,
                     project: {
                         targets: [
                             engineTarget({ verb: 'serve', command: ['colima', 'start'], example: ['--verbose'], description: 'Starts the workspace Colima VM from its template, or leaves the running VM in place' }),
@@ -67,15 +68,17 @@ const plugin = Plugin({
                         } satisfies Plugin['CleanContribution'],
                     },
                 },
-                { at: Option.map(context.env('CACHE_DIR'), (at) => join(at, 'docker')), project: { targets: [engineTarget({ verb: 'serve', command: ['docker', 'version'], description: 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version' })] } },
+                { at: Option.map(context.env('CACHE_DIR'), (at) => join(at, 'docker')), starts: false, project: { targets: [engineTarget({ verb: 'serve', command: ['docker', 'version'], description: 'Confirms the Docker Engine at DOCKER_HOST or the default socket answers, with docker version' })] } },
             ],
-            ({ at, project }) =>
+            ({ at, starts, project }) =>
                 at.pipe(
                     Option.map((held) => context.relativize(resolve(context.workspaceRoot, held))),
                     Option.filter((root) => NxWorkspace.isContained(root) && root !== '.'),
-                    Option.map((root) => ({ [root]: { name: 'docker', metadata: { technologies: ['docker'] }, ...project } })),
+                    Option.map((root) => ({ starts, projects: { [root]: { name: 'docker', metadata: { technologies: ['docker'] }, ...project } } })),
                 ),
         );
+        const engineProjects = Option.match(engine, { onNone: Record.empty<string, Plugin['ProjectDefinition']>, onSome: Struct.get('projects') });
+        const started = Option.exists(engine, Struct.get('starts'));
         const hasImages = (manifest: Option.Option<PackageManifest>) => Option.exists(manifest, (stated) => !Record.isEmptyRecord(stated.nx?.metadata?.docker?.images ?? {}));
         const upgradeRow = ({ manifest, dockerfiles }: { readonly manifest?: string; readonly dockerfiles: readonly string[] }): Plugin['TargetRow'] =>
             context.upgrade({
@@ -121,7 +124,7 @@ const plugin = Plugin({
                         Option.flatMap((docs) => Array.last(Array.filterMap(docs, Filter.fromPredicateOption(decodeLockfile)))),
                     );
                     const unreached = { consumers: new Set<string>(), tested: new Set<string>() };
-                    const reach = Option.isSome(engine)
+                    const reach = started
                         ? Option.match(lock, {
                               onNone: () => unreached,
                               onSome: (parsed) => {
@@ -154,10 +157,10 @@ const plugin = Plugin({
                 }),
                 Match.when('nx.json', (at) =>
                     hasPnpmLock
-                        ? { projects: Option.getOrElse(engine, Record.empty), sources: [at], listings: [LOCKFILE], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] }
+                        ? { projects: engineProjects, sources: [at], listings: [LOCKFILE], environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] }
                         : Effect.map(context.glob(['**/package.json'], ['**/node_modules/**']), ([manifests = []]) => {
                               const roots = manifests.map((manifest) => NxWorkspace.normalizeRoot(posix.dirname(manifest))).filter(context.isProject);
-                              const probed = Option.isSome(engine)
+                              const probed = started
                                   ? roots.map((root) => {
                                         const manifest = context.readJson(posix.join(root, 'package.json'), PackageManifest);
                                         const reach = (collection: 'dependencies' | 'devDependencies') => {
@@ -174,7 +177,7 @@ const plugin = Plugin({
                               return emitRoots(
                                   roots,
                                   { consumers: new Set(probed.filter(Struct.get('matched')).map(Struct.get('root'))), tested: new Set(probed.filter(Struct.get('tested')).map(Struct.get('root'))) },
-                                  { file: at, projects: Option.getOrElse(engine, Record.empty), listings: [LOCKFILE, '**/package.json'], installed: Array.dedupe(probed.flatMap(Struct.get('installed'))), environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] },
+                                  { file: at, projects: engineProjects, listings: [LOCKFILE, '**/package.json'], installed: Array.dedupe(probed.flatMap(Struct.get('installed'))), environment: ['COLIMA_HOME', 'COLIMA_CACHE_HOME', 'CACHE_DIR'] },
                               );
                           }),
                 ),

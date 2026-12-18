@@ -88,10 +88,7 @@ it('builds an emitting project beside a vite config through build--tsc, and type
         })
         .graph(plugin);
 
-    expect([named(graph, 'hybrid', /^build/v), workspace.context({ graph, project: 'consumer', target: 'check' }).taskGraph?.dependencies]).toStrictEqual([
-        ['build', 'build--tsc'],
-        { 'consumer:check': [{ id: 'consumer:check--tsc' }], 'consumer:check--tsc': [{ id: 'hybrid:build' }], 'hybrid:build': [{ id: 'hybrid:build--tsc' }], 'hybrid:build--tsc': [] },
-    ]);
+    expect([named(graph, 'hybrid', /^build/v), workspace.context({ graph, project: 'consumer', target: 'check' }).taskGraph?.dependencies]).toStrictEqual([['build', 'build--tsc'], { 'consumer:check': [{ id: 'consumer:check--tsc' }], 'consumer:check--tsc': [{ id: 'hybrid:build--tsc' }], 'hybrid:build--tsc': [] }]);
 });
 
 it('checks and fixes each project with the checkers its files call for, leaving the stylesheets of a nested project to that project', async ({ workspace }) => {

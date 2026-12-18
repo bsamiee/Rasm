@@ -121,12 +121,7 @@ const createGraphMemory = () => ({
     bins: new Map<string, string | null>(),
     workspaceMatcher: new Map<string, (file: string) => boolean>(),
     closures: new Map<string, { readonly modules: readonly string[]; readonly packages: readonly string[] }>(),
-    imports: {
-        scans: new Map<string, { readonly static: readonly string[]; readonly dynamic: readonly string[] }>(),
-        targets: new Map<string, Map<string, Result.Result<string, string | undefined>>>(),
-        manifests: new Map<string, Map<string, string | undefined>>(),
-        walks: new Map<string, ImportResult>(),
-    },
+    imports: { scans: new Map<string, { readonly static: readonly string[]; readonly dynamic: readonly string[] }>(), targets: new Map<string, Map<string, Result.Result<string, string | undefined>>>(), manifests: new Map<string, Map<string, string | undefined>>(), walks: new Map<string, ImportResult>() },
 });
 
 const graphs = new WeakMap<CreateNodesContext['nxJsonConfiguration'], Map<string, ReturnType<typeof createGraphMemory>>>();
@@ -281,7 +276,13 @@ const computeStamps = Effect.fnUntraced(function* (workspaceRoot: string, entrie
     const mem = memory();
     const sources = Array.match(entries, {
         onEmpty: () => Effect.succeed(Array.empty<string>()),
-        onNonEmpty: (matched) => Effect.promise(() => hashMultiGlobWithWorkspaceContext(workspaceRoot, matched.map((entry) => [...entry.sources]))),
+        onNonEmpty: (matched) =>
+            Effect.promise(() =>
+                hashMultiGlobWithWorkspaceContext(
+                    workspaceRoot,
+                    matched.map((entry) => [...entry.sources]),
+                ),
+            ),
     });
     const listings = Effect.forEach(entries, ({ listings: l }) => Effect.forEach(l, (p) => Effect.promise(() => mem.listings.getOrInsertComputed(p, () => globWithWorkspaceContext(workspaceRoot, [p]))), { concurrency: 'unbounded' }), { concurrency: 'unbounded' });
     const [sourceHashes, listed, whichMod] = yield* Effect.all([sources, listings, entries.some((e) => (e.executables?.length ?? 0) > 0) ? Effect.promise(() => import('which')) : Effect.undefined], { concurrency: 'unbounded' });
@@ -498,7 +499,13 @@ const Plugin = Object.assign(
             const current = digest === loadedDigests.getOrInsertComputed(workspaceRoot, () => digest);
             const scope = `${hashObject({ root: NxWorkspace.relativize(dirname(cachePath), workspaceRoot), options: raw ?? {} })}/`;
             const keyFor = (file: string) => scope + normalizePath(file);
-            const candidates = current ? files.flatMap((file) => Array.fromNullishOr(cache.get(keyFor(file))).filter(({ code }) => code === digest).map((entry) => ({ file, entry }))) : [];
+            const candidates = current
+                ? files.flatMap((file) =>
+                      Array.fromNullishOr(cache.get(keyFor(file)))
+                          .filter(({ code }) => code === digest)
+                          .map((entry) => ({ file, entry })),
+                  )
+                : [];
             const stamps = yield* computeStamps(workspaceRoot, candidates.map(Struct.get('entry')));
             const hits = new Map(candidates.flatMap(({ file, entry }, i) => (entry.stamp === stamps[i] ? [[file, entry] as const] : [])));
             const { readings, errors, isProject } = yield* Array.match(
@@ -506,9 +513,7 @@ const Plugin = Object.assign(
                 {
                     onEmpty: () => Effect.succeed({ readings: Array.empty<{ readonly file: string; readonly stated: NodeResult }>(), errors: Array.empty<[string, Error]>(), isProject: Function.constFalse }),
                     onNonEmpty: Effect.fnUntraced(function* (missed) {
-                        const matches = memory().workspaceMatcher.getOrInsertComputed(workspaceRoot, () =>
-                            buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (file: string) => readJsonFile<PackageJson>(join(workspaceRoot, file)))),
-                        );
+                        const matches = memory().workspaceMatcher.getOrInsertComputed(workspaceRoot, () => buildPackageJsonWorkspacesMatcher(buildPackageJsonPatterns(workspaceRoot, (file: string) => readJsonFile<PackageJson>(join(workspaceRoot, file)))));
                         const owns = (root: string) => {
                             const folder = NxWorkspace.normalizeRoot(root);
                             const manifest = posix.join(folder, 'package.json');
@@ -592,10 +597,7 @@ const Plugin = Object.assign(
                                       const execDef = execsFile === undefined ? undefined : readJsonFile<ExecutorsJson>(execsFile).executors?.[execName];
                                       const folder = execsFile !== undefined && execDef !== undefined && !Predicate.isString(execDef) ? dirname(join(dirname(execsFile), execDef.schema)) : undefined;
                                       return UndefinedOr.match(folder, {
-                                          onUndefined: () => ({
-                                              modules: Array.empty<string>(),
-                                              packages: !owned && realManifest !== undefined && realManifest.split(sep).includes('node_modules') && typeof pkgJson?.version === 'string' && pkgJson.version.length > 0 ? [provider] : Array.empty<string>(),
-                                          }),
+                                          onUndefined: () => ({ modules: Array.empty<string>(), packages: !owned && realManifest !== undefined && realManifest.split(sep).includes('node_modules') && typeof pkgJson?.version === 'string' && pkgJson.version.length > 0 ? [provider] : Array.empty<string>() }),
                                           onDefined: (at) => {
                                               const dirFiles = readdirSync(at, { recursive: true, withFileTypes: true })
                                                   .filter((e) => e.isFile())
@@ -655,7 +657,10 @@ const Plugin = Object.assign(
             const evaluatedByFile = new Map(evaluated.map(({ file, entry }) => [file, entry] as const));
             const ordered = files.flatMap((file) => Array.fromNullishOr(hits.get(file) ?? evaluatedByFile.get(file)).map((entry) => [file, entry] as const));
             ordered.flatMap(([, entry]) => entry.warnings).forEach((warning) => emitPluginWorkerLog('warn', warning));
-            inferredEdges.set(dependencyKey(workspaceRoot, raw), ordered.flatMap(([, entry]) => entry.edges));
+            inferredEdges.set(
+                dependencyKey(workspaceRoot, raw),
+                ordered.flatMap(([, entry]) => entry.edges),
+            );
             const freshEntries = evaluated.filter(({ cacheable }) => current && cacheable);
             const freshStamps = yield* computeStamps(workspaceRoot, freshEntries.map(Struct.get('entry')));
             freshEntries.forEach(({ file, entry }, i) => {
@@ -714,8 +719,7 @@ const Plugin = Object.assign(
             return { root, evaluated, ...deps, ...inputs, sources: Array.dedupe([...evaluated.loaded, ...inputs.tsconfigs, ...extraSources].map(escapeGlob)) };
         }),
         bench: (context: Pick<PluginContext<unknown>, 'executor'>, spec: Described & Pick<TargetConfiguration, 'executor' | 'dependsOn' | 'inputs' | 'outputs' | 'configurations'> & { readonly tool?: string; readonly options?: Record.ReadonlyRecord<string, unknown> }): TargetRow => {
-            const configurations = { update: { updateBaseline: true }, 'update-force': { updateBaseline: true, forceBaselineReset: true }, ...spec.configurations };
-            const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, configurations, metadata: describe(spec) };
+            const target: TargetConfiguration = { ...Struct.pick(spec, ['dependsOn', 'inputs', 'outputs', 'configurations']), executor: spec.executor ?? context.executor('bench'), parallelism: false, options: spec.options ?? {}, metadata: describe(spec) };
             return { verb: 'bench', ...(spec.tool !== undefined && { tool: spec.tool }), ...(spec.technology !== undefined && { technology: spec.technology }), target };
         },
     },

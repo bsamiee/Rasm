@@ -31,12 +31,7 @@ typedef enum __attribute__((flag_enum)) rhino_guide_flags : uint32_t {
     rhino_guide_flags_off_object = 1U << 5U
 } rhino_guide_flags;
 
-typedef enum rhino_number_format : uint32_t {
-    rhino_number_format_general,
-    rhino_number_format_distance,
-    rhino_number_format_degrees,
-    rhino_number_format_radians
-} rhino_number_format;
+typedef enum rhino_number_format : uint32_t { rhino_number_format_general, rhino_number_format_distance, rhino_number_format_degrees, rhino_number_format_radians } rhino_number_format;
 
 // --- [KEYS]
 

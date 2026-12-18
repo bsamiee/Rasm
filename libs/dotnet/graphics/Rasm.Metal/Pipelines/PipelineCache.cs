@@ -111,10 +111,12 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
 
     private Fin<IMTLComputePipelineState> StitchedFrom(Lifetime<IMTLLibrary> library, Seq<string> functions) {
         using Lifetime<IMTLLibrary> ownedLibrary = library;
-        return use(functions.Distinct().Add(StepFunction).MapM(name => IO.lift(() => Function(ownedLibrary.Value, name))).Using(
-                linked => IO.lift(() => Stitched(functions, linked)), static linked => IO.lift(() => linked.Iter(static function => function.Dispose()))))
-            .Bind(stitched => IO.lift(() => CompileStitched(ownedLibrary.Value, stitched, functions)))
-            .Bracket().RunSafe();
+        IMTLLibrary source = ownedLibrary.Value;
+        Func<Seq<IMTLFunction>, IO<IMTLComputePipelineState>> compile = linked => IO.lift(() => Stitched(functions, linked))
+            .Using(stitched => IO.lift(() => CompileStitched(source, stitched, functions)), static stitched => IO.lift(stitched.Dispose));
+        return functions.Distinct().Add(StepFunction).FoldBack(compile, (next, name) => linked =>
+            IO.lift(() => Function(source, name))
+                .Using(function => next(linked.Add(function)), static function => IO.lift(function.Dispose)))([]).RunSafe();
     }
 
     private Fin<IMTLComputePipelineState> CompileStitched(IMTLLibrary library, IMTLLibrary stitched, Seq<string> functions)

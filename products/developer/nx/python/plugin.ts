@@ -2,6 +2,7 @@ import { lstatSync, readdirSync, readlinkSync, statSync } from 'node:fs';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { escapeGlob, hashArray, type TargetConfiguration } from '@nx/devkit';
 import { quoteShellArg } from '@nx/devkit/internal';
+import { BenchGate } from '@rasm/benchmark/gate';
 import { NxError } from '@rasm/nx/errors';
 import { Plugin } from '@rasm/nx/plugin';
 import { Reach } from '@rasm/nx/reach';
@@ -363,12 +364,12 @@ const plugin = Plugin({
                             yield* Array.isReadonlyArrayNonEmpty(folders) ? Option.some(folders) : Option.none();
                             const { group, selection, importInputs, plugins } = yield* select(matches);
                             const venv = UndefinedOr.map(environmentPath, (at) => posix.relative(root, posix.join(at, toolchain, hashArray([root, ...selection]), group ?? '.venv')));
-                            const entryEnv = { ...assignments, ...(scoped && { UV_LOCKED: 'true' }), ...UndefinedOr.match(venv, { onUndefined: () => ({ VIRTUAL_ENV: '' }), onDefined: (at) => ({ UV_PROJECT_ENVIRONMENT: at, UV_COMPILE_BYTECODE: '1' }) }) };
+                            const entryEnv = { ...assignments, ...(scoped && { UV_LOCKED: 'true' }), ...UndefinedOr.match(venv, { onUndefined: () => ({ VIRTUAL_ENV: '' }), onDefined: (at) => ({ UV_PROJECT_ENVIRONMENT: at }) }) };
                             const uv = (verb: 'run' | 'sync', extra: readonly string[], project: string) => ['uv', verb, ...extra, locked ? '--locked' : '--frozen', '--no-active', '--project', project, ...selection, '--all-extras', '--no-default-groups', ...flag('--group', group)];
                             const relProject = NxWorkspace.relativize(cwd, root);
                             const prefix = uv('run', [venv === undefined ? '--isolated' : '--exact'], relProject);
                             const noSyncPrefix = uv('run', ['--no-sync'], relProject);
-                            const sync = UndefinedOr.map(venv, (at) => ({ key: posix.join(root, at), entry: { command: uv('sync', ['--exact', '--compile-bytecode'], '.'), cwd: root, env: { UV_PROJECT_ENVIRONMENT: at } } }));
+                            const sync = UndefinedOr.map(venv, (at) => ({ key: posix.join(root, at), entry: { command: uv('sync', [], '.'), cwd: root, env: { UV_PROJECT_ENVIRONMENT: at } } }));
                             const globs = [...extraFiles.map(escapeGlob), ...Array.cartesianWith(folders, matches, (at, f) => posix.join(escapeGlob(at), '**', f))];
                             const ignored = Array.cartesianWith(folders, ignore, (at, f) => posix.join(escapeGlob(at), '**', f));
                             const dirs = scoped ? [cwd] : folders;
@@ -567,7 +568,7 @@ const plugin = Plugin({
                                     Plugin.bench(context, {
                                         inputs: Array.dedupe(t.inputs),
                                         options: { cwd: t.entry.cwd, uvArgs: t.prefix, targets: leaves.map((at) => NxWorkspace.relativize(t.entry.cwd, at)), cacheDir: cachePath('pytest'), ...benchTimeout, env: t.entry.env, outputDir: benchOut, suite: member.name },
-                                        configurations: { paired: { mode: 'paired' }, smoke: { mode: 'smoke' }, memory: { mode: 'memory' } },
+                                        configurations: { ...BenchGate.configurations, paired: { mode: 'paired' }, smoke: { mode: 'smoke' }, memory: { mode: 'memory' } },
                                         help: 'uv run pytest --help',
                                     }),
                                 ),

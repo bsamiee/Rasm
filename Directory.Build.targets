@@ -32,6 +32,7 @@
 
     <PropertyGroup Label="Native Assets">
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackNativeAssets</TargetsForTfmSpecificContentInPackage>
+        <_NativeRuntimeIdentifier>$([MSBuild]::ValueOrDefault('$(RuntimeIdentifier)', '$(NETCoreSdkRuntimeIdentifier)'))</_NativeRuntimeIdentifier> <!-- Native rows follow the runtime a build selects, which a Rhino host takes from Rhino's process -->
     </PropertyGroup>
 
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
@@ -123,7 +124,7 @@
         <NativeAsset Include="@(NativeLibrary->WithMetadataValue('Port', '')->'$(RepositoryRoot).artifacts/cmake/xcode-asan/%(Member)lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" />
         <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(RepositoryRoot).artifacts/cmake/xcode/vcpkg_installed/xcode/lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" />
         <NativeAsset Include="@(NativeLibrary->HasMetadata('Port')->'$(RepositoryRoot).artifacts/cmake/xcode-asan/vcpkg_installed/xcode-asan/lib/lib%(Identity).dylib')" RuntimeIdentifier="osx-arm64" Preset="xcode-asan" />
-        <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->'%(NxImplicitDependency)')" />
+        <NxImplicitDependency Include="@(NativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->'%(NxImplicitDependency)')" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
@@ -175,8 +176,8 @@
     <Target Name="ResolveNativeAssets" AfterTargets="ResolveProjectReferences" DependsOnTargets="GetNativeAssets" Condition="'$(BuildingProject)' == 'true' and '$(CopyLocalLockFileAssemblies)' == 'true'">
         <ItemGroup>
             <_LoadedNativeAsset Include="@(NativeAsset);@(_ReferencedNativeAsset)" />
-            <_RuntimeNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->WithMetadataValue('Preset', '')->Distinct())" Library="%(Filename)%(Extension)" />
-            <_PresetNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(NETCoreSdkRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" Library="%(Filename)%(Extension)" Switch=" -c $(NativePreset)" Condition="'$(NativePreset)' != ''" />
+            <_RuntimeNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->WithMetadataValue('Preset', '')->Distinct())" Library="%(Filename)%(Extension)" />
+            <_PresetNativeAsset Include="@(_LoadedNativeAsset->WithMetadataValue('RuntimeIdentifier', '$(_NativeRuntimeIdentifier)')->WithMetadataValue('Preset', '$(NativePreset)')->Distinct())" Library="%(Filename)%(Extension)" Switch=" -c $(NativePreset)" Condition="'$(NativePreset)' != ''" />
             <_RuntimeNativeAsset Remove="@(_PresetNativeAsset)" MatchOnMetadata="Library" />
             <_RuntimeNativeAsset Include="@(_PresetNativeAsset)" />
         </ItemGroup>

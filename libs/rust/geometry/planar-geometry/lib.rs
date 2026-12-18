@@ -129,7 +129,9 @@ impl Scaling {
 
     fn point(self, point: Vector2<f64>) -> Vector2<f64> { Vector2::new(point.x * self.0, point.y * self.0) }
 
-    fn vertices(self, outline: &polyline::Polyline<f64>) -> impl Iterator<Item = PlineVertex<f64>> { outline.iter_vertexes().map(move |vertex| PlineVertex::new(vertex.x * self.0, vertex.y * self.0, vertex.bulge)) }
+    fn vertices(self, outline: &polyline::Polyline<f64>) -> impl Iterator<Item = PlineVertex<f64>> {
+        outline.iter_vertexes().map(move |vertex| PlineVertex::new(vertex.x * self.0, vertex.y * self.0, vertex.bulge))
+    }
 
     fn outline(self, outline: &polyline::Polyline<f64>) -> polyline::Polyline<f64> {
         polyline::Polyline { vertex_data: self.vertices(outline).collect(), is_closed: outline.is_closed, userdata: outline.userdata.clone() }
@@ -402,9 +404,11 @@ where
     let (contained, overlapping): (Vec<_>, Vec<_>) = iter::chain(&shape.ccw_plines, &shape.cw_plines)
         .enumerate()
         .flat_map(|(first, outline)| {
-            outline.spatial_index.bounds().into_iter().flat_map(move |bounds| {
-                plines_index.query_iter(bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y).filter(move |&second| second > first).map(move |second| (first, second))
-            })
+            outline
+                .spatial_index
+                .bounds()
+                .into_iter()
+                .flat_map(move |bounds| plines_index.query_iter(bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y).filter(move |&second| second > first).map(move |second| (first, second)))
         })
         .filter_map(|(first, second)| nesting(&framed[first], &framed[second]).map(|within| (first, second, within)))
         .partition_map(|(first, second, within)| match within {

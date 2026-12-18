@@ -25,12 +25,7 @@ const decodeHeard = Schema.decodeUnknownEffect(Schema.Struct({ notices: Schema.A
 
 const held = Server.Handle.use((handle) => handle.get(Target));
 const heard = ({ result }: { readonly result: { readonly structuredContent?: unknown } }) => Effect.flatMap(decodeHeard(result.structuredContent), ({ notices = [] }) => Effect.forEach(notices, (each) => decodeNotice(each)));
-const notice = (change: (typeof Notice.Type)['change'], unresponsiveSince?: DateTime.Utc): typeof Notice.Type => ({
-    application: installation.name,
-    instance: instance.instance,
-    change,
-    ...(unresponsiveSince === undefined ? {} : { unresponsiveSince }),
-});
+const notice = (change: (typeof Notice.Type)['change'], unresponsiveSince?: DateTime.Utc): typeof Notice.Type => ({ application: installation.name, instance: instance.instance, change, ...(unresponsiveSince !== undefined && { unresponsiveSince }) });
 const targeted = Effect.fnUntraced(function* (settle: Effect.Effect<void>, shown = UNREAD) {
     const { run, events, running } = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'application' ? shown : { ...shown, elements: [] }) });
     const happen = (sequence: number, change: typeof Event.InstanceEvent.fields.change.Type) => PubSub.publish(events, Event.InstanceEvent.make({ instance: instance.instance, sequence, at: DateTime.makeUnsafe(sequence * 1000), change })).pipe(Effect.andThen(settle));

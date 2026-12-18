@@ -110,7 +110,6 @@ internal sealed partial class BenchProfile {
             .AddValidator([.. DefaultConfig.Instance.GetValidators()])
             .WithArtifactsPath(artifactsPath)
             .WithBuildTimeout(Timeout.InfiniteTimeSpan)
-            .WithOptions(ConfigOptions.DontOverwriteResults)
             .AddColumn(StatisticColumn.OperationsPerSecond, StatisticColumn.Median, StatisticColumn.P90, StatisticColumn.P95)
             .AddExporter(JsonExporter.Full)
             .AddJob(jobs)

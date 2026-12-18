@@ -87,8 +87,9 @@ pub fn pieces<const CLOSURE: Closure>(polyline: &Polyline<CLOSURE>, region: &Reg
         .flat_map(|bounds| shape.plines_index.query_iter(bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y))
         .map(|index| boundary(shape, index))
         .flat_map(|boundary| {
-            let PlineIntersectsCollection { basic_intersects: crossings, overlapping_intersects: overlaps } =
-                framed.polyline.find_intersects_opt(&scaling.outline(&boundary.polyline), &FindIntersectsOptions { pline1_aabb_index: Some(&framed.spatial_index), pos_equal_eps: scaling.length(reach) });
+            let PlineIntersectsCollection { basic_intersects: crossings, overlapping_intersects: overlaps } = framed
+                .polyline
+                .find_intersects_opt(&scaling.outline(&boundary.polyline), &FindIntersectsOptions { pline1_aabb_index: Some(&framed.spatial_index), pos_equal_eps: scaling.length(reach) });
             crossings
                 .into_iter()
                 .map(|PlineBasicIntersect { start_index1, point, .. }| (start_index1, point))

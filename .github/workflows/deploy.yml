@@ -2,7 +2,7 @@
 
 name: Deploy
 description: Previews or applies cloud stacks from main
-run-name: ${{ case(github.event_name == 'push', 'Apply affected stacks', github.event_name == 'repository_dispatch', 'Redeploy apps after Doppler change', inputs.preview == true, 'Preview all stacks', 'Apply all stacks') }}
+run-name: ${{ case(inputs.preview == true, 'Preview all stacks', 'Apply stacks changed since the last deploy') }}
 
 on:
     push:
@@ -17,9 +17,8 @@ on:
                 type: boolean
                 default: true
 
-concurrency:
-    group: deploy-infra
-    queue: max
+# Keep the apply slot through workflow completion. Previews and skipped refs cannot displace a pending apply.
+concurrency: ${{ case(inputs.preview == true, 'preview-infra', github.ref == 'refs/heads/main', 'deploy-infra', github.run_id) }}
 
 cache-mode: none
 
@@ -33,7 +32,7 @@ defaults:
 
 jobs:
     deploy:
-        name: ${{ case(inputs.preview == true, 'Preview stacks', github.event_name == 'repository_dispatch', 'Redeploy apps', 'Apply stacks') }}
+        name: ${{ case(inputs.preview == true, 'Preview stacks', 'Apply stacks') }}
         if: ${{ github.ref == 'refs/heads/main' }}
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)['x86_64-linux'].runner }}
         timeout-minutes: 45
@@ -46,7 +45,6 @@ jobs:
             id-token: write # Google workload identity federation
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
-            INFRA: '@rasm/infra'
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: ${{ secrets.NX_SELF_HOSTED_REMOTE_CACHE_READ_TOKEN }}
             NX_SELF_HOSTED_REMOTE_CACHE_SERVER: ${{ vars.NX_SELF_HOSTED_REMOTE_CACHE_SERVER }}
         steps:
@@ -55,36 +53,46 @@ jobs:
             - name: Check out main with its history
               uses: actions/checkout@v7.0.1
               with:
+                  ref: ${{ github.ref }}
                   fetch-depth: 0
                   filter: blob:none
                   persist-credentials: false
             - id: base
-              name: Find comparison base
-              if: ${{ github.event_name == 'push' }}
+              name: Find deployed state
+              if: ${{ inputs.preview != true }}
               uses: $/.github/actions/compare-base
             - name: Set up Nix
               uses: $/.github/actions/nix-env
               with:
                   dev-shell: ci-deploy
-            - name: Install JavaScript packages
-              run: dev-setup pnpm
+            - name: Set up the deployment graph
+              run: |-
+                  dev-setup pnpm
+                  jq -er -L .github 'include "delivery";
+                      "NX_DISABLE_PLUGINS=\(disable_for(["pulumi", "typescript", "vite"]))",
+                      "PROGRAM=\(.name)", "APP_CONFIG=\(.nx.metadata.pulumi.appConfig)"
+                  ' infra/package.json >> "${GITHUB_ENV}"
 
             # --- [STACKS]
 
-            # Applying infrastructure writes the secrets that send repository_dispatch, so that event deploys apps alone
             - id: cloud
-              name: ${{ case(github.event_name == 'repository_dispatch', 'Select hosted apps', steps.base.outputs.commit != '', 'Select affected stacks', 'Select all stacks') }}
+              name: ${{ case(steps.base.outputs.commit != '', 'Select changed stacks', 'Select all stacks') }}
               env:
-                  AFFECTED: ${{ steps.base.outputs.commit != '' }}
-                  EXCLUDE: ${{ case(github.event_name == 'repository_dispatch', env.INFRA, '') }}
-                  NX_BASE: ${{ steps.base.outputs.commit }}
-                  NX_HEAD: ${{ github.sha }}
-                  OPERATION: ${{ case(inputs.preview == true, 'Preview', github.event_name == 'repository_dispatch', 'Redeploy', 'Apply') }}
+                  BASE: ${{ steps.base.outputs.commit }}
+                  SECRETS: ${{ steps.base.outputs.secrets == 'true' }}
               run: |-
-                  disabled="$(jq -rn -L .github 'include "delivery"; disable_for(["pulumi", "typescript", "vite"])')"
-                  printf 'NX_DISABLE_PLUGINS=%s\n' "${disabled}" >> "${GITHUB_ENV}"
-                  NX_DISABLE_PLUGINS="${disabled}" nx show projects -t deploy --json --affected="${AFFECTED}" --exclude="${EXCLUDE}" \
-                      | jq -r -L .github 'include "delivery"; stacks($ENV.INFRA; $ENV.OPERATION)' >> "${GITHUB_OUTPUT}"
+                  projects=(nx show projects -t deploy --json)
+                  if [[ -z "${BASE}" ]]; then
+                      "${projects[@]}"
+                  else
+                      # A writer can check out newer main than its trigger. Include intervening edits even after a revert.
+                      {
+                          git -c core.quotePath=false log --first-parent --no-renames --format= --name-only "${BASE}..HEAD" &&
+                          if [[ "${SECRETS}" == true ]]; then
+                              git ls-files -- ":(glob)**/${APP_CONFIG}"
+                          fi
+                      } | sort -u | "${projects[@]}" --affected --stdin
+                  fi | jq -er -L .github 'include "delivery"; stacks($ENV.PROGRAM)' >> "${GITHUB_OUTPUT}"
             - name: Authenticate to Google Cloud
               if: ${{ steps.cloud.outputs.projects != '' }}
               uses: google-github-actions/auth@v3.0.0
@@ -97,7 +105,9 @@ jobs:
                   PROJECTS: ${{ steps.cloud.outputs.projects }}
               run: nx run-many --targets=dry-run --projects="${PROJECTS}"
             - name: Apply infrastructure
-              if: ${{ inputs.preview != true && steps.cloud.outputs.infra == 'true' }}
+              if: ${{ inputs.preview != true && steps.cloud.outputs.infra != '' }}
+              env:
+                  INFRA: ${{ steps.cloud.outputs.infra }}
               run: nx run "${INFRA}:deploy"
             # Apps read the secrets infrastructure writes, so a failed apply stops them
             - name: Deploy apps

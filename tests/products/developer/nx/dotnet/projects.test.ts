@@ -25,7 +25,18 @@ const FILES = {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Properties = Schema.Struct({ MSBuildProjectName: Schema.String, PackageId: Schema.String, OutputType: Schema.String, IsPackable: Schema.String, IsPublishable: Schema.String, IsTestProject: Schema.String, TargetPlatformIdentifier: Schema.String, OutputPath: Schema.String, PublishDir: Schema.String });
+const Properties = Schema.Struct({
+    MSBuildProjectName: Schema.String,
+    PackageId: Schema.String,
+    OutputType: Schema.String,
+    IsPackable: Schema.String,
+    IsPublishable: Schema.String,
+    IsTestProject: Schema.String,
+    TargetPlatformIdentifier: Schema.String,
+    OutputPath: Schema.String,
+    IntermediateOutputPath: Schema.String,
+    PublishDir: Schema.String,
+});
 const Evaluated = Schema.fromJsonString(Schema.Struct({ properties: Properties, items: Schema.Struct({ ProjectReference: Schema.Struct({ FullPath: Schema.String }).pipe(Schema.Array, Schema.optionalKey) }) }).pipe(Schema.encodeKeys({ properties: 'Properties', items: 'Items' })));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -37,7 +48,7 @@ const evaluated = (workspace: Workspace, file: string, configuration: string) =>
 
 const folders = (workspace: Workspace, configuration: string) => {
     const { properties } = evaluated(workspace, 'apps/Tool/Tool.csproj', configuration);
-    return new Set([properties.OutputPath, properties.PublishDir].map((folder) => posix.join('apps/Tool', folder.replaceAll('\\', '/')).replace(/\/$/v, '')));
+    return new Set([properties.OutputPath, properties.IntermediateOutputPath, properties.PublishDir].map((folder) => posix.join('apps/Tool', folder.replaceAll('\\', '/')).replace(/\/$/v, '')));
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -90,7 +101,7 @@ describe('MsbuildAnalyzer evaluation of a workspace', () => {
         });
     });
 
-    it('declares as build outputs the output and publish folders MSBuild evaluates for each configuration, leaving the intermediate folder to MSBuild as machine state', ({ analyzed: { workspace, graph } }) => {
+    it('declares the output, intermediate and publish folders MSBuild evaluates per configuration', ({ analyzed: { workspace, graph } }) => {
         const evaluations = [folders(workspace, 'Debug'), folders(workspace, 'Release')];
 
         expect([new Set(Workspace.outputs({ graph, project: 'Tool', target: 'build' })), new Set(Workspace.outputs({ graph, project: 'Tool', target: 'build', configuration: 'release' }))]).toStrictEqual(evaluations);
@@ -105,12 +116,12 @@ describe('solution folders', () => {
     it.for([
         { beside: 'the root package.json (even with an unnamed nx section)', files: { 'Workspace.slnx': '<Solution />\n' }, named: '@fixture/root', root: '.' },
         { beside: 'no package.json', files: { 'tools/Tools.sln': '\nMicrosoft Visual Studio Solution File, Format Version 12.00\nGlobal\nEndGlobal\n' }, named: 'Tools', root: 'tools' },
-    ])('gives a solution folder with $beside check--dotnet, upgrade, and clean, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
+    ])('gives a solution folder with $beside restore, upgrade, and clean, named as Nx names the project at its root', async ({ files, named, root }, { workspace }) => {
         const graph = await workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', nx: { targets: {} }, workspaces: ['tools'] }), ...files }).graph(plugin);
 
         expect(
             Record.map(
-                Record.filter(graph.nodes, (node) => node.data.targets?.['upgrade']?.executor === '@rasm/nx:upgrade' && 'check--dotnet' in (node.data.targets ?? {}) && 'clean' in (node.data.targets ?? {})),
+                Record.filter(graph.nodes, (node) => node.data.targets?.['upgrade']?.executor === '@rasm/nx:upgrade' && 'restore' in (node.data.targets ?? {}) && 'clean' in (node.data.targets ?? {})),
                 ({ data }) => data.root,
             ),
         ).toStrictEqual({ [named]: root });
@@ -287,7 +298,7 @@ describe('analyzer process', () => {
 
     it('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, scratch }) => {
         vi.stubEnv('NX_DOTNET_PROJECT_GRAPH_TIMEOUT', '1');
-        workspace.commands({ dotnet: '[ "$1" = publish ] && /bin/mkdir -p "$4" && exec /usr/bin/touch "$4/MsbuildAnalyzer.dll"\nexec /bin/sleep 20' }, { folder: scratch('dotnet-hanging-'), path: '' });
+        workspace.commands({ dotnet: '[ "$1" = publish ] && exit 0\nexec /bin/sleep 20' }, { folder: scratch('dotnet-hanging-'), path: '' });
 
         const graph = workspace.write({ 'apps/App/App.csproj': project([]) }).graph(plugin);
 
@@ -296,7 +307,7 @@ describe('analyzer process', () => {
     });
 
     it('refuses a report it cannot decode, naming the analyzer', async ({ workspace, scratch }) => {
-        workspace.commands({ dotnet: '[ "$1" = --version ] && exec /bin/echo 10.0.100\n[ "$1" = publish ] && /bin/mkdir -p "$4" && exec /usr/bin/touch "$4/MsbuildAnalyzer.dll"\necho Unhandled exception. System.IO.FileNotFoundException' }, { folder: scratch('dotnet-garbled-'), path: '' });
+        workspace.commands({ dotnet: '[ "$1" = --version ] && exec /bin/echo 10.0.100\n[ "$1" = publish ] && exit 0\necho Unhandled exception. System.IO.FileNotFoundException' }, { folder: scratch('dotnet-garbled-'), path: '' });
 
         await expect(workspace.write({ 'apps/App/App.csproj': project([]) }).graph(plugin)).rejects.toSatisfy(matchError(/MsbuildAnalyzer\.dll: undecodable/v));
     });

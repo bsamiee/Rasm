@@ -1,5 +1,5 @@
 {
-  description = "Rasm polyglot engineering workspace and multi-OS CI devShells";
+  description = "Rasm polyglot engineering workspace and delivery devShells";
 
   # --- [INPUTS] -------------------------------------------------------------------------
 
@@ -31,15 +31,13 @@
     inputs:
     inputs.flake-parts.lib.mkFlake { inherit inputs; } (
       { lib, ... }:
-      let
-        projectName = (lib.importJSON ./package.json).name;
-      in
       {
         imports = [ inputs.platform.flakeModules.default ];
 
         devEnvs = {
           repository = "Rasm";
           routes.blender = [ "libs/python/blender" ];
+          watch = [ ./Cargo.lock ];
           grammars = ./tools/ast-grep/grammars;
         };
 
@@ -123,6 +121,8 @@
                 variables = {
                   ARTIFACTS_DIR = "@root@/.artifacts";
                   CLOUDFLARE_DEV_REGISTRY_PATH = "@root@/.cache/.build/cloudflare/registry";
+                  DPRINT_CACHE_DIR = "@root@/.cache/.build/dprint";
+                  DPRINT_NODE_MODULES_CACHE = "0";
                   FOUNDRY_OUTPUT_DIR = "@root@/.artifacts/foundry";
                   FOUNDRY_CACHE_DIR = "@root@/.cache/.build/foundry";
                   HK_CACHE_DIR = "@root@/.cache/.build/hk";
@@ -185,7 +185,6 @@
                 variables = {
                   GHIDRA_INSTALL_DIR = pkgs.local.ghidra.installDir;
                   GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=@root@/.cache/.build/ghidra/cache -Dapplication.tempdir=@root@/.cache/.build/ghidra/tmp";
-                  GHIDRA_PROJECT_DIR.command = ''printf '%s/%s/ghidra/projects' "''${XDG_CACHE_HOME:-$HOME/.cache}" ${projectName}'';
                   JAVAC_PLUGINS = pkgs.local.javac-plugins.classpath;
                 };
               };
@@ -245,7 +244,7 @@
                 ]
                 ++ lib.optional isDarwin "swift"
                 ++ lib.optional isLinux "cpp-format";
-                cpp.environmentPackages = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
+                cpp = { };
                 variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
               };
 
@@ -274,7 +273,8 @@
                 variables = {
                   MonoGac = "${pkgs.mono}/lib/mono/gac";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
-                  RHINO_SDK_DOTNET_ROOT = "${pkgs.local.rhino-sdk-dotnet}";
+                  NUGET_LOCAL_SOURCE = "${config.packages.nuget-local}";
+                  NUGET_FALLBACK_PACKAGES = "${config.packages.nuget-local}";
                 }
                 // lib.optionalAttrs isLinux {
                   LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
@@ -496,31 +496,32 @@
             # --- [OUTPUTS]
 
             packages = {
-              inherit (pkgs.local) hk rhino-sdk-dotnet;
+              inherit (pkgs.local) hk;
+              nuget-local = pkgs.symlinkJoin {
+                name = "nuget-local";
+                paths = [
+                  pkgs.local.language-ext
+                  pkgs.local.rhino-sdk-dotnet
+                ];
+              };
               rustc-source = inputs.platform.lib.envs.fetchRustcSource pkgs {
                 toolchain = ./rust-toolchain.toml;
                 hash = "sha256-z2lW9nSBYwm0ojVueBMXi1/Ax+40asRa4AkkB/46he4=";
               };
             };
 
-            legacyPackages = {
-              windows-toolchain = {
-                inherit (versions)
-                  cmake
-                  dotnet
-                  llvm
-                  node
-                  pnpm
-                  resvg
-                  svg_to_ico
-                  uv
-                  ;
-                clangsharp = versions.ClangSharpPInvokeGenerator;
-              };
-              windows-ci = {
-                inherit (versions) dotnet-dump;
-                clangsharp-patch = lib.concatMapStrings builtins.readFile pkgs.local.clangsharp.patches;
-              };
+            legacyPackages.windows-toolchain = {
+              inherit (versions)
+                cmake
+                dotnet
+                llvm
+                node
+                pnpm
+                resvg
+                svg_to_ico
+                uv
+                ;
+              clangsharp = versions.ClangSharpPInvokeGenerator;
             };
           };
       }

@@ -484,7 +484,9 @@ template <template <bool> class Effect>
     const uint2 pixel [[thread_position_in_grid]]) {
     const Layer_site at = texture_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, payload_of<Effect<false>>(record));
     const bool sampled = is_function_constant_defined(sampled_field) && sampled_field;
-    output.write(sampled ? applied<Effect<true>>(at, record, frame.size, mask, limit, int(sizeof(shader_limit))) : applied<Effect<false>>(at, record, frame.size, mask, limit, int(sizeof(shader_limit))), pixel);
+    output.write(
+        sampled ? applied<Effect<true>>(at, record, frame.size, mask, limit, int(sizeof(shader_limit))) : applied<Effect<false>>(at, record, frame.size, mask, limit, int(sizeof(shader_limit))),
+        pixel);
 }
 
 INSTANTIATE_KERNEL("image_warp_starfield_nebula", image_sampled_effect, Starfield);

@@ -8,7 +8,7 @@ online: true
 rules:
     continue-on-error: { steps: true }
     max-run-lines: 'off' # Size limit
-    self-hosted-runner: { allow: [ubuntu-*, xcode-*, windows-*], pull-request-only: true }
+    self-hosted-runner: { allow: [ubuntu-slim] }
     stale-action-refs: 'off' # Forge actions are pinned to the flake input revision
     timeout-too-long: { max: 120 }
 

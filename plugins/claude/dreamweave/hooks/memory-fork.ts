@@ -12,7 +12,7 @@ const JUDGE_PROMPT = [
     'Read ONLY the latest turn. Save a memory only for one of these, seen in this turn:',
     '- trap: a tool, compiler, package, or host behaved against its docs or against what the agent expected, with the fix that worked',
     '- mistake: the agent did something that broke work, with what broke and what to do instead',
-    'Never save owner wishes, preferences, taste, designs, plans, or decisions; pointers to files, folders, runbooks, or accounts; anything CLAUDE.md, AGENTS.md, a skill, a tracked file, or a lint config already says; status, progress, or one run\'s output; guesses; or facts about another repository.',
+    "Never save owner wishes, preferences, taste, designs, plans, or decisions; pointers to files, folders, runbooks, or accounts; anything CLAUDE.md, AGENTS.md, a skill, a tracked file, or a lint config already says; status, progress, or one run's output; guesses; or facts about another repository.",
     'When in doubt, reply Skip.',
     'List in candidateStems the MEMORY.md stems that already cover the subject.',
     'Reply with ONLY raw JSON matching one of:',
@@ -89,12 +89,7 @@ const runCaptureFlow = Effect.fnUntraced(function* (folder: string) {
                 EmptyReply: () => Effect.fail(HarnessError.of({ _tag: 'InvalidReply', detail: 'empty' }, 'judge')),
                 InvalidJson: ({ detail }) => Effect.fail(HarnessError.of({ _tag: 'InvalidReply', detail }, 'judge')),
             });
-            yield* Option.map(verdict, (held) =>
-                Match.valueTags(held, {
-                    Skip: () => activity.report(Option.some(Activity.Outcome.Skipped())),
-                    Capture: write,
-                }),
-            ).pipe(Effect.transposeOption, Effect.asVoid);
+            yield* Option.map(verdict, (held) => Match.valueTags(held, { Skip: () => activity.report(Option.some(Activity.Outcome.Skipped())), Capture: write })).pipe(Effect.transposeOption, Effect.asVoid);
         }),
     );
 });

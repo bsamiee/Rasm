@@ -256,7 +256,7 @@ public struct OverlayCanvasClip: Sendable {
                 source.handle = nil
                 source.waiterTask = nil
                 switch reason {
-                case .replaced, .ownerReleased: break
+                case .ownerReleased: break
                 default: clearBinding()
                 }
             default: break

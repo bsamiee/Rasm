@@ -3,6 +3,10 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
+    <PropertyGroup Label="Runtime Assets" Condition="'$(RuntimeIdentifiers)' != '' and '$(SelfContained)' == 'false' and '$(PublishReadyToRun)' != 'true'">
+        <EnableRuntimePackDownload>false</EnableRuntimePackDownload> <!-- Framework-dependent runners need package assets for the shared lock and run on an installed runtime -->
+    </PropertyGroup>
+
     <PropertyGroup Label="Test Applications" Condition="'$(IsTestApplication)' == 'true'">
         <TestingPlatformCommandLineArguments>$(TestingPlatformCommandLineArguments) --fail-skips on --fail-warns on</TestingPlatformCommandLineArguments>
         <TestingPlatformCommandLineArguments Condition="'$(Configuration)' != 'Debug'">$(TestingPlatformCommandLineArguments) --report-trx --hangdump --hangdump-type Mini --hangdump-timeout 10m --crashdump --crashdump-type Mini --crash-report-if-supported</TestingPlatformCommandLineArguments>

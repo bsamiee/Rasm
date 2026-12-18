@@ -73,20 +73,20 @@ Placement rules:
 
 Sources of each tool and variable:
 
-| [INDEX] | [SOURCE]                           | [SUPPLIES]                                                                                  |
-| :-----: | :--------------------------------- | :------------------------------------------------------------------------------------------ |
-|  [01]   | Forge `pkgs.local.dotnet-sdk`      | Daily SDK of newest major with release SDKs of earlier majors under one `DOTNET_ROOT`       |
-|  [02]   | Flake slice `dotnet`               | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`, dump, trace, and IL tools    |
-|  [03]   | Flake slice `dotnet-crash`         | Crash dump variables, `DOTNET_DbgMiniDumpName` under `.artifacts/dotnet`                    |
-|  [04]   | Forge `dotnet` row                 | `DOTNET_ROOT`, `DOTNET_NOLOGO`, `MSBUILDDISABLENODEREUSE`, `DOTNET_CLI_HOME`                |
-|  [05]   | Flake slice `cpp-llvm`             | `clang++` binding targets probe                                                             |
-|  [06]   | Flake slice `base`                 | `CACHE_DIR`, `ARTIFACTS_DIR`                                                                |
-|  [07]   | Flake slice `dotnet` on macOS      | `Rhino <major>.app` `bin` on `PATH`, major read from Forge's Rhino C++ SDK release          |
-|  [08]   | Forge Home Manager                 | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches, `TESTINGPLATFORM_PIPE_DIRECTORY` |
-|  [09]   | Forge system environment           | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell     |
-|  [10]   | `legacyPackages.windows-toolchain` | Versions of the Windows SDK tools      |
+| [INDEX] | [SOURCE]                      | [SUPPLIES]                                                                                  |
+| :-----: | :---------------------------- | :------------------------------------------------------------------------------------------ |
+|  [01]   | Forge `pkgs.local.dotnet-sdk` | Daily SDK of newest major with release SDKs of earlier majors under one `DOTNET_ROOT`       |
+|  [02]   | Flake slice `dotnet`          | SDK, `yak`, Forge's patched ClangSharp, `resvg`, `svg_to_ico`, dump, trace, and IL tools    |
+|  [03]   | Flake slice `dotnet-crash`    | Crash dump variables, `DOTNET_DbgMiniDumpName` under `.artifacts/dotnet`                    |
+|  [04]   | Forge `dotnet` row            | `DOTNET_ROOT`, `DOTNET_NOLOGO`, `DOTNET_CLI_HOME`, and on Darwin `MSBUILDDISABLENODEREUSE`      |
+|  [05]   | Flake slice `cpp-llvm`        | `clang++` binding targets probe                                                             |
+|  [06]   | Flake slice `base`            | `CACHE_DIR`, `ARTIFACTS_DIR`                                                                |
+|  [07]   | Flake slice `dotnet` on macOS | `Rhino <major>.app` `bin` on `PATH`, major read from Forge's Rhino C++ SDK release          |
+|  [08]   | Forge Home Manager            | `DOTNET_CLI_HOME`, NuGet HTTP, plugin, and scratch caches, `TESTINGPLATFORM_PIPE_DIRECTORY` |
+|  [09]   | Forge system environment      | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell     |
 
 Shells and workloads:
+- Forge provisions the Windows guest from the flake's `legacyPackages.<system>.windows-toolchain` versions
 - Shell `default` composes every slice above, and shells `ci-derang` and `ci-release` compose `dotnet`
 - Shell `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS
 - `dev-setup workloads` installs the macOS workload `.config/dotnet/workloads.json` pins, then `dotnet workload clean` removes older packs
@@ -103,7 +103,7 @@ Nix and NuGet ownership:
 - Nix SDK is read-only, and `dotnet workload` writes into `DOTNET_CLI_HOME` for each feature band holding a `userlocal` marker
 - Install `wasm-tools-net11` from Microsoft's daily feed for the .NET 12 preview SDK's `Microsoft.NET.Runtime.MonoTargets.Sdk.net11` import on macOS
 - Metal apps run on CoreCLR
-- Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members, and the Windows SDK action applies them too
+- Forge's ClangSharp patches bind `flag_enum` as `[Flags]` and escape keyword enum members
 - Each binding set writes `<Set>.inputs` from `ClangSharpPInvokeGenerator --version` and its arguments, so a ClangSharp or LLVM update regenerates it
 
 ## [03]-[MANIFESTS]
@@ -182,12 +182,13 @@ Catalog rules (`Directory.Packages.props`):
 - `Runtime Line` rows hold packages of each .NET major at `DotNetRuntimeLineMinimum` on earlier frameworks, as a range caps newer consumers
 - `Transitive Pinning` rows hold packages no project names, pinned in every project but Roslyn components
 - Feeds other than nuget.org need a `packageSourceMapping` pattern in `NuGet.config`, as nuget.org's `*` pattern otherwise wins
-- Source `rhino-daily` is Forge's `rhino-sdk-dotnet` folder, which `RHINO_SDK_DOTNET_ROOT` names, and its versions end in `-daily`
+- Source `local` maps RhinoCommon, Grasshopper, Grasshopper2 and LanguageExt.Core to `NUGET_LOCAL_SOURCE`. The flake's `nuget-local` output joins the two feeds. The shell sets `NUGET_FALLBACK_PACKAGES` to the same tree so NuGet can read expanded packages in place
+- Rhino SDK versions end in `-daily`. The Rhino host skill's `scripts/NuGet.config` selects nuget.org for the public releases in its own lock file
 
 Solution (`Workspace.slnx`):
 - Every project joins `Workspace.slnx` in the solution folders `dotnet sln add` derives from its path
 - `BuildType` rows on hosted projects map solution `Debug` to `Debug` and `Release` to `Interface` (suites) or `Headless` (benchmarks)
-- `Workspace.slnx` becomes Nx project `rasm`, which owns locked restore checks and `upgrade`
+- `Workspace.slnx` becomes Nx project `rasm`, which owns `restore` for its members and `upgrade`
 
 ## [04]-[SETTINGS]
 
@@ -237,24 +238,24 @@ Facts the files cannot show:
 
 `@rasm/nx-dotnet` infers projects from `**/*.{csproj,fsproj,vbproj,slnx,sln}` through one MSBuild evaluation, and `@rasm/nx-rhino` runs the same `MsbuildAnalyzer` to add Yak targets to publishable `.rhp` and `.gha` plug-ins:
 
-| [INDEX] | [TARGET]             | [PROJECTS]                                 | [RUNS]                                                       |
-| :-----: | :------------------- | :----------------------------------------- | :----------------------------------------------------------- |
-|  [01]   | `build`              | Every project                              | Batched `dotnet build`, or `dotnet publish` if publishable   |
-|  [02]   | `check`              | Every project                              | Build, C# and VB IDE diagnostics, declared check targets    |
+| [INDEX] | [TARGET]             | [PROJECTS]                                 | [RUNS]                                                        |
+| :-----: | :------------------- | :----------------------------------------- | :------------------------------------------------------------ |
+|  [01]   | `build`              | Every project                              | Batched `dotnet build`, or `dotnet publish` if publishable    |
+|  [02]   | `check`              | Every project                              | Build, C# and VB IDE diagnostics, declared check targets      |
 |  [03]   | `fix`                | C# and Visual Basic projects               | `dotnet format` applies formatting, style, and analyzer fixes |
-|  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                        |
-|  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                           |
-|  [06]   | `bench`              | Exe referencing BenchmarkDotNet            | BenchmarkDotNet through `@rasm/nx` benchmark gate            |
-|  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | `dotnet pack` to a `.nupkg`, or a Yak archive                |
-|  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                     |
-|  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                            |
-|  [10]   | `check`              | `rasm` from `Workspace.slnx`               | `dotnet restore` of solution, locked in CI                   |
-|  [11]   | `upgrade`            | `rasm` from `Workspace.slnx`               | Catalog pin moves, then a restore re-resolving ranges        |
+|  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                         |
+|  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                            |
+|  [06]   | `bench`              | Exe referencing BenchmarkDotNet            | BenchmarkDotNet through `@rasm/nx` benchmark gate             |
+|  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | `dotnet pack` to a `.nupkg`, or a Yak archive                 |
+|  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                      |
+|  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                             |
+|  [10]   | `restore`            | Each solution, or a project in none        | Uncached `dotnet restore` per configuration, locked in CI     |
+|  [11]   | `upgrade`            | `rasm` from `Workspace.slnx`               | Catalog pin moves, then a restore re-resolving ranges         |
 
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates every project in one process, registering the MSBuild of the SDK on `PATH`
-- Checkouts holding the analyzer project publish it once per SDK and source digest under `msbuild/dist/editable/`, and packages run their packaged DLL
-- Analyzer publishes share a build directory per SDK and take Nx’s file lock while writing it
+- Checkouts holding the analyzer project publish it incrementally into `msbuild/dist/`, the folder packages ship, with intermediates under `$CACHE_DIR/MsbuildAnalyzer`, and packages run their packaged DLL
+- Nx’s file lock covers each publish and each analyzer run, so no publish replaces a DLL another process runs
 - `RunAnalyzers=false` drops the source-built `Taraz.CSharp` references from that build, so a broken analyzer leaves the graph intact
 - `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets one deadline in seconds for the lock wait, publish, and graph evaluation
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
@@ -262,7 +263,10 @@ Graph evaluation:
 Inference rules:
 - Project names are the `PackageId` of packable projects and the project file name of others
 - Configurations come from each project's `Configurations` property, lowercased (`-c debug`, `-c interface`, `-c xcode-asan`)
-- Task hashes hold every MSBuild file a project imports except `Directory.Packages.props`, its items, lock files, `dotnet --version`, `DOTNET_ROOT`
+- Task hashes hold every MSBuild file a project imports except `Directory.Packages.props`, its items, lock files, `dotnet --version`, `DOTNET_ROOT`, and the environment variables evaluation reads across the reference closure
+- Nx runs one uncached restore for each selected solution configuration. A standalone project restores with `--no-dependencies`
+- Nx schedules project references before their consumers. Builds and publishes pass `--no-restore` and `BuildProjectReferences=false`. Pack reuses the build with `--no-build` and format uses `--no-restore`
+- Build outputs include each configuration’s intermediate directories and any reference assembly outside them and the output directory. NuGet owns the shared assets file and generated imports
 - `build` runs single projects directly, batches compatible tasks, and reads a shared binary log for per-project outcomes
 - Builds needing a solution configuration map use an MSBuild traversal project
 - `bench` adds diagnostic and paired configurations beside each optimized MSBuild configuration. Use `docs/benchmarks/csharp.md` for profile support
@@ -284,7 +288,7 @@ Commands:
 - `nx run <project>:fix -- --verify-no-changes --include <file.cs>` -> reports fixes for one saved file without editing it
 - `nx fix <project>` prepares referenced projects, then applies the available fixes even when the project itself fails analysis
 - `nx bench <project>` / `nx bench <project> -c proxy` -> runs gated benchmarks, or a short diagnostic run
-- `nx check rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI
+- `nx restore rasm` -> restores every project, rewriting stale locks outside CI and failing on them in CI
 - `nx upgrade rasm` -> moves catalog versions forward and rewrites every lock file
 - `nx pack <project>` / `nx install <plug-in>` -> writes a `.nupkg` or `.yak`, or installs a plug-in into Rhino
 
@@ -384,11 +388,9 @@ Change a setting:
 3. Restore `Workspace.slnx` when the setting changes restore or package selection
 
 Upgrade:
-1. Run `nx upgrade rasm`, which moves every catalog version and range property, then rewrites every lock file
-2. Move the SDK through a Forge input update in `flake.lock`, then restore `Workspace.slnx` for SDK-implicit packages
-3. Set the lower bound of `RhinoSdkLine` to the version of Forge's `rhino-sdk-dotnet` packages
-4. Move [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) pins to the newest pair on nuget.org, as it also runs outside Rasm
-5. Restore `Workspace.slnx` and build `Instances.cs` to rewrite their locks
+1. Update the Forge input in `flake.lock` to select the .NET SDK and Rhino package feed
+2. Run `nx upgrade rasm` to advance the catalog and `RhinoSdkLine` together and refresh the project locks
+3. Update [Instances.cs](../plugins/shared/rhino/skills/host/scripts/Instances.cs) from nuget.org and build it to refresh its independent lock
 
 Add a suite:
 1. Create `tests/<source path>/<Name>.Tests.csproj` referencing its subject and `Rasm.Testing`

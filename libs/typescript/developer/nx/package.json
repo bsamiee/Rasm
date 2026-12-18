@@ -20,7 +20,6 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./cmake-lists": "./cmake-lists.ts",
         "./delivery/install": "./delivery/install.ts",
         "./delivery/zip-archive": "./delivery/zip-archive.ts",
         "./errors": "./errors.ts",

@@ -57,6 +57,22 @@ struct Held_row {
 struct Hover {
     NSCursor* _Nullable cursor;
     ON_wString tooltip;
+
+    friend auto operator==(const Hover&, const Hover&) -> bool = default;
+};
+
+struct Hover_target {
+    Part part;
+    std::uint64_t defined;
+    unsigned int viewport;
+    bool adjustable;
+
+    friend auto operator==(const Hover_target&, const Hover_target&) -> bool = default;
+};
+
+struct Hover_state {
+    std::optional<Hover_target> target;
+    std::optional<Hover> appearance;
 };
 
 struct Pointer_position {
@@ -237,17 +253,17 @@ auto vacate(Overlay& overlay, scene::Clock::time_point now) -> std::expected<voi
 
 auto waits(const Overlay& overlay, const scene::List& list, const CRhinoViewport& viewport) -> bool;
 
-auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<Part>;
+auto locate_in(const Overlay& overlay, const CRhinoViewport& viewport, ON_2dPoint pixel, scene::Clock::time_point now) -> std::optional<Part>;
 
 auto approach(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> void;
 
-auto hover_in(Overlay& overlay, std::optional<Part>& hovered, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
+auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
 
 auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now) -> void;
 
 auto handle_mouse_down(Overlay& overlay, CRhinoDoc& document, const CRhinoViewport& viewport, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now) -> void;
 
-auto handle_mouse_move(Overlay& overlay, std::optional<Part>& hovered, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
+auto handle_mouse_move(Overlay& overlay, Hover_state& hovered, const CRhinoMouseEventArgs& mouse, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
 
 auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> void;
 

@@ -172,7 +172,8 @@ template <typename Color, typename Glow, typename Read>
         const float smoke_radial = metal::saturate(1.0F - smoke_across * smoke_across);
         const float smoke_plume = metal::smoothstep(0.14F, 0.46F, rise) * (1.0F - metal::smoothstep(0.92F, 1.72F, rise));
         const float smoke_billow = metal::smoothstep(0.34F, 0.82F, 0.52F * smoke_n1 + 0.30F * smoke_n2 + 0.24F * smoke_radial);
-        const float soot_edge = metal::smoothstep(-0.22F, 0.05F, billow) * (1.0F - metal::smoothstep(0.08F, 0.34F, zone)) * metal::smoothstep(-0.02F, 0.16F, rise) * (1.0F - metal::smoothstep(0.94F, 1.16F, rise));
+        const float soot_edge =
+            metal::smoothstep(-0.22F, 0.05F, billow) * (1.0F - metal::smoothstep(0.08F, 0.34F, zone)) * metal::smoothstep(-0.02F, 0.16F, rise) * (1.0F - metal::smoothstep(0.94F, 1.16F, rise));
         const float smoke_density = bank * base_cap * metal::max(0.70F * soot_edge * (0.40F + 0.60F * smoke_n2), 0.76F * smoke_plume * smoke_radial * smoke_billow);
         const float smoke_alpha = optical_coverage((0.40F + 0.26F * extinction) * smoke_density);
         const float smoke_toward = parameters.shadow != 0.0F && smoke_alpha > 0.0F ? sample(smoke_site + float4(float2(parameters.lighting) * float2(0.54F, 0.54F * aspect), 0.0F, 0.0F)) : smoke_n1;

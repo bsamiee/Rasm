@@ -46,7 +46,7 @@
         "clippy.toml": "nextest.toml",
         "CMakeLists.txt": "*.cmake, .clang*, CMake*.json, vcpkg*.json",
         "Directory.Build.props": "*.csproj, *.slnx, Directory.*, global.json, NuGet.config",
-        "hk.pkl": "pmd.xml, PSScriptAnalyzerSettings.psd1, ryl.toml",
+        "hk.pkl": "pmd.xml, ryl.toml",
         "nx.json": ".editorconfig, sgconfig.yml",
         "package.json": "*-lock.json, *-lock.yaml, *.config.ts, .oxfmtrc.json, executors.json, generators.json, manifest.json, pnpm-workspace.yaml, tsconfig*.json",
         "Package.swift": ".swift-format, Package.resolved",
@@ -61,7 +61,19 @@
 
     // --- [ASSOCIATIONS]
 
-    "files.associations": { ".clang-format": "yaml", ".clang-tidy": "yaml", ".clangd": "yaml", "_clang-format": "yaml", "*.apinotes": "yaml", "*.globalconfig": "properties", "*.ips": "jsonl", "*.xcproj": "jsonc", "*.{aepx,csproj.template,entitlements,ghx,idms,rhw,rui,xcscheme,xcworkspacedata,xfdf,xmp}": "xml", "*.{gltf,uplugin,uproject,xcstrings,xctestplan}": "json", "Package.resolved": "json" },
+    "files.associations": {
+        ".clang-format": "yaml",
+        ".clang-tidy": "yaml",
+        ".clangd": "yaml",
+        "_clang-format": "yaml",
+        "*.apinotes": "yaml",
+        "*.globalconfig": "properties",
+        "*.ips": "jsonl",
+        "*.xcproj": "jsonc",
+        "*.{aepx,csproj.template,entitlements,ghx,idms,rhw,rui,xcscheme,xcworkspacedata,xfdf,xmp}": "xml",
+        "*.{gltf,uplugin,uproject,xcstrings,xctestplan}": "json",
+        "Package.resolved": "json"
+    },
 
     // --- [EXCLUSIONS]
 

@@ -125,7 +125,7 @@ const ended =
         );
 const prompted = ({ changes, running }: AutomationClient['Service'], application: string, instance: Instance['instance']) =>
     changes.pipe(
-        Stream.filterMap((event) => event.instance === instance && Event.InstanceEvent.fields.change.guards.prompting(event.change) ? Result.succeed(event.change.container) : Result.failVoid),
+        Stream.filterMap((event) => (event.instance === instance && Event.InstanceEvent.fields.change.guards.prompting(event.change) ? Result.succeed(event.change.container) : Result.failVoid)),
         Stream.mapEffect((container) =>
             SubscriptionRef.get(running).pipe(
                 Effect.flatMap((rows) => encodeEnded({ application, container, ...Record.getSomes({ state: Option.map(Record.get(Instance.byInstance(rows), instance), Struct.get('state')) }) })),
@@ -148,14 +148,13 @@ const hold = Effect.fnUntraced(function* (taken: readonly Hold[]) {
         () => release,
     );
     const track = ({ instance, name }: { readonly instance: Instance['instance']; readonly name: string }, quitting: boolean) =>
-        Stream.merge(
-            SubscriptionRef.changes(running).pipe(
-                Stream.map((listed) => Record.get(Instance.byInstance(listed), instance)),
-                Stream.dropWhile(Option.isNone),
-                Stream.takeWhile((found) => !quitting || Option.exists(found, Instance.isAlive)),
-                ended(name),
-            ),
-            prompted(server, name, instance),
+        running.pipe(
+            SubscriptionRef.changes,
+            Stream.map((listed) => Record.get(Instance.byInstance(listed), instance)),
+            Stream.dropWhile(Option.isNone),
+            Stream.takeWhile((found) => !quitting || Option.exists(found, Instance.isAlive)),
+            ended(name),
+            Stream.merge(prompted(server, name, instance)),
         );
     const early = taken.flatMap(Hold.$match({ Using: Array.empty<ReturnType<typeof track>>, Launching: (launching) => [track(launching, false)], Quitting: ({ instance }) => Option.toArray(Record.get(rows, instance)).map((each) => track({ instance, name: each.name ?? each.identifier }, true)) }));
     yield* Option.liftPredicate(early, Array.isReadonlyArrayNonEmpty).pipe(

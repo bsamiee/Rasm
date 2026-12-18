@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import CasePathsCore
 public import CoreGraphics
 internal import Dispatch
 internal import Encoding
@@ -58,11 +59,20 @@ internal import WindowServer
 extension InputRoute {
     // --- [TYPES]
 
+    struct WindowActivation: Sendable {
+        let process: ProcessInstance
+        let serial: ProcessSerial
+        let window: CGWindowID
+        let receiver: pid_t
+
+        var pid: pid_t { process.pid }
+    }
+
     private struct Target: Sendable {
         let process: ProcessInstance
         let window: (number: CGWindowID, frame: CGRect, stamps: [(field: CGEventField, value: Int64)])
         let version: UInt32?
-        let activation: (serial: ProcessSerial, window: CGWindowID)?
+        let activation: WindowActivation?
     }
 
     private struct DeliveryState<Instant: InstantProtocol> {
@@ -127,12 +137,113 @@ extension InputRoute {
     private static let keyed: Set<CGEventType> = [.keyDown, .keyUp, .flagsChanged]
     private static let buttons: [CGMouseButton] = [.left, .right, .center]
 
+    // --- [ACTIVATION]
+
+    static func activation(for number: CGWindowID, host: pid_t, connection: ServerConnection, windowRecords: [WindowRecord] = []) throws(AutomationError) -> WindowActivation? {
+        let described = windowRecords.first { row in row.id == number } ?? connection.window(id: number, reading: [])
+        return switch described {
+        case nil: nil
+        case let described? where described.isTransientSurface: nil
+        case let described?: try activation(for: described, receiving: nil, host: host, connection: connection, windowRecords: windowRecords)
+        }
+    }
+
+    private static func activation(
+        for described: WindowRecord, receiving: ProcessInstance?, host: pid_t, connection: ServerConnection, windowRecords: [WindowRecord]
+    ) throws(AutomationError) -> WindowActivation {
+        let receiver = described.ownerPID
+        switch ProcessSerial.of(receiver) {
+        case let serial?:
+            let process: ProcessInstance =
+                switch receiving {
+                case let process?: process
+                case nil: try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try ProcessInstance(of: receiver) }
+                }
+            return WindowActivation(process: process, serial: serial, window: described.id, receiver: receiver)
+        case nil:
+            let hostSerial: ProcessSerial =
+                switch ProcessSerial.of(host) {
+                case let serial?: serial
+                case nil: throw AutomationError(.absent)
+                }
+            let hostProcess = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try ProcessInstance(of: host) }
+            let rows = windowRecords.isEmpty ? connection.windows(reading: []) : windowRecords
+            let hostWindow: CGWindowID =
+                described.parentID.flatMap { parent in rows.first { row in row.id == parent && row.ownerPID == host }?.id } ?? rows.first { row in
+                    row.ownerPID == host && row.isVisible && row.bounds == described.bounds
+                }?.id ?? rows.first { row in row.ownerPID == host && row.isVisible && row.bounds.contains(CGPoint(x: described.bounds.midX, y: described.bounds.midY)) }?.id ?? described.id
+            return WindowActivation(process: hostProcess, serial: hostSerial, window: hostWindow, receiver: receiver)
+        }
+    }
+
+    static func promote(_ activation: WindowActivation) -> AutomationError? {
+        switch Result(catching: { () throws(AutomationError) -> AXError? in
+            try AXUIElementCreateApplication(activation.pid).elements(.windows).first { window in window.drawingWindowID == activation.window }.map { window throws(AutomationError) in
+                try window.becomeMain()
+            }
+        }) {
+        case .success(let answer?) where answer != .success && !answer.isAbsent: AutomationError(answer, process: activation.pid, call: .action)
+        case .success: nil
+        case .failure(let failure): failure
+        }
+    }
+
+    static func withActivation<Value>(
+        _ activation: WindowActivation?, connection: ServerConnection,
+        onActivated: (WindowActivation, Bool) async throws(AutomationError) -> AutomationError? = { activation, _ in promote(activation) }, _ body: () async throws(AutomationError) -> Value
+    ) async throws(AutomationError) -> (value: Result<Value, AutomationError>, promoted: AutomationError?, closed: AutomationError?) {
+        let opened: WindowActivation? = try activation.flatMap { activation throws(AutomationError) in
+            (try ProcessSerial.frontPID.map { front in front == activation.pid } ?? (NSRunningApplication(processIdentifier: activation.pid)?.isActive == true)) ? nil : activation
+        }
+        let activateWindow = { @Sendable (activation: WindowActivation, active: Bool) -> AutomationError? in
+            switch Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: activation.pid, active: active) }) {
+            case .success: nil
+            case .failure(let failure): AutomationError(failure)
+            }
+        }
+        let watchedPIDs: [pid_t] = activation.map { activation in activation.pid == activation.receiver ? [activation.pid] : [activation.pid, activation.receiver] } ?? []
+        let transients = { Set(watchedPIDs.flatMap { pid in connection.transientWindows(of: pid) }) }
+        let beforeTransient: Set<CGWindowID>? = opened.map { _ in transients() }
+        try AutomationError.checkCancellation()
+        switch opened.flatMap({ activation in activateWindow(activation, true).map { error in (activation, error) } }) {
+        case (let activation, let error)?: throw .init(.attempts([AutomationError(.unansweredMayHaveRun), error] + [activateWindow(activation, false)].compactMap(\.self)))
+        case nil: ()
+        }
+        let promoted: Result<AutomationError?, AutomationError> = await Result { () async throws(AutomationError) in
+            switch activation {
+            case let activation?: try await onActivated(activation, opened != nil)
+            case nil: nil
+            }
+        }
+        let value: Result<Value, AutomationError> = await Result { () async throws(AutomationError) in
+            switch promoted {
+            case .failure(let failure): throw failure
+            case .success:
+                try AutomationError.checkCancellation()
+                return try await body()
+            }
+        }
+        let closed: AutomationError? = opened.flatMap { activation in
+            switch activation.process.hasExited {
+            case true: nil
+            case false:
+                switch Result(catching: { () throws(AutomationError) in try ProcessSerial.frontPID }) {
+                case .failure(let failure): failure
+                case .success(activation.pid?): nil
+                case .success: beforeTransient.map { before in !transients().isSubset(of: before) } == true ? nil : activateWindow(activation, false)
+                }
+            }
+        }
+        return (value, promoted[case: \.success].flatMap(\.self), closed)
+    }
+
     // --- [DELIVERY]
 
     func post<Proof: Sendable>(
-        _ input: consuming sending Input.Timeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>, beforeKeyboard: () async throws(AutomationError) -> Void = {},
-        matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof, onReleased: (Input.Control) -> Void = { _ in },
-        onPosted: (Release?) -> Void = { _ in }
+        _ input: consuming sending Input.Timeline, for process: pid_t, connection: ServerConnection, clock: some Clock<Duration>,
+        onActivated: (WindowActivation, Bool) async throws(AutomationError) -> AutomationError? = { activation, _ in Self.promote(activation) },
+        beforeKeyboard: () async throws(AutomationError) -> Void = {}, matching verify: @escaping @Sendable ((userData: ClosedRange<Int64>, stateID: Int64)?) async throws(AutomationError) -> Proof,
+        onReleased: (Input.Control) -> Void = { _ in }, onPosted: (Release?) -> Void = { _ in }
     ) async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, restored: AutomationError?) {
         let failure = { @Sendable (reason: AutomationError.Reason) in AutomationError(reason) }
         let (source, timeline) = (input.source, input.events)
@@ -158,33 +269,6 @@ extension InputRoute {
             }
         let receiving = target.process
         let receiver = receiving.pid
-        let opened: (serial: ProcessSerial, window: CGWindowID)? = try target.activation.flatMap { activation throws(AutomationError) in
-            (try ProcessSerial.frontPID.map { front in front == receiver } ?? (NSRunningApplication(processIdentifier: receiver)?.isActive == true)) ? nil : activation
-        }
-        let activateWindow = { @Sendable (activation: (serial: ProcessSerial, window: CGWindowID), active: Bool) -> AutomationError? in
-            switch Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: active) }) {
-            case .success: nil
-            case .failure(let failure): AutomationError(failure)
-            }
-        }
-        let beforeTransient: Set<CGWindowID>? = opened.map { _ in connection.transientWindows(of: receiver) }
-        try AutomationError.checkCancellation()
-        let promoted: AutomationError? = target.activation.flatMap { activation in
-            switch Result(catching: { () throws(AutomationError) -> AXError? in
-                try AXUIElementCreateApplication(receiver).elements(.windows).first { window in window.drawingWindowID == activation.window }.map { window throws(AutomationError) in
-                    try window.becomeMain()
-                }
-            }) {
-            case .success(let answer?) where answer != .success && !answer.isAbsent: AutomationError(answer, process: receiver, call: .action)
-            case .success: nil
-            case .failure(let failure): failure
-            }
-        }
-        switch opened.flatMap({ activation in activateWindow(activation, true).map { error in (activation, error) } }) {
-        case (let activation, let error)?: throw .init(.attempts([failure(.unansweredMayHaveRun), error] + [activateWindow(activation, false)].compactMap(\.self)))
-        case nil: ()
-        }
-
         let deliver = { @Sendable (event: CGEvent, stamp: Int64) -> Result<Void, AutomationError> in
             event.timestamp = DispatchTime.now().uptimeNanoseconds
             event.setIntegerValueField(.eventSourceUserData, value: stamp)
@@ -208,76 +292,72 @@ extension InputRoute {
             default: nil
             }
         }
-        var delivery = DeliveryState(start: clock.now)
-        do throws(AutomationError) {
-            for (index, sample) in timeline.indexed() {
-                try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: delivery.start.advanced(by: sample.offset), tolerance: .zero) })
-                try AutomationError.checkCancellation()
-                var start = delivery.start
-                switch keyboard {
-                case .some(index):
-                    try await beforeKeyboard()
+        let activated = try await Self.withActivation(target.activation, connection: connection, onActivated: onActivated) {
+            () async throws(AutomationError) -> (proof: Result<Proof, AutomationError>, posted: Int, extra: [AutomationError?]) in
+            var delivery = DeliveryState(start: clock.now)
+            do throws(AutomationError) {
+                for (index, sample) in timeline.indexed() {
+                    try await AutomationError.catching(as: { (_: any Error) in .cancelled }, { try await clock.sleep(until: delivery.start.advanced(by: sample.offset), tolerance: .zero) })
                     try AutomationError.checkCancellation()
-                    start = clock.now.advanced(by: .zero - sample.offset)
-                case .some, nil: ()
+                    var start = delivery.start
+                    switch keyboard {
+                    case .some(index):
+                        try await beforeKeyboard()
+                        try AutomationError.checkCancellation()
+                        start = clock.now.advanced(by: .zero - sample.offset)
+                    case .some, nil: ()
+                    }
+                    try clear(sample.transition)
+                    let leadEvent = index == pointed ? lead : nil
+                    switch leadEvent {
+                    case let lead?: try deliver(lead, id(capacity - 1)).get()
+                    case nil: ()
+                    }
+                    try deliver(sample.event, id(index)).get()
+                    switch sample.transition {
+                    case .press(let control): delivery.pending[control] = sample.event
+                    case .update(let control) where delivery.pending[control] != nil: delivery.pending[control] = sample.event
+                    case .release(let control):
+                        delivery.pending[control] = nil
+                        onReleased(control)
+                    case .update, nil: ()
+                    }
+                    delivery.start = start
+                    delivery.sent += 1
+                    delivery.led = delivery.led || leadEvent != nil
                 }
-                try clear(sample.transition)
-                let leadEvent = index == pointed ? lead : nil
-                switch leadEvent {
-                case let lead?: try deliver(lead, id(capacity - 1)).get()
-                case nil: ()
-                }
-                try deliver(sample.event, id(index)).get()
-                switch sample.transition {
-                case .press(let control): delivery.pending[control] = sample.event
-                case .update(let control) where delivery.pending[control] != nil: delivery.pending[control] = sample.event
-                case .release(let control):
-                    delivery.pending[control] = nil
-                    onReleased(control)
-                case .update, nil: ()
-                }
-                delivery.start = start
-                delivery.sent += 1
-                delivery.led = delivery.led || leadEvent != nil
+            } catch { delivery.stopped = error }
+            let (sent, led, stopped, pending) = (delivery.sent, delivery.led, delivery.stopped, delivery.pending)
+            let last = sent > 0 ? id(sent - 1) : nil
+            let flags = timeline.prefix(sent).last?.event.flags ?? []
+            let releasingFlags = pending.keys.reversed().lazy.reductions(flags) { flags, control in flags.subtracting(control.modifier) }.dropFirst()
+            let terminals = zip(pending.reversed(), releasingFlags).enumerated().compactMap { index, pair -> Release.Terminal? in
+                let (held, flags) = pair
+                return held.key.release(from: held.value, source: source, flags: flags)?.data.map { data in Release.Terminal(control: held.key, id: id(timeline.count + index), data: data as Data) }
             }
-        } catch { delivery.stopped = error }
-        let (sent, led, stopped, pending) = (delivery.sent, delivery.led, delivery.stopped, delivery.pending)
-        let closing = { @Sendable () -> AutomationError? in
-            opened.flatMap { activation in
-                switch Result(catching: { () throws(AutomationError) in try ProcessSerial.frontPID }) {
-                case .failure(let failure): failure
-                case .success(receiver?): nil
-                case .success: beforeTransient.map { before in !connection.transientWindows(of: receiver).isSubset(of: before) } == true ? nil : activateWindow(activation, false)
-                }
-            }
-        }
-        let last = sent > 0 ? id(sent - 1) : nil
-        let flags = timeline.prefix(sent).last?.event.flags ?? []
-        let releasingFlags = pending.keys.reversed().lazy.reductions(flags) { flags, control in flags.subtracting(control.modifier) }.dropFirst()
-        let terminals = zip(pending.reversed(), releasingFlags).enumerated().compactMap { index, pair -> Release.Terminal? in
-            let (held, flags) = pair
-            return held.key.release(from: held.value, source: source, flags: flags)?.data.map { data in
-                Release.Terminal(control: held.key, id: id(timeline.count + index), data: data as Data)
-            }
-        }
-        let incomplete = terminals.count == pending.count ? [] : [failure(.refused)]
-        let release = terminals.isEmpty ? nil : Release(stateID: sourceState, terminals: terminals, deliver: deliver)
-        let restoredInput = stopped.flatMap { _ in release?.post() }
-        switch stopped {
-        case nil: onPosted(release)
-        case .some: ()
-        }
-        let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = receiver == process ? last.map { ($0...$0, stateID) } : nil
-        let proof = await Result { () async throws(AutomationError) -> Proof in
+            let incomplete = terminals.count == pending.count ? [] : [failure(.refused)]
+            let release = terminals.isEmpty ? nil : Release(stateID: sourceState, terminals: terminals, deliver: deliver)
+            let restoredInput = stopped.flatMap { _ in release?.post() }
             switch stopped {
-            case let stopped?: throw stopped
-            case nil: try await verify(proving)
+            case nil: onPosted(release)
+            case .some: ()
             }
+            let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = receiver == process ? last.map { ($0...$0, stateID) } : nil
+            let proof = await Result { () async throws(AutomationError) -> Proof in
+                switch stopped {
+                case let stopped?: throw stopped
+                case nil: try await verify(proving)
+                }
+            }
+            return (proof, sent + (led ? 1 : 0), (incomplete + (restoredInput?.errors ?? [])).map(Optional.some))
         }
-        let closed = closing()
-        let posted = sent + (led ? 1 : 0)
-        let restored = AutomationError.joined([promoted, closed] + (incomplete + (restoredInput?.errors ?? [])).map(Optional.some))
-        switch (posted, closed, proof) {
+        let (proof, posted, extra): (Result<Proof, AutomationError>, Int, [AutomationError?]) =
+            switch activated.value {
+            case .success(let outcome): outcome
+            case .failure(let failure): (.failure(failure), 0, [])
+            }
+        let restored = AutomationError.joined([activated.promoted, activated.closed] + extra)
+        switch (posted, activated.closed, proof) {
         case (0, nil, .failure(let failure)): throw AutomationError.joined([failure, restored]) ?? failure
         default: return (proof, posted, restored)
         }
@@ -300,16 +380,21 @@ extension InputRoute {
         let receiver = described.ownerPID
         let serial = ProcessSerial.of(receiver)
         let unserved = AutomationError(.absent)
-        let owned: UInt32? = try keyboard.flatMap { _ throws(AutomationError) in
-            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try serial?.owner()?.version }
-        }
-        let connected: UInt32? = try
-            (keyboard != nil && owned == nil
-            ? (described.ownerConnection != 0 ? described.ownerConnection : connection.windows(reading: []).first { row in row.ownerPID == receiver && row.ownerConnection != 0 }?.ownerConnection)
-            : nil).flatMap { owner throws(AutomationError) in
-                try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try connection.connectionIdentity(of: owner)?.version }
+        let direct: UInt32? = try (described.ownerConnection != 0 ? described.ownerConnection : nil).flatMap { owner throws(AutomationError) in
+            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try connection.connectionIdentity(of: owner) }.flatMap { identity in
+                identity.process == receiver ? identity.version : nil
             }
-        let version = owned ?? connected
+        }
+        let owned: UInt32? = try (direct == nil ? serial : nil).flatMap { serial throws(AutomationError) in
+            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try serial.owner()?.version }
+        }
+        let scanned: UInt32? = try (direct == nil && owned == nil ? connection.windows(reading: []).first { row in row.ownerPID == receiver && row.ownerConnection != 0 }?.ownerConnection : nil)
+            .flatMap { owner throws(AutomationError) in
+                try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try connection.connectionIdentity(of: owner) }.flatMap { identity in
+                    identity.process == receiver ? identity.version : nil
+                }
+            }
+        let version = direct ?? owned ?? scanned
         switch (keyboard, version) {
         case (.some, nil): throw unserved
         case (nil, _), (.some, .some): ()
@@ -320,11 +405,10 @@ extension InputRoute {
             case let field?: field
             case nil: throw unserved
             }
-        let activation: (serial: ProcessSerial, window: CGWindowID)? =
-            switch (focusing, described.isTransientSurface, serial ?? ProcessSerial.of(host)) {
-            case (false, _, _), (true, true, _): nil
-            case (true, false, let serial?): (serial, number)
-            case (true, false, nil): throw unserved
+        let activation: WindowActivation? =
+            switch (focusing, described.isTransientSurface) {
+            case (false, _), (true, true): nil
+            case (true, false): try Self.activation(for: described, receiving: process, host: host, connection: connection, windowRecords: [])
             }
         return Target(
             process: process,
@@ -341,10 +425,10 @@ extension InputRoute {
 extension ProcessSerial {
     static var frontPID: pid_t? { get throws(AutomationError) { try AutomationError.catching(as: AutomationError.Reason.init, frontProcess) } }
 
-    func bringForward(showing window: CGWindowID?) throws(WindowServerError) {
+    func bringForward(showing window: CGWindowID?, options: FrontOptions = [.allWindows, .causedByUser]) throws(WindowServerError) {
         switch window {
-        case let id?: try focusKeyWindow(id)
-        case nil: try setFront()
+        case let id?: try focusKeyWindow(id, options: options)
+        case nil: try setFront(options: options)
         }
     }
 }

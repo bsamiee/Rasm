@@ -85,7 +85,13 @@ Cli.run(
                         Layer.effect(Declarations),
                         Layer.merge(Layer.effect(Applications, Applications.make)),
                         Layer.provideMerge(Layer.effect(ApplicationCatalog, ApplicationCatalog.make(ProductRegistry.fromInstallations))),
-                        Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.effect(PreferencesFolder, Effect.map(Path.Path, (path) => path.join(homedir(), 'Library', 'Preferences')))]),
+                        Layer.provideMerge([
+                            Layer.effect(ProductRegistry, Applications.Registry),
+                            Path.Path.pipe(
+                                Effect.map((path) => path.join(homedir(), 'Library', 'Preferences')),
+                                Layer.effect(PreferencesFolder),
+                            ),
+                        ]),
                     ),
                 ),
                 Layer.provide(layerNodeHttpOptions({ keepAlive: true })),

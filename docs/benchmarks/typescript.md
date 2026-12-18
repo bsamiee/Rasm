@@ -184,7 +184,7 @@ Raw samples reach the gate through one path:
 - Harnesses outside Vitest hand `runBenchmarks` one function per suite returning `Suite` rows, which the gate merges by round
 
 Paired configuration:
-- `BenchGate.base` checks the merge base out into the gate's cached tree and runs `pnpm install --frozen-lockfile --offline` there
+- Paired runs read the active store with `pnpm store path` in the current workspace. They install the merge base once with `--offline --frozen-lockfile --frozen-store --store-dir <path>`, so the store must already contain the locked packages. The temporary tree and its dependencies go away when the run ends.
 - Linking head `node_modules` into the base tree is refused, as pnpm's relative workspace links resolve back into head sources
 - One round is one fresh Vitest process per side over the project's cases, each case's value the median of its tinybench samples
 - Rounds run in ABBA order, and pairs with differing case lists, iteration counts, or batch size `k` are refused

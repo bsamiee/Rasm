@@ -493,6 +493,126 @@
           "xunit.v3.common": "[4.0.4]"
         }
       }
+    },
+    "net10.0/linux-arm64": {
+      "Microsoft.Win32.Registry": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "dDoKi0PnDz31yAyETfRntsLArTlVAVzUzCIvvEDsDsucrl33Dl8pIJG06ePTJTI3tGpeyHS9Cq7Foc/s4EeKcg=="
+      },
+      "System.Security.AccessControl": {
+        "type": "Transitive",
+        "resolved": "6.0.1",
+        "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
+      },
+      "HiraokaHyperTools.sqlite-vec": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.10-alpha.4, )",
+        "resolved": "0.1.10-alpha.4",
+        "contentHash": "vKRmUUtN1epq2Muy2fzhw31p3oBT80G0c72cMW8YcmepSizY3OcDsqlxhNDlORWPJRCE5+lEWd5xGVzS17a77A=="
+      },
+      "SQLite": {
+        "type": "CentralTransitive",
+        "requested": "[3.55.0, )",
+        "resolved": "3.55.0",
+        "contentHash": "oJtI001kiJdZmmOvWPXnNticFTMMn0rZd3vJBb++LutrGgIHZNb3aSWa2b8M+kJ3u8kloH5df8Uj7rcHh8NfMw=="
+      }
+    },
+    "net10.0/linux-x64": {
+      "Microsoft.Win32.Registry": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "dDoKi0PnDz31yAyETfRntsLArTlVAVzUzCIvvEDsDsucrl33Dl8pIJG06ePTJTI3tGpeyHS9Cq7Foc/s4EeKcg=="
+      },
+      "System.Security.AccessControl": {
+        "type": "Transitive",
+        "resolved": "6.0.1",
+        "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
+      },
+      "HiraokaHyperTools.sqlite-vec": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.10-alpha.4, )",
+        "resolved": "0.1.10-alpha.4",
+        "contentHash": "vKRmUUtN1epq2Muy2fzhw31p3oBT80G0c72cMW8YcmepSizY3OcDsqlxhNDlORWPJRCE5+lEWd5xGVzS17a77A=="
+      },
+      "SQLite": {
+        "type": "CentralTransitive",
+        "requested": "[3.55.0, )",
+        "resolved": "3.55.0",
+        "contentHash": "oJtI001kiJdZmmOvWPXnNticFTMMn0rZd3vJBb++LutrGgIHZNb3aSWa2b8M+kJ3u8kloH5df8Uj7rcHh8NfMw=="
+      }
+    },
+    "net10.0/osx-arm64": {
+      "Microsoft.Win32.Registry": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "dDoKi0PnDz31yAyETfRntsLArTlVAVzUzCIvvEDsDsucrl33Dl8pIJG06ePTJTI3tGpeyHS9Cq7Foc/s4EeKcg=="
+      },
+      "System.Security.AccessControl": {
+        "type": "Transitive",
+        "resolved": "6.0.1",
+        "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
+      },
+      "HiraokaHyperTools.sqlite-vec": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.10-alpha.4, )",
+        "resolved": "0.1.10-alpha.4",
+        "contentHash": "vKRmUUtN1epq2Muy2fzhw31p3oBT80G0c72cMW8YcmepSizY3OcDsqlxhNDlORWPJRCE5+lEWd5xGVzS17a77A=="
+      },
+      "SQLite": {
+        "type": "CentralTransitive",
+        "requested": "[3.55.0, )",
+        "resolved": "3.55.0",
+        "contentHash": "oJtI001kiJdZmmOvWPXnNticFTMMn0rZd3vJBb++LutrGgIHZNb3aSWa2b8M+kJ3u8kloH5df8Uj7rcHh8NfMw=="
+      }
+    },
+    "net10.0/win-arm64": {
+      "Microsoft.Win32.Registry": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "dDoKi0PnDz31yAyETfRntsLArTlVAVzUzCIvvEDsDsucrl33Dl8pIJG06ePTJTI3tGpeyHS9Cq7Foc/s4EeKcg=="
+      },
+      "System.Security.AccessControl": {
+        "type": "Transitive",
+        "resolved": "6.0.1",
+        "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
+      },
+      "HiraokaHyperTools.sqlite-vec": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.10-alpha.4, )",
+        "resolved": "0.1.10-alpha.4",
+        "contentHash": "vKRmUUtN1epq2Muy2fzhw31p3oBT80G0c72cMW8YcmepSizY3OcDsqlxhNDlORWPJRCE5+lEWd5xGVzS17a77A=="
+      },
+      "SQLite": {
+        "type": "CentralTransitive",
+        "requested": "[3.55.0, )",
+        "resolved": "3.55.0",
+        "contentHash": "oJtI001kiJdZmmOvWPXnNticFTMMn0rZd3vJBb++LutrGgIHZNb3aSWa2b8M+kJ3u8kloH5df8Uj7rcHh8NfMw=="
+      }
+    },
+    "net10.0/win-x64": {
+      "Microsoft.Win32.Registry": {
+        "type": "Transitive",
+        "resolved": "5.0.0",
+        "contentHash": "dDoKi0PnDz31yAyETfRntsLArTlVAVzUzCIvvEDsDsucrl33Dl8pIJG06ePTJTI3tGpeyHS9Cq7Foc/s4EeKcg=="
+      },
+      "System.Security.AccessControl": {
+        "type": "Transitive",
+        "resolved": "6.0.1",
+        "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
+      },
+      "HiraokaHyperTools.sqlite-vec": {
+        "type": "CentralTransitive",
+        "requested": "[0.1.10-alpha.4, )",
+        "resolved": "0.1.10-alpha.4",
+        "contentHash": "vKRmUUtN1epq2Muy2fzhw31p3oBT80G0c72cMW8YcmepSizY3OcDsqlxhNDlORWPJRCE5+lEWd5xGVzS17a77A=="
+      },
+      "SQLite": {
+        "type": "CentralTransitive",
+        "requested": "[3.55.0, )",
+        "resolved": "3.55.0",
+        "contentHash": "oJtI001kiJdZmmOvWPXnNticFTMMn0rZd3vJBb++LutrGgIHZNb3aSWa2b8M+kJ3u8kloH5df8Uj7rcHh8NfMw=="
+      }
     }
   }
 }

@@ -12,6 +12,7 @@
     <PropertyGroup Label="Host" Condition="$([MSBuild]::IsOSPlatform(`Windows`))">
         <TestHost>wpf</TestHost>
         <TargetFramework>$(RepoTargetFramework)-windows</TargetFramework>
+        <RuntimeIdentifiers />
         <UseWPF>true</UseWPF>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile> <!-- The committed lock holds the macOS app graph, which a Windows host restores apart -->

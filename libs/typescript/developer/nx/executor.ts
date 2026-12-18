@@ -181,7 +181,7 @@ const executor = Object.assign(
                     const tasksEffect = Effect.forEach(stated, ([id, name, target, raw]) => Effect.map(Effect.all([decode(raw), Effect.fromNullishOr(projectGraph.nodes[name])]), ([decoded, project]) => ({ id, target, options: decoded, project })));
                     return tasksEffect
                         .pipe(
-                            Effect.map((tasks) => body(tasks, context)),
+                            Effect.map((tasks) => body(tasks, call.length === 2 ? context : { ...context, taskGraph: call[0] })),
                             Stream.unwrap,
                             Stream.tap(({ result }) => (singleTask && String.isNonEmpty(result.terminalOutput) ? Console.log(result.terminalOutput) : Effect.void)),
                             Stream.map(({ task, result }) => ({ task, result, success: result.success })),

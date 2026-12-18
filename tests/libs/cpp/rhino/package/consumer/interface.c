@@ -7,9 +7,7 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static bool incompatible(uint64_t digest, uint64_t bit) {
-    return bit == 0 || (rhino_interface_verify(digest ^ bit) == rhino_status_unsupported && incompatible(digest, bit >> 1U));
-}
+static bool incompatible(uint64_t digest, uint64_t bit) { return bit == 0 || (rhino_interface_verify(digest ^ bit) == rhino_status_unsupported && incompatible(digest, bit >> 1U)); }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

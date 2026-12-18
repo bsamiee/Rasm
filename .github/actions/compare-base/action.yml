@@ -1,14 +1,17 @@
 # --- [ACTION] ---------------------------------------------------------------------------
 
-name: Nx comparison base
-description: Selects the most recent successful apply in this commit's history for Nx affected selection
+name: Deployed state
+description: Finds the last successful apply on the first-parent chain and outstanding Doppler changes
 
 # --- [OUTPUTS] --------------------------------------------------------------------------
 
 outputs:
     commit:
-        description: Latest deployed ancestor, empty when there is none
+        description: Newest first-parent commit covered by a successful apply
         value: ${{ steps.base.outputs.commit }}
+    secrets:
+        description: Whether a Doppler dispatch remains unprocessed
+        value: ${{ steps.base.outputs.secrets }}
 
 # --- [RUNS] -----------------------------------------------------------------------------
 
@@ -16,17 +19,26 @@ runs:
     using: composite
     steps:
         - id: base
-          name: Find base commit
+          name: Find deployed state
           shell: bash
           env:
               GH_TOKEN: ${{ github.token }}
           run: |-
               workflow="${GITHUB_WORKFLOW_REF%@*}"
-              applied="$(gh api --method GET "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow##*/}/runs" \
-                  -f branch="${GITHUB_REF_NAME}" -f event=push -f status=success -F per_page=100 \
-                  --jq '[.workflow_runs[].head_sha]')"
-              base="$(git rev-list --first-parent HEAD | jq -Rs --argjson applied "${applied}" '
-                  split("\n") | map(select(length > 0)) as $history
-                  | first($history[1:][] | select(IN($applied[]))) // ""
-              ')"
-              printf 'commit=%s\n' "${base}" >> "${GITHUB_OUTPUT}"
+              # GitHub caps filtered searches at 1,000 runs. Filter the paginated stream locally.
+              {
+                  git rev-list --first-parent HEAD | jq -Rn '[inputs]' &&
+                  gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow##*/}/runs?per_page=100"
+              } | jq -ner -L .github 'include "delivery";
+                  input as $history
+                  | input as $first
+                  | [($first, inputs) | .workflow_runs[] | {id, run_number, head_branch, head_sha, event, conclusion, display_title}]
+                  | unique_by(.id)
+                  | if length < $first.total_count then error("Incomplete Deploy run history") end
+                  | map(select(.head_branch == $ENV.GITHUB_REF_NAME))
+                  | deployed($history; $ENV.GITHUB_RUN_ID | tonumber)
+              ' >> "${GITHUB_OUTPUT}"
+        - name: Explain full deployment
+          if: ${{ steps.base.outputs.commit == '' }}
+          shell: bash
+          run: echo '::warning::No successful apply on the first-parent history of main. Deploying all stacks.'

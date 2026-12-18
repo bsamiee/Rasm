@@ -15,11 +15,10 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
     private static readonly ImmutableArray<DiagnosticDescriptor> s_rules = new TAnalyzer().SupportedDiagnostics;
 
     public CSharpCodeFixTest() {
-        ReferenceAssemblies = MetadataReferences.Framework;
+        ReferenceAssemblies = new(MetadataReferences.TargetFramework);
         CompilerDiagnostics = CompilerDiagnostics.Warnings;
         DisabledDiagnostics.AddRange(["CS1701", "CS1702"]);
         TestState.DocumentationMode = DocumentationMode.Parse;
-        SolutionTransforms.Add((solution, _) => solution.ProjectIds.Aggregate(solution, (current, id) => current.AddMetadataReferences(id, PackageReferences)));
         CodeActionValidationMode = CodeActionValidationMode.Full;
         CodeFixTestBehaviors = s_rules.Any(static rule => rule.CustomTags.Contains(WellKnownDiagnosticTags.CompilationEnd, StringComparer.Ordinal))
             ? CodeFixTestBehaviors.SkipLocalDiagnosticCheck
@@ -33,7 +32,7 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
         init => TestState.OutputKind = value;
     }
 
-    public ImmutableArray<MetadataReference> PackageReferences { get; init; } = MetadataReferences.Packages;
+    public ImmutableArray<MetadataReference> References { get; init; } = [.. MetadataReferences.Framework, .. MetadataReferences.Packages];
 
     public ImmutableArray<DiagnosticAnalyzer> Analyzers { get; init; } = [];
 
@@ -64,6 +63,9 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
     protected override IEnumerable<Type> GetSourceGenerators() => Generators;
 
     protected override Task RunImplAsync(CancellationToken cancellationToken) {
+        foreach (ProjectState project in TestState.AdditionalProjects.Values.Prepend(TestState))
+            project.AdditionalReferences.AddRange(References);
+
         foreach (List<DiagnosticResult> expected in (List<DiagnosticResult>[])[TestState.ExpectedDiagnostics, FixedState.ExpectedDiagnostics, BatchFixedState.ExpectedDiagnostics])
             foreach (ref DiagnosticResult result in CollectionsMarshal.AsSpan(expected))
                 result = result.Spans.Length > 1 ? result : result.WithOptions(result.Options | DiagnosticOptions.IgnoreAdditionalLocations);

@@ -36,7 +36,7 @@ Rasm/
 ├── infra/                    # Pulumi programs for cloud resources and local services
 ├── plugins/                  # Agent harness plugins, shared or per host
 ├── docs/                     # Repo guidelines and standards
-├── flake.nix                 # Development environments and CI toolchains
+├── flake.nix                 # Development environments and delivery toolchains
 ├── flake.lock                # Forge and toolchain inputs
 ├── Package.swift             # Swift workspace and central package catalog
 ├── nx.json                   # Nx plugins, release, and conformance
@@ -84,7 +84,7 @@ Rasm/
 - Installs, cleanups, and deploys keep no backup, older generation, or replaced copy
 - Checkers fail their run on every finding
 - Ecosystems pin packages in their root catalog and lock, and targets build from the committed lock
-- `flake.lock` pins toolchains and CLIs through Forge, and the Windows SDK action pins the same releases where Nix does not run
+- `flake.lock` pins toolchains and CLIs through Forge
 - Changes start from reading the file and log line their claim cites, as docs and reviews state facts those files contradict
 - `Doppler` project `rasm` and 1Password `op` hold every secret
 - SQL schemas reconcile live databases to owning types with no migration files, and drop or retype only what an owning type retires
@@ -95,7 +95,7 @@ Rasm/
 
 [Flake](flake.nix) composes locked Forge tools and native libraries for Apple silicon macOS, arm64 Linux, and x86-64 Linux. Rust and language dependencies retain their workspace locks. On macOS, select Xcode with the SDK the workspace uses.
 
-From the checkout root, prepare workspace dependencies, hooks, and editor binaries, then enter the default environment.
+From the checkout root, prepare workspace dependencies and editor binaries, then enter the default environment.
 
 ```sh
 nix run .#setup
@@ -107,7 +107,7 @@ nix develop
 - `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
 - `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
 - `nix build .#rustc-source --no-link --print-out-paths` prints Rust tool sources beside the toolchain's compiler and library sources
-- Use `docs/Workflows.md` for CI runner setup
+- Use `docs/Workflows.md` for deployment and release runners
 
 ## [04]-[WORKSPACES]
 
@@ -124,8 +124,8 @@ Projects inherit versions and settings from their ecosystem root:
 
 Ecosystem details where a host or tool decides:
 - Host SDKs come from packages so every OS builds, checks, and packs host projects without installing the host (Unreal and native code aside)
-- Mac hosts run McNeel's nightly Rhino. NuGet has no nightlies, so Forge packs each nightly's RhinoCommon and Grasshopper files as NuGet packages
-- Files come from McNeel's Windows installer and work unchanged on macOS. Versions ending in `1` (package) and `2` (Mac app) are one nightly
+- Forge packages RhinoCommon and Grasshopper from a pinned Windows installer for use on both Windows and macOS
+- Forge pins the Mac app separately. Choose a nightly that meets the [host requirements](#06-testing)
 - Metal shaders compile and pack only on macOS, and C# beside them compiles on every OS
 - Platform-limited projects record supported OSes in `metadata.platforms`
 - Use `docs/DotNet.md` for any .NET project, MSBuild, NuGet, or solution file
@@ -143,9 +143,9 @@ hk checks changed files and Nx runs project targets:
 
 Nx plugins infer every target from project manifests, projects hold no `project.json` or package `scripts`, and each operation has one name:
 - `check` reports and `fix` applies checker diagnostics, and root project `rasm` runs workspace-wide checkers under both
-- `build` compiles or bundles outputs, and `pack` writes release archives
+- `build` compiles or bundles outputs, `archive` writes Xcode app archives, and `pack` writes release archives
 - `test` runs portable suites, `test-host` runs suites inside a host application, and `bench` runs benchmarks
-- `configure` writes CMake preset trees and compile databases
+- `configure` writes CMake preset trees and compile databases, and `restore` resolves .NET packages once per solution ahead of every build
 - `typegen` writes declarations, and `codegen` generates SDKs, bindings, and Icon Composer documents
 - `serve` and `preview` run local servers and DevTools workbenches
 - `upgrade` moves dependency pins and lockfiles forward
@@ -156,7 +156,7 @@ Root workspace commands:
 - `nx conformance:check` -> checks graph and workspace rules in `tools/conformance/`
 - `nx upgrade` -> moves package, infrastructure, Forge, and GitHub Action pins
 - `nx migrate <version>`, `nx migrate --run-migrations`, `pnpm dedupe` -> applies a new Nx release
-- Use `docs/Nx.md` for plugin and `nx.json` rules, and `docs/Workflows.md` for CI, Deploy, and Release workflows
+- Use `docs/Nx.md` for plugin and `nx.json` rules, and `docs/Workflows.md` for the Deploy and Release workflows
 
 ## [06]-[TESTING]
 
@@ -193,7 +193,7 @@ Run `nx install <project>` to install a local build or start local services. Lis
 
 Run `nx deploy <project>` to apply cloud infrastructure or update a Chrome Web Store listing. Use `nx dry-run <project>` to preview. See [Infrastructure](docs/Infrastructure.md) and [Chrome Extensions](docs/ChromeExtensions.md).
 
-Use the [Release workflow](docs/Workflows.md#05-release) for tagged distribution. Select projects and supply an exact version or derive versions from conventional commits.
+Use the [Release workflow](docs/Workflows.md#02-release) for tagged distribution. Select projects and supply an exact version or derive versions from conventional commits.
 
 - New `release` projects start at `0.1.0` in their manifest, which `nx release` reads until a tag exists. Below `1.0.0`, `feat` bumps the patch
 - First publishes to crates.io, NuGet, npm, PyPI, and dashboard-only stores run once by hand
@@ -219,6 +219,6 @@ Build and test `refurb-taraz` in a separate uv workspace before consumers pin th
 
 Pulumi programs in `infra/` declare repository settings, cloud resources, and local containers with untracked generated SDKs, and Forge declares the NixOS hosts:
 - `docker:serve` checks the engine Docker clients reach by default, Forge's Linux builder VM on macOS and Docker Engine on Linux
-- Projects depending on a Docker client package (`testcontainers`, `@pulumi/docker`) take `test` and `install` dependencies on `docker:serve`
+- Projects depending on a Docker client package (`testcontainers`, `@pulumi/docker`) take `test` and `install` dependencies on `docker:serve` when it starts a Colima VM. A client's own connection starts the default engine's socket
 - Use `docs/Infrastructure.md` for machine roles, secrets, networking, and reinstall procedures
 - Use `docs/Automation.md` for Rasad and Atelier architecture, and `docs/Icons.md` for iconography standards

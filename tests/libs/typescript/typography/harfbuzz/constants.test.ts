@@ -14,11 +14,7 @@ it.each([
     assert.deepStrictEqual([tagFromString(text), tagToString(tag)], [tag, written]);
 });
 
-it.prop(
-    'converts every tag of one to four printable ASCII characters back to itself padded with spaces to four',
-    { codes: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0x20, maximum: 0x7e }))).check(Schema.isBetweenLength(1, 4)) },
-    ({ codes }) => {
-        const text = String.fromCharCode(...codes);
-        assert.strictEqual(tagToString(tagFromString(text)), text.padEnd(4, ' '));
-    },
-);
+it.prop('converts every tag of one to four printable ASCII characters back to itself padded with spaces to four', { codes: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0x20, maximum: 0x7e }))).check(Schema.isBetweenLength(1, 4)) }, ({ codes }) => {
+    const text = String.fromCharCode(...codes);
+    assert.strictEqual(tagToString(tagFromString(text)), text.padEnd(4, ' '));
+});

@@ -23,13 +23,7 @@ const GLYPHS = [
 ];
 const FONT = syntheticFont(
     { glyphs: GLYPHS },
-    {
-        tables: {
-            hhea: [1, 0, 750, -250, 0, 1000, 0, 0, 1000, 1, new Uint8Array(14), GLYPHS.length + 1],
-            'OS/2': [0, 0, 400, 5, 0, new Uint8Array(16), 125, 375, new Uint8Array(28), 'NONE', 0x40, 0x20, 0x4e_00, 750, -250, 0, 750, 250],
-            post: [3, 0, 0, 0, -125, 125, new Uint8Array(20)],
-        },
-    },
+    { tables: { hhea: [1, 0, 750, -250, 0, 1000, 0, 0, 1000, 1, new Uint8Array(14), GLYPHS.length + 1], 'OS/2': [0, 0, 400, 5, 0, new Uint8Array(16), 125, 375, new Uint8Array(28), 'NONE', 0x40, 0x20, 0x4e_00, 750, -250, 0, 750, 250], post: [3, 0, 0, 0, -125, 125, new Uint8Array(20)] } },
 );
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -47,10 +41,28 @@ const lineOf = Effect.fnUntraced(function* (runs: Array.NonEmptyReadonlyArray<re
 it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTestServices: true })('Decoration', (methods) => {
     methods.effect.each([
         { text: 'ApA', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'none' as const, segments: [{ start: 0, end: 12, position: -1.5, thickness: 1 }] },
-        { text: 'ApA', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'auto' as const, segments: [{ start: 0, end: 4, position: -1.5, thickness: 1 }, { start: 8, end: 12, position: -1.5, thickness: 1 }] },
+        {
+            text: 'ApA',
+            name: 'underline',
+            kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }),
+            skipInk: 'auto' as const,
+            segments: [
+                { start: 0, end: 4, position: -1.5, thickness: 1 },
+                { start: 8, end: 12, position: -1.5, thickness: 1 },
+            ],
+        },
         { text: 'ApA', name: 'line-through', kind: Decoration.Kind.LineThrough({ offset: 0 }), skipInk: 'all' as const, segments: [{ start: 0, end: 12, position: 2.5, thickness: 1 }] },
         { text: '\u4E00', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'auto' as const, segments: [{ start: 0, end: 8, position: -1.5, thickness: 1 }] },
-        { text: '\u4E00', name: 'underline', kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }), skipInk: 'all' as const, segments: [{ start: 0, end: 2, position: -1.5, thickness: 1 }, { start: 6, end: 8, position: -1.5, thickness: 1 }] },
+        {
+            text: '\u4E00',
+            name: 'underline',
+            kind: Decoration.Kind.Underline({ position: 'from-font', offset: 0 }),
+            skipInk: 'all' as const,
+            segments: [
+                { start: 0, end: 2, position: -1.5, thickness: 1 },
+                { start: 6, end: 8, position: -1.5, thickness: 1 },
+            ],
+        },
     ])(
         'draws the $name of $text with text-decoration-skip-ink $skipInk, leaving one thickness of gap on each side of crossed ink',
         Effect.fnUntraced(function* ({ text, kind, skipInk, segments }) {
@@ -73,13 +85,10 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
                 ['A', 8],
                 ['A', 24],
             ]);
-            assert.deepStrictEqual(
-                Decoration.of(line, { kind, thickness: stated, skipInk: 'none' }),
-                [
-                    { start: 0, end: 4, position, thickness },
-                    { start: 4, end: 16, position, thickness },
-                ],
-            );
+            assert.deepStrictEqual(Decoration.of(line, { kind, thickness: stated, skipInk: 'none' }), [
+                { start: 0, end: 4, position, thickness },
+                { start: 4, end: 16, position, thickness },
+            ]);
         }),
     );
 

@@ -23,12 +23,9 @@ it.each([
     { alignment: { _tag: 'Justified', last: 'start', single: 'center' }, direction: 'LTR', last: false, single: true, expected: 'center' },
     { alignment: { _tag: 'Justified', last: 'justified', single: 'end' }, direction: 'LTR', last: true, single: true, expected: 'end' },
     { alignment: { _tag: 'Justified', last: 'center', single: 'end' }, direction: 'LTR', last: true, single: true, expected: 'center' },
-] as const)(
-    'aligns a $direction line of a $alignment._tag paragraph, last $last and single word $single, to $expected as CSS Text 3 text-align and text-align-last read left and right by direction',
-    ({ alignment, direction, last, single, expected }) => {
-        assert.strictEqual(ParagraphStyle.make({ alignment }).lineAlignment({ direction, last, single }), expected);
-    },
-);
+] as const)('aligns a $direction line of a $alignment._tag paragraph, last $last and single word $single, to $expected as CSS Text 3 text-align and text-align-last read left and right by direction', ({ alignment, direction, last, single, expected }) => {
+    assert.strictEqual(ParagraphStyle.make({ alignment }).lineAlignment({ direction, last, single }), expected);
+});
 
 it.each([
     { alignment: { _tag: 'Aligned', side: 'center' }, used: { spacing: { word: { min: 1, desired: 1, max: 1 }, letter: { min: 0, desired: 0, max: 0 }, glyph: { min: 1, desired: 1, max: 1 } }, ligatures: [] } },
@@ -40,11 +37,7 @@ it.each([
 it.effect(
     'overlays a change on a paragraph style, merging each spacing axis and indent field it names over the ones it omits',
     Effect.fnUntraced(function* () {
-        const merged = yield* ParagraphStyle.merge(ParagraphStyle.make({ spacing: { word: { min: 0.75, desired: 1, max: 1.5 } }, indent: { first: 12 } }), {
-            spacing: { word: { min: 0.5 }, letter: { max: 0.05 } },
-            indent: { start: 6 },
-            direction: Option.some('RTL'),
-        });
+        const merged = yield* ParagraphStyle.merge(ParagraphStyle.make({ spacing: { word: { min: 0.75, desired: 1, max: 1.5 } }, indent: { first: 12 } }), { spacing: { word: { min: 0.5 }, letter: { max: 0.05 } }, indent: { start: 6 }, direction: Option.some('RTL') });
         assert.deepStrictEqual(merged, ParagraphStyle.make({ direction: Option.some('RTL'), spacing: { word: { min: 0.5, desired: 1, max: 1.5 }, letter: { min: 0, desired: 0, max: 0.05 } }, indent: { first: 12, start: 6 } }));
     }),
 );

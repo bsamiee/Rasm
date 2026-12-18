@@ -47,8 +47,8 @@ describe(XcodeProject.analyze, () => {
             buildFiles: ['Sources'],
             archive: { configuration: 'Release', feed: 'https://updates.example.com/Viewer/appcast.xml' },
             plans: [
-                { name: 'Viewer', default: true },
-                { name: 'Performance', default: false },
+                { name: 'Viewer', default: true, entries: [{ container: 'Viewer.xcodeproj', target: 'ViewerTests' }] },
+                { name: 'Performance', default: false, entries: [] },
             ],
             members: ['Viewer.xcodeproj'],
         });

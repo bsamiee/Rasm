@@ -45,8 +45,8 @@ public enum GlassEffect: DrawnEffect {
         bandWidth: CGFloat = 0.22, tint: Color? = nil, tintOpacity: CGFloat = 0.06, rimColor: Color? = nil, rimOpacity: CGFloat = 0.45, continuousCorners: Bool = true,
         material: OpticalMaterial = .bk7, domeHeight: CGFloat = 0, lighting: MaterialLighting = MaterialLighting(roughness: 0.24), transmission: Transmission = Transmission())
     case enclosureBevel(
-        cornerRadius: CGFloat = 18, bevelWidth: CGFloat = 2.5, keyStrength: CGFloat = 1.0 / 3, fillStrength: CGFloat = 0.5, tint: Color? = nil, tintOpacity: CGFloat = 0.06, highlightColor: Color? = nil,
-        lighting: MaterialLighting = MaterialLighting(), shade: Color = .black)
+        cornerRadius: CGFloat = 18, bevelWidth: CGFloat = 2.5, keyStrength: CGFloat = 1.0 / 3, fillStrength: CGFloat = 0.5, tint: Color? = nil, tintOpacity: CGFloat = 0.06,
+        highlightColor: Color? = nil, lighting: MaterialLighting = MaterialLighting(), shade: Color = .black)
     case reliefSurface(
         depth: CGFloat = 4, smoothness: CGFloat = 1.5, lightAngle: Angle = .degrees(-45), highlightColor: Color? = nil, highlightOpacity: CGFloat = 0.4, refractiveIndex: CGFloat = 1.5,
         dispersion: CGFloat = 0, height: Coverage? = nil)
@@ -57,8 +57,7 @@ public enum GlassEffect: DrawnEffect {
             case .clearGlass(_, _, let tint, _, let rim, _, _, _, _, _, _, _, _, _, _, let lighting, let transmission),
                 .liquidLens(_, _, _, _, _, _, _, let tint, _, let rim, _, _, _, _, let lighting, let transmission):
                 [tint, rim, lighting.lights.first?.color, transmission.recess]
-            case .enclosureBevel(_, _, _, _, let tint, _, let highlight, let lighting, let shade):
-                [tint, highlight, shade] + lighting.lights.prefix(2).map { Optional($0.color) }
+            case .enclosureBevel(_, _, _, _, let tint, _, let highlight, let lighting, let shade): [tint, highlight, shade] + lighting.lights.prefix(2).map { Optional($0.color) }
             case .reliefSurface(_, _, _, let highlight, _, _, _, _): [highlight]
             }
         return Set(colors.compactMap(\.self))
@@ -106,24 +105,23 @@ public enum GlassEffect: DrawnEffect {
             let reflection = lighting.glassReflection(in: context)
             let record = LiquidLensRecord(
                 reflection: reflection.lobe, transmission: transmission.record, center: center, band: SIMD2(Float(bandAngle.radians), Float(max(0.02, bandWidth))), material: material,
-                continuous: continuous ? 1 : 0,
-                radius: max(0, cornerRadius.map(Float.init) ?? context.theme.cornerRadius), thickness: Float(max(0, thickness)) * scale, index: Self.indexOverride(index),
-                dispersion: Float(max(0, dispersion)) * scale, fresnel: Float(max(0, fresnel)), dome: Float(max(0, domeHeight)))
+                continuous: continuous ? 1 : 0, radius: max(0, cornerRadius.map(Float.init) ?? context.theme.cornerRadius), thickness: Float(max(0, thickness)) * scale,
+                index: Self.indexOverride(index), dispersion: Float(max(0, dispersion)) * scale, fresnel: Float(max(0, fresnel)), dome: Float(max(0, domeHeight)))
             let colors = Self.colors(tint, tintOpacity, rimColor, rimOpacity, in: context) + [reflection.color, context.resolveRGBA(transmission.recess)]
             return EffectDraw(GlassFunction.lens, record, colors: colors, reach: Self.reach(record.thickness + record.dome))
         case .enclosureBevel(let cornerRadius, let bevelWidth, let keyStrength, let fillStrength, let tint, let tintOpacity, let highlight, let lighting, let shade):
             let lights = lighting.lights.prefix(2).map { light in
                 let direction = SIMD2(light.direction.x, light.direction.y)
                 let length = simd_length(direction)
-                return (
-                    direction: length.isFinite && length > 0 ? direction / length : .zero, intensity: max(light.intensity, 0), color: context.resolveRGBA(light.color))
+                return (direction: length.isFinite && length > 0 ? direction / length : .zero, intensity: max(light.intensity, 0), color: context.resolveRGBA(light.color))
             }
             let absent: (direction: SIMD2<Float>, intensity: Float, color: SIMD4<Float>) = (.zero, 0, .zero)
             let key = lights.first ?? absent
             let fill = lights.dropFirst().first ?? absent
             let record = GlassBevelRecord(
                 direction: SIMD4(key.direction.x, key.direction.y, fill.direction.x, fill.direction.y),
-                strength: SIMD2(Float(max(0, keyStrength)) * key.intensity, Float(max(0, fillStrength)) * fill.intensity), radius: Float(max(0, cornerRadius)), width: Float(max(CGFloat(pixel), bevelWidth)))
+                strength: SIMD2(Float(max(0, keyStrength)) * key.intensity, Float(max(0, fillStrength)) * fill.intensity), radius: Float(max(0, cornerRadius)),
+                width: Float(max(CGFloat(pixel), bevelWidth)))
             let colors = [
                 context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(highlight, fallback: \.primaryInk), context.resolveRGBA(shade), key.color,
                 fill.color

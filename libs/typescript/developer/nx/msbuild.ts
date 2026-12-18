@@ -1,9 +1,9 @@
-import { basename, dirname, format, join, parse, posix, relative, resolve } from 'node:path';
+import { dirname, format, join, parse, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { escapeGlob, hashArray, normalizePath } from '@nx/devkit';
-import { FileLock, globWithWorkspaceContext, hashFile, isCI } from '@nx/devkit/internal';
+import { escapeGlob, normalizePath } from '@nx/devkit';
+import { FileLock, globWithWorkspaceContext, isCI } from '@nx/devkit/internal';
 import { run } from '@rasm/process/child/run';
-import { Array, Clock, Config, Duration, Effect, FileSystem, Function, Match, Option, Record, Result, Schema, SchemaGetter, SemVer, Stream, String, Struct } from 'effect';
+import { Array, Config, Duration, Effect, FileSystem, Function, Match, Option, Record, Result, Schema, SchemaGetter, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 import which from 'which';
 import { NxError } from '#/errors';
@@ -24,10 +24,10 @@ const Report = Schema.fromJsonString(
     Schema.Struct({
         nodes: Schema.Array(
             Schema.Struct({
-                ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'assetsFile', 'testResults', 'artifacts', 'artifactsName'], Schema.String),
+                ...Struct.Record(['file', 'name', 'language', 'platform', 'targetExt', 'testResults', 'artifacts', 'artifactsName'], Schema.String),
                 ...Struct.Record(['test', 'packable', 'publishable'], Schema.Boolean),
                 ...Struct.Record(['version', 'testHost', 'benchHost'], Schema.NullOr(Schema.String)),
-                ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'imports', 'bases', 'locks', 'restored', 'implicit', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
+                ...Struct.Record(['frameworks', 'inputs', 'testInputs', 'imports', 'bases', 'locks', 'restored', 'implicit', 'solutions', 'testPackages', 'environment', 'runtime', 'checks'], Schema.Array(Schema.String)),
                 platforms: Schema.Array(Schema.String).pipe(
                     Schema.decodeTo(Schema.Array(NxWorkspace.Platform), {
                         decode: SchemaGetter.transform((values: readonly string[]) => Option.all(values.map(NxWorkspace.platform)).pipe(Option.match({ onNone: Array.empty<typeof NxWorkspace.Platform.Type>, onSome: Array.dedupe }))),
@@ -43,7 +43,7 @@ const Report = Schema.fromJsonString(
                 releases: Schema.NullOr(Schema.Struct({ shipped: Schema.String, unshipped: Schema.String })),
             }),
         ),
-        solutions: Schema.Record(Schema.String, Schema.Struct(Struct.Record(['members', 'inputs', 'upgrade'], Schema.Array(Schema.String)))),
+        solutions: Schema.Record(Schema.String, Schema.Struct(Struct.Record(['members', 'inputs', 'upgrade', 'configurations'], Schema.Array(Schema.String)))),
         failures: Schema.Array(Schema.Struct({ file: Schema.String, message: Schema.String })),
         ...Struct.Record(['probed', 'variables'], Schema.Array(Schema.String)),
     }),
@@ -63,67 +63,39 @@ const locate = Effect.fnUntraced(function* (workspaceRoot: string) {
 const launch = Effect.fnUntraced(function* (workspaceRoot: string, { dotnet, editable }: { readonly dotnet: string; readonly editable: boolean }) {
     const fs = yield* FileSystem.FileSystem;
     const limit = yield* Config.schema(Schema.Finite.check(Schema.isGreaterThan(0)), 'NX_DOTNET_PROJECT_GRAPH_TIMEOUT').pipe(Config.withDefault(isCI() === false ? 120 : 600), Config.map(Duration.seconds));
-    const deadline = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(limit);
-    const expired = (subject: string) => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, NxWorkspace.relativize(workspaceRoot, subject));
-    const remaining = (subject: string) =>
-        Clock.monotonicTimeNanos.pipe(
-            Effect.map((now) => deadline - now),
-            Effect.filterOrFail(
-                (left) => left > 0n,
-                () => expired(subject),
-            ),
-            Effect.map(Duration.nanos),
-        );
-    const invoke = (args: readonly string[], options: Parameters<typeof run>[1], subject: string, within: Effect.Effect<Duration.Duration, NxError> = remaining(subject)) =>
-        within.pipe(
-            Effect.flatMap((left) => run([dotnet, ...args], { env: ENVIRONMENT, ...options, within: left })),
-            Effect.catchTag('TimeoutError', () => expired(subject)),
-        );
+    const artifacts = resolve(workspaceRoot, yield* Config.NonEmptyString('CACHE_DIR').pipe(Config.withDefault('.cache')), parse(PROJECT).name);
+    const project = dirname(PROJECT);
+    const folder = NxWorkspace.relativize(workspaceRoot, project);
     const host = yield* fs.realPath(dotnet).pipe(Effect.orElseSucceed(() => dotnet));
-    const { dll, identity } = yield* editable
-        ? Effect.gen(function* () {
-              const project = dirname(PROJECT);
-              const folder = NxWorkspace.relativize(workspaceRoot, project);
-              const name = basename(PACKAGED);
-              const [sources, version] = yield* Effect.all([fs.glob([SOURCES, '!{bin,obj,dist}/**'], { root: project }), invoke(['--version'], { cwd: project }, PROJECT)], { concurrency: 'unbounded' });
-              const sdk = yield* NxWorkspace.decode(Schema.SemVerFromString, version.subject)(String.trim(version.stdout));
-              const store = join(dirname(PACKAGED), 'editable', SemVer.format(sdk));
-              const digest = hashArray(sources.toSorted().flatMap((file) => [file, hashFile(join(project, file)) ?? '']));
-              const target = join(store, digest, name);
-              const lockPath = join(store, '.lock');
-              const absent = fs.exists(target).pipe(Effect.map((present) => !present));
-              const locked = Effect.uninterruptibleMask((restore) => {
-                  const lock = new FileLock(lockPath);
-                  return Effect.sync(() => lock.tryLock()).pipe(
-                      Effect.tap((taken) =>
-                          taken
-                              ? Effect.void
-                              : remaining(lockPath).pipe(
-                                    Effect.flatMap((left) => restore(Effect.promise(() => lock.waitTimeout(Math.ceil(Duration.toMillis(left)))))),
-                                    Effect.filterOrFail(Function.identity, () => expired(lockPath)),
-                                ),
-                      ),
-                      Effect.repeat({ until: (taken) => taken }),
-                      Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
-                  );
-              });
-              const publish = Effect.gen(function* () {
-                  const stage = yield* fs.makeTempDirectoryScoped({ directory: store, prefix: '.stage-' });
-                  const staged = join(stage, digest);
-                  const published = yield* invoke(['publish', PROJECT, '--output', staged, '--artifacts-path', join(store, '.artifacts'), '-property:RunAnalyzers=false'], { cwd: project }, PROJECT);
-                  yield* fs.exists(join(staged, name)).pipe(Effect.filterOrFail(Function.identity, () => NxError.of({ _tag: 'Missing', expected: name }, published.subject, `${published.stdout}${published.stderr}`)));
-                  yield* fs.rename(staged, dirname(target));
-                  yield* Effect.forEach(
-                      (yield* NxWorkspace.list(store)).filter((held) => held !== digest && !held.startsWith('.')),
-                      (held) => fs.remove(join(store, held), { recursive: true }),
-                      { discard: true },
-                  );
-              });
-              yield* locked.pipe(Effect.andThen(publish.pipe(Effect.when(absent))), Effect.scoped, Effect.when(absent));
-              return { dll: target, identity: NxWorkspace.isContained(folder) ? { sources: [posix.join(escapeGlob(folder), SOURCES)], installed: [host] } : { sources: Array.empty<string>(), installed: [host, ...sources.map((file) => join(project, file))] } };
-          })
-        : Effect.succeed({ dll: PACKAGED, identity: { sources: Array.empty<string>(), installed: [host, PACKAGED] } });
-    return { dll, limit, invoke, identity };
+    const lockPath = join(dirname(PACKAGED), '.lock');
+    const expired = (subject: string) => NxError.of({ _tag: 'Refused', detail: `timed out after ${Duration.format(limit)}, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds` }, NxWorkspace.relativize(workspaceRoot, subject));
+    const locked = Effect.uninterruptibleMask((restore) => {
+        const lock = new FileLock(lockPath);
+        return Effect.sync(() => lock.tryLock()).pipe(
+            Effect.tap((taken) => (taken ? Effect.void : restore(Effect.promise(() => lock.waitTimeout(Math.ceil(Duration.toMillis(limit))))).pipe(Effect.filterOrFail(Function.identity, () => expired(lockPath))))),
+            Effect.repeat({ until: (taken) => taken }),
+            Effect.andThen(Effect.addFinalizer(() => Effect.sync(() => lock.unlock()))),
+        );
+    });
+    const publish = yield* Effect.cached(run([dotnet, 'publish', PROJECT, '--artifacts-path', artifacts, '-property:RunAnalyzers=false'], { cwd: project, env: ENVIRONMENT }));
+    const identity =
+        editable && NxWorkspace.isContained(folder) ? { sources: [posix.join(escapeGlob(folder), SOURCES)], installed: [host] } : { sources: Array.empty<string>(), installed: [host, ...(editable ? (yield* fs.glob([SOURCES, '!{bin,obj,dist}/**'], { root: project })).map((file) => join(project, file)) : [PACKAGED])] };
+    return {
+        execute: (args: readonly string[], options: Parameters<typeof run>[1]) => {
+            const evaluate = run([dotnet, PACKAGED, ...args], { env: ENVIRONMENT, ...options });
+            return (
+                editable
+                    ? fs.makeDirectory(dirname(PACKAGED), { recursive: true }).pipe(
+                          Effect.andThen(locked),
+                          Effect.andThen(publish),
+                          Effect.flatMap(({ subject, stdout, stderr }) => evaluate.pipe(Effect.catchTag('ExitError', (error) => Effect.flatMap(fs.exists(PACKAGED), (present) => Effect.fail(present ? error : NxError.of({ _tag: 'Missing', expected: PACKAGED }, subject, `${stdout}${stderr}`)))))),
+                          Effect.scoped,
+                      )
+                    : evaluate
+            ).pipe(Effect.timeoutOrElse({ duration: limit, orElse: () => expired(PACKAGED) }));
+        },
+        identity,
+    };
 });
 
 const makeStamp =
@@ -189,12 +161,12 @@ const decodeVersion = ({ text, file }: { readonly text: string; readonly file: s
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const MSBuild = {
-    evaluate: Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[]) {
+    evaluate: Effect.fnUntraced(function* (workspaceRoot: string, matched: readonly string[], cachedSolutions: readonly string[] = []) {
         return yield* Result.match(yield* locate(workspaceRoot), {
             onFailure: (error) => Effect.succeed(Result.fail({ error, stamp: makeStamp({ sources: [], installed: [PACKAGED] }) })),
             onSuccess: Effect.fnUntraced(function* (found) {
-                const { dll, invoke, identity } = yield* launch(workspaceRoot, found);
-                const decoded = yield* invoke([dll, workspaceRoot], { cwd: workspaceRoot, stdin: Stream.encodeText(Stream.make(matched.join('\n'))) }, dll).pipe(Effect.flatMap(({ stdout }) => NxWorkspace.decode(Report, NxWorkspace.relativize(workspaceRoot, dll))(stdout)));
+                const { execute, identity } = yield* launch(workspaceRoot, found);
+                const decoded = yield* execute([workspaceRoot, ...cachedSolutions], { cwd: workspaceRoot, stdin: Stream.encodeText(Stream.make(matched.join('\n'))) }).pipe(Effect.flatMap(({ stdout }) => NxWorkspace.decode(Report, NxWorkspace.relativize(workspaceRoot, PACKAGED))(stdout)));
                 const probed = Array.dedupe(decoded.probed.map((at) => NxWorkspace.relativize(workspaceRoot, at)).filter((at) => NxWorkspace.isContained(at) && at !== '.'));
                 const candidates = Array.dedupe([...probed, ...decoded.nodes.flatMap(({ inputs, testInputs }) => [...inputs, ...testInputs]), ...Record.values(decoded.solutions).flatMap(({ inputs, upgrade }) => [...inputs, ...upgrade])]);
                 const tracked = new Set(yield* Array.match(candidates, { onEmpty: () => Effect.succeed(Array.empty<string>()), onNonEmpty: (globs) => Effect.promise(() => globWithWorkspaceContext(workspaceRoot, globs.map(escapeGlob))) }));
@@ -207,7 +179,7 @@ const MSBuild = {
                         decoded.variables,
                     ),
                     upgrade: (root: string, solution: string, workloads?: string) => {
-                        const apply = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), dll)), 'upgrade', solution, ...(workloads === undefined ? [] : ['--workloads', posix.relative(root, workloads)])] as const;
+                        const apply = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), PACKAGED)), 'upgrade', solution, ...(workloads === undefined ? [] : ['--workloads', posix.relative(root, workloads)])] as const;
                         return { apply, preview: [...apply, '--dry-run'] as const, env: ENVIRONMENT };
                     },
                 });
@@ -216,9 +188,9 @@ const MSBuild = {
     }),
     results: Effect.fnUntraced(function* (workspaceRoot: string) {
         const found = yield* locate(workspaceRoot).pipe(Effect.flatMap(Effect.fromResult));
-        const { dll, limit, invoke } = yield* launch(workspaceRoot, found);
-        const decode = NxWorkspace.decode(Outcomes, NxWorkspace.relativize(workspaceRoot, dll));
-        return (log: string) => invoke([dll, 'results', workspaceRoot, log], { cwd: workspaceRoot }, dll, Effect.succeed(limit)).pipe(Effect.flatMap(({ stdout }) => decode(stdout)));
+        const { execute } = yield* launch(workspaceRoot, found);
+        const decode = NxWorkspace.decode(Outcomes, NxWorkspace.relativize(workspaceRoot, PACKAGED));
+        return (log: string) => execute(['results', workspaceRoot, log], { cwd: workspaceRoot }).pipe(Effect.flatMap(({ stdout }) => decode(stdout)));
     }),
     version: {
         decode: decodeVersion,

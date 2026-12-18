@@ -34,17 +34,41 @@ const verseOf = Effect.fnUntraced(function* (texts: Array.NonEmptyReadonlyArray<
 
 it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTestServices: true })('Verse', (methods) => {
     methods.effect.each([
-        { measure: 40, setting: 'Columns', width: 12, placements: [{ row: 0, indents: { start: 6, end: 22 } }, { row: 0, indents: { start: 22, end: 6 } }], advances: [12, 12] },
-        { measure: 20, setting: 'Staggered', width: 12, placements: [{ row: 0, indents: { start: 0, end: 8 } }, { row: 1, indents: { start: 8, end: 0 } }], advances: [12, 12] },
-        { measure: 14, setting: 'Staggered squeezed below the widest hemistich', width: 14 - 4, placements: [{ row: 0, indents: { start: 0, end: 4 } }, { row: 1, indents: { start: 4, end: 0 } }], advances: [12, 10] },
+        {
+            measure: 40,
+            setting: 'Columns',
+            width: 12,
+            placements: [
+                { row: 0, indents: { start: 6, end: 22 } },
+                { row: 0, indents: { start: 22, end: 6 } },
+            ],
+            advances: [12, 12],
+        },
+        {
+            measure: 20,
+            setting: 'Staggered',
+            width: 12,
+            placements: [
+                { row: 0, indents: { start: 0, end: 8 } },
+                { row: 1, indents: { start: 8, end: 0 } },
+            ],
+            advances: [12, 12],
+        },
+        {
+            measure: 14,
+            setting: 'Staggered squeezed below the widest hemistich',
+            width: 14 - 4,
+            placements: [
+                { row: 0, indents: { start: 0, end: 4 } },
+                { row: 1, indents: { start: 4, end: 0 } },
+            ],
+            advances: [12, 10],
+        },
     ])(
         'sets hemistichs 12 and 10 px wide in $setting at measure $measure on a hemistich width of $width',
         Effect.fnUntraced(function* ({ measure, width, placements, advances }) {
             const verse = yield* verseOf(['AAA', 'A A'], measure, SETTINGS);
-            assert.deepStrictEqual(
-                { width: verse.width, placements: verse.hemistichs.map(({ row, indents }) => ({ row, indents })), advances: verse.hemistichs.map(({ line }) => line.advance()) },
-                { width, placements, advances },
-            );
+            assert.deepStrictEqual({ width: verse.width, placements: verse.hemistichs.map(({ row, indents }) => ({ row, indents })), advances: verse.hemistichs.map(({ line }) => line.advance()) }, { width, placements, advances });
         }),
     );
 
@@ -55,7 +79,10 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     ])(
         'puts the first hemistich of a $direction verse on its starting side',
         Effect.fnUntraced(function* ({ texts, offsets }) {
-            assert.deepStrictEqual((yield* verseOf(texts, 40, SETTINGS)).hemistichs.map(({ line }) => line.offset), offsets);
+            assert.deepStrictEqual(
+                (yield* verseOf(texts, 40, SETTINGS)).hemistichs.map(({ line }) => line.offset),
+                offsets,
+            );
         }),
     );
 

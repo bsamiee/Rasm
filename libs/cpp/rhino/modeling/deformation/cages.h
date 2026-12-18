@@ -92,15 +92,13 @@ typedef struct rhino_localizer {
 
 [[gnu::nothrow]] rhino_status rhino_cage_read(const void* geometry, rhino_cage* cage, void* homogeneous_points, void* knots, void* _Nullable localizers);
 
-[[gnu::nothrow]] rhino_status rhino_cage_refine(
-    const rhino_cage_definition* definition, int32_t direction, double knot, int32_t multiplicity, rhino_cage* cage, void* homogeneous_points, void* knots);
+[[gnu::nothrow]] rhino_status rhino_cage_refine(const rhino_cage_definition* definition, int32_t direction, double knot, int32_t multiplicity, rhino_cage* cage, void* homogeneous_points, void* knots);
 
 [[gnu::nothrow]] rhino_status rhino_cage_section_create(const rhino_cage_definition* definition, int32_t direction, double parameter, void* _Nullable* _Nonnull surface);
 
 // --- [CONTROLS]
 
-[[gnu::nothrow]] rhino_status rhino_morph_control_create(
-    const rhino_control_definition* definition, const rhino_localizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
+[[gnu::nothrow]] rhino_status rhino_morph_control_create(const rhino_control_definition* definition, const rhino_localizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
 
 #pragma clang assume_nonnull end
 

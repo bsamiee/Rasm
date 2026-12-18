@@ -38,6 +38,7 @@
             "environment": { "CLANG_TIDY": "clang-tidy;--experimental-custom-checks;--allow-enabling-analyzer-alpha-checkers;--config-file=${sourceDir}/.clang-tidy;--checks=custom-*$env{CLANG_TIDY_MODE}", "CLANG_TIDY_MODE": "" },
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Debug",
+                "VCPKG_INSTALLED_DIR": null,
                 "CMAKE_C_CLANG_TIDY": "$env{CLANG_TIDY}",
                 "CMAKE_CXX_CLANG_TIDY": "$env{CLANG_TIDY}",
                 "CMAKE_OBJC_CLANG_TIDY": "$env{CLANG_TIDY}",

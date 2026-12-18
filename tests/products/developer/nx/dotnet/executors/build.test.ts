@@ -35,7 +35,7 @@ const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('configurations and outputs', () => {
-    test('builds project in configuration its reference in folder holding XML punctuation lacks, writing build within declared outputs of both, intermediate folders only outside them, and reference in its own default', async ({ workspace }) => {
+    test('builds a reference with XML punctuation in its own default configuration and caches both intermediate folders', async ({ workspace }) => {
         const folder = "libs/Core & Kit's";
         const graph = await workspace
             .write({
@@ -48,13 +48,16 @@ describe('configurations and outputs', () => {
         execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
         const before = workspace.files();
 
+        const core = await workspace.execute(build, { graph, project: 'Core', target: 'build' });
         const { success } = await workspace.execute(build, { graph, project: 'App', target: 'build', configuration: 'interface' });
+
+        expect(core.success).toBe(true);
 
         const outputs = workspace.cached({ graph, project: 'App', target: 'build', configuration: 'interface' }).union(workspace.cached({ graph, project: 'Core', target: 'build' }));
         const written = workspace.files().difference(before);
         const folders = (files: ReadonlySet<string>) => new Set(files.values().map((file) => file.split('/').slice(0, 4).join('/')));
 
-        expect({ success, inside: folders(written.intersection(outputs)), outside: folders(written.difference(outputs)) }).toStrictEqual({ success: true, inside: new Set(['apps/App/bin/Interface', `${folder}/bin/Debug`]), outside: new Set(['apps/App/obj/Interface', `${folder}/obj/Debug`]) });
+        expect({ success, inside: folders(written.intersection(outputs)), outside: folders(written.difference(outputs)) }).toStrictEqual({ success: true, inside: new Set(['apps/App/bin/Interface', `${folder}/bin/Debug`, 'apps/App/obj/Interface', `${folder}/obj/Debug`]), outside: new Set() });
     });
 
     test('builds a reference in the configuration it shares with a project whose default configuration it lacks', async ({ workspace }) => {
@@ -68,6 +71,8 @@ describe('configurations and outputs', () => {
             .graph(plugin);
         execFileSync(...workspace.spawned('dotnet', ['restore', 'apps/App/App.csproj'], { stdio: 'ignore' }));
         const before = workspace.files();
+
+        await expect(workspace.execute(build, { graph, project: 'Core', target: 'build', configuration: 'staging' })).resolves.toMatchObject({ success: true });
 
         const { success } = await workspace.execute(build, { graph, project: 'App', target: 'build', configuration: 'staging' });
 
@@ -205,10 +210,12 @@ describe('batch order', () => {
         const folder = scratch('dotnet-batches-');
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] })).graph({});
         workspace.commands(
-            { dotnet: `[ "$1" = --version ] && exec /bin/echo 10.0.100\n[ "$1" = publish ] && /bin/mkdir -p "$4" && exec /usr/bin/touch "$4/MsbuildAnalyzer.dll"\n[ "$2" = results ] && exec /usr/bin/printf '{"projects":{},"batchErrors":""}'\ncase "$2" in
+            {
+                dotnet: `[ "$1" = --version ] && exec /bin/echo 10.0.100\n[ "$1" = publish ] && exit 0\n[ "$2" = results ] && exec /usr/bin/printf '{"projects":{},"batchErrors":""}'\ncase "$2" in
   */batch.proj) /usr/bin/sed 's#.*/##' "\${2%/*}/projects" | /usr/bin/paste -sd ' ' - >> ${folder}/runs.log ;;
   *) /usr/bin/basename "$2" >> ${folder}/runs.log ;;
-esac` },
+esac`,
+            },
             { folder, path: '' },
         );
 

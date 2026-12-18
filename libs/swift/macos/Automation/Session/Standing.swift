@@ -5,6 +5,7 @@ internal import CasePathsCore
 internal import Concurrency
 internal import CoreGraphics
 internal import Encoding
+internal import Tagged
 internal import WindowServer
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -120,12 +121,24 @@ extension Standing {
         let reorders = watched.isEmpty ? nil : Result { () throws(WindowServerError) in try connection.notifications(for: [.windowReordered]) }
         let owners: [CGWindowID: pid_t] = Dictionary(stack.map { window in (window.id, window.ownerPID) }) { first, _ in first }
         let holders: Set<pid_t> = Set(raises.compactMap { number in owners[number] })
-        let listed: [(pid_t, [AXUIElement])] = holders.map { pid in (pid, AXUIElementCreateApplication(pid).elements(.windows).elements ?? []) }
-        let windows: [pid_t: [AXUIElement]] = Dictionary(uniqueKeysWithValues: listed)
-        let owner = raises.isEmpty ? nil : landed.front.map(AXUIElementCreateApplication)
+        let front = raises.isEmpty ? nil : landed.front
+        let read: [(pid: pid_t, windows: [CGWindowID: AXUIElement], focused: CGWindowID?)] = holders.map { pid in
+            let app = AXUIElementCreateApplication(pid)
+            let batch = app.attributeBatch(pid == front ? [.windows, .focusedWindow] : [.windows])
+            let listed = (batch.values[.windows]?.elements ?? []).map { id in batch.handles[id.rawValue] }
+            let byID = Dictionary(listed.compactMap { window in window.drawingWindowID.map { id in (id, window) } }) { first, _ in first }
+            let focused = pid == front ? batch.values[.focusedWindow]?.elements.first.map { id in batch.handles[id.rawValue] }?.drawingWindowID : nil
+            return (pid, byID, focused)
+        }
+        let windows: [pid_t: [CGWindowID: AXUIElement]] = Dictionary(uniqueKeysWithValues: read.map { entry in (entry.pid, entry.windows) })
+        let owner = front.map(AXUIElementCreateApplication)
         let key = { owner.flatMap { owner in AXUIElement.listed(owner.rawAttribute(.focusedWindow).value).first?.drawingWindowID } }
-        let held = key()
-        let raised = raises.map { number in owners[number].flatMap { pid in windows[pid]?.first { window in window.drawingWindowID == number } }?.performAction(.raise) }
+        let held: CGWindowID? =
+            switch front.flatMap({ pid in read.first { entry in entry.pid == pid } }) {
+            case let entry?: entry.focused
+            case nil: key()
+            }
+        let raised = raises.map { number in owners[number].flatMap { pid in windows[pid]?[number] }?.performAction(.raise) }
         let rekeyed = raised.contains(.success) && key() != held
         let deadline = clock.now.advanced(by: settle)
         let (signals, signal) = AsyncStream<Bool>.makeStream()

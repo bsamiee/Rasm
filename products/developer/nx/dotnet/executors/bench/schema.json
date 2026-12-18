@@ -13,7 +13,7 @@
         "profile": { "type": "string", "enum": ["default", "smoke", "proxy", "analysis", "simd", "trace"], "description": "BenchmarkDotNet execution profile", "default": "default" },
         "paired": { "type": "boolean", "description": "Compares alternating fresh processes from the merge base and current workspace", "default": false },
         "baseRef": { "type": "string", "minLength": 1, "description": "Ref whose merge base with HEAD a paired run measures as its base", "default": "origin/main" },
-        "noBuild": { "type": "boolean", "description": "Skips MSBuild before running benchmark projects", "default": false },
+        "noBuild": { "type": "boolean", "description": "Reuses the current workspace build. Paired runs build the merge base in its temporary checkout.", "default": false },
         "updateBaseline": { "type": "boolean", "description": "Writes candidate baseline through git show HEAD: ratchet validation when no regression is detected", "default": false },
         "forceBaselineReset": { "type": "boolean", "description": "Overrides ratchet validation during baseline updates", "default": false },
         "instructionMinDeltaRatio": { "type": "number", "minimum": 0, "description": "Maximum tolerated relative rise in retired instructions" },

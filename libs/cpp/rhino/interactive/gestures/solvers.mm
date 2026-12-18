@@ -463,6 +463,7 @@ auto encode(const scene::List& list, const Event& event, std::span<const double>
     const auto editing = event.kind == rhino_display_event_kind_moved ? list.editing.lock() : nullptr;
     const bool single = editing && editing->parts.empty() && editing->components.size() == 1U;
     const auto component = single ? *editing->components.begin() : pressed.count == 0U ? absent : pressed.first;
+    const bool reports_hover = event.kind == rhino_display_event_kind_hovered || event.kind == rhino_display_event_kind_adopted;
     return {
         .values = values.data(),
         .text = {.units = event.text.data(), .count = event.text.size()},
@@ -474,7 +475,7 @@ auto encode(const scene::List& list, const Event& event, std::span<const double>
         .component = event.component,
         .edit = event.edit,
         .kind = event.kind,
-        .held = event.kind == rhino_display_event_kind_hovered ? list.interaction.hovered.value_or(absent) : component,
+        .held = reports_hover ? list.interaction.hovered.value_or(absent) : component,
         .parts = nullptr,
         .part_count = 0U,
         .scrubbed = nullptr

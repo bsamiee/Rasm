@@ -45,19 +45,23 @@ comm -23 <(fd -t s -d 1 -o "$(id -un)" . /private/tmp "$(realpath "${TMPDIR}")" 
 
 Sockets pile up when a server never unlinks its path or dies by KILL, in `/private/tmp` (`/tmp` links to it), `$TMPDIR`, `~/.local/state/<tool>`, and repository roots:
 
-| [INDEX] | [FAMILY]                                   | [PRODUCER]                                | [FIX]                                 |
-| :-----: | :----------------------------------------- | :---------------------------------------- | :------------------------------------ |
-|  [01]   | `/private/tmp/<uuid>`                      | Roslyn BuildHost reloads, `dotnet format` | Upstream, removal by test             |
-|  [02]   | `<32hex>`, `<uuid>`, `CONTROLTOHOST_*`     | Microsoft.Testing.Platform test hosts     | `TESTINGPLATFORM_PIPE_DIRECTORY`      |
-|  [03]   | `dotnet-diagnostic-*`, `clr-debug-pipe-*`  | CoreCLR process ended by KILL             | Stop with TERM                        |
-|  [04]   | `MSBuild<pid>`, `MSBuildServer-*`          | MSBuild node reuse                        | `dotnet build-server shutdown`        |
-|  [05]   | `vscd-session-*.sock`, `vscode-git-*.sock` | Editor extension hosts killed before exit | Editor quit in place of a kill        |
-|  [06]   | `lsp-*.sock`, `metal-analyzer-<pid>`       | Language servers ended without cleanup    | Server exit path, PID test            |
-|  [07]   | `ibtoold-<pid>` pipes                      | Interface Builder compiles                | PID test                              |
-|  [08]   | `lima-psl-*`                               | Lima port forwarder                       | Colima `portForwarder: grpc`          |
-|  [09]   | UUID sockets, `<UUID>_{IN,OUT}` pipes      | Unattributed                              | `eslogger uipc_bind` names the binder |
+| [INDEX] | [FAMILY]                                   | [PRODUCER]                                | [FIX]                                  |
+| :-----: | :----------------------------------------- | :---------------------------------------- | :------------------------------------- |
+|  [01]   | `/private/tmp/<uuid>`                      | Roslyn BuildHost when it owns the socket  | Dispose the host after project loading |
+|  [02]   | `CONTROLTOHOST_*`                          | Microsoft.Testing.Platform hosts          | Let the host dispose its pipe stream   |
+|  [03]   | `dotnet-diagnostic-*`, `clr-debug-pipe-*`  | CoreCLR diagnostic port and debugger     | Choose diagnostics at target startup   |
+|  [04]   | `MSBuild<pid>`, `MSBuildServer-*`          | MSBuild workers and server               | Worker reuse and server idle exit      |
+|  [05]   | `vscd-session-*.sock`, `vscode-git-*.sock` | Editor extension hosts killed before exit | Editor quit in place of a kill         |
+|  [06]   | `lsp-*.sock`, `metal-analyzer-<pid>`       | Language servers ended without cleanup    | Server exit path unlinking it          |
+|  [07]   | `ibtoold-<pid>` pipes                      | Interface Builder compiles                | Let the owning compile finish          |
+|  [08]   | `lima-psl-*`                               | Lima port forwarder                       | Colima `portForwarder: grpc`           |
+|  [09]   | UUID sockets, `<UUID>_{IN,OUT}` pipes      | Unattributed                              | `eslogger uipc_bind` names the binder  |
 
-Roslyn BuildHost leaves one socket per C# project load at a `/tmp` path set upstream, and test hosts honor the pipe folder variable from SDK 12.0. Live endpoints stay: fsmonitor `.ipc` sockets, jobserver control sockets, shell history daemons, password manager and SSH agent sockets, harness bridges, and VM listeners.
+Identify the binder before attributing a UUID or hex name. Keep live endpoints for fsmonitor, jobservers, shell history, password managers, SSH agents, harnesses and VMs.
+
+- Microsoft.Testing.Platform creates the shared folder named by `TESTINGPLATFORM_PIPE_DIRECTORY` on Unix. A forced exit can still leave a socket. Windows ignores the setting
+- Forge defaults `DOTNET_EnableDiagnostics` to `0` for the CodeLens and binlog MCP servers. Set it to `1` on the target before launch to attach a debugger, `dotnet-trace`, `dotnet-counters` or `dotnet-dump`. Children inherit the setting
+- `-nodeReuse:false` ends MSBuild workers with the build. `UseSharedCompilation=false` bypasses the Roslyn compiler server. `dotnet build-server shutdown` stops existing servers once
 
 ## [03]-[TEMP]
 
@@ -68,24 +72,27 @@ fd -H -d 1 . "${TMPDIR}" --format '{/}' | sed -E 's/[0-9A-Fa-f]{6,}|[0-9]+/#/g; 
     sort | uniq -c | sort -rn | head -30
 ```
 
-| [INDEX] | [FAMILY]                                | [PRODUCER]                                     | [FIX]                                   |
-| :-----: | :-------------------------------------- | :--------------------------------------------- | :-------------------------------------- |
-|  [01]   | `TemporaryDirectory.*`                  | Single-job `swift-driver` calls, SwiftPM reads | Direct `swift-frontend`, cached results |
-|  [02]   | `*.air`                                 | One-shot `xcrun metal -o <library>`            | `-c` per source into the work folder    |
-|  [03]   | `cargo-mutants-*.tmp`                   | Mutation runs copying ignored folders          | `gitignore = true`, finished runs       |
-|  [04]   | `.tmp<chars>` empty folders             | Rust `tempfile` users killed before drop       | Clean exits                             |
-|  [05]   | `nix-shell.*`                           | `nix-shell` runs killed before cleanup         | Clean exits                             |
-|  [06]   | `playwright_*_profile-*`                | Browser runs without a detach                  | Context closed on every path            |
-|  [07]   | `ResultBundle_*.xcresult`, `*.ktrace`   | `xcodebuild`, `xctrace`                        | Output path in the work folder          |
-|  [08]   | `nx-workspace-*`, `pytest-of-<user>`    | Test workspaces                                | Test-owned temp space                   |
-|  [09]   | `atuin-hook-*`, `pklr-pkg-*`, `shtmp.*` | Shell hooks, package readers, scripts          | Producer cleanup on exit                |
-|  [10]   | `<pid>.port`, `<pid>.listening`         | Debug adapters                                 | PID test                                |
-|  [11]   | Empty `TemporaryItems` folders          | Apps saving through file coordination          | Empty-folder removal                    |
-|  [12]   | Empty folders of six random characters  | Unattributed                                   | `eslogger create` names the writer      |
-|  [13]   | `/tmp/<name>_<date>_<rand>.sample.txt`  | `sample` without `-file`                       | `-file /dev/stdout`                     |
-|  [14]   | `/tmp/<name>_<pid>.spindump.txt`        | `spindump` without `-noFile`                   | `-noFile -noBinary`                     |
+| [INDEX] | [FAMILY]                                 | [PRODUCER]                                     | [FIX]                                   |
+| :-----: | :--------------------------------------- | :--------------------------------------------- | :-------------------------------------- |
+|  [01]   | `TemporaryDirectory.*`                   | Single-job `swift-driver` calls, SwiftPM reads | Direct `swift-frontend`, cached results |
+|  [02]   | `TemporaryDirectory.*` with `main.swift` | `swift -e`, whose driver keeps it by design    | Source file, Rasad for window reads     |
+|  [03]   | `*.air`                                  | One-shot `xcrun metal -o <library>`            | `-c` per source into the work folder    |
+|  [04]   | `cargo-mutants-*.tmp`                    | Mutation runs copying ignored folders          | `gitignore = true`, finished runs       |
+|  [05]   | `.tmp<chars>` empty folders              | Rust `tempfile` users killed before drop       | Clean exits                             |
+|  [06]   | `nix-shell.*`                            | `nix-shell` runs killed before cleanup         | Clean exits                             |
+|  [07]   | `playwright_*_profile-*`                 | Playwright allocates before launch             | Cover preparation failures and aborts   |
+|  [08]   | `ResultBundle_*.xcresult`, `*.ktrace`    | `xcodebuild`, `xctrace`                        | Output path in the work folder          |
+|  [09]   | `nx-workspace-*`, `pytest-of-<user>`     | Test workspaces                                | Test-owned temp space                   |
+|  [10]   | `atuin-hook-*`, `pklr-pkg-*`, `shtmp.*`  | Shell hooks, package readers, scripts          | Producer cleanup on exit                |
+|  [11]   | `<pid>.port`, `<pid>.listening`          | Debug adapters                                 | Adapter releases records on exit        |
+|  [12]   | Empty `TemporaryItems` folders           | Apps saving through file coordination          | Empty-folder removal                    |
+|  [13]   | Empty folders of six random characters   | Unattributed                                   | `eslogger create` names the writer      |
+|  [14]   | `/tmp/<name>_<date>_<rand>.sample.txt`   | `sample` without `-file`                       | `-file /dev/stdout`                     |
+|  [15]   | `/tmp/<name>_<pid>.spindump.txt`         | `spindump` without `-noFile`                   | `-noFile -noBinary`                     |
 
-SwiftPM `describe`, `dump-package`, and `build --show-bin-path` leave folders on every call, and a build graph calling them per package writes hundreds a minute. Producers of an unknown family show in counts before and after one command, `sudo -n timeout <s> eslogger create` naming the writer, and `log show --predicate 'process == "DesktopServicesHelper"'` naming Trash senders.
+Playwright's launch preparation owns each profile and artifact directory until the browser launcher assumes cleanup. Resolve the executable before allocation where possible and release both directories on failure or cancellation. An empty profile alone tells nothing about launch success.
+
+Repeated SwiftPM `describe`, `dump-package` and `build --show-bin-path` calls multiply temporary folders across a build graph. For unknown paths, `sudo -n timeout <s> eslogger create` names the writer and `log show --predicate 'process == "DesktopServicesHelper"'` names Trash senders.
 
 ## [04]-[LOCKS]
 
@@ -141,17 +148,19 @@ Jobs behave in these ways:
 
 ## [07]-[VMS]
 
-Container engines and builder VMs run while their work runs, and their own stop removes their sockets and helpers:
+Distinguish a listening relay from a running guest before attributing memory or work to a VM.
 - Inventory -> `colima list --json`, `limactl list --json`, `tart list`, `prlctl list -a`, `container system status`
+- On the Mac, SSH to `linux-builder` or a request to `/var/run/docker.sock` can start the guest. vzvm waits for idle connections and postpones shutdown while the guest reports a running Docker scope
 - Containers of a running Colima VM -> `docker -H "unix://${COLIMA_HOME:-${HOME}/.colima}/<profile>/docker.sock" ps -q`
 - Engine VM with no container and no client -> its tool's stop (`colima stop`, `limactl stop <name>`, `tart stop <name>`)
 - VM nothing names -> `colima delete --data --force`, removing its disk with it
 - Desktop VMs the owner works in -> owner apps, a `held` row with their footprint
 - Virtualization guests at PID 1 (`com.apple.Virtualization.VirtualMachine`) -> `sudo -n launchctl procinfo <pid>` names their starter
-- Test containers -> Testcontainers Ryuk removes each session's labelled resources, under Colima with `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE`
+- Testcontainers uses `TESTCONTAINERS_HOST_OVERRIDE` for the host where clients reach mapped ports. On the Mac, Forge supplies the guest address
+- `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE` names the socket path on the daemon host that helpers mount. Ryuk uses the daemon to remove resources labelled for the session
 - Continuous VM tasks of a task runner -> shared within one runner process, a second run stopping them
 
-Colima has no idle stop of its own, and a VM started for a test runs until a stop.
+Colima has no idle stop of its own. A Colima VM started for a test runs until stopped.
 
 ## [08]-[ENVIRONMENT]
 
@@ -160,7 +169,8 @@ Processes keep their start environment, and an environment switch leaves launch 
 - Replaced binary -> a `sudo -n lsof -nP +L1 -p <pid>` row naming `<name>.<n>.old` or a collected store path, its blocks freed by a restart
 - Daemon still running an old build after a reinstall -> the product's install target, which replaces and restarts its own processes in one step
 - Restart -> its owner's native command (`launchctl kickstart -k`, a multiplexer's plugin reload, an app's own quit)
-- Shared servers keep the environment of the session that started them until they restart
+- Shared servers keep their launch environment. The MCP muxer shares a server across calls with the same command, directory and query variables. The directory comes from the `Mcp-Muxer-Directory` header, or from the client's first root when that header is `roots`. A header or root naming `/` is refused, so a second server rooted at `/` means a client is sending a stale configuration
+- CodeLens loads the solution before it answers MCP initialization. The client's startup deadline must cover the muxer's `--startup-timeout`. The muxer's `--idle` controls how long the server stays up after its last call
 - Saved multiplexer layouts pin absolute store paths, and garbage collection of that generation breaks them
 - Terminals started inside a multiplexer pane inherit its variables and fail to attach
 - Launch agents starting before the GUI session exists get no XDG variables

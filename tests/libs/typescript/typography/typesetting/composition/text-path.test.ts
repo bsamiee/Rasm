@@ -57,7 +57,14 @@ it.layer(Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto), { excludeTes
     );
 
     methods.effect.each([
-        { name: 'around a corner', points: [Point.of(0, 0), Point.of(4, 0), Point.of(4, 64)], warped: [[Point.of(0, 0), Point.of(4, 4), Point.of(4, -8)], [Point.of(4, 0), Point.of(4, 8), Point.of(12, 4)]] },
+        {
+            name: 'around a corner',
+            points: [Point.of(0, 0), Point.of(4, 0), Point.of(4, 64)],
+            warped: [
+                [Point.of(0, 0), Point.of(4, 4), Point.of(4, -8)],
+                [Point.of(4, 0), Point.of(4, 8), Point.of(12, 4)],
+            ],
+        },
         { name: 'past the path end along its end tangent', points: [Point.of(0, 0), Point.of(4, 0)], warped: [[Point.of(0, 0), Point.of(8, 0), Point.of(4, -8)]] },
     ])(
         'warps glyph outline points $name',

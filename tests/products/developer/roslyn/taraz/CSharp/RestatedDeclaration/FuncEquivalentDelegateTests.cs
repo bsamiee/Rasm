@@ -44,8 +44,8 @@ public sealed class FuncEquivalentDelegateTests : CodeFixVerifier<FuncEquivalent
     [Fact]
     public Task KeepsARefLikeParameterOnAFrameworkWhoseFuncRejectsIt()
         => new CSharpCodeFixTest<FuncEquivalentDelegateRule, CSharpCodeFix> {
-            ReferenceAssemblies = ReferenceAssemblies.NetStandard.NetStandard20,
-            PackageReferences = [],
+            ReferenceAssemblies = new("netstandard2.0"),
+            References = MetadataReferences.Standard,
             TestCode = """
                     internal ref struct Scratch { }
                     internal delegate int Measure(Scratch value);

@@ -115,10 +115,16 @@ internal import os
     }
 
     override func keyDown(with event: NSEvent) {
-        switch (event.modifierFlags.intersection(.deviceIndependentFlagsMask), event.specialKey) {
-        case ([.command, .control], .upArrow) where onLineCommand?(.moveLinesUp) == true: break
-        case ([.command, .control], .downArrow) where onLineCommand?(.moveLinesDown) == true: break
-        case ([.command, .control], .leftArrow) where onLineCommand?(.toggleFold) == true: break
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let command: CodeEditingCommand? =
+            switch modifiers == [.command, .control] ? event.specialKey : nil {
+            case .upArrow: .moveLinesUp
+            case .downArrow: .moveLinesDown
+            case .leftArrow: .toggleFold
+            default: nil
+            }
+        switch command {
+        case let command? where onLineCommand?(command) == true: break
         default: super.keyDown(with: event)
         }
     }

@@ -65,7 +65,6 @@ xxhash-rust        = { workspace = true }
 nix = { workspace = true, features = ["fs", "poll", "process", "term"] } # Peer session detach, and the PTY, polling, and descriptor flags of the key session
 
 [dev-dependencies]
-criterion   = { workspace = true }
 csv         = { workspace = true }
 gungraun    = { workspace = true }
 itertools   = { workspace = true }

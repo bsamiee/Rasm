@@ -63,7 +63,8 @@ const upgrade = executor(
             'Moves each remote requirement of Package.swift with a range up to the next major or minor to the highest semver tag of its repository inside the ranges every other package of the resolved graph states for it, holding and reporting a requirement whose newer tags a dependent excludes, updates Package.resolved via swift package update, and resolves Xcode container package dependencies',
     }),
     function* ({ packages, requirements, containers, dryRun }, { root }) {
-        const [fs, scratch] = yield* Effect.all([FileSystem.FileSystem, SwiftPackage.scratch]);
+        const [fs, cacheRoot] = yield* Effect.all([FileSystem.FileSystem, SwiftPackage.cacheRoot]);
+        const scratch = SwiftPackage.scratch(cacheRoot);
         const uniqueRequirements = Array.dedupeWith(requirements, (left, right) => left.package === right.package && left.url === right.url && SemVer.equals(left.from, right.from));
         const tagCache = yield* Cache.make({
             capacity: Number.POSITIVE_INFINITY,

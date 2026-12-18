@@ -178,7 +178,12 @@ pub struct Case {
 impl Case {
     // --- [CONSTRUCTION]
 
-    fn family<P, L>(points: impl IntoIterator<Item = P>, label: fn(P) -> L, staging: Staging, prepare: impl Fn(Id, P) -> Result<Box<dyn Workload>, Fault> + Copy + 'static) -> impl Iterator<Item = Self>
+    fn family<P, L>(
+        points: impl IntoIterator<Item = P>,
+        label: fn(P) -> L,
+        staging: Staging,
+        prepare: impl Fn(Id, P) -> Result<Box<dyn Workload>, Fault> + Copy + 'static,
+    ) -> impl Iterator<Item = Self>
     where
         P: Copy + 'static,
         L: Label,
@@ -374,7 +379,16 @@ impl Case {
     {
         Self::family(points, label, Staging::PerCall, move |id, point| {
             let runtime = runtime().map_err(Fault::host(id))?;
-            Ok(Box::new(Awaited { input: runtime.block_on(input(point)).map_err(|refusal| Fault::Refused { id, refusal })?, ready: None, output: None, setup, run, check, batch: BatchSize::PerIteration, runtime }))
+            Ok(Box::new(Awaited {
+                input: runtime.block_on(input(point)).map_err(|refusal| Fault::Refused { id, refusal })?,
+                ready: None,
+                output: None,
+                setup,
+                run,
+                check,
+                batch: BatchSize::PerIteration,
+                runtime,
+            }))
         })
     }
 

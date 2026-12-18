@@ -63,12 +63,12 @@ public sealed class InstalledPlugInsTests {
                 .Select(static row => (row.Id, row.IsLoaded)).ToArray())
             from loaded in InstalledPlugIns.Find(new PlugInFilter { Unloaded = false })
             from dormant in InstalledPlugIns.Find(new PlugInFilter { Loaded = false })
-            from compared in IO.lift(() => {
-                Assert.NotEmpty(installed);
-                Assert.Equal(installed.OrderBy(static row => row.Id),
-                    loaded.Map(static row => (row.Id, true)).Concat(dormant.Map(static row => (row.Id, false))).OrderBy(static row => row.Id));
-            })
-            select unit).OnMainThread);
+            select (installed, loaded, dormant)).Map(static catalog => {
+                Assert.NotEmpty(catalog.installed);
+                Assert.Equal(catalog.installed.OrderBy(static row => row.Id),
+                    catalog.loaded.Map(static row => (row.Id, true)).Concat(catalog.dormant.Map(static row => (row.Id, false))).OrderBy(static row => row.Id));
+                return unit;
+            }).OnMainThread);
 
     [Fact]
     public async Task LoadedPlugInRejectsAChangeOfLoadProtectionButAcceptsTheExistingSetting() {

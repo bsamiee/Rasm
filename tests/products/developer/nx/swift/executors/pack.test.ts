@@ -26,7 +26,7 @@ const it = test
     );
 
 it('zips the application an archive states with the bundle at the root of the zip', async ({ archived }) => {
-    const { success } = await pack({ exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out', run: ['true'] }] }, archived.context({ graph: VIEWER, project: 'Viewer', target: 'pack' }));
+    const { success } = await pack({ exports: [{ archive: 'Viewer.xcarchive', outputDir: 'out' }] }, archived.context({ graph: VIEWER, project: 'Viewer', target: 'pack' }));
     execFileSync(...archived.spawned('ditto', ['-x', '-k', join(archived.root, 'out', 'Viewer.zip'), join(archived.root, 'unpacked')]));
 
     expect({ success, files: readdirSync(join(archived.root, 'unpacked'), { recursive: true, encoding: 'utf-8' }).toSorted() }).toStrictEqual({ success: true, files: ['Viewer.app', 'Viewer.app/Contents', 'Viewer.app/Contents/Info.plist', 'Viewer.app/Contents/MacOS', 'Viewer.app/Contents/MacOS/Viewer'] });

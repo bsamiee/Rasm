@@ -16,11 +16,7 @@ extern "C" {
 
 // --- [EDGE_CHAINS]
 
-typedef enum rhino_tangent_direction : uint32_t {
-    rhino_tangent_direction_automatic,
-    rhino_tangent_direction_isocurve,
-    rhino_tangent_direction_perpendicular
-} rhino_tangent_direction;
+typedef enum rhino_tangent_direction : uint32_t { rhino_tangent_direction_automatic, rhino_tangent_direction_isocurve, rhino_tangent_direction_perpendicular } rhino_tangent_direction;
 
 // --- [EDITS]
 
@@ -131,8 +127,7 @@ typedef struct rhino_brep_edit {
 
 // --- [EDGE_CHAINS]
 
-[[gnu::nothrow]] rhino_status rhino_edge_chain_read(
-    const void* brep, const rhino_edge_link* chain, size_t count, double normalized, rhino_tangent_direction direction, rhino_edge_tangents* tangents);
+[[gnu::nothrow]] rhino_status rhino_edge_chain_read(const void* brep, const rhino_edge_link* chain, size_t count, double normalized, rhino_tangent_direction direction, rhino_edge_tangents* tangents);
 
 // --- [EDITS]
 

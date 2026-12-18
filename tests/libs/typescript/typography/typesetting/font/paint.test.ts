@@ -56,18 +56,12 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paint', (methods) => {
         {
             glyph: 3,
             palette: {},
-            paint: Paint.cases.Group.make({
-                mode: 'SRC_OVER',
-                children: [Paint.cases.Glyph.make({ path: A_OUTLINE, child: Paint.cases.Solid.make({ color: Color.of(SRGB, [1, 0, 0]) }) }), Paint.cases.Glyph.make({ path: B_OUTLINE, child: Paint.cases.Solid.make({ color: Color.of(SRGB, [0, 0, 1]) }) })],
-            }),
+            paint: Paint.cases.Group.make({ mode: 'SRC_OVER', children: [Paint.cases.Glyph.make({ path: A_OUTLINE, child: Paint.cases.Solid.make({ color: Color.of(SRGB, [1, 0, 0]) }) }), Paint.cases.Glyph.make({ path: B_OUTLINE, child: Paint.cases.Solid.make({ color: Color.of(SRGB, [0, 0, 1]) }) })] }),
         },
         {
             glyph: 3,
             palette: { base: 1 },
-            paint: Paint.cases.Group.make({
-                mode: 'SRC_OVER',
-                children: [Paint.cases.Glyph.make({ path: A_OUTLINE, child: Paint.cases.Solid.make({ color: Color.of(SRGB, [0, 1, 0]) }) }), Paint.cases.Glyph.make({ path: B_OUTLINE, child: Paint.cases.Solid.make({ color: Color.of(SRGB, [1, 1, 0]) }) })],
-            }),
+            paint: Paint.cases.Group.make({ mode: 'SRC_OVER', children: [Paint.cases.Glyph.make({ path: A_OUTLINE, child: Paint.cases.Solid.make({ color: Color.of(SRGB, [0, 1, 0]) }) }), Paint.cases.Glyph.make({ path: B_OUTLINE, child: Paint.cases.Solid.make({ color: Color.of(SRGB, [1, 1, 0]) }) })] }),
         },
         { glyph: 4, palette: {}, paint: Paint.cases.Glyph.make({ path: A_OUTLINE, child: Paint.cases.Solid.make({ color: FOREGROUND }) }) },
     ])(
@@ -82,10 +76,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paint', (methods) => {
         'paints the OpenType SVG document of glyph 1 stored with gzip $gzip, flipped from y-down SVG units to y-up em',
         Effect.fnUntraced(function* ({ gzip }) {
             const face = yield* Face.open(documented(gzip ? gzipSync(DOCUMENT) : ENCODER.encode(DOCUMENT)));
-            assert.deepStrictEqual(
-                yield* Paint.of(face, 1, { foreground: FOREGROUND }),
-                Option.some(Paint.cases.Transform.make({ matrix: Transform.make({ a: 1 / 1000, b: 0, c: 0, d: -1 / 1000, e: 0, f: 0 }), child: Paint.cases.Svg.make({ document: DOCUMENT, glyph: 1 }) })),
-            );
+            assert.deepStrictEqual(yield* Paint.of(face, 1, { foreground: FOREGROUND }), Option.some(Paint.cases.Transform.make({ matrix: Transform.make({ a: 1 / 1000, b: 0, c: 0, d: -1 / 1000, e: 0, f: 0 }), child: Paint.cases.Svg.make({ document: DOCUMENT, glyph: 1 }) })));
         }),
     );
 

@@ -18,10 +18,11 @@ namespace Arches.Widgets;
 // --- [DRAWING] -------------------------------------------------------------------------
 
 internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
-    private static readonly ColorBinding s_paper = new ColorBinding.Inherit(new ThemeKey.Ground(), [new ColorModifier.Adjust(ColorChannel.Alpha, 0.16d)]);
+    private static readonly ColorBinding s_paper = Faded(GuideDrawing.Ground, 0.16d);
     private static readonly ColorBinding s_ink = GuideDrawing.Ink;
-    private static readonly ColorBinding s_accent = GuideDrawing.Mint;
-    private static readonly (double Pitch, double Width, ColorBinding Ink) s_hatch = (8d, 0.72d, GuideDrawing.Mint.With(new ColorModifier.Adjust(ColorChannel.Alpha, 0.42d)));
+    private static readonly ColorBinding s_active = GuideDrawing.Active;
+    private static readonly (double Pitch, double Width, ColorBinding Ink) s_hatch = (8d, 0.72d, Faded(s_active, 0.42d));
+    private static readonly (double Pitch, double Width, ColorBinding Ink) s_band = (8d, 0.72d, Faded(GuideDrawing.Compression, 0.42d));
 
     private double Dpi => Viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
     private double Short => int.Min(Viewport.Size.Width, Viewport.Size.Height) / Dpi;
@@ -32,7 +33,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
     private static DetailMark.Grid Grid(DocumentUnits units, double scale)
         => new(Graduation.Linear(units, 18d / scale).Step * scale, Faded(s_ink, 0.11d), 0.8d);
 
-    private static DetailMark.Dimension Measured(Point2d from, Point2d to, double offset, Readout text) => new(from, to, offset, s_ink, s_accent) { Caption = Some((text, 11d)) };
+    private static DetailMark.Dimension Measured(Point2d from, Point2d to, double offset, Readout text, bool active = true)
+        => new(from, to, offset, s_ink, active ? s_active : s_ink) { Caption = Some((text, 11d)) };
 
     private static DetailMark.Dimension Noted(Point2d from, Point2d to, double offset, Readout text) => new(from, to, offset, s_ink, s_ink) { Caption = Some((text, 10.5d)), Width = 1d };
 
@@ -80,7 +82,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         bool stone = Seq<Property<ArchState>>(ArchGuides.KeyProjection, ArchGuides.KeyWidth, ArchGuides.Count, ArchGuides.Joint, ArchGuides.Ring, ArchGuides.Foot)
             .Exists(property => Active(widget, property));
         return (Plan: left || depth || Active(widget, ArchParts.Right.Value), Full: widget.Inspecting || front) switch {
-            (true, _) when widget.Held || widget.Inspecting => Plan(widget, left || (depth && StartsAt(Cursor())) ? -1d : 1d),
+            (true, _) when widget.Held || widget.Inspecting => Plan(widget, left || (depth && StartsAt(Cursor())) ? -1d : 1d, depth),
             (true, _) => Widget.Empty,
             (_, true) when Active(widget, ArchGuides.Tilt) => Moved(State.Placed, widget),
             _ when stone && !front => State.Arch.Section.Map(section => Magnified(widget, section, Cursor())).IfNone(Widget.Empty),
@@ -93,7 +95,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
 
     // --- [ORTHOGRAPHIC]
 
-    private Widget Plan(WidgetState<ArchState> widget, double side) {
+    private Widget Plan(WidgetState<ArchState> widget, double side, bool depthActive) {
         ArchRing stone = State.Stone;
         double depth = stone.Depth;
         double turn = side * (side < 0d ? stone.LeftJamb : stone.RightJamb);
@@ -106,19 +108,21 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             double scale = fit.Scale;
             (Point2d inside, Point2d outside, Point2d square) = (fit.Project(Point2d.Origin), fit.Project(front), fit.Project(new Point2d(0d, depth)));
             (Point2d back, Point2d corner) = (fit.Project(rear), fit.Project(far));
+            ColorBinding turnInk = depthActive ? s_ink : s_active;
             Seq<DetailMark> splay = square.DistanceTo(back) <= 1d
                 ? [Lettered(back + (corner - back) / 2d + new Vector2d(0d, 12d), Readout.Of($"Back  {Readout.Length(State.Span + stone.Splay(depth))}"), 10.5d)]
                 : [
-                    Measured(square, back, double.CopySign(10d, offset), Readout.Length(double.Abs(offset))),
+                    Measured(square, back, double.CopySign(10d, offset), Readout.Length(double.Abs(offset)), !depthActive),
                     new DetailMark.Path(toSeq(Generate.LinearSpacedMap(21, 0d, turn, angle =>
-                        inside + new Vector2d(double.Sin(angle), double.Cos(angle)) * (0.34d * depth * scale))), s_accent, 1.45d),
-                    new DetailMark.Dot(back, 2.7d, s_accent),
+                        inside + new Vector2d(double.Sin(angle), double.Cos(angle)) * (0.34d * depth * scale))), turnInk, 1.45d),
+                    new DetailMark.Dot(back, 2.7d, turnInk),
                 ];
             return Drawn(widget, State.Arch.Deep(depth) * State.Arch.Span.At((side + 1d) / 2d), Radius, "Plan", scale, [
                 Grid(widget.Units, scale),
-                new DetailMark.Path([inside, outside, corner, back], s_accent, 1.4d) { Fill = Faded(s_accent, 0.18d) },
+                new DetailMark.Path([inside, outside, corner, back, inside], s_ink, 1.15d) { Fill = Faded(s_ink, 0.08d) },
                 new DetailMark.Path([inside, square], s_ink, 1d) { Dash = (4d, 3d) },
-                Measured(inside, square, side * (13d + double.Max(0d, -side * offset * scale)), Readout.Length(depth)),
+                new DetailMark.Path(depthActive ? [back, corner] : [inside, back], s_active, 1.55d),
+                Measured(inside, square, side * (13d + double.Max(0d, -side * offset * scale)), Readout.Length(depth), depthActive),
                 Noted(inside, outside, -side * 10d, Readout.Length(stone.Foot)),
                 .. splay,
             ]);
@@ -127,6 +131,9 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
 
     private Widget Elevation(WidgetState<ArchState> widget, Point3d source, int count, Option<int> selected) {
         Arch arch = State.Arch;
+        bool rising = Active(widget, ArchGuides.Rise);
+        bool stilting = Active(widget, ArchGuides.Stilt);
+        bool spanning = Active(widget, ArchGuides.Span);
         Seq<Arch> bays = arch.Stood.Take(count);
         Transform elevation = Transform.PlaneToPlane(new Rhino.Geometry.Plane(arch.Span.Frame.Origin, arch.Span.Frame.XAxis, arch.Up), Rhino.Geometry.Plane.WorldXY);
         Point2d Project(Point3d point) => new(elevation * point);
@@ -135,9 +142,9 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             Seq<DetailMark> faces = bays.Map((bay, index) => {
                 Point2d Front(Complex point) => At(bay.At(point));
                 return bay.Section.ToSeq().Bind(section => ArchGeometry.Faces(bay, section).Map(DetailMark (face, at) => index is 0 && selected == Some(at)
-                        ? new DetailMark.Path(face.Map(Front), s_accent, 1.5d) { Fill = Faded(s_accent, 0.18d) }
+                        ? new DetailMark.Path(face.Map(Front), s_active, 1.5d) { Fill = Faded(s_active, 0.18d) }
                         : new DetailMark.Path(face.Map(Front), s_ink, 0.9d) { Fill = Faded(s_ink, 0.07d) }))
-                    .Add(new DetailMark.Path(bay.Shape.Profile.Line.Sampled().Map(Front), s_accent, 1.6d));
+                    .Add(new DetailMark.Path(bay.Shape.Profile.Line.Sampled().Map(Front), rising && index is 0 ? s_active : s_ink, 1.35d));
             }).Flatten();
             Arch first = bays[0];
             bool row = bays.Count > 1;
@@ -145,19 +152,20 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             Point3d springing = first.Span.Frame.Origin + first.Up * first.Stilt;
             double rise = springing.DistanceTo(first.Top);
             Seq<DetailMark> measures = row
-                ? [Measured(At(first.Span.End), At(bays[1].Span.Start), 12d, Readout.Of($"Pier  {Readout.Length(first.Span.End.DistanceTo(bays[1].Span.Start))}"))]
+                ? [Measured(At(first.Span.End), At(bays[1].Span.Start), 12d, Readout.Of($"Pier  {Readout.Length(first.Span.End.DistanceTo(bays[1].Span.Start))}"),
+                    Active(widget, ArchGuides.Pier))]
                 : [
                     .. first.Stilt > 0d ? Seq<DetailMark>(new DetailMark.Path([
                         At(from + first.Up * first.Stilt), At(to + first.Up * first.Stilt),
-                    ], s_ink, 0.85d) { Dash = (4d, 3d) }) : [],
+                    ], stilting ? s_active : s_ink, 0.85d) { Dash = (4d, 3d) }) : [],
                     .. selected.Map(index => Lettered(At(first.Facing.PointAt(-0.19d * first.Length, rise / 2d)),
                         string.Create(CultureInfo.CurrentCulture, $"Stone {index + 1}"))).ToSeq(),
-                    Measured(At(springing), At(first.Top), 0d, Readout.Length(rise)),
-                    Measured(At(first.Span.Frame.Origin), At(springing), 0d, Readout.Length(first.Stilt)),
-                    new DetailMark.Dot(At(first.Top), 2.7d, s_accent),
+                    Measured(At(springing), At(first.Top), 0d, Readout.Length(rise), rising),
+                    Measured(At(first.Span.Frame.Origin), At(springing), 0d, Readout.Length(first.Stilt), stilting),
+                    new DetailMark.Dot(At(first.Top), 2.7d, rising ? s_active : s_ink),
                 ];
             return Drawn(widget, source, Radius, "Elevation", fit.Scale, [
-                Grid(widget.Units, fit.Scale), .. faces, Measured(At(from), At(to), -10d, Readout.Length(from.DistanceTo(to))), .. measures,
+                Grid(widget.Units, fit.Scale), .. faces, Measured(At(from), At(to), -10d, Readout.Length(from.DistanceTo(to)), spanning), .. measures,
             ]);
         }).IfNone(Widget.Empty);
     }
@@ -240,16 +248,16 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         Seq<Point2d> flush = section.Extrados(from, to).Map(face);
         Vector2d delta = b - a;
         Seq<DetailMark> drawn = [
-            new DetailMark.Path(top + flush.Rev(), s_accent, 0d) { Fill = Faded(s_accent, 0.11d), Hatch = s_hatch },
+            new DetailMark.Path(top + flush.Rev(), s_active, 0d) { Fill = Faded(s_active, 0.11d), Hatch = s_hatch },
             new DetailMark.Path(flush, s_ink, 1.15d) { Dash = (5d, 3d) },
-            new DetailMark.Path(top, s_accent, 1.75d),
+            new DetailMark.Path(top, s_active, 1.75d),
         ];
         double projection = State.Stone.KeyProjection;
         bool pointed = double.Abs(projection - added) >= Quantities.As(units.Resolution.Length, units.Length) / 2d;
         static Seq<DetailMark> Caption(double x, Readout label, double value) => [Lettered(new Point2d(x, 7d), label, 10.5d), Lettered(new Point2d(x, -7d), Readout.Length(value))];
         return delta.Length > 2d && added > 0d
             ? drawn + Seq<DetailMark>(
-                new DetailMark.Dimension(a, b, 0d, s_ink, s_accent),
+                new DetailMark.Dimension(a, b, 0d, s_ink, s_active),
                 new DetailMark.Graduated(a, b, Graduation.Linear(units, 9d * added / delta.Length), added,
                     static index => (index % 5 is 0 ? -6d : -3d, 0.95d, s_ink)))
                 + Caption(-0.47d * radius, pointed ? "Projection" : "At tip", pointed ? projection : added)
@@ -266,14 +274,14 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         Vector2d normal = along.IsTiny() ? Vector2d.Zero : new Vector2d(-along.Y, along.X) / along.Length;
         double side = double.CopySign(1d, normal * (middle - Point2d.Origin));
         Seq<DetailMark> drawn = [
-            new DetailMark.Path([a, b, next, previous], s_accent, 0d) { Fill = Faded(s_accent, 0.18d), Hatch = s_hatch },
-            new DetailMark.Path([a, previous], s_accent, 1.6d),
-            new DetailMark.Path([b, next], s_accent, 1.6d),
+            new DetailMark.Path([a, b, next, previous], s_active, 0d) { Fill = Faded(s_active, 0.18d), Hatch = s_hatch },
+            new DetailMark.Path([a, previous], s_active, 1.6d),
+            new DetailMark.Path([b, next], s_active, 1.6d),
         ];
         Readout insideWidth = Readout.Of($"Inside  {Readout.Length(inside * State.Span)}");
         Readout outsideWidth = Readout.Of($"Outside  {Readout.Length(outside * State.Span)}");
         Seq<DetailMark> dimensions = (double.Max(inside, outside), along.Length) switch {
-            ( <= ArchProfile.Tolerance, _) => [new DetailMark.Path([Point2d.Origin, middle], s_accent, 1.45d), Lettered(new Point2d(0d, -20d), "Closed joint")],
+            ( <= ArchProfile.Tolerance, _) => [new DetailMark.Path([Point2d.Origin, middle], s_active, 1.45d), Lettered(new Point2d(0d, -20d), "Closed joint")],
             (_, < 1d) => [
                 Lettered(new Point2d(0d, 10d), insideWidth),
                 Lettered(new Point2d(0d, -10d), outsideWidth),
@@ -297,9 +305,9 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
         (Seq<Point2d> within, Seq<Point2d> without) = (inner.Map(face).Strict(), outer.Map(face).Strict());
         Complex tip = outer.MaxBy(static point => point.Imaginary);
         return [
-            new DetailMark.Path(within + without.Rev(), s_accent, 0d) { Fill = Faded(s_accent, 0.09d) },
-            new DetailMark.Path([within[0], without[0]], s_accent, 1.55d),
-            new DetailMark.Path([within[^1], without[^1]], s_accent, 1.55d),
+            new DetailMark.Path(within + without.Rev(), s_active, 0d) { Fill = Faded(s_active, 0.09d) },
+            new DetailMark.Path([within[0], without[0]], s_active, 1.55d),
+            new DetailMark.Path([within[^1], without[^1]], s_active, 1.55d),
             new DetailMark.Path(within, Faded(s_ink, 0.8d), 1d),
             new DetailMark.Path(without, Faded(s_ink, 0.8d), 1d),
             Noted(without[0], without[^1], 5d, Readout.Of($"Outside  {Readout.Length(Complex.Abs(outer[^1] - outer[0]) * State.Span)}")),
@@ -329,7 +337,9 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             }).Strict();
             Seq<DetailMark> lines = segments.Bind(segment => Seq<DetailMark>(
                 new DetailMark.Path(segment.Path, Faded(s_paper, 0.86d), 4.1d), new DetailMark.Path(segment.Path, segment.Paint, 2.05d)));
-            return Seq<DetailMark>(new DetailMark.Path(standing.Band.Map(face), s_accent, 0.95d) { Fill = Faded(s_accent, 0.2d), Dash = (3d, 2d), Hatch = s_hatch })
+            return Seq<DetailMark>(new DetailMark.Path(standing.Band.Map(face), GuideDrawing.Compression, 0.95d) {
+                Fill = Faded(GuideDrawing.Compression, 0.12d), Dash = (3d, 2d), Hatch = s_band,
+            })
                 + lines
                 + toSeq(segments.Bind(static segment => segment.Hits).OrderBy(static at => double.Abs(at - 0.5d))).Head.ToSeq().Bind(at => {
                     Point2d hit = face(first + (second - first) * at);
@@ -381,10 +391,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport) {
             return Drawn(widget, upright ? State.Arch.Top : State.Arch.Span.Start, Radius, upright ? "Section" : "Plan", fit.Scale, [
                 Grid(widget.Units, fit.Scale),
                 new DetailMark.Path(from.Add(from[0]), Faded(s_ink, 0.7d), 1d) { Dash = (4d, 3d) },
-                new DetailMark.Path(to, s_accent, 1.25d) { Fill = Faded(s_accent, 0.16d) },
-                new DetailMark.Path([to[0], to[1]], s_accent, 1.9d),
+                new DetailMark.Path(to, s_active, 1.25d) { Fill = Faded(s_active, 0.16d) },
+                new DetailMark.Path([to[0], to[1]], s_active, 1.9d),
                 new DetailMark.Path([from[index], to[index]], s_ink, 1.1d),
-                new DetailMark.Dot(to[index], 2.6d, s_accent),
+                new DetailMark.Dot(to[index], 2.6d, s_active),
                 Lettered(new Point2d(0d, 0.78d * Radius), shift),
                 Lettered(new Point2d(0d, -0.78d * Radius), basis),
             ]);

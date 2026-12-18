@@ -40,7 +40,6 @@ public enum ImageSampling: Sendable {
             case .lightingBand(_, let levels, _): [source, levels]
             case .skySweep(_, let reached): [source, reached]
             case .skyMatte(let key, _): [source, key]
-            case .skyRefine(let matte): [source, matte]
             case .peakKey(_, let finest, let fine, let coarse, let coarsest, _): [source, finest, fine, coarse, coarsest]
             case .geometryKey(_, let depth): depth.map { [source, $0] } ?? [source]
             default: [source]
@@ -109,6 +108,9 @@ public enum ImageSampling: Sendable {
                 "sky_matte", bindings: [.texture(0): .texture(target), .texture(1): .texture(source), .texture(2): .texture(key), .texture(3): .texture(reached), .buffer(1): ImageGPU.origin],
                 library: .rendering)
         case .skyRefine(let matte):
+            try ImageGPU.requireDisjoint([matte], from: target)
+            try RenderingError.require(matte.textureType == .type2D, .textureType(.type2D))
+            try RenderingError.require(matte.device === target.device, .sameDevice)
             return Pass("sky_refine", bindings: [.texture(0): .texture(target), .texture(1): .texture(source), .texture(2): .texture(matte), .buffer(1): ImageGPU.origin], library: .rendering)
         case .peakKey(let record, let finest, let fine, let coarse, let coarsest, let brightest):
             try ImageGPU.requireDisjoint([brightest], from: target)

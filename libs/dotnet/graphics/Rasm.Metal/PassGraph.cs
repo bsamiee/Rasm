@@ -281,7 +281,7 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
                 new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with {
                     Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() },
                 }))),
-            PixelPass.Measured { Measurement: Measurement.Tones } measured => Lower(measured, new Work.Measured(measured.Input, measured.Measurement)),
+            PixelPass.Measured { Measurement: Measurement.Tones or Measurement.Clipping } measured => Lower(measured, new Work.Measured(measured.Input, measured.Measurement)),
             PixelPass.Measured measured => Lower(measured, new Work.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement))),
             PixelPass.Quantized owner => owner.Scheme switch {
                 QuantizationScheme.Uniform uniform => Lower(owner, uniform.Method.Pattern.Match<Work>(

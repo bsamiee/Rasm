@@ -14,12 +14,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rhino_hold_kind : uint32_t {
-    rhino_hold_kind_snapshot,
-    rhino_hold_kind_history_recording,
-    rhino_hold_kind_content_changes,
-    rhino_hold_kind_main_loop
-} rhino_hold_kind;
+typedef enum rhino_hold_kind : uint32_t { rhino_hold_kind_snapshot, rhino_hold_kind_history_recording, rhino_hold_kind_content_changes, rhino_hold_kind_main_loop } rhino_hold_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 

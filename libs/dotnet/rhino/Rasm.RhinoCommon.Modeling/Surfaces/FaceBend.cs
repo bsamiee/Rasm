@@ -49,21 +49,21 @@ public sealed record FaceBend(params Seq<FaceBendConstraint> Constraints) : IOpe
     public unsafe IO<Shapes<NurbsSurface>> Run(Conditions conditions, BrepFace face)
         => IO.lift(() => Constraints.Map(static constraint => constraint.Lowered).Strict()).Bind(lowered =>
             Calls.OnGeometry([face.Brep, .. lowered.Choose(static row => row.Target)], IO.lift(() => Native.Geometry<NurbsSurface>(this, made => {
-               rhino_bend_constraint[] rows = [.. lowered.Map(static row => row.Row with { geometry = (void*)row.Target.Map(Interop.NativeGeometryConstPointer).IfNone(nint.Zero) })];
-               fixed (rhino_bend_constraint* first = rows) {
-                   rhino_brep_edit edit = new() {
-                       kind = rhino_brep_edit_kind.bend_face,
-                       data = new() {
-                           bend = new() {
-                               constraints = first,
-                               constraint_count = (nuint)rows.Length,
-                               tolerance = conditions.Tolerances.Absolute,
-                               seconds = TimeLimit.Map(static limit => limit.TotalSeconds).IfNone(0d),
-                               face = face.FaceIndex,
-                           },
-                       },
-                   };
-                   return ModelingNative.rhino_brep_edit_apply((void*)Interop.NativeGeometryConstPointer(face.Brep), &edit, (void**)made, complete: null);
-               }
-           }, face.Brep, lowered)))).Map(static surface => new Shapes<NurbsSurface>(surface));
+                rhino_bend_constraint[] rows = [.. lowered.Map(static row => row.Row with { geometry = (void*)row.Target.Map(Interop.NativeGeometryConstPointer).IfNone(nint.Zero) })];
+                fixed (rhino_bend_constraint* first = rows) {
+                    rhino_brep_edit edit = new() {
+                        kind = rhino_brep_edit_kind.bend_face,
+                        data = new() {
+                            bend = new() {
+                                constraints = first,
+                                constraint_count = (nuint)rows.Length,
+                                tolerance = conditions.Tolerances.Absolute,
+                                seconds = TimeLimit.Map(static limit => limit.TotalSeconds).IfNone(0d),
+                                face = face.FaceIndex,
+                            },
+                        },
+                    };
+                    return ModelingNative.rhino_brep_edit_apply((void*)Interop.NativeGeometryConstPointer(face.Brep), &edit, (void**)made, complete: null);
+                }
+            }, face.Brep, lowered)))).Map(static surface => new Shapes<NurbsSurface>(surface));
 }

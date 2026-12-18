@@ -73,10 +73,10 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
 
     private IO<MenuItem> Item(Command command, Canvas canvas, Option<SelectionResult> pick, Option<SubMenuItem> menu)
         => from item in IO.lift(() => {
-               command.Image = Image;
-               command.Shortcut = command is RadioCommand ? Keys.None : Shortcut;
-               return command.CreateMenuItem();
-           })
+            command.Image = Image;
+            command.Shortcut = command is RadioCommand ? Keys.None : Shortcut;
+            return command.CreateMenuItem();
+        })
            from watched in EnabledOn(value => command.Enabled = value, canvas, pick, menu)
            from followed in command switch {
                CheckCommand check when menu.IsSome && Action is CanvasAction.Toggle toggle =>

@@ -105,8 +105,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                 let key = unchecked((int)ContentKeys.Of("schema", hash => hash.Text(Sources.Address.DatabaseSchema)))
                 from value in WithinMaintenanceLimits(db,
                     IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
-                        (Unit _) => run(db, at).Bind(result => Noted(db).Map(_ => result)),
-                        (Unit _) => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit())))
+                        _ => run(db, at).Bind(result => Noted(db).Map(_ => result)),
+                        _ => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit())))
                 select value),
             scope: scope);
 
@@ -643,4 +643,3 @@ file static class SearchSql {
         ServerSideOnly = true, IsPredicate = true, InlineParameters = true)]
     public static bool Holds(string column, string config, string phrase) => throw new ServerSideOnlyException(nameof(Holds));
 }
-

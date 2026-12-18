@@ -66,6 +66,24 @@ public sealed class LayoutTests(RasterFixture ui) {
         Assert.Equal<Key>([Pane, repeated], Assert.IsType<Seq<Key>>(failure.Subject));
     }
 
+    [Fact]
+    public void WeightedTracksShareTheirEdgesThroughoutMotion() {
+        TrackPartition first = TrackPartition.Weighted([Fraction.MaxValue, Fraction.Half, Fraction.Half]);
+        TrackPartition last = TrackPartition.Weighted([Fraction.Half, Fraction.Half, Fraction.MaxValue]);
+
+        Assert.Equal([(0f, 0.5f), (0.5f, 0.75f), (0.75f, 1f)], first.Spans);
+        Assert.Equal([(0f, 0.375f), (0.375f, 0.625f), (0.625f, 1f)], first.Toward(last, 0.5f).Map(static tracks => tracks.Spans).IfNone([]));
+        Assert.Equal(0.25f, first.Distance(last));
+        Assert.True(first.Toward(TrackPartition.Weighted([Fraction.MaxValue]), 0.5f).IsNone);
+    }
+
+    [Fact]
+    public void EmptyAndWeightlessTracksHaveDefinedExtents() {
+        Assert.Empty(TrackPartition.Weighted([]).Spans);
+        Assert.Equal([(0f, 0.5f), (0.5f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MinValue]).Spans);
+        Assert.Equal([(0f, 0f), (0f, 1f)], TrackPartition.Weighted([Fraction.MinValue, Fraction.MaxValue]).Spans);
+    }
+
     // --- [FLOW]
 
     [Fact]

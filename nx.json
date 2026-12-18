@@ -65,10 +65,13 @@
         "xcode": [{ "runtime": "xcodebuild -version" }, { "runtime": "xcrun --sdk macosx --show-sdk-build-version" }]
     },
     "targetDefaults": {
-        "@rasm/nx-blender:pack": { "options": { "hostDistributions": ["attrs", "autopep8", "cattrs", "certifi", "charset-normalizer", "cython", "docutils", "idna", "numpy", "opencolorio", "openimageio", "packaging", "pip", "pycodestyle", "pyproject-metadata", "requests", "setuptools", "tomli-w", "typing-extensions", "urllib3", "zstandard"] } },
+        "@rasm/nx-blender:pack": {
+            "options": { "hostDistributions": ["attrs", "autopep8", "cattrs", "certifi", "charset-normalizer", "cython", "docutils", "idna", "numpy", "opencolorio", "openimageio", "packaging", "pip", "pycodestyle", "pyproject-metadata", "requests", "setuptools", "tomli-w", "typing-extensions", "urllib3", "zstandard"] }
+        },
         "@rasm/nx-typescript:pack": { "cache": false, "inputs": ["...", "{workspaceRoot}/.config/pnpmfile.mjs", "{workspaceRoot}/LICENSE", { "json": "{workspaceRoot}/package.json", "fields": ["license", "repository"] }] },
         "@nx/js:release-publish": { "executor": "@rasm/nx:release-publish", "dependsOn": ["..."] },
         "build": [{ "filter": { "plugin": "@rasm/nx-cpp", "projects": ["tag:release"] }, "outputs": ["...", "{options.outputs.0}.dSYM"] }],
+        "test": [{ "filter": { "plugin": "@rasm/nx-python", "projects": ["rasm-blender-host"] }, "cache": false, "parallelism": false }],
         "upgrade": [{ "filter": { "projects": ["rasm"] }, "dependsOn": ["...", { "projects": "*", "target": "upgrade", "params": "forward" }] }]
     },
     "sync": { "applyChanges": true, "globalGenerators": ["@rasm/nx:executor-schemas", "@rasm/nx-claude-code:marketplaces", "@rasm/nx-swift:package-schemes"] },

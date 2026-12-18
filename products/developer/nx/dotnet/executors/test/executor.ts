@@ -1,10 +1,9 @@
-import { tmpdir } from 'node:os';
 import { dirname, join, normalize, parse, resolve, sep } from 'node:path';
 import { parseJson } from '@nx/devkit';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Boolean, Cause, Config, Effect, Exit, FileSystem, flow, Formatter, Option, PathFilter, Predicate, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, Effect, Exit, FileSystem, flow, Formatter, Option, PathFilter, Predicate, Result, Schema, SchemaTransformation, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -82,13 +81,11 @@ const runTests = executor(
         configuration: Schema.String.annotate({ description: 'MSBuild configuration to test' }),
         resultsDirectory: Schema.String.annotate({ description: 'Project report directory, relative to the workspace root' }),
         frameworks: Schema.Array(Schema.String).annotate({ description: 'Test frameworks evaluated for this configuration' }),
-        assetsFile: Schema.optionalKey(Schema.String).annotate({ description: 'Project assets file relative to the workspace root; dotnet restore runs only when absent' }),
     }).annotate({ description: "Runs the project's tests, validates TRX outcomes, and cleans passing run directories" }),
-    function* ({ assetsFile, configuration, frameworks, project, resultsDirectory, __unparsed__ }, { root }) {
+    function* ({ configuration, frameworks, project, resultsDirectory, __unparsed__ }, { root }) {
         const fs = yield* FileSystem.FileSystem;
         const projectFile = resolve(root, project);
         const directory = resolve(root, resultsDirectory, configuration);
-        yield* Effect.forEach(Array.fromNullishOr(assetsFile), (assets) => Effect.when(run(['dotnet', 'restore', projectFile, '--no-dependencies', `-p:Configuration=${configuration}`], { cwd: dirname(projectFile) }), Effect.map(fs.exists(resolve(root, assets)), Boolean.not)), { discard: true });
         const runner = yield* Config.String('DOTNET_TEST_RUNNER').pipe(
             Config.map(flow(String.trim, String.toLowerCase)),
             Config.option,
@@ -130,18 +127,8 @@ const runTests = executor(
             Result.liftPredicate(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${project} has no test frameworks for ${configuration}`)),
             Effect.fromResult,
         );
-        const pipeRoot = yield* Config.String('TESTINGPLATFORM_PIPE_DIRECTORY').pipe(
-            Config.withDefault(tmpdir()),
-            Effect.map((dir) => (String.isNonEmpty(dir.trim()) ? dir.trim() : tmpdir())),
-        );
         const runSuite = Effect.fnUntraced(function* (folder: string, switches: readonly string[], passthrough: readonly string[]) {
-            yield* Effect.scoped(
-                Effect.gen(function* () {
-                    yield* fs.makeDirectory(pipeRoot, { recursive: true });
-                    const pipeDir = yield* Effect.acquireRelease(fs.makeTempDirectory({ directory: pipeRoot, prefix: 't-' }), (dir) => fs.remove(dir, { recursive: true, force: true }).pipe(Effect.ignore));
-                    yield* run(['dotnet', 'test', ...switches, '--no-build', '--configuration', configuration, '--results-directory', folder, '--', ...passthrough], { cwd: dirname(projectFile), env: { TESTINGPLATFORM_PIPE_DIRECTORY: pipeDir }, stdout: 'inherit', stderr: 'inherit' });
-                }),
-            );
+            yield* run(['dotnet', 'test', ...switches, '--no-build', '--configuration', configuration, '--results-directory', folder, '--', ...passthrough], { cwd: dirname(projectFile), stdout: 'inherit', stderr: 'inherit' });
             const found = yield* fs.glob(TRX_REPORTS, { root: folder }).pipe(Effect.filterOrFail(Array.isReadonlyArrayNonEmpty, () => new Cause.NoSuchElementError(`${projectFile} completed without a TRX report in ${folder}`)));
             yield* Effect.forEach(found, (report) => verifyTrx(join(folder, report)), { concurrency: 'unbounded', discard: true });
             return found;

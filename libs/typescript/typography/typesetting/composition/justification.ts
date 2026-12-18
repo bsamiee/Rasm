@@ -150,7 +150,10 @@ class Justification extends Data.Class<
                       return Array.zipWith(placed, groups, (state, [continuous]) => continuous.reduce((current, { capacity, take }) => take(current, Math.min(capacity, (rest * capacity) / shared)), state));
                   }, unjustified)
                 : unjustified;
-        const finished = Array.map(fitted, (state) => state.finish());
+        const residual = width - lineWidth(fitted);
+        const spaces = Math.sumPrecise(fitted.map(({ base }) => base.word));
+        const filled = justified && residual > 0 && spaces > 0 ? Array.map(fitted, (state) => state.gain('word', (residual * state.base.word) / spaces)) : fitted;
+        const finished = Array.map(filled, (state) => state.finish());
         return { runs: Array.map(finished, Struct.pick(['shaped', 'face', 'font', 'ratios'])), addedWidths: Record.map(Struct.Record(Mechanism.literals, 0), (_, mechanism) => Math.sumPrecise(finished.map(({ added }) => added[mechanism]))) };
     };
 

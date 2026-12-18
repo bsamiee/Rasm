@@ -2,7 +2,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>xUnit v3 fixtures that open a resource per test and release it by test result</Description>
+        <Description>xUnit v3 test fixtures with resource lifetimes and shared container image pins</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -14,6 +14,10 @@
     <ItemGroup Label="Testing">
         <PackageReference Include="xunit.v3.assert" />
         <PackageReference Include="xunit.v3.extensibility.core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Container Images">
+        <EmbeddedResource Include="../../typescript/testing/package.json" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

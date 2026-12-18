@@ -43,8 +43,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
     internal Seq<ViewportStyleChoice> Choices => Current.Cons(ComparisonPage.Of(Styles, Page));
 
-    internal (long Mode, long Basis) Appearance(ViewportStyleChoice choice)
-        => (Changes.Find(choice.Id).IfNone(0L), choice.Style.Bind(style => Changes.Find(style.Base)).IfNone(0L));
+    internal long Appearance(ViewportStyleChoice choice) => Changes.Find(choice.Id).IfNone(0L);
 
     internal static IO<Unit> Open(DarkroomState room)
         => (from closed in DarkroomState.Write(room.Document, view => (room with { View = view }).ShutWall().Tooled(None).View)
@@ -67,7 +66,8 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
     private static IO<Seq<ViewportStyleChoice>> Listed(Guid owner, bool comparison)
         => from catalog in DisplayModes.Catalog
-           let presets = s_presets.Value.Map(style => new ViewportStyleChoice(DisplayModes.Id(owner, style), style.Name, Some(style))).Strict()
+           let presets = s_presets.Value.Map(style => new ViewportStyleChoice(DisplayModes.Id(owner, style), style.Name,
+               Some(comparison ? style with { Basis = Some(DisplayModeBasis.Factory) } : style))).Strict()
            select (presets + catalog.Filter(mode => mode.InMenu && (!comparison || mode.SupportsViewportCapture)
                    && !presets.Exists(style => style.Id == mode.Id))
                .Map(static mode => new ViewportStyleChoice(mode.Id, mode.Name, None))).Strict();
@@ -91,8 +91,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
             select unit).As().OnMainThread | @catch(static error => error.Only(RhinoReason.Missing), _ => Cancel(doc));
 
     private ViewportComparison Refreshed(ViewportStyleChoice current, Seq<ViewportStyleChoice> catalog, Seq<Guid> modes) {
-        HashMap<Guid, long> changes = modes.Filter(mode => current.Id == mode || catalog.Exists(choice => choice.Id == mode
-                || choice.Style.Exists(style => style.Base == mode)))
+        HashMap<Guid, long> changes = modes.Filter(mode => catalog.Exists(choice => choice.Id == mode && choice.Style.IsNone))
             .Fold(Changes, static (held, mode) => held.AddOrUpdate(mode, held.Find(mode).IfNone(0L) + 1L));
         ViewportComparison refreshed = this with { Current = current, Catalog = catalog, Changes = changes };
         return refreshed with { Page = ComparisonPage.Clamped(Page, refreshed.PageCount) };

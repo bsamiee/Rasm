@@ -1,12 +1,12 @@
 import { layer } from '@effect/platform-node/NodeServices';
-import { make } from '@effect/platform-node/NodeSocketServer';
 import { assert, it } from '@effect/vitest';
 import { assertTrue } from '@effect/vitest/utils';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
-import { Array, Cause, Deferred, Duration, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Stream, Struct } from 'effect';
+import { Array, Cause, Duration, Effect, FileSystem, Option, Order, Path, Record, Result, Schema, Stream, Struct } from 'effect';
 import { Host } from 'effect/net';
 import { ChildProcess } from 'effect/process';
+import { controlMaster } from '#/protocol/control-master';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -237,7 +237,7 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
     );
 
     methods.effect(
-        'configures a folder exactly when OpenSSH reaches a socket at its control path with the suffix a master appends, on both sides of the socket path limit',
+        'configures a folder exactly when OpenSSH reaches a master answering at its control path with the suffix a master appends, on both sides of the socket path limit',
         Effect.fnUntraced(function* () {
             const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
             const base = yield* fs.makeTempDirectoryScoped({ directory: '/tmp' });
@@ -247,15 +247,11 @@ it.layer(layer, { excludeTestServices: true })('Destination', (methods) => {
                     const folder = path.join(base, 'f'.repeat(length - base.length - path.join('', host.name, 'control').length - 2));
                     const control = host.controlPath(path, folder);
                     const listening = `${control}.${'x'.repeat(16)}`;
-                    const reached = yield* Deferred.make<void>();
                     yield* fs.makeDirectory(path.dirname(control), { recursive: true });
-                    yield* make({ path: listening }).pipe(
-                        Effect.flatMap((server) => Effect.forkScoped(server.run(() => Deferred.succeed(reached, undefined)))),
-                        Effect.ignore,
-                    );
-                    yield* Effect.flatMap(ChildProcess.make('ssh', ['-F', 'none', '-o', 'ProxyCommand=false', '-S', listening, '-O', 'check', host.name], { stdin: 'ignore' }), Struct.get('exitCode'));
+                    yield* controlMaster({}, listening).pipe(Effect.catchTag('SocketServerError', () => Effect.void));
+                    const answered = yield* Effect.flatMap(ChildProcess.make('ssh', ['-F', 'none', '-o', 'ProxyCommand=false', '-S', listening, '-O', 'check', host.name], { stdin: 'ignore' }), Struct.get('exitCode'));
                     const configured = yield* Effect.flatMap(SshClient.make(folder), (ssh) => ssh.configure(host)).pipe(Effect.isSuccess);
-                    return { length: new TextEncoder().encode(control).length, reached: yield* Deferred.isDone(reached), configured };
+                    return { length: new TextEncoder().encode(control).length, reached: answered === 0, configured };
                 }).pipe(Effect.scoped),
             );
             assert.deepStrictEqual([Array.sort(Array.dedupe(outcomes.map(Struct.get('reached'))), Order.Boolean), outcomes.filter(({ reached, configured }) => reached !== configured)], [[false, true], []]);

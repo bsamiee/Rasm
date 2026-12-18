@@ -1,6 +1,6 @@
-import { CMakeLists } from '@rasm/nx/cmake-lists';
 import { versionActions } from '@rasm/nx/version-actions';
 import { Effect, Schema } from 'effect';
+import { CMakeLists } from '#/cmake-lists';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

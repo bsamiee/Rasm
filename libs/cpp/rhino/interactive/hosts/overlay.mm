@@ -175,11 +175,25 @@ auto Canvas::hit(const Overlay& owner, const CRhinoMouseEventArgs& mouse, scene:
             .frame = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber(),
             .at = mouse.MousePositionDP()
         };
-        return scene::current(last_hit_, key, [&](const Mouse_key&) { return locate_in(owner, mouse, now); }).part;
+        return scene::current(last_hit_, key, [&](const Mouse_key&) {
+            return values::borrowed(mouse.Viewport()).and_then([&](const CRhinoViewport& viewport) { return locate_in(owner, viewport, ON_2dPoint{key.at}, now); });
+        }).part;
     };
     const bool solving =
         owner.gesture.visit(values::Overloaded{[](const Solving&) { return true; }, [](const values::One_of<std::monostate, Waiting, Running, Pressing, Stepping> auto&) { return false; }});
-    return last_hit_ && solving ? last_hit_->part : pick();
+    return solving ? last_hit_.and_then([](const Mouse_hit& held) { return held.part; }) : pick();
+}
+
+auto Canvas::redefined(Overlay& overlay, rhino_handle list, scene::Clock::time_point now) -> void {
+    const auto pointed = stage_of(overlay.gesture) == Stage::idle && hovered_.target && hovered_.target->part.list == list && overlay.pointer && overlay.pointer->viewport == hovered_.target->viewport
+                             ? overlay.pointer
+                             : std::nullopt;
+    std::ranges::for_each(pointed, [&](const Pointer_position& at) {
+        const auto viewport =
+            values::borrowed(CRhinoViewport::FromRuntimeSerialNumber(at.viewport)).and_then([&](const CRhinoViewport& shown) { return values::borrowed(overlay.shows(shown) ? &shown : nullptr); });
+        const auto hit = viewport.and_then([&](const CRhinoViewport& shown) { return locate_in(overlay, shown, ON_2dPoint{at.device}, now); });
+        std::ranges::for_each(hover_in(overlay, hovered_, hit, now), [this](const Hover& hover) { show(*this, hover); });
+    });
 }
 
 auto Canvas::IsMouseOver(const CRhinoMouseEventArgs& mouse) -> bool {
@@ -242,10 +256,15 @@ auto Canvas::OnMouseLeave(const CRhinoMouseEventArgs& mouse) -> void {
     const scene::Clock::time_point now = scene::Clock::now();
     values::contain([&] {
         const values::Protected_region region;
+        last_hit_.reset();
         CRhinoUserInterfaceObject::OnMouseLeave(mouse);
         const auto owner = overlay_.lock();
-        std::ranges::for_each(values::borrowed(owner.get()), [&](Overlay& shown) {
+        const auto leaving = values::borrowed(mouse.Viewport()).transform([](const CRhinoViewport& viewport) { return viewport.RuntimeSerialNumber(); });
+        const auto exited =
+            values::borrowed(owner.get()).and_then([&](Overlay& shown) { return values::borrowed(!leaving || !shown.pointer || shown.pointer->viewport == *leaving ? &shown : nullptr); });
+        std::ranges::for_each(exited, [&](Overlay& shown) {
             shown.last_at = now;
+            shown.pointer.reset();
             std::ranges::for_each(hover_in(shown, hovered_, std::nullopt, now), [this](const Hover& hover) { show(*this, hover); });
         });
     });
@@ -562,14 +581,15 @@ auto Attachment::shows(const CRhinoViewport& viewport) const -> bool {
     return values::contain(false, [this, &viewport] { return overlay_->shows(viewport); });
 }
 
-auto Attachment::redefined() -> void {
-    values::contain([this] {
+auto Attachment::redefined(scene::Clock::time_point now) -> void {
+    values::contain([this, now] {
         overlay_->focus = overlay_->focus.and_then([this](Part held) { return held.list == list() && !overlay_->part_of(held) ? std::nullopt : std::optional{held}; });
         const bool stale = overlay_->entry != nullptr && overlay_->entry->target().list == list() && !overlay_->part_of(overlay_->entry->target());
         const auto close = [this] { end_entry(*overlay_); };
         stale ? close() : skip();
         std::ranges::for_each(values::borrowed(overlay_->entry.get()), [this](Entry& shown) { shown.restyle(overlay_->last_at); });
         ++overlay_->layout_revision;
+        std::ranges::for_each(values::borrowed(overlay_->canvas.get()), [&](Canvas& canvas) { canvas.redefined(*overlay_, list(), now); });
     });
 }
 

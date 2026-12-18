@@ -51,10 +51,7 @@ it.layer(Layer.provideMerge(Face.layer(1), Digest.layerWebCrypto), { excludeTest
         Effect.fnUntraced(function* ({ text, cut, first, second, transformed }) {
             const face = yield* Face.open(Face.Source.make({ data: syntheticFont() }));
             const [head, tail] = yield* Effect.all([CharacterStyle.merge(CharacterStyle.make({}), { transform: { case: first } }), CharacterStyle.merge(CharacterStyle.make({}), { transform: { case: second } })]);
-            const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [
-                Paragraph.Styled.Text({ span: Span.make({ start: 0, end: cut }), style: head, font: FontStack.of([face]) }),
-                Paragraph.Styled.Text({ span: Span.make({ start: cut, end: text.length }), style: tail, font: FontStack.of([face]) }),
-            ]);
+            const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.make({ start: 0, end: cut }), style: head, font: FontStack.of([face]) }), Paragraph.Styled.Text({ span: Span.make({ start: cut, end: text.length }), style: tail, font: FontStack.of([face]) })]);
             assert.strictEqual(paragraph.text, transformed);
         }),
     );

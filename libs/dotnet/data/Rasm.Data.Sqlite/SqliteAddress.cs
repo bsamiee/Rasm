@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using NodaTime;
@@ -36,37 +37,36 @@ public sealed record SqliteAddress(Option<FilePath> Path = default, Option<Store
 // --- [SERVICES] ------------------------------------------------------------------------
 
 file static class SqliteNative {
-    private static readonly Seq<(Func<bool> Hosts, string Sqlite, string Vector)> s_systems = [
-        (OperatingSystem.IsMacOS, "libe_sqlite3.dylib", "vec0.dylib"),
-        (OperatingSystem.IsWindows, "sqlite3_3550.dll", "vec0.dll"),
-        (OperatingSystem.IsLinux, "libe_sqlite3.so", "vec0.so"),
-    ];
+    private const string ProviderName = "e_sqlite3";
+
+    private static Fin<string> SqliteWindowsLibrary
+        => toSeq(typeof(SqliteNative).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>())
+            .Find(static attribute => attribute.Key is nameof(SqliteWindowsLibrary))
+            .Bind(static attribute => Optional(attribute.Value))
+            .Filter(static name => name is { Length: > 0 })
+            .ToFin(Fault.Of(DataReason.Unavailable, nameof(SqliteWindowsLibrary)));
 
     internal static Lazy<Fin<Unit>> Provider { get; } = new(static () =>
-        from path in Located(static files => files.Sqlite)
-        from bound in (from handle in Try.lift(() => System.Runtime.InteropServices.NativeLibrary.Load(path.To()))
-                       from setup in Try.lift(() => SQLite3Provider_dynamic_cdecl.Setup("e_sqlite3", new Exports(handle)))
+        from library in OperatingSystem.IsWindows() ? SqliteWindowsLibrary : Fin.Succ(ProviderName)
+        from bound in (from handle in Try.lift(() => System.Runtime.InteropServices.NativeLibrary.Load(library, typeof(SqliteNative).Assembly, searchPath: null))
+                       from setup in Try.lift(() => SQLite3Provider_dynamic_cdecl.Setup(ProviderName, new Exports(handle)))
                        from provided in Try.lift(static () => raw.SetProvider(new SQLite3Provider_dynamic_cdecl()))
                        select provided)
             .Run()
-            .MapFail(error => Fault.Of(DataReason.Unavailable, path, inner: error))
-        let build = (Path: path, Version: raw.sqlite3_libversion_number(), Fts5: raw.sqlite3_compileoption_used("ENABLE_FTS5"), ThreadSafe: raw.sqlite3_threadsafe())
+            .MapFail(error => Fault.Of(DataReason.Unavailable, library, inner: error))
+        let build = (Library: library, Version: raw.sqlite3_libversion_number(), Fts5: raw.sqlite3_compileoption_used("ENABLE_FTS5"), ThreadSafe: raw.sqlite3_threadsafe())
         from built in Fault.Unless(build is { Version: >= 3_053_000, Fts5: not 0, ThreadSafe: not 0 }, DataReason.Unavailable, build)
-        from frozen in Try.lift(static () => raw.FreezeProvider()).Run().MapFail(error => Fault.Of(DataReason.Unavailable, path, inner: error))
+        from frozen in Try.lift(static () => raw.FreezeProvider()).Run().MapFail(error => Fault.Of(DataReason.Unavailable, library, inner: error))
         select frozen);
 
-    internal static Lazy<Option<string>> Vector { get; } = new(static () => Located(static files => files.Vector).Map(static path => path.To()).ToOption());
-
-    private static Fin<FilePath> Located(Func<(Func<bool> Hosts, string Sqlite, string Vector), string> file)
-        => from name in s_systems.Find(static system => system.Hosts()).Map(file)
-               .ToFin(Fault.Of(DataReason.Unavailable, (RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture)))
-           let relatives = Seq(Path.Join("runtimes", RuntimeInformation.RuntimeIdentifier, "native", name), name)
-           let candidates = (relatives.Choose(static relative => FilePath.Of(typeof(SqliteNative).Assembly, relative).ToOption())
-                   + relatives.Choose(static relative => FilePath.From(Path.Join(AppContext.BaseDirectory, relative)).ToOption()))
-               .Distinct()
-               .Strict()
-           from path in candidates.Find(static candidate => File.Exists(candidate)).ToFin(Fault.Of(DataReason.Unavailable, candidates))
-           select path;
+    internal static Lazy<Option<string>> Vector { get; } = new(static () =>
+        from name in Seq<(bool Supported, string File)>((OperatingSystem.IsMacOS(), "vec0.dylib"), (OperatingSystem.IsWindows(), "vec0.dll"), (OperatingSystem.IsLinux(), "vec0.so"))
+            .Find(static row => row.Supported).Map(static row => row.File)
+        let relatives = Seq(Path.Join("runtimes", RuntimeInformation.RuntimeIdentifier, "native", name), name)
+        from path in (relatives.Choose(static relative => FilePath.Of(typeof(SqliteNative).Assembly, relative).ToOption())
+                + relatives.Choose(static relative => FilePath.From(Path.Join(AppContext.BaseDirectory, relative)).ToOption()))
+            .Find(static candidate => File.Exists(candidate))
+        select path.To());
 
     private sealed class Exports(nint handle) : IGetFunctionPointer {
         public nint GetFunctionPointer(string name) => System.Runtime.InteropServices.NativeLibrary.TryGetExport(handle, name, out nint address) ? address : 0;

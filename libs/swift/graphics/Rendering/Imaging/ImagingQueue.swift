@@ -400,7 +400,7 @@ extension Renderer {
         let queue = try imageContext(color: color)
         let extent = try (bounds ?? image.extent).finitePixelExtent()
         switch program {
-        case nil: return try await queue.materialize(image, role: outputRole, bounds: extent.integral, highlights: highlights)
+        case nil: return try await queue.materialize(image, role: outputRole, highlights: highlights, bounds: extent.integral)
         case let program?:
             let texture = try queue.makeTexture(width: extent.width, height: extent.height, role: .working)
             let source = ImageTexture(texture, colorSpace: try color.colorSpace(for: .working), orientation: .downMirrored, alpha: .premultiplied)
@@ -413,13 +413,11 @@ extension Renderer {
     public func image(
         from image: CGImage, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, highlights: HighlightMapping? = nil,
         program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
-    ) async throws(RenderingError) -> CGImage {
-        try await self.image(from: CIImage(cgImage: image), bundle: bundle, color: color, outputRole: outputRole, highlights: highlights, program: program)
-    }
+    ) async throws(RenderingError) -> CGImage { try await self.image(from: CIImage(cgImage: image), bundle: bundle, color: color, outputRole: outputRole, highlights: highlights, program: program) }
 
     public func image(
-        from source: ImageTexture, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, waitingFor producer: GPUSubmission? = nil,
-        gpuWaits: [QueueEventWait] = [], highlights: HighlightMapping? = nil, program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
+        from source: ImageTexture, bundle: Bundle? = nil, color: PixelContract = .sdr, outputRole: ColorRole = .working, waitingFor producer: GPUSubmission? = nil, gpuWaits: [QueueEventWait] = [],
+        highlights: HighlightMapping? = nil, program: ((ImageTexture, ImagingQueue) throws(RenderingError) -> (output: ImageTexture, passes: [Pass]))? = nil
     ) async throws(RenderingError) -> CGImage {
         switch ObjectIdentifier(source.texture.device) {
         case ObjectIdentifier(device):
@@ -454,10 +452,7 @@ extension Renderer {
             case ObjectIdentifier(device): try program.output.image()
             default: throw .init(.unmet(.sameDevice))
             }
-        switch program.passes.isEmpty {
-        case true: ()
-        case false: _ = try await submit(program.passes, bundle: bundle).completion()
-        }
+        _ = try await program.passes.isEmpty ? nil : submit(program.passes, bundle: bundle).completion()
         return try await queue.materialize(result, role: outputRole, highlights: highlights)
     }
 }
@@ -490,7 +485,7 @@ private func metalFormat(for fourCC: OSType, plane: Int) -> MTLPixelFormat? {
 }
 
 extension ImagingQueue {
-    @concurrent fileprivate func materialize(_ image: CIImage, role: ColorRole, bounds: CGRect? = nil, highlights: HighlightMapping?) async throws(RenderingError) -> CGImage {
+    @concurrent fileprivate func materialize(_ image: CIImage, role: ColorRole, highlights: HighlightMapping?, bounds: CGRect? = nil) async throws(RenderingError) -> CGImage {
         try RenderingError.checkCancellation()
         return try createCGImage(from: image, bounds: bounds, role: role, highlights: highlights)
     }

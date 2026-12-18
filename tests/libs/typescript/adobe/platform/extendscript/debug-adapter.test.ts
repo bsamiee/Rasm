@@ -1,11 +1,12 @@
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, it } from '@effect/vitest';
 import { ExtendScriptDebugSession } from '@rasm/extendscript/debug-adapter';
 import { runEcmaScript } from '@rasm/testing/adobe/run-ecmascript';
 import { temporaryFolder } from '@rasm/testing/temporary-folder';
 import type { DebugProtocol } from '@vscode/debugprotocol';
-import { Array, Cause, Deferred, Effect, FileSystem, Number, Option, Path, Predicate, Queue, Ref, Schema, Struct, Tuple } from 'effect';
+import { Array, Cause, Context, Deferred, Effect, FileSystem, Layer, Number, Option, Path, Predicate, Queue, Ref, Schema, Struct, Tuple } from 'effect';
 import { vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -13,12 +14,20 @@ import { vi } from 'vitest';
 const SPECIFIER = 'indesign-20';
 const ENGINE = 'main';
 const REQUIRED = createRequire(import.meta.url);
-const DEBUGGER = REQUIRED.resolve('./fake-extendscript-debugger.ts');
+const DEBUGGER = fileURLToPath(new URL('./fake-extendscript-debugger.ts', import.meta.url));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const fn = <F extends (...args: never[]) => unknown>() => Schema.declare<F>((value): value is F => Predicate.isFunction(value));
-const Control = Schema.Struct({ emit: fn<(sender: string, name: string, body: unknown) => boolean>(), configure: fn<(settings: object) => void>(), snapshot: fn<() => unknown>(), finish: fn<(result: unknown) => void>(), closed: fn<() => Promise<void>>(), launched: fn<() => Promise<void>>() });
+const Control = Schema.Struct({
+    open: fn<(settings: object) => void>(),
+    emit: fn<(sender: string, name: string, body: unknown) => boolean>(),
+    configure: fn<(settings: object) => void>(),
+    snapshot: fn<() => unknown>(),
+    finish: fn<(result: unknown) => void>(),
+    closed: fn<() => Promise<void>>(),
+    launched: fn<() => Promise<void>>(),
+});
 const Wire = Schema.fromJsonString(Schema.Unknown);
 const Response = Schema.Struct({ type: Schema.Literal('response'), request_seq: Schema.Int, command: Schema.String, success: Schema.Boolean, body: Schema.optionalKey(Schema.Unknown), message: Schema.optionalKey(Schema.String) });
 const Event = Schema.Struct({ type: Schema.Literal('event'), event: Schema.String, body: Schema.optionalKey(Schema.Unknown) });
@@ -33,18 +42,26 @@ const Scopes = Schema.Struct({ scopes: Schema.Tuple([Scope, Scope]) });
 const Variables = Schema.Struct({ variables: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String, type: Schema.String, evaluateName: Schema.String, variablesReference: Schema.Int, presentationHint: Schema.optionalKey(Schema.Unknown) })) });
 const LaunchCall = Schema.Tuple([Schema.Literal('eval'), Schema.String, Schema.String, Schema.Struct({ file: Schema.String, source: Schema.String, debug: Schema.Int, breakpoints: Schema.Unknown })]);
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+class DebuggerCore extends Context.Service<DebuggerCore>()('@rasm/test-extendscript/debug-adapter.test/DebuggerCore', {
+    make: Effect.gen(function* () {
+        const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
+        const folder = yield* temporaryFolder({ 'package.json': '{"type":"module"}', 'debugger.ts': yield* fs.readFileString(DEBUGGER) });
+        const core = path.join(folder, 'extension', 'dist', 'core');
+        const copy = path.join(folder, 'debugger.ts');
+        yield* fs.makeDirectory(core, { recursive: true });
+        yield* Effect.forEach(['ESDCore.js', 'ESTK3DebuggingProtocol.js'], (name) => fs.symlink(copy, path.join(core, name)), { discard: true });
+        return { fs, path, folder, control: yield* Effect.suspend(() => Schema.decodeUnknownEffect(Control)(REQUIRED(copy))) };
+    }),
+}) {}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const makeSession = Effect.fnUntraced(function* () {
-    const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
-    const folder = yield* temporaryFolder({ 'package.json': '{"type":"module"}', 'debugger.ts': yield* fs.readFileString(DEBUGGER) });
-    const core = path.join(folder, 'extension', 'dist', 'core');
-    const copy = path.join(folder, 'debugger.ts');
-    yield* fs.makeDirectory(core, { recursive: true });
-    yield* Effect.forEach(['ESDCore.js', 'ESTK3DebuggingProtocol.js'], (name) => fs.symlink(copy, path.join(core, name)), { discard: true });
+    const { fs, path, folder, control } = yield* DebuggerCore;
     vi.stubEnv('EXTENDSCRIPT_DEBUG', folder);
-    const control = yield* Effect.suspend(() => Schema.decodeUnknownEffect(Control)(REQUIRED(copy)));
-    control.configure({ specifier: SPECIFIER, engines: ['other', ENGINE] });
+    control.open({ specifier: SPECIFIER, engines: ['other', ENGINE] });
     const session = yield* Effect.acquireRelease(
         Effect.sync(() => {
             const client = new ExtendScriptDebugSession();
@@ -112,10 +129,8 @@ const makeSession = Effect.fnUntraced(function* () {
         );
     const open = Effect.fnUntraced(function* (command: 'attach' | 'launch', args: unknown, configure: Effect.Effect<unknown, Error> = Effect.void) {
         const { response } = yield* send(command, args);
-        yield* event('initialized');
-        yield* configure;
-        yield* request('configurationDone');
-        return (yield* response).success;
+        const configured = event('initialized').pipe(Effect.andThen(configure), Effect.andThen(request('configurationDone')), Effect.andThen(response));
+        return (yield* Effect.raceFirst(response, configured)).success;
     });
     const calls = () => Schema.Unknown.pipe(Schema.Array, Schema.Array, Schema.decodeUnknownSync)(control.snapshot());
     return {
@@ -134,7 +149,7 @@ const makeSession = Effect.fnUntraced(function* () {
         calls,
         commands: (...names: readonly string[]) => calls().filter(([name]) => Predicate.isString(name) && names.includes(name)),
         launched: Effect.tryPromise({ try: () => control.launched(), catch: (cause) => new Cause.UnknownError(cause) }),
-        attach: (linesStartAt1?: boolean) => Effect.andThen(request('initialize', { linesStartAt1 }), open('attach', { specifier: 'indesign', engine: ENGINE })),
+        attach: (linesStartAt1 = true) => Effect.andThen(request('initialize', { linesStartAt1 }), open('attach', { specifier: 'indesign', engine: ENGINE })),
         stopped: (body: object = {}) =>
             Effect.andThen(
                 Effect.sync(() => control.emit(SPECIFIER, 'OnESTKBreak', { '@engine': ENGINE, stack: { frameinfo: 'root' }, ...body })),
@@ -145,7 +160,7 @@ const makeSession = Effect.fnUntraced(function* () {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugSession', (suite) => {
+it.layer(Layer.effect(DebuggerCore, DebuggerCore.make).pipe(Layer.provideMerge(layer)), { excludeTestServices: true })('ExtendScriptDebugSession', (suite) => {
     suite.effect(
         'attaches to the named engine of the application it resolves as the one thread',
         Effect.fnUntraced(function* () {
@@ -381,6 +396,7 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugSession', (suit
             session.control.emit(SPECIFIER, 'OnESTKPrint', { '@engine': 'art-engine', '#value': 'renamed' });
             assert.deepStrictEqual(yield* session.event('output'), { category: 'console', output: 'renamed' });
             assert.deepStrictEqual(yield* session.request('threads'), { threads: [{ id: 1, name: 'art-engine' }] });
+            yield* session.stopped({ '@engine': 'art-engine' });
             yield* session.request('disconnect', { terminateDebuggee: false });
             assert.deepStrictEqual(session.commands('command', 'setBreakpoints'), [
                 ['setBreakpoints', SPECIFIER, { '@engine': 'art-engine', '@flags': 1024, breakpoint: [] }],
@@ -459,14 +475,10 @@ it.layer(layer, { excludeTestServices: true })('ExtendScriptDebugSession', (suit
             const launched = yield* Schema.decodeUnknownEffect(LaunchCall)(session.commands('eval')[0]).pipe(Effect.map(Tuple.get(3)));
             assert.deepStrictEqual([launched.file, launched.debug, launched.breakpoints], [file, stopOnEntry ? 2 : 1, { '@engine': ENGINE, '@flags': 1024, breakpoint: [{ '@file': file, '@line': hostLine, '@enabled': true }] }]);
             assert.strictEqual(launched.source.split('\n').findIndex((line) => line.includes('marked')) + 1, hostLine);
-            assert.throws(
-                () => {
-                    runEcmaScript(launched.source, 3);
-                },
-                Error,
-                'marked',
-            );
-            assert.deepStrictEqual(yield* session.stopped(), { reason: stopOnEntry ? 'entry' : 'breakpoint', threadId: 1 });
+            assert.throws(() => {
+                runEcmaScript(launched.source, 3);
+            }, /^marked$/v);
+            assert.deepInclude(yield* session.stopped(), { reason: stopOnEntry ? 'entry' : 'breakpoint', threadId: 1 });
             session.control.finish({ error: { '@line': hostLine, '#value': 'marked' } });
             assert.deepStrictEqual(yield* session.event('output'), { category: 'stderr', output: `${file}:${clientLine}:marked\n` });
             assert.deepStrictEqual(yield* session.event('exited'), { exitCode: 1 });

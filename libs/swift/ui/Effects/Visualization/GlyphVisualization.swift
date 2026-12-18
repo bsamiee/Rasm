@@ -221,8 +221,8 @@ public enum GlyphFieldStyle: Sendable {
         public var haloShoulder: Float
 
         public init(
-            coreGain: Float = 1.35, gasGain: Float = 1.15, bloomGain: Float = 0.72, bloomAtBreak: Float = 0.55, gasFalloff: Float = 2, gasOpacity: Float = 0.85,
-            luminousOpacity: Float = 1.15, haloShoulder: Float = 0.8
+            coreGain: Float = 1.35, gasGain: Float = 1.15, bloomGain: Float = 0.72, bloomAtBreak: Float = 0.55, gasFalloff: Float = 2, gasOpacity: Float = 0.85, luminousOpacity: Float = 1.15,
+            haloShoulder: Float = 0.8
         ) {
             self.coreGain = coreGain
             self.gasGain = gasGain
@@ -310,9 +310,9 @@ public enum GlyphFieldStyle: Sendable {
                     crop: crop, geometry: SIMD4(0, extent(radius), extent(wallRadius), max(0, power)), optics: SIMD4(offset.x, offset.y, extent(halo), RasterVisualization.unit(flicker)),
                     light: SIMD4(RasterVisualization.unit(share), falloff.isFinite ? max(0, falloff) : 0, RasterVisualization.unit(bounce), phase), face: core, outline: gas, glow: bloom, shadow: wall,
                     neon: .init(
-                        core_gain: max(0, response.coreGain), gas_gain: max(0, response.gasGain), bloom_gain: max(0, response.bloomGain), bloom_at_break: RasterVisualization.unit(response.bloomAtBreak),
-                        gas_falloff: max(0, response.gasFalloff), gas_opacity: RasterVisualization.unit(response.gasOpacity), luminous_opacity: max(0, response.luminousOpacity),
-                        halo_shoulder: RasterVisualization.unit(response.haloShoulder)), ink: .init())
+                        core_gain: max(0, response.coreGain), gas_gain: max(0, response.gasGain), bloom_gain: max(0, response.bloomGain),
+                        bloom_at_break: RasterVisualization.unit(response.bloomAtBreak), gas_falloff: max(0, response.gasFalloff), gas_opacity: RasterVisualization.unit(response.gasOpacity),
+                        luminous_opacity: max(0, response.luminousOpacity), halo_shoulder: RasterVisualization.unit(response.haloShoulder)), ink: .init())
             )
         case .ink(let tint, let spread, let stroke, let scale, let stretch, let density, let paper, let seed, let response):
             return (

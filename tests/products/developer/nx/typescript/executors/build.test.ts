@@ -48,7 +48,7 @@ it.for([
         files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"references":[{"path":"./tsconfig.core.json"}],"compilerOptions":{"composite":true,"outDir":"dist"}}', 'libs/lib/tsconfig.core.json': '{"files":["core.ts"],"compilerOptions":{"composite":true,"outDir":"dist/core"}}', 'libs/lib/core.ts': 'export {};' },
         emitted: 'libs/lib/dist/core/core.js',
     },
-    { program: 'noEmit program checks incrementally', target: 'check--tsc', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"incremental":true}}' }, emitted: 'libs/lib/tsconfig.tsbuildinfo' },
+    { program: 'noEmit program checks incrementally', target: 'check--tsc', files: { 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true,"incremental":true}}' }, emitted: '.cache/tsc/libs/lib/tsconfig.tsbuildinfo' },
 ])('declares every file $target writes when $program', async ({ files, target, emitted }, { workspace }) => {
     workspace.install(Workspace.typescript).write({ ...LIB, ...files });
     const graph = await workspace.graph(plugin);
@@ -106,7 +106,7 @@ it('checks the program a workspace root solution references beside it, and no pr
     const { success } = await workspace.execute(build, { graph, project: 'root', target: 'check--tsc' });
 
     expect(success).toBe(true);
-    expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual(['tsconfig.node.tsbuildinfo']);
+    expect([...workspace.files('node_modules', 'tmp').difference(before)]).toStrictEqual(['.cache/tsc/tsconfig.node.tsbuildinfo']);
 });
 
 it('runs a referenced tsconfig whose name holds shell syntax as that file', async ({ workspace }) => {

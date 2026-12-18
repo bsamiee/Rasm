@@ -10,8 +10,8 @@ use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMesh;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
 use rasm_mesh::{
-    Contour, Csg, Extrusion, Import, MeshError, Minkowski, Operation, Reduced, Reduction, Refinement, Smoothing, Solid, boolean, contours, curvature, decompose, export, minkowski, reduce, refine, segments,
-    transform,
+    Contour, Csg, Extrusion, Import, MeshError, Minkowski, Operation, Reduced, Reduction, Refinement, Smoothing, Solid, boolean, contours, curvature, decompose, export, minkowski, reduce, refine,
+    segments, transform,
 };
 use strum::{IntoStaticStr, VariantArray};
 use typed_floats::as_const;

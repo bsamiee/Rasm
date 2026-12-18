@@ -65,28 +65,34 @@ public static class Bokeh {
     public static Fin<Option<PixelPass>> Depth(
         PixelPass input, PixelPass depth, Iris iris, double fringe, Camera camera, VaryingNumber radius,
         Option<UnitsNet.Length> focusDistance = default, Option<LensFocus> lens = default,
-        float catEye = 0f, float swirl = 0f, float highlights = 0f)
-        => from valid in Validated(fringe, catEye, swirl, highlights)
-           from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
-           let reach = Gaussian.Reach(radius)
-           from optics in lens.Traverse(optical =>
-               from projection in camera.Rectilinear.ToFin(Fault.Of(ImagingReason.Unsupported, camera.Lens))
+        float catEye = 0f, float swirl = 0f, float highlights = 0f) {
+        double reach = Gaussian.Reach(radius);
+        return from valid in Validated(fringe, catEye, swirl, highlights)
+               from validFocus in Fault.Unless(focusDistance.ForAll(static d => d > UnitsNet.Length.Zero && double.IsFinite((double)d.Meters)), ImagingReason.Range, focusDistance)
+               from optics in lens.Traverse(Optical).As()
+               let resolved = optics.Match(
+                   Some: optical => Some((
+                       Cap: reach,
+                       Operation: new PositionalOperation.BokehDepth(optical.Focus, optical.Projection, reach, radius with { Value = reach is 0d ? 0f : (float)(radius.Value / reach) }))),
+                   None: () => (focusDistance || camera.Focus.Map(static held => held.FocusDistance))
+                       .Map(focus => (
+                           Cap: 1.5d * reach,
+                           Operation: new PositionalOperation.BokehDepth((double)focus.Meters, 1.5d * reach, radius))))
+               from pass in resolved.Traverse(GatherItem).As()
+               select pass;
+
+        Fin<(Projection.Rectilinear Projection, LensFocus Focus)> Optical(LensFocus optical)
+            => from projection in camera.Rectilinear.ToFin(Fault.Of(ImagingReason.Unsupported, camera.Lens))
                from focus in focusDistance.Match(
                    Some: distance => LensFocus.Validated(optical.FocalLength, distance, optical.FNumber),
                    None: () => optical)
-               select (Projection: projection, Focus: focus)).As()
-           let resolved = optics.Match(
-               Some: optical => Some((
-                   Cap: reach,
-                   Operation: new PositionalOperation.BokehDepth(optical.Focus, optical.Projection, reach, radius with { Value = reach is 0d ? 0f : (float)(radius.Value / reach) }))),
-               None: () => (focusDistance || camera.Focus.Map(static held => held.FocusDistance))
-                   .Map(focus => (
-                       Cap: 1.5d * reach,
-                       Operation: new PositionalOperation.BokehDepth((double)focus.Meters, 1.5d * reach, radius))))
-           from pass in resolved.Traverse(item => Gathered(input, new ImageFilter.BokehGather(
-               iris, fringe, new PixelPass.Positional(depth, item.Operation), double.Min(item.Cap / 6d, 2.5d), item.Cap,
-               CatEye: catEye, Swirl: swirl, Highlights: highlights, Depth: Some(depth)))).As()
-           select pass;
+               select (projection, focus);
+
+        Fin<PixelPass> GatherItem((double Cap, PositionalOperation.BokehDepth Operation) item)
+            => Gathered(input, new ImageFilter.BokehGather(
+                iris, fringe, new PixelPass.Positional(depth, item.Operation), double.Min(item.Cap / 6d, 2.5d), item.Cap,
+                CatEye: catEye, Swirl: swirl, Highlights: highlights, Depth: Some(depth)));
+    }
 
     public static Fin<PixelPass> Focal(
         PixelPass input, Iris iris, double fringe, PixelExtent extent, DistanceField region, Matrix3x2 frame, float feather, int power, VaryingNumber cap,

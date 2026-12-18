@@ -45,7 +45,7 @@ internal static class StandardLooks {
                     ToneStrength = 0.14f,
                     ToneSoftening = ShortSideLength.Create(PixelExtent.Reference.Share(5d)),
                 },
-            })),
+            })) with { Name = "Cyanotype" },
         Stack("Newsprint", Light(1.1f), Warmth(6500d), Stock(new ContrastGrade(Amount: 0.96f, Saturation: 0f)),
             Stock(ImageFormation.Default), Stock(Halftone.Default with {
                 Paper = new Unicolour(ColourSpace.Rgb, 0.95d, 0.93d, 0.88d),

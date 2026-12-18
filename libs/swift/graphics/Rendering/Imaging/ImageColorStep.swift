@@ -264,15 +264,15 @@ public enum ImageColorStep: Sendable {
     private static func contours(_ layout: ContoursParameters, light: any MTLTexture, above: ImageColorTable, below: ImageColorTable, burn: ImageColorTable) throws(RenderingError) -> ImageRecord {
         try RenderingError.require(
             layout.step.isFinite && layout.step >= 0 && layout.burnStops.isFinite && layout.saturation.isFinite && layout.dim.isFinite && layout.lineWidth.isFinite && layout.lineWidth >= 0
-                && layout.zeroWidth.isFinite && layout.zeroWidth >= 0 && (0...1).contains(layout.lineOpacity) && layout.hatchPitch.isFinite && layout.hatchPitch >= 0
-                && (0...1).contains(layout.burnOpacity), .parameters)
+                && layout.zeroWidth.isFinite && layout.zeroWidth >= 0 && (0...1).contains(layout.lineOpacity.x) && (0...1).contains(layout.lineOpacity.y) && layout.hatchPitch.isFinite
+                && layout.hatchPitch >= 0 && (0...1).contains(layout.burnOpacity) && layout.referenceLight.isFinite && layout.referenceLight > 0, .parameters)
         return ImageRecord(layout, attaching: [(\.light, light), (\.above, above.texture), (\.below, below.texture), (\.burn, burn.texture)])
     }
 
     private static func isolation(_ layout: IsolationParameters, mask: any MTLTexture, outline: ImageColorTable, hatch: ImageColorTable?) throws(RenderingError) -> ImageRecord {
         try RenderingError.require(
             layout.saturation.isFinite && layout.dim.isFinite && layout.lineWidth.isFinite && layout.lineWidth >= 0 && (0...1).contains(layout.outlineOpacity) && layout.hatchPitch.isFinite
-                && layout.hatchPitch >= 0 && (0...1).contains(layout.hatchOpacity) && (layout.hatchOpacity == 0 || hatch != nil), .parameters)
+                && layout.hatchPitch >= 0 && (0...1).contains(layout.hatchOpacity) && (layout.hatchOpacity == 0 || hatch != nil) && layout.boundary.isFinite, .parameters)
         return ImageRecord(layout, attaching: [(\.mask, mask), (\.outline, outline.texture), (\.hatch, hatch?.texture)])
     }
 

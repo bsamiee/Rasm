@@ -44,7 +44,7 @@ describe(install, () => {
         { case: 'a later invocation fails after the bundle was written', prior: ['old'], failing: true, executable: 'old' },
         { case: 'every invocation succeeds', prior: ['old'], failing: false, executable: 'new' },
         { case: 'every invocation succeeds with no bundle installed before', prior: [], failing: false, executable: 'new' },
-    ])('installs the bundle its invocations archive only as a whole, where $case', async ({ prior, failing, executable }, { workspace }) => {
+    ])('installs a complete bundle after all invocations succeed, where $case', async ({ prior, failing, executable }, { workspace }) => {
         const contents = join(workspace.root, 'Applications', 'Viewer.app', 'Contents', 'MacOS');
         prior.forEach((written) => {
             mkdirSync(contents, { recursive: true });
@@ -68,6 +68,10 @@ describe(install, () => {
         vi.stubEnv('CFFIXED_USER_HOME', workspace.root);
         vi.stubEnv('XDG_CONFIG_HOME', join(workspace.root, '.config'));
         const graph = await workspace.write(xcode).graph(swiftPlugin, { outputPath: 'dist' });
+
+        const { runs } = await workspace.targetOptions(install.options, { graph, project: 'Viewer', target: 'install' });
+
+        expect(runs?.map(({ folder }) => folder)).toStrictEqual(['dist/installation/Viewer/Release']);
 
         const { success } = await workspace.execute(install, { graph, project: 'Viewer', target: 'install' }, { symbols, __unparsed__: [`LOCAL_APPS_DIR=${applications}`, 'DEBUG_INFORMATION_FORMAT=dwarf-with-dsym'] });
 

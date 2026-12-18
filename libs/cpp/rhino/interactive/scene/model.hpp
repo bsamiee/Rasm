@@ -268,7 +268,7 @@ public:
 
     virtual auto rebind(const CRhinoViewport&, const CRhinoViewport&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
 
-    virtual auto redefined() -> void {}
+    virtual auto redefined(Clock::time_point) -> void {}
 
 private:
     rhino_handle list_;

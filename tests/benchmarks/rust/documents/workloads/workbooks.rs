@@ -115,7 +115,8 @@ impl Generated for Opening {
     }
 
     fn cells(&self) -> [Data; 10] {
-        let serial = |moment: civil::DateTime| Data::DateTime(ExcelDateTime::new(moment.duration_since(civil::date(1899, 12, 30).at(0, 0, 0, 0)).as_secs_f64() / 86_400.0, ExcelDateTimeType::DateTime, false));
+        let serial =
+            |moment: civil::DateTime| Data::DateTime(ExcelDateTime::new(moment.duration_since(civil::date(1899, 12, 30).at(0, 0, 0, 0)).as_secs_f64() / 86_400.0, ExcelDateTimeType::DateTime, false));
         [
             Data::Float(self.width),
             Data::Int(self.count),

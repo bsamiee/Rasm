@@ -101,12 +101,7 @@ it.effect('returns the latest unchanged read without attributing it to a wake on
         const started = yield* Deferred.make<void>();
         const reread = yield* Deferred.make<void>();
         const armed = yield* Ref.make(false);
-        const { run, events } = yield* open({
-            read: (scope) =>
-                scope._tag === 'application'
-                    ? Ref.get(reads).pipe(Effect.tap(({ sequence }) => Deferred.succeed(sequence === 1 ? started : reread, undefined).pipe(Effect.when(Ref.get(armed)))))
-                    : Effect.succeed({ sequence: 0, elements: [] }),
-        });
+        const { run, events } = yield* open({ read: (scope) => (scope._tag === 'application' ? Ref.get(reads).pipe(Effect.tap(({ sequence }) => Deferred.succeed(sequence === 1 ? started : reread, undefined).pipe(Effect.when(Ref.get(armed))))) : Effect.succeed({ sequence: 0, elements: [] })) });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
         yield* run(InterfaceIndex.read(target));
         yield* Ref.set(armed, true);
@@ -254,8 +249,13 @@ it.effect('groups remembered search matches under their container path with inte
         const found = yield* run(Inspect.run({ find: 'Apply' }));
         assertUndefined(found.value.items);
         assert.deepStrictEqual(found.value.remembered, { 'Canvas > Preferences': [{ ref: 88, kind: 'action', label: 'Apply' }] });
-        const decoded = yield* Schema.decodeUnknownEffect(Tools.act.parametersSchema)({ steps: [{ at: 88 }] });
+        const decoded = yield* Schema.decodeEffect(Tools.act.parametersSchema)({ steps: [{ at: 88 }] });
         yield* run(Act.run(decoded));
-        assert.deepStrictEqual(yield* Ref.get(sent), [[{ _tag: 'press', at: 10 }, { _tag: 'press', at: 88 }]]);
+        assert.deepStrictEqual(yield* Ref.get(sent), [
+            [
+                { _tag: 'press', at: 10 },
+                { _tag: 'press', at: 88 },
+            ],
+        ]);
     }),
 );
