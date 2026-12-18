@@ -7,7 +7,6 @@
 
     <PropertyGroup Label="Target Framework">
         <TargetFrameworks>$(RepoTargetFramework)</TargetFrameworks> <!-- Darkroom loads into Rhino for Mac alone -->
-        <RuntimeIdentifier>$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier> <!-- Rhino's runtime lacks ASP.NET Core, so its runtime pack travels with the suite -->
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -26,10 +25,6 @@
 
     <ItemGroup Label="Imaging">
         <PackageReference Include="TinyEXR.NET" />
-    </ItemGroup>
-
-    <ItemGroup Label="Application Hosting">
-        <FrameworkReference Include="Microsoft.AspNetCore.App" />
     </ItemGroup>
 
     <ItemGroup Label="User Interface">

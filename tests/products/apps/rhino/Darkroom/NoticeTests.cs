@@ -1,14 +1,10 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Mime;
 using System.Text;
 using Darkroom.Queue;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
-using Microsoft.Extensions.Logging;
 using NodaTime;
 using Rhino.Runtime.Notifications;
 using SkiaSharp;
@@ -19,20 +15,11 @@ namespace Darkroom.Tests;
 public sealed class NoticeTests {
     [Fact]
     public async Task AttachingTheFirstPrintMovesTheTextToTheMessageHeaderAndLeavesTheJpegIntact() {
-        WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
-        builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(static host => host.Listen(IPAddress.Loopback, 0));
-        await using WebApplication server = builder.Build();
-        ConcurrentQueue<(string Method, string? Target, IHeaderDictionary Headers, byte[] Body)> requests = new();
-        server.Run(async context => {
-            await using MemoryStream body = new();
-            await context.Request.Body.CopyToAsync(body, context.RequestAborted);
-            requests.Enqueue((context.Request.Method, context.Features.Get<IHttpRequestFeature>()?.RawTarget,
-                new HeaderDictionary(context.Request.Headers.ToDictionary(StringComparer.OrdinalIgnoreCase)), body.ToArray()));
-        });
-        await server.StartAsync(TestContext.Current.CancellationToken);
+        Recipient recipient = new();
+        using HttpClient client = new(recipient);
+        NoticeSender sender = new(client);
         const string Topic = "Courtyard/A #2";
-        NoticeSettings settings = new(new Uri(Assert.Single(server.Urls)), Some(Topic)) { Here = false };
+        NoticeSettings settings = NoticeSettings.Default with { Topic = Some(Topic), Here = false };
         using SKBitmap swatch = new(3, 2);
         swatch.Erase(SKColors.OrangeRed);
         using SKData encoded = swatch.Encode(SKEncodedImageFormat.Jpeg, 87);
@@ -40,25 +27,25 @@ public sealed class NoticeTests {
         const string Filename = "Courtyard.jpg";
         QueueNotice.Complete finished = new(3, 3, 92, NodaTime.Duration.FromMinutes(8), [], None, None);
 
-        _ = await RhinoHost.RunAsync(NoticeSender.Notify(settings, finished));
-        _ = await RhinoHost.RunAsync(NoticeSender.Notify(settings, finished with { FirstPrint = Some((Filename, bytes)) }));
+        _ = await RhinoHost.RunAsync(sender.Notify(settings, finished));
+        _ = await RhinoHost.RunAsync(sender.Notify(settings, finished with { FirstPrint = Some((Filename, bytes)) }));
 
-        Assert.Collection(requests,
+        Assert.Collection(recipient.Requests,
             sent => {
-                Assert.Equal(HttpMethods.Post, sent.Method);
-                Assert.Equal(MediaTypeNames.Text.Plain, new ContentType(sent.Headers.ContentType.ToString()).MediaType);
+                Assert.Equal(HttpMethod.Post, sent.Method);
+                Assert.Equal(MediaTypeNames.Text.Plain, sent.ContentType?.MediaType);
                 Assert.Equal("3 of 3 ready", Encoding.UTF8.GetString(sent.Body));
             },
             sent => {
-                Assert.Equal(HttpMethods.Put, sent.Method);
-                Assert.Equal(MediaTypeNames.Image.Jpeg, sent.Headers.ContentType.ToString());
-                Assert.Equal(Filename, sent.Headers["Filename"].ToString());
-                Assert.Equal("3 of 3 ready", sent.Headers["Message"].ToString());
+                Assert.Equal(HttpMethod.Put, sent.Method);
+                Assert.Equal(MediaTypeNames.Image.Jpeg, sent.ContentType?.ToString());
+                Assert.Equal(Filename, Assert.Single(sent.Headers.GetValues("Filename")));
+                Assert.Equal("3 of 3 ready", Assert.Single(sent.Headers.GetValues("Message")));
                 Assert.Equal(bytes.ToArray(), sent.Body);
             });
-        Assert.All(requests, sent => {
+        Assert.All(recipient.Requests, sent => {
             Assert.Equal("/Courtyard%2FA%20%232", sent.Target);
-            Assert.Equal("default", sent.Headers["Priority"].ToString());
+            Assert.Equal("default", Assert.Single(sent.Headers.GetValues("Priority")));
         });
     }
 
@@ -91,5 +78,16 @@ public sealed class NoticeTests {
 
         Assert.Equal("Stopped. 17 of 43 saved, Resume starts at North & West", stop.Description(DateTimeZone.Utc, culture));
         Assert.Equal("Stopped. 17 of 43 saved", (stop with { NextView = None }).Description(DateTimeZone.Utc, culture));
+    }
+
+    private sealed class Recipient : HttpMessageHandler {
+        public ConcurrentQueue<(HttpMethod Method, string? Target, MediaTypeHeaderValue? ContentType, HttpRequestHeaders Headers, byte[] Body)> Requests { get; } = new();
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+            HttpContent content = Assert.IsAssignableFrom<HttpContent>(request.Content);
+            byte[] body = await content.ReadAsByteArrayAsync(cancellationToken);
+            Requests.Enqueue((request.Method, request.RequestUri?.PathAndQuery, content.Headers.ContentType, request.Headers, body));
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
     }
 }

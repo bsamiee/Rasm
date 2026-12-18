@@ -74,12 +74,12 @@ internal sealed record NoticeSettings(Uri Server, Option<string> Topic) {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal static partial class NoticeSender {
-    private static readonly HttpClient s_client = new(new SocketsHttpHandler { RequestHeaderEncodingSelector = static (_, _) => Encoding.UTF8 });
+internal sealed partial class NoticeSender(HttpClient client) {
+    public static NoticeSender Default { get; } = new(new HttpClient(new SocketsHttpHandler { RequestHeaderEncodingSelector = static (_, _) => Encoding.UTF8 }));
 
     // --- [DELIVERY]
 
-    public static IO<Unit> Notify(NoticeSettings settings, QueueNotice notice, Option<(string Caption, IO<Unit> Run)> action = default)
+    public IO<Unit> Notify(NoticeSettings settings, QueueNotice notice, Option<(string Caption, IO<Unit> Run)> action = default)
         => (from culture in IO.lift(static () => LocalText.Culture)
             let title = notice.Title(culture)
             let description = notice.Description(DarkroomPlugIn.Zone, culture)
@@ -105,7 +105,7 @@ internal static partial class NoticeSender {
                new Notice.Toast(doc, new ViewportSet.One(new ViewportTarget.Active()), description).Show().Map(static _ => unit)).As()).As()
            select unit;
 
-    private static IO<Unit> Sent(NoticeSettings settings, string topic, QueueNotice notice, string title, string description)
+    private IO<Unit> Sent(NoticeSettings settings, string topic, QueueNotice notice, string title, string description)
         => (from absolute in IO.lift(Fault.Unless(settings.Server.IsAbsoluteUri, DarkroomReason.Address, settings.Server))
             let uri = new Uri(settings.Server, Uri.EscapeDataString(topic))
             let picture = notice is QueueNotice.Complete complete ? complete.FirstPrint : None
@@ -124,7 +124,7 @@ internal static partial class NoticeSender {
                     _ => "default",
                 });
             })
-            from response in use(IO.liftAsync(environment => s_client.SendAsync(request, environment.Token)))
+            from response in use(IO.liftAsync(environment => client.SendAsync(request, environment.Token)))
             from accepted in IO.lift(Fault.Unless(response.IsSuccessStatusCode, DarkroomReason.Refused, (settings.Server, response.StatusCode)))
             select unit).Bracket().Timeout(settings.Wait.ToTimeSpan())
             .MapFail(error => error.Is(Errors.Cancelled) || error.IsType<Fault<DarkroomReason>>() ? error : Fault.Of(DarkroomReason.Request, settings.Server, inner: error));

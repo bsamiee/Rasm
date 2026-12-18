@@ -390,14 +390,14 @@ internal static partial class QueueRun {
                Some: error => (environment.Token.IsCancellationRequested, error.Is(Errors.Cancelled), DataReason.Fenced.IsCauseOf(error)) switch {
                    (true, _, _) => IO.fail<Unit>(error),
                    (false, true, _) => Finished(store, lease, new WorkOutcome.Cancel())
-                       >> NoticeSender.Notify(settings.Notices, Stopped(lease.Data, held.Value)),
-                   (false, false, true) => NoticeSender.Notify(settings.Notices, new QueueNotice.Failed(error)),
+                       >> NoticeSender.Default.Notify(settings.Notices, Stopped(lease.Data, held.Value)),
+                   (false, false, true) => NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Failed(error)),
                    (false, false, false) =>
                        from finished in Finished(store, lease, new WorkOutcome.Retry(settings.Delay, Some(error.Message)))
                        from items in store.Run(Items(new WorkFilter(Id: Some(lease.Id))))
                        from told in when(
                            items.Exists(static item => item.Status is WorkStatus.DeadLettered),
-                           NoticeSender.Notify(settings.Notices, new QueueNotice.RetriesExhausted(lease.Attempt, error.Message))).As()
+                           NoticeSender.Default.Notify(settings.Notices, new QueueNotice.RetriesExhausted(lease.Attempt, error.Message))).As()
                        select unit,
                },
                None: () => Succeeded(doc, store, lease, settings, held))
@@ -436,12 +436,12 @@ internal static partial class QueueRun {
                     select Next.Loop<Unit, BatchProgress>(unit))).As();
 
         return from announced in when(lease.Attempt is 1 && lease.Resume.IsNone,
-                   NoticeSender.Notify(settings.Notices, new QueueNotice.Started(plan.Batch.Takes.Count, plan.Batch.Frames))).As()
+                   NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Started(plan.Batch.Takes.Count, plan.Batch.Frames))).As()
                from estimated in when(settings.SampleEstimate && lease.Resume.IsNone && lease.Data.Continuation.IsNone,
                    from sampled in Run(plan.Sampled)
                    from progress in held.ValueIO
                    from now in Clock
-                   from told in NoticeSender.Notify(settings.Notices, new QueueNotice.Estimate(QueueEstimate.Of(lease.Data, progress, now, sampled: true)))
+                   from told in NoticeSender.Default.Notify(settings.Notices, new QueueNotice.Estimate(QueueEstimate.Of(lease.Data, progress, now, sampled: true)))
                    select unit).As()
                from completed in Monad.recur(unit, _ =>
                    from batch in Run(plan.Batch)
@@ -513,7 +513,7 @@ internal static partial class QueueRun {
                None: static () => IO.pure(Option<(string, ReadOnlyMemory<byte>)>.None))
            from pending in store.Run(Items())
            let after = settings.After.Filter(_ => !pending.Exists(static item => item.Status is WorkStatus.Leased or WorkStatus.Ready))
-           from told in NoticeSender.Notify(settings.Notices,
+           from told in NoticeSender.Default.Notify(settings.Notices,
                new QueueNotice.Complete(ready.Count, rows.Count, progress.Batch.Completed, now - progress.Started, skipped, retried, image),
                after.Map(static _ => (Caption: DarkroomWords.Write(LocalText.Culture, "Picture.Cancel"), Run: After(None))))
            from powered in after.Traverse(static power => power.Run.Fork().Bind(static fork => After(Some(fork)))).As()
@@ -581,7 +581,7 @@ internal static partial class QueueRun {
            from found in Stored(settings, static store => store.Run(Items()))
            from posted in found.Filter(static item => item.Status is WorkStatus.Ready || (item.Status is WorkStatus.Cancelled && item.Checkpoint.IsSome))
                .Filter(item => !found.Exists(later => string.Equals(later.Partition, item.Partition, StringComparison.Ordinal) && later.UpdatedAt > item.UpdatedAt))
-               .MapM(item => NoticeSender.Notify(settings.Notices with { Here = true, Phone = false },
+               .MapM(item => NoticeSender.Default.Notify(settings.Notices with { Here = true, Phone = false },
                    Stopped(item.Data, item.Checkpoint.IfNone(() => new QueueProgress(now, new BatchProgress([])))),
                    Some((Caption: DarkroomWords.Write(LocalText.Culture, "Run.Resume"), Run: Resumed(item, settings)))))
            select unit;

@@ -64,7 +64,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Application Hosting" Condition="'$(RhinoInProcess)' == 'true'">
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Condition="!@(FrameworkReference->AnyHaveMetadataValue('Identity', 'Microsoft.AspNetCore.App'))" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true'">
@@ -142,21 +142,6 @@
         <PropertyGroup>
             <DefineConstants>$(DefineConstants);CSCHECK</DefineConstants>
         </PropertyGroup>
-    </Target>
-
-    <Target Name="CarryAbsentRhinoFrameworks" BeforeTargets="ProcessFrameworkReferences"
-            Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true' and '$(TargetPlatformIdentifier)' == '' and Exists('$(_RhinoResources)')">
-        <ItemGroup>
-            <_RhinoAbsentFramework Include="@(FrameworkReference)" Condition="!Exists('$(_RhinoResources)dotnet/$(_RhinoArchitecture)/shared/%(Identity)')" />
-            <KnownFrameworkReference RuntimePackAlwaysCopyLocal="true" Condition="'%(Identity)' != '' and '@(_RhinoAbsentFramework)' != ''" />
-        </ItemGroup>
-    </Target>
-
-    <Target Name="ReleaseCarriedRhinoFrameworks" AfterTargets="ResolveTargetingPackAssets" Condition="'@(_RhinoAbsentFramework)' != ''">
-        <ItemGroup>
-            <_RhinoCarriedPack Include="@(ResolvedTargetingPack)" Condition="'%(Identity)' != '' and '@(_RhinoAbsentFramework)' != ''" />
-            <PackageConflictPlatformManifests Remove="@(_RhinoCarriedPack->'%(PackageDirectory)/data/PlatformManifest.txt')" /> <!-- Rhino's runtime does not supply a carried framework, so its files never lose to the framework's platform manifest -->
-        </ItemGroup>
     </Target>
 
     <Target Name="ResolveRhinoSuppliedFiles" BeforeTargets="ResolveLockFileCopyLocalFiles" DependsOnTargets="ResolveTargetingPackAssets"
