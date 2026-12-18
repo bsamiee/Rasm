@@ -126,8 +126,9 @@ private:
         const auto obscured = [&] {
             const auto dotted = static_cast<std::uint16_t>(CRhWidgetThickerDottedDrawAttr{}.m_pattern);
             Look occluded = fade(look, row.occluded_opacity);
-            occluded.dash_on = std::countl_one(dotted);
-            occluded.dash_off = std::countr_zero(dotted);
+            const bool authored = row.occluded_dash.t0 > 0.0 || row.occluded_dash.t1 > 0.0;
+            occluded.dash_on = authored ? row.occluded_dash.t0 : std::countl_one(dotted);
+            occluded.dash_off = authored ? row.occluded_dash.t1 : std::countr_zero(dotted);
             return std::array{std::optional{Layer{.reader = reader, .placed = placed, .look = occluded}}, std::optional<Layer>{}, std::optional<Layer>{}};
         };
         const auto stacked = [&] {

@@ -189,6 +189,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<WidgetShadow> Shadow { get; init; }
     public Option<Scalar> Opacity { get; init; }
     public Option<double> OccludedOpacity { get; init; }
+    public Option<(double On, double Off)> OccludedDash { get; init; }
     public Option<double> InactiveOpacity { get; init; }
     public Option<double> InactiveWidth { get; init; }
     public Option<double> GhostedOpacity { get; init; }
@@ -257,6 +258,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
                 Shadow = other.Shadow | Shadow,
                 Opacity = other.Opacity | Opacity,
                 OccludedOpacity = other.OccludedOpacity | OccludedOpacity,
+                OccludedDash = other.OccludedDash | OccludedDash,
                 InactiveOpacity = other.InactiveOpacity | InactiveOpacity,
                 InactiveWidth = other.InactiveWidth | InactiveWidth,
                 GhostedOpacity = other.GhostedOpacity | GhostedOpacity,

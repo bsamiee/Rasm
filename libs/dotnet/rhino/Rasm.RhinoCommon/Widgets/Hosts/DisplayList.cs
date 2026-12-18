@@ -843,6 +843,7 @@ internal sealed unsafe class DisplayList {
             gap = style.Gap.IfNone(0d),
             pickbox_radius = style.PickboxRadius.IfNone(environment.PickboxRadius),
             occluded_opacity = style.OccludedOpacity.IfNone(0d),
+            occluded_dash = style.OccludedDash.Map(static dash => new Interval(dash.On, dash.Off)).IfNone(default(Interval)),
             inactive_opacity = style.InactiveOpacity.IfNone(1d),
             inactive_width = style.InactiveWidth.IfNone(1d),
             ghosted_opacity = style.GhostedOpacity.IfNone(0d),

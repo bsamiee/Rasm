@@ -544,6 +544,7 @@ typedef struct rhino_style {
     double gap;
     double pickbox_radius;
     double occluded_opacity;
+    rhino_interval occluded_dash;
     double inactive_opacity;
     double inactive_width;
     double ghosted_opacity;
