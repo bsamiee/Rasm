@@ -184,7 +184,8 @@ class ContextMenu(msgspec.Struct, frozen=True, kw_only=True):
 
                 def operation() -> bpy.types.Struct:
                     module, _, name = dotted.partition(".")
-                    return getattr(getattr(bpy.ops, module), name).get_rna_type()
+                    definition: bpy.types.Struct = getattr(getattr(bpy.ops, module), name).get_rna_type()
+                    return definition
 
                 return (
                     catch(operation, exception=KeyError)()
