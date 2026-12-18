@@ -258,15 +258,14 @@ internal static class DarkroomStrip {
         Seq<Command<Looks.Look.Stack>> Writable(Looks.Look.Stack look)
             => look.Place.Writable ? [
                     Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Look.Rename"), held => DarkroomPanel.Asked(room.Document,
-                            new Question<string>(DarkroomWords.Write(culture, "Look.Rename"), held.Name) { Accept = DarkroomWords.Write(culture, "Look.Rename") })
-                        .Bind(answer => answer.Map(name => EditLook(room, new LookEdit.Renamed(held.Id, name))).IfNone(unitIO))),
+                            new Question<string>(DarkroomWords.Write(culture, "Look.Rename"), held.Name) { Accept = DarkroomWords.Write(culture, "Look.Rename") },
+                            name => EditLook(room, new LookEdit.Renamed(held.Id, name)))),
                     Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Look.MoveTo"), held => DarkroomPanel.Asked(room.Document,
                         new Question<LookPlace>(DarkroomWords.Write(culture, "Look.MoveTo"), held.Place,
                         new Group<LookPlace>(Row.Choose<LookPlace, LookPlace>(DarkroomWords.Write(culture,
                             "Command.Place"), _ => room.Looks.SavePlaces, static (_, place) => place) with {
                             Face = static (_, place) => new Item<LookPlace>(DarkroomWords.Place(place, LocalText.Culture)),
-                        })))
-                        .Bind(answer => answer.Map(place => EditLook(room, new LookEdit.Moved(held.Id, place))).IfNone(unitIO))),
+                        })), place => EditLook(room, new LookEdit.Moved(held.Id, place)))),
                     Row.Run<Looks.Look.Stack>(DarkroomWords.Write(culture, "Look.Delete"), held => EditLook(room,
                         new LookEdit.Deleted(held.Id))) with { Emphasis = Emphasis.Destructive },
         ] : [];

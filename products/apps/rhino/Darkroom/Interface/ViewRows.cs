@@ -194,33 +194,29 @@ internal static class ViewRows {
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Size"), held => Asked(room, held, SizeField(room),
                     next => DarkroomWords.Write(LocalText.Culture, "Undo.View.Size", ("view", held.Label), ("size", SizeOf(room, next.Size))))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.CustomSize"), held =>
-                    from dimensions in held.Size switch {
+                    (held.Size switch {
                         RenderSize.Fixed { Pixels: var pixels } => IO.pure(pixels),
                         RenderSize.Viewport => new CameraSource.Rendered(Some(held.View)).Read(room.Document).Map(static view => view.Pixels),
-                    }
-                       from selected in DarkroomPanel.Asked(room.Document, new Question<Size>(DarkroomWords.Write(LocalText.Culture, "Views.CustomSize"), dimensions,
+                    }).Bind(dimensions => DarkroomPanel.Asked(room.Document, new Question<Size>(DarkroomWords.Write(LocalText.Culture, "Views.CustomSize"), dimensions,
                            new Group<Size>(
                                Dimension(DarkroomWords.Write(LocalText.Culture, "Views.Width"), static size => size.Width, static (size, width) => new Size(width, size.Height)),
                                Dimension(DarkroomWords.Write(LocalText.Culture, "Views.Height"), static size => size.Height,
                                    static (size, height) => new Size(size.Width, height)))) {
                            Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")),
-                       })
-                       from saved in selected.Traverse(pixels => Changed(room, held with { Size = new RenderSize.Fixed(pixels) },
-                           DarkroomWords.Write(LocalText.Culture, "Undo.View.Size", ("view", held.Label), ("size", SizeOf(room, new RenderSize.Fixed(pixels)))))).As()
-                       select unit),
+                       }, pixels => Changed(room, held with { Size = new RenderSize.Fixed(pixels) },
+                           DarkroomWords.Write(LocalText.Culture, "Undo.View.Size", ("view", held.Label), ("size", SizeOf(room, new RenderSize.Fixed(pixels)))))))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Clay"), held => ClayFor(room, held)),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Overscan"), held => Asked(room, held, Row.Of(static (QueuedRender item) => item.Overscan),
                     static _ => DarkroomWords.Write(LocalText.Culture, "Views.Overscan"))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Series"), held => SeriesFor(room, held)),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Look"), held =>
-                    from chosen in Chosen(room, DarkroomWords.Write(LocalText.Culture, "Views.Look"), held.Look,
+                    Chosen(room, DarkroomWords.Write(LocalText.Culture, "Views.Look"), held.Look,
                            [None, .. room.Looks.Stacks.Map(static look => Some(look.Id))],
                            id => new Item<Option<Guid>>(id.Bind(room.Looks.Find).Map(static look => look.Name)
-                               .IfNone(DarkroomWords.Write(LocalText.Culture, "Views.DocumentLook"))))
-                       from saved in chosen.Traverse(id => Changed(room, held with { Look = id },
-                           id.Bind(room.Looks.Find).Map(look => DarkroomWords.Write(LocalText.Culture, "Undo.View.Look", ("view", held.Label), ("look", look.Name)))
-                               .IfNone(DarkroomWords.Write(LocalText.Culture, "Undo.View.DocLook", ("view", held.Label))))).As()
-                       select unit),
+                               .IfNone(DarkroomWords.Write(LocalText.Culture, "Views.DocumentLook"))),
+                           id => Changed(room, held with { Look = id },
+                               id.Bind(room.Looks.Find).Map(look => DarkroomWords.Write(LocalText.Culture, "Undo.View.Look", ("view", held.Label), ("look", look.Name)))
+                                   .IfNone(DarkroomWords.Write(LocalText.Culture, "Undo.View.DocLook", ("view", held.Label)))))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Duplicate"),
                     held => Edited(room, DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", held.Label)), queue => queue.Duplicated(held.Id))),
                 Row.Run<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Remove"),
@@ -261,31 +257,26 @@ internal static class ViewRows {
             pixels.Height))).IfNone(DarkroomWords.Write(LocalText.Culture, "Views.Viewport"));
 
     private static IO<Unit> Asked<T>(DarkroomState room, QueuedRender entry, Field<QueuedRender, T> field, Func<QueuedRender, string> commit) where T : notnull
-        => from choice in DarkroomPanel.Asked(room.Document,
-               new Question<QueuedRender>(field.Member.Name, entry, new Group<QueuedRender>(field)) { Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")) })
-           from edited in choice.Traverse(next => Changed(room, next, commit(next))).As()
-           select unit;
+        => DarkroomPanel.Asked(room.Document,
+            new Question<QueuedRender>(field.Member.Name, entry, new Group<QueuedRender>(field)) { Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")) },
+            next => Changed(room, next, commit(next)));
 
     private static IO<Unit> ClayFor(DarkroomState room, QueuedRender entry)
-        => from choice in DarkroomPanel.Asked(room.Document, new Question<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Clay"), entry,
+        => DarkroomPanel.Asked(room.Document, new Question<QueuedRender>(DarkroomWords.Write(LocalText.Culture, "Views.Clay"), entry,
                new Group<QueuedRender>([
                    new Field<QueuedRender, bool>(Property.Of(static (QueuedRender held) => held.Clay)
                        .Mapped(static clay => clay.IsSome, enabled => Conversions.Present(enabled, entry.Clay.IfNone(static () => new Clay())))),
                    .. Group.Derived<Clay>().Map(static fields => fields.Under<QueuedRender>(
                        static held => held.Clay, static (held, clay) => held with { Clay = Some(clay) }))])) {
             Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")),
-        })
-           from saved in choice.Traverse(next => Changed(room, next, DarkroomWords.Write(LocalText.Culture, "Views.Clay"))).As()
-           select unit;
+        }, next => Changed(room, next, DarkroomWords.Write(LocalText.Culture, "Views.Clay")));
 
     private static IO<Unit> SeriesFor(DarkroomState room, QueuedRender entry)
         => entry.Series.Map(series =>
-               from choice in DarkroomPanel.Asked(room.Document, new Question<Queue.Series>(DarkroomWords.Write(LocalText.Culture,
+               DarkroomPanel.Asked(room.Document, new Question<Queue.Series>(DarkroomWords.Write(LocalText.Culture,
                    "Views.Series"), series, Group.Derived<Queue.Series>()) {
                    Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")),
-               })
-               from saved in choice.Traverse(next => Changed(room, entry with { Series = Some(next) }, DarkroomWords.Write(LocalText.Culture, "Views.Series"))).As()
-               select unit)
+               }, next => Changed(room, entry with { Series = Some(next) }, DarkroomWords.Write(LocalText.Culture, "Views.Series"))))
            .IfNone(() => Added(room));
 
     private static IO<Unit> Renamed(DarkroomState room, QueuedRender entry, Edit<string> edit)
@@ -303,11 +294,10 @@ internal static class ViewRows {
                    | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<AnimationSequence>.None)))
                .Map<ViewAddition>(sequence => new ViewAddition.Animated(row.Kind, sequence)))
            let current = new ViewAddition.ThisCamera()
-           from choice in Chosen(room, DarkroomWords.Write(LocalText.Culture, "AddView.Open"), current,
+           from added in Chosen(room, DarkroomWords.Write(LocalText.Culture, "AddView.Open"), current,
                [current, new ViewAddition.Placed(), .. room.Queue.Offered.Filter(static view => view is not RenderView.Active)
-               .Map<ViewAddition>(static view => new ViewAddition.Existing(view)), .. animations], Addition)
-           from added in choice.Traverse(view => Added(room, view)).As()
-           select unit;
+               .Map<ViewAddition>(static view => new ViewAddition.Existing(view)), .. animations], Addition, view => Added(room, view))
+           select added;
 
     private static Item<ViewAddition> Addition(ViewAddition addition)
         => addition switch {
@@ -382,11 +372,13 @@ internal static class ViewRows {
         => Enumerable.InfiniteSequence(2, 1).Select(index => string.Create(LocalText.Culture, $"{basis} {index}")).Prepend(basis)
             .First(name => !named.Exists(entry => NamedViews.Table.Comparer.Equals(entry.Name, name)));
 
-    private static IO<Option<T>> Chosen<T>(DarkroomState room, string caption, T initial, Seq<T> options, Func<T, Item<T>> face) where T : notnull
+    private static IO<Unit> Chosen<T>(DarkroomState room, string caption, T initial, Seq<T> options, Func<T, Item<T>> face, Func<T, IO<Unit>> accepted)
+        where T : notnull
         => DarkroomPanel.Asked(room.Document, new Question<T>(caption, initial, new Group<T>(
             new Field<T, T>(new Property<T, T>(new Key.Named(nameof(Chosen)), caption, Some) {
                 Write = Some<Func<T, T, Fin<T>>>(static (_, value) => value), Domain = _ => new Domain<T>.Offered(options.Distinct()),
-            }) { Face = (_, item) => face(item), Control = ControlForm.Menu })) { Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")) });
+            }) { Face = (_, item) => face(item), Control = ControlForm.Menu })) { Accept = Some(DarkroomWords.Write(LocalText.Culture, "Views.Apply")) },
+            accepted);
 
     internal static IO<Unit> Stand(DarkroomState room, QueuedRender entry)
         => IO.lift(() => ignore(Session.StartAsync(
@@ -716,10 +708,9 @@ internal static class ViewRows {
     }
 
     private static IO<Unit> Priority(DarkroomState room)
-        => from answer in DarkroomPanel.Asked(room.Document, new Question<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Night.Priority"), room.Queue,
-               new Group<RenderQueue>(Row.Of(static (RenderQueue queue) => queue.Priority))))
-           from saved in answer.Traverse(next => Edited(room, DarkroomWords.Write(LocalText.Culture, "Night.Priority"), queue => queue with { Priority = next.Priority })).As()
-           select unit;
+        => DarkroomPanel.Asked(room.Document, new Question<RenderQueue>(DarkroomWords.Write(LocalText.Culture, "Night.Priority"), room.Queue,
+               new Group<RenderQueue>(Row.Of(static (RenderQueue queue) => queue.Priority))),
+           next => Edited(room, DarkroomWords.Write(LocalText.Culture, "Night.Priority"), queue => queue with { Priority = next.Priority }));
 
     private static Group<DarkroomState> Checks { get; } = new(
         new Items<DarkroomState, RenderFinding>(new Property<DarkroomState, Seq<RenderFinding>>(new Key.Named(nameof(Checks)),

@@ -275,5 +275,8 @@ public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPane
 
     internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Show(run.Document, expand: true).Map(unit)));
 
-    internal static IO<Option<TAnswer>> Asked<TAnswer>(RhinoDoc doc, Question<TAnswer> question) where TAnswer : notnull => Interface.Show(doc).Bind(shown => shown.Session.Ask(question));
+    internal static IO<Unit> Asked<TAnswer>(RhinoDoc doc, Question<TAnswer> question, Func<TAnswer, IO<Unit>> accepted) where TAnswer : notnull
+        => IO.lift(() => ignore(Session.StartAsync(Interface.Show(doc)
+            .Bind(shown => shown.Session.Ask(question).OnMainThread)
+            .Bind(answer => answer.Match(Some: accepted, None: static () => unitIO)).Bracket(), question.Title)));
 }

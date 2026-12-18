@@ -587,10 +587,10 @@ internal static class EffectRows {
                                     Row.Choose<LookDraft, LookPlace>(DarkroomWords.Write(LocalText.Culture, "Command.Place"), _ => room.Looks.SavePlaces,
                                         static (draft, place) => draft with { Place = place }) with {
                                         Face = (_, place) => new Item<LookPlace>(DarkroomWords.Place(place, culture)),
-                                    }))).Bind(answer => answer.Map(draft => {
+                                    })), draft => {
                                         LookEdit.Saved save = new(new Looks.Look.Single(Guid.CreateVersion7(), draft.Name, draft.Place, held));
                                         return LookLibrary.Edit(room.Document, save, DarkroomWords.Undo(save, room.Looks, culture));
-                                    }).IfNone(unitIO));
+                                    });
                         }),
                         Remove(room),
                     ],
