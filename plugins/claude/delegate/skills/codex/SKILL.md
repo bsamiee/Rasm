@@ -25,8 +25,6 @@ Every job runs at `xhigh` effort on the standard service tier, and its row picks
 
 Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Task, Scene, Proof, and Rebuild write, every other job reads, and findings go to a fresh write run.
 
-Use `tool:t3` to start or resume a thread on any host, choose its account at launch, and follow it across sessions.
-
 Features to merge, large refactors, unattended runs of hours, security review, and prose for readers stay here or go to `delegate:antigravity`: Astra stops early, reports tersely, and refuses some vulnerability work.
 
 Host work (Blender, Rhino, Adobe applications) is briefed by application name alone, as Codex loads the installed host plugins. One agent drives one running host, so a host this session uses stays here, and a headless Blender is free to hand over.

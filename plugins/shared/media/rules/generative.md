@@ -7,11 +7,11 @@ description: "Apply for AI image, video, music, voice, or SVG generation, edits,
 
 - Compare accepted references, duration, resolution and editing controls. Use the quote from the service running the operation
 - Use Flow for interactive visual studies and Flow Music for arranging a cue. Read the signed-in account and the quote shown for the operation
-- Run `google <account> gemini-api models list` to see the paying project's live catalog
+- Run `gemini-api models list` to see the paying project's live catalog
 - Read the operation's `--help` for inputs and its `--schema` when supplying a JSON `--body`
 - Use `tool:google` for Gemini funding and project selection
-- Submit with `google <account> gemini-api video --async`. Save the payer and interaction ID together
-- Resume with `google <account> gemini-api video --resume <id>` under the same payer. Keep uploads and downloads there too
+- Submit with `gemini-api video --async`. Save the payer and interaction ID together
+- Resume with `gemini-api video --resume <id>` under the same payer. Keep uploads and downloads there too
 - Read the exact model and operation in the Gemini price list before choosing Batch or Flex
 - Use `higgsfield workspace status` and `model get`. Quote with `generate cost` and keep the generation ID. A quote can upload local files
 - Close stdin for promptless Higgsfield calls. Read `generate get` or job history before repeating a submission with an unknown result

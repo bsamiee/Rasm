@@ -14,13 +14,13 @@ Choose the account that owns the content or the one the owner names. Keep that i
 ## [01]-[ACCOUNTS]
 
 - `google` lists account names and services. `google <account> <command> …` selects an identity for one process
-- The same name selects `gcloud --configuration`, `gog -a`, `notebooklm -p` and the Colab state folder. Native flags override environment variables
+- Account names select `gcloud --configuration`, `gog -a`, `notebooklm -p` and the Colab state folder. Native flags override environment variables
 - Use the `<account>_` prefix on the `notebook` and `colab` MCP servers. Each prefix uses that account's application default credentials (ADC)
 - `google <account> open <site>` requests a browser identity. Read the avatar before editing, since the browser can keep another sign-in
-- The owner chooses the Antigravity instance in T3. Notebook, Gemini app and Antigravity limits stay with each account
+- Choose the Antigravity instance in T3. Notebook, Gemini app and Antigravity limits stay with each account
 - `google <account> gwscli drive …` uses the Drive grant. Other `gwscli` services and GAM use their own Workspace sign-ins
 - `gog auth alias list` maps names to addresses. A Workspace alias can act through domain-wide delegation
-- A file shared with several accounts can appear in each search. Use the owner field or the shared drive and intended collaborator to choose the writer
+- Shared files can appear in each account’s results. Check the owner and the shared drive before choosing a writer
 - Use `search:notebooklm` for notebooks, sources, grounded chat and Studio
 
 ### [01.1]-[SIGN_IN]
@@ -29,28 +29,30 @@ Choose the account that owns the content or the one the owner names. Keep that i
 - For a new account create its named gcloud configuration, sign in with `gcloud auth login` and set its project there
 - `gog auth alias set <account> <email>` binds an existing sign-in. NotebookLM profiles need their own sign-in
 - `google <account> login` requests the account's Colab and Notebook scopes. The default Cloud ADC stays separate
-- Drive tools need one more grant: `google <account> login <client.json>` with a desktop OAuth client marked **Use this client for an AI-powered agent**, then a `drive` MCP server running `google mcp drive`
+- For Drive, run `google <account> login <client.json>` with a desktop OAuth client marked Use this client for an AI-powered agent
+- Start the `drive` MCP server with `google mcp drive`
 - Include Drive on later sign-ins to keep its scope. Enable `drive.googleapis.com` and `drivemcp.googleapis.com` in the client project
 - For a shared drive search, use `parentId` for one folder or `ancestors` for a tree. The Drive MCP query uses `title contains` for names
-- Developer Knowledge takes `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` in Claude and Codex. Antigravity runs `google mcp docs` on the default ADC, which needs `developerknowledge.googleapis.com` enabled in its quota project
+- Claude and Codex use `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` for Developer Knowledge
+- Antigravity runs `google mcp docs` with ADC. Enable `developerknowledge.googleapis.com` in the quota project
 - Reload the MCP client after adding an account. A missing prefix means no tools loaded for that account. Resolve its grant and API access first
 
 ## [02]-[ROUTING]
 
 | [INDEX] | [JOB]                                          | [TOOL]                                              |
 | :-----: | :--------------------------------------------- | :-------------------------------------------------- |
-|  [01]   | Find a file, read its content or change access | Drive MCP, starting with `<account>_search_files`     |
-|  [02]   | Mail, calendars and documents                  | Connected Workspace services or `gwscli`             |
+|  [01]   | Find a file, read its content or change access | Drive MCP, starting with `<account>_search_files`   |
+|  [02]   | Mail, calendars and documents                  | Connected Workspace services or `gwscli`            |
 |  [03]   | Split Inbox, reminders and shared threads      | Superhuman MCP                                      |
-|  [04]   | Chat, Keep, Groups, users and org units        | `gog -a <workspace>`                                 |
+|  [04]   | Chat, Keep, Groups, users and org units        | `gog -a <workspace>`                                |
 |  [05]   | Aliases, licenses, domains, devices, bulk work | GAM                                                 |
-|  [06]   | Discovery methods and delegated policy writes  | `google <account> gog api call`                       |
-|  [07]   | Cloud projects, IAM, buckets and BigQuery      | `google <account> gcloud` or `google <account> bq`    |
-|  [08]   | Read synchronized file bytes                   | CloudStorage mount. Native Docs files are stubs      |
+|  [06]   | Discovery methods and delegated policy writes  | `google <account> gog api call`                     |
+|  [07]   | Cloud projects, IAM, buckets and BigQuery      | `google <account> gcloud` or `google <account> bq`  |
+|  [08]   | Read synchronized file bytes                   | CloudStorage mount. Native Docs files are stubs     |
 |  [09]   | Slide appearance                               | Slides connector thumbnail under the file's account |
-|  [10]   | YouTube media and transcripts                  | `yt-dlp` and Gemini Notebook                         |
-|  [11]   | CUDA jobs and interactive models               | Colab MCP for kernels, `pi-colab` or T3 for models   |
-|  [12]   | Generation on API credit                       | `google <account> gemini-api`                         |
+|  [10]   | YouTube media and transcripts                  | `yt-dlp` and Gemini Notebook                        |
+|  [11]   | CUDA jobs and interactive models               | Colab MCP for kernels, `pi-colab` or T3 for models  |
+|  [12]   | Generation on API credit                       | `gemini-api`                                        |
 
 ### [02.1]-[CLOUD_INVENTORY]
 
@@ -63,11 +65,9 @@ Run these commands under `google <account> gcloud` and carry the project ID thro
 
 ### [02.2]-[GEMINI_JOBS]
 
-- Run `google <account> gemini-api models list` for live availability. The command sends the account name in `x-bf-api-key` to the gateway
-- Bare `gemini-api` uses the first configured payer. For files, caches, batches and interactions, record the explicit payer with the resource ID
-- Submit, poll, resume and download under that same payer. After a lost reply, look up the job before issuing a second paid request
-- The CLI uses `/genai_passthrough` for the full API. A pinned request stays on its project, including when the provider refuses it
-- Unpinned inference through `/genai`, `/openai/v1` or `/anthropic` can draw another key on a recognized refusal. The gateway cannot read grant balances
+- Run `gemini-api models list` with the credentials for the paying project
+- Record the project with each file, cache, batch or interaction ID. Use the same project to poll, resume and download
+- After a lost reply, look up the job before issuing a second paid request
 - Read the key project's billing link and AI Studio balance. The account's default Cloud project can differ, and usage estimates omit payment source
 
 ## [03]-[DISCOVERY]
