@@ -232,7 +232,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             .ToLookup(held => Seated(held.Key, held.Value.Plane, held.Value.Region), static held => held.Value.View);
         return Seats.Iter(seat => {
             Seq<AppKitPaneView> seated = toSeq(panes[seat]);
-            seat.Content.Subviews = [.. seated.Bind(static pane => pane.Layers)];
+            seat.Content.Subviews = [.. seated.Map(static pane => pane.Root)];
             seat.Spaced(seated.Map(static pane => pane.Spacing).Max(0f));
         });
     }
@@ -243,7 +243,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         CGRect rect = new(area.Left, area.Top, area.Width, area.Height);
         _floated.Find(key).Iter(held => Optional(staging.Window)
             .Iter(window => held.Panel.SetFrame(window.ConvertRectToScreen(staging.ConvertRectToView(rect, aView: null)), display: true)));
-        return (from seat in Optional(pane.Superview)
+        return (from seat in Optional(pane.Root.Superview)
                 from window in Optional(seat.Window)
                 from frame in Across(staging, rect, seat)
                 select pane.Laid(frame, (float)window.BackingScaleFactor)).IfNone(unit);

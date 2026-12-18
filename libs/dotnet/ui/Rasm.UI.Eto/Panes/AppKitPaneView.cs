@@ -15,6 +15,7 @@ using Rasm.UI.Hosting;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Rendering;
+using Rasm.UI.Styling;
 using SkiaSharp;
 
 namespace Rasm.UI.Eto.Panes;
@@ -53,6 +54,7 @@ internal sealed class AppKitPaneView : NSView {
     private SKRect _frame;
     private SKRect _clip;
     private float _opacity = 1f;
+    private bool _samplesBackdrop;
     private bool _eraser;
     private bool _deep;
     private int _references = 1;
@@ -70,7 +72,7 @@ internal sealed class AppKitPaneView : NSView {
 
     internal bool Shifted { get; private set; }
 
-    internal Seq<NSView> Layers => _backdrop.ToSeq().Bind(static held => held.Below).Add(this);
+    internal NSView Root => _backdrop.Map(static NSView (held) => held.View).IfNone(this);
 
     internal float Spacing => _backdrop.Map(static held => held.Spacing).IfNone(0f);
 
@@ -83,7 +85,7 @@ internal sealed class AppKitPaneView : NSView {
         }
     }
 
-    private SKRect Reach => _painting.Map(static painting => painting.Bounds).IfNone(SKRect.Create(_frame.Size));
+    private SKRect Reach => (_backdrop.Map(static held => held.Frame) || _painting.Map(static painting => painting.Bounds)).IfNone(SKRect.Create(_frame.Size));
 
     public override bool IsFlipped => true;
 
@@ -107,14 +109,16 @@ internal sealed class AppKitPaneView : NSView {
 
     internal Unit Laid(CGRect seat, float scale) {
         SKRect reach = Reach;
-        Frame = seat;
-        AlphaValue = _opacity;
+        NSView root = Root;
+        bool embedded = !ReferenceEquals(root, this);
+        root.Frame = seat;
+        root.AlphaValue = _opacity;
+        (AlphaValue, Frame) = embedded ? (1f, root.Bounds) : (_opacity, seat);
         Bounds = new CGRect(reach.Left, reach.Top, reach.Width, reach.Height);
         _mask.Frame = new CGRect(_clip.Left - _frame.Left, _clip.Top - _frame.Top, _clip.Width, _clip.Height);
         _metal.Mask = _mask;
         _metal.ContentsScale = scale;
         _metal.DrawableSize = new CGSize(float.Ceiling(reach.Width * scale), float.Ceiling(reach.Height * scale));
-        _backdrop.Iter(held => held.Laid(this, _opacity));
         Stale = true;
         return unit;
     }
@@ -132,11 +136,12 @@ internal sealed class AppKitPaneView : NSView {
 
     internal Unit Backed(Seq<BackdropShape> shapes) {
         _backdrop.Iter(static held => held.Dispose());
-        _backdrop = AppKitBackdrop.Made(shapes);
+        _backdrop = AppKitBackdrop.Made(shapes, _frame.Size, this);
+        _samplesBackdrop = _backdrop.IsNone && shapes.Exists(static shape => shape.Backdrop is Backdrop.Blur or Backdrop.Glass);
         return unit;
     }
 
-    internal void RedrawBackdrop() => Stale |= _backdrop.IsSome;
+    internal void RedrawBackdrop() => Stale |= _samplesBackdrop;
 
     internal Unit Touched(Seq<TouchShape> shapes) => ignore(_touches = shapes);
 
@@ -199,7 +204,7 @@ internal sealed class AppKitPaneView : NSView {
             Action<SKCanvas> paint = canvas => {
                 canvas.Scale(scale);
                 canvas.Translate(-(float)origin.X, -(float)origin.Y);
-                Option<(SKImage Image, SKRect Frame)> backdrop = _backdrop.Bind(_ => underlay(_frame))
+                Option<(SKImage Image, SKRect Frame)> backdrop = (_samplesBackdrop ? underlay(_frame) : None)
                     .Map(held => (held.Image, SKRect.Create(held.Frame.Location - _frame.Location, held.Frame.Size)));
                 using SKImage? image = backdrop.Map(static held => held.Image).ValueUnsafe();
                 painter(painting.Extended).Draw(canvas, painting, [], backdrop).Run();
