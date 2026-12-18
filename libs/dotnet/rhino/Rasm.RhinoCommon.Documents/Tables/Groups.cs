@@ -56,8 +56,7 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
 
     // --- [MEMBERS]
 
-    public static IO<Seq<RhinoPageView>> Members(RhinoDoc doc, ComponentRef<PageViewGroup> address)
-        => Table.Find(doc, address).Map(static group => Conversions.Rows(group.GetMembers())).OnMainThread;
+    public static IO<Seq<RhinoPageView>> Members(RhinoDoc doc, ComponentRef<PageViewGroup> address) => Table.Find(doc, address).Map(static group => Conversions.Rows(group.GetMembers())).OnMainThread;
 
     public static IO<Unit> Assign(RhinoDoc doc, ComponentRef<PageViewGroup> address, Seq<RhinoPageView> pages)
         => (from owner in Table.Find(doc, address)

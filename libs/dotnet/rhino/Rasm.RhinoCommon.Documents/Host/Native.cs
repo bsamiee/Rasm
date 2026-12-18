@@ -120,8 +120,7 @@ public static unsafe class Native {
 
     public static T Sent<T>(Option<string> text, Func<rhino_text, T> call) => text.Match(Some: held => Sent(held, call), None: () => call(default));
 
-    public static T Sent<TValue, T>(Option<TValue> value, SentEntry<TValue, T> call) where TValue : unmanaged
-        => value.Match(Some: held => call(&held), None: () => call(value: null));
+    public static T Sent<TValue, T>(Option<TValue> value, SentEntry<TValue, T> call) where TValue : unmanaged => value.Match(Some: held => call(&held), None: () => call(value: null));
 
     public static T Sent<T>(string text, Func<rhino_text, T> call) {
         fixed (char* units = text) return call(new() { units = (ushort*)units, count = (nuint)text.Length });
@@ -213,8 +212,7 @@ public static unsafe class Native {
             .Bind(value => result.Value.IfNone(() => Fault.Of(RhinoReason.Missing, subject)).Map(rows => (value, rows)));
     }
 
-    public static IO<T> Call<T>(object subject, SessionEntry<T> entry) where T : unmanaged
-        => IO.lift(() => Session.Native.Bind(session => session.Invoke(subject, entry))).OnMainThread;
+    public static IO<T> Call<T>(object subject, SessionEntry<T> entry) where T : unmanaged => IO.lift(() => Session.Native.Bind(session => session.Invoke(subject, entry))).OnMainThread;
 
     public static IO<rhino_handle> Acquire(object subject, SessionEntry<rhino_handle> add)
         => IO.lift(static () => Session.Native).Bind(session => Scopes.Acquired(
@@ -246,8 +244,7 @@ public static unsafe class Native {
             .IfFail(error => Session.Failed(error, member).Return(rhino_status.declined));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    public static void Released(void* context)
-        => ignore(Try.lift(() => Freed(GCHandle<object>.FromIntPtr((nint)context))).Run().IfFail(static error => Session.Failed(error, nameof(Released))));
+    public static void Released(void* context) => ignore(Try.lift(() => Freed(GCHandle<object>.FromIntPtr((nint)context))).Run().IfFail(static error => Session.Failed(error, nameof(Released))));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Delivered(void* context, void* rows, nuint count) => GCHandle<Action<nint, nuint>>.FromIntPtr((nint)context).Target((nint)rows, count);

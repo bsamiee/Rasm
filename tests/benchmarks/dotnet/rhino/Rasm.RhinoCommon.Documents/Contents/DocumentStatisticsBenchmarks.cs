@@ -62,6 +62,6 @@ public class DocumentStatisticsBenchmarks {
             .. statistics.Kinds.AsIterable().OrderBy(static pair => (uint)pair.Key).Select(static pair => ((ulong)(uint)pair.Key << 32) | (uint)pair.Value),
             .. statistics.LayerUsage.AsIterable().OrderBy(static pair => pair.Key).Select(static pair => (ulong)pair.Value),
         ];
-        return DigestValidator.RequireNonZeroDigest(nameof(Read), DigestValidator.HashSpan<ulong>(summary));
+        return DigestValidator.RequireNonZeroDigest(nameof(Read), DigestValidator.HashSpan(summary));
     }
 }

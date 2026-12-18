@@ -58,8 +58,7 @@ public sealed record DocumentSave(
                 .IfFail(_ => Reported(args.DocumentSerialNumber, args.FileName, args.ExportSelected))
             : Reported(args.DocumentSerialNumber, args.FileName, args.ExportSelected));
 
-    private static DocumentSave Reported(uint serial, string path, bool selected)
-        => new(serial, new SaveDestination.Reported(path), Automatic: false, selected, Batch: false, None, None);
+    private static DocumentSave Reported(uint serial, string path, bool selected) => new(serial, new SaveDestination.Reported(path), Automatic: false, selected, Batch: false, None, None);
 
     // --- [WRITES]
 

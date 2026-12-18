@@ -75,12 +75,12 @@ public sealed class BrokenHistoryTests(Fixtures fixtures) {
             from recording in Scopes.Changed(static () => HistorySettings.RecordNextCommand, static next => HistorySettings.RecordNextCommand = next, value: true)
             let next = RhinoObject.NextRuntimeSerialNumber
             from extruded in Calls.Script(doc, "_-ExtrudeCrv 5")
-            let child = Assert.Single(doc.Objects.AllObjectsSince(next - 1), static row => row.HasHistoryRecord())
+            let child = Assert.Single(Assert.IsType<RhinoObject[]>(doc.Objects.AllObjectsSince(next - 1)), static row => row.HasHistoryRecord())
             from moved in Calls.Accepted(() => doc.Objects.Transform(child.Id, Transform.Translation(0, 0, 1), deleteOriginal: true) != Guid.Empty)
             from kept in Histories.Broken()
             from taken in Histories.Broken(reset: true)
-            from drag in Histories.ReportBroken(doc, drag: true)
             from left in Histories.Broken()
+            from drag in Histories.ReportBroken(doc, drag: true)
             select (kept, taken, left)));
         Assert.Equal((1, 1, 0), (observed, consumed, remaining));
     }

@@ -1,6 +1,5 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino.DocObjects;
 using Xunit;
@@ -39,7 +38,7 @@ public sealed class UndoRecordsTests {
         (Fin<Unit> result, Guid placed, Guid kept, bool canUndo) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from placed in Commits.Commit(doc, "Point", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
             from attempt in UndoRecords.Undo(doc, uint.MaxValue).Try().Run().As()
-            let kept = Assert.IsType<RhinoObject>(doc.Objects.FindId(placed.Value), exactMatch: false).Id
+            let kept = Assert.IsType<PointObject>(doc.Objects.FindId(placed.Value)).Id
             select (attempt, placed.Value, kept, doc.Undo())));
 
         Expect.FailedReason(result, RhinoReason.Missing);
@@ -50,19 +49,22 @@ public sealed class UndoRecordsTests {
     // --- [PRUNING]
 
     [Fact]
-    public async Task PurgingRedoDropsOnlyRevertedEditsAndPreservesTheLastUndo()
-        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-                from retained in Commits.Commit(doc, "Keep", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
-                from dropped in Commits.Commit(doc, "Discard", IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0))), new Redraw.Silent())
-                from reverted in Calls.Accepted(doc.Undo)
-                from cleared in UndoRecords.Purge(doc, new UndoPurge.Redo())
-                from observed in IO.lift(() => {
-                    Assert.Equal(1, cleared.Removed);
-                    Assert.True(cleared.Remaining.IsNone);
-                    Assert.Empty(doc.GetRedoRecords());
-                    Assert.Equal(retained.Value, Assert.Single(doc.Objects).Id);
-                })
-                from undone in Calls.Accepted(doc.Undo)
-                from absent in IO.lift(() => Assert.Empty(doc.Objects))
-                select unit));
+    public Task PurgingRedoDropsOnlyRevertedEditsAndPreservesTheLastUndo()
+        => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from retained in Commits.Commit(doc, "Keep", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
+            from dropped in Commits.Commit(doc, "Discard", IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0))), new Redraw.Silent())
+            from reverted in UndoRecords.Undo(doc)
+            let redo = doc.GetRedoRecords()
+            from cleared in UndoRecords.Purge(doc, new UndoPurge.Redo())
+            from observed in IO.lift(() => {
+                Assert.Single(redo);
+                Assert.Equal(redo.Length, cleared.Removed);
+                Assert.True(cleared.Remaining.IsNone);
+                Assert.Empty(doc.GetRedoRecords());
+                Assert.Null(doc.Objects.FindId(dropped.Value));
+                Assert.Equal(retained.Value, Assert.IsType<PointObject>(doc.Objects.FindId(retained.Value)).Id);
+            })
+            from undone in UndoRecords.Undo(doc)
+            from absent in IO.lift(() => Assert.Null(doc.Objects.FindId(retained.Value)))
+            select unit));
 }

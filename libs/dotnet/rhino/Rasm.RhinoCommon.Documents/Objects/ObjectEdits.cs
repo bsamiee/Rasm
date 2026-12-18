@@ -94,11 +94,10 @@ public static class ObjectEdits {
             .Map(found => found.Map(static (item, index) => (Object: item, Index: index))
                 .Filter(row => mode.Admits(doc, row.Object))
                 .Choose(row => edit(row.Object, mode).Map(run => (row.Object.Id, row.Index, Run: run))).Strict())
-            .Bind(static rows => rows.MapM(static row => row.Run.Bracket().MapFail(error => error switch {
-                _ when error.IsCancellation => error,
-                _ when error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> { Reason: var reason } => new Fault<RhinoReason>(row.Id, reason, row.Index, error),
-                _ => Fault.Of(RhinoReason.Declined, row.Id, row.Index, error),
-            })))
+            .Bind(static rows => rows.MapM(static row => row.Run.Bracket().MapFail(error => Error.Many(error.FoldM(leaf => Seq(
+                leaf is { IsExceptional: true } or { IsCancellation: true }
+                    ? leaf
+                    : new Fault<RhinoReason>(row.Id, leaf is Fault<RhinoReason> fault ? fault.Reason : None, row.Index, leaf))).As()))))
             .OnMainThread;
     }
 

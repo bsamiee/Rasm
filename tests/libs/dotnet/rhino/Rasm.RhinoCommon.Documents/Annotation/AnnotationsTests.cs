@@ -43,8 +43,7 @@ public sealed class AnnotationsTests {
             from cleared in Annotations.DimensionLayer(doc, None)
             from two in Annotations.Add(doc, text)
             select (original, alternate,
-                Assert.IsType<RhinoObject>(doc.Objects.FindId(one), exactMatch: false).Attributes.LayerIndex,
-                Assert.IsType<RhinoObject>(doc.Objects.FindId(two), exactMatch: false).Attributes.LayerIndex))));
+                Assert.IsType<TextObject>(doc.Objects.FindId(one)).Attributes.LayerIndex, Assert.IsType<TextObject>(doc.Objects.FindId(two)).Attributes.LayerIndex))));
         Assert.NotEqual(current, special);
         Assert.Equal((special, current), (before, after));
     }

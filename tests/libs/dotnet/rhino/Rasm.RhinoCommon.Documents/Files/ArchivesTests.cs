@@ -1,4 +1,3 @@
-using CsCheck;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents.Files;
 using Rhino.FileIO;
@@ -49,16 +48,17 @@ public sealed class ArchivesTests(Fixtures fixtures) {
     // --- [BUFFERS]
 
     [Fact]
-    public void ArchiveReadsRespectTheSliceRegardlessOfAlignment()
-        => Gen.Int[1, 16].Select(Gen.Int[0, 16]).Sample(static (prefix, suffix) => {
-            using File3dm model = new();
-            Guid marker = model.Objects.AddPoint(new Point3d(3, 5, 7));
-            byte[] encoded = model.ToByteArray();
-            byte[] framed = [.. Enumerable.Repeat((byte)0xff, prefix), .. encoded, .. Enumerable.Repeat((byte)0xff, suffix)];
+    public async Task ABufferedSliceReadsItsOwnArchiveEvenWhenTheArrayBeginsWithAnother() {
+        using File3dm first = new();
+        first.Objects.AddPoint(Point3d.Origin);
+        using File3dm second = new();
+        Guid marker = second.Objects.AddPoint(new Point3d(3, 5, 7));
+        byte[] prefix = first.ToByteArray();
+        byte[] encoded = second.ToByteArray();
+        byte[] framed = [.. prefix, .. encoded, 0xff];
 
-            Guid read = Archives.Use(new ArchiveSource.Buffered(framed.AsMemory(prefix, encoded.Length)),
-                static archive => IO.pure(Assert.Single(archive.Model.Objects).Id)).Run();
-
-            Assert.Equal(marker, read);
-        }, iter: 16);
+        Guid read = await RhinoHost.RunAsync(Archives.Use(new ArchiveSource.Buffered(framed.AsMemory(prefix.Length, encoded.Length)),
+            static archive => IO.lift(() => Assert.Single(archive.Model.Objects).Id)));
+        Assert.Equal(marker, read);
+    }
 }

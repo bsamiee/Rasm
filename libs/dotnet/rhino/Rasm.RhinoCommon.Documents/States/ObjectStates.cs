@@ -85,7 +85,7 @@ public sealed record MarkupState(StateName Name, RhinoView Source, Seq<GeometryP
             from held in MarkupStates.Hold(doc)
             from saved in (
                 from opened in Calls.Accepted(() => doc.Markups.Edit(index))
-                from viewed in Calls.Accepted(() => doc.Views.ActiveView.ActiveViewport.PushViewInfo(shown, includeTraceImage: true))
+                from viewed in Calls.Accepted(() => doc.Views.ActiveView?.ActiveViewport.PushViewInfo(shown, includeTraceImage: true) is true)
                 from stale in IO.lift(() => Conversions.Rows(doc.Markups.GetActiveObjectIds()))
                 from cleared in ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale), Prune.Delete)
                 from drawn in ObjectEdits.Add(doc, Geometry)
@@ -183,8 +183,7 @@ public sealed class NamedSelections : NamedTable {
     public static IO<Seq<NamedSelection>> Read(RhinoDoc doc)
         => IO.lift(() => Conversions.Rows(doc.NamedSelections.Names)).Bind(names => names.MapM(name => Recorded(doc, name).Map(members => new NamedSelection(name, members)))).OnMainThread;
 
-    public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
-        => IO.lift(() => Conversions.Rows(doc.NamedSelections.Names).Map(static name => new NamedEntry(Table, name, None)).Strict()).OnMainThread;
+    public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc) => IO.lift(() => Conversions.Rows(doc.NamedSelections.Names).Map(static name => new NamedEntry(Table, name, None)).Strict()).OnMainThread;
 
     protected internal override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
         => Calls.Accepted(() => doc.NamedSelections.Rename(entry.Name, name))
@@ -192,8 +191,7 @@ public sealed class NamedSelections : NamedTable {
 
     protected internal override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry) => Change(doc, entry.Name, _ => Calls.Accepted(() => doc.NamedSelections.Delete(entry.Name)));
 
-    protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport)
-        => Selection.Read(doc).Map(held => new NamedWrite(held.Select(doc, SelectionChange.Replaced)));
+    protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport) => Selection.Read(doc).Map(held => new NamedWrite(held.Select(doc, SelectionChange.Replaced)));
 
     protected internal override Fin<Unit> Accepted(StateName entry) => Fault.Unless(!((string)entry).Contains("::", StringComparison.Ordinal), RhinoReason.Invalid, (string)entry);
 
@@ -232,7 +230,7 @@ public sealed class MarkupStates : NamedTable {
 
     public static MarkupStates Table { get; } = new();
 
-    public override HostEvent<uint> Marks => DocumentEvents.MarkupsChanged.Marks;
+    public override HostEvent<uint> Marks => DocumentEvents.MarkupsChanged.Marks();
 
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
         => IO.lift(() => Markups.Table.Live(doc).Filter(static row => !row.IsReference && Conversions.Present(row.Name).IsSome).Map(Entry).Strict()).OnMainThread;

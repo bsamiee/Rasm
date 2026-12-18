@@ -25,8 +25,7 @@ public sealed class DocumentUnitsTests {
             from attempted in settings.Write(doc, scale: true).Try().Run().As()
             select (attempted, doc.ModelUnits, Assert.IsType<Point>(doc.Objects.FindGeometry(id)).Location)));
 
-        Fault<RhinoReason> fault = refused.RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.True(fault.Reason.Exists(static reason => reason == RhinoReason.Declined || reason == RhinoReason.Unavailable));
+        Assert.Equal(Some(RhinoReason.Declined), refused.RequireFailure().Single<Fault<RhinoReason>>().Reason);
         Assert.Equal((LengthUnit.Millimeters, location), (units, kept));
     }
 

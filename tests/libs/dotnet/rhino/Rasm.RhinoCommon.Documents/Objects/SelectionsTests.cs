@@ -30,8 +30,7 @@ public sealed class SelectionsTests {
             from selected in new Selection([(first, ObjectSelection.Selected), (other, ObjectSelection.Persistent)], [], [])
                 .Select(doc, SelectionChange.Replaced)
             from removed in new Selection([(first, ObjectSelection.Selected)], [], []).Select(doc, SelectionChange.Removed)
-            select (Assert.IsType<RhinoObject>(doc.Objects.FindId(first), exactMatch: false).IsSelected(false),
-                Assert.IsType<RhinoObject>(doc.Objects.FindId(other), exactMatch: false).IsSelected(false))));
+            select (Assert.IsType<PointObject>(doc.Objects.FindId(first)).IsSelected(false), Assert.IsType<PointObject>(doc.Objects.FindId(other)).IsSelected(false))));
         Assert.Equal((0, 2), (removed, remaining));
     }
 }

@@ -20,23 +20,24 @@ public sealed class NamedStatesTests(Fixtures fixtures) {
             from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
             from scope in use(() => EnvIO.New(token: source.Token))
             from original in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-            let replacement = doc.Objects.AddPoint(new Point3d(2d, 3d, 5d))
+            from replacement in IO.lift(() => doc.Objects.AddPoint(new Point3d(2d, 3d, 5d)))
             from seeded in Calls.Accepted(() => doc.NamedSelections.Save(first, [original]))
-            let reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
-            from attempt in IO.liftVAsync(() => NamedStates.Apply(doc, [
+            from reached in atomIO(Seq<StateName>())
+            from attempt in NamedStates.Apply(doc, [
                 new SelectionState(first, new ObjectTarget.Ids([replacement]), SelectionChange.Replaced),
                 new SelectionState(second, new ObjectTarget.Lookup(objects => {
+                    reached.Swap(names => names.Add(second));
                     source.Cancel();
                     return [objects.FindId(replacement)];
                 }), SelectionChange.Replaced),
                 new SelectionState(third, new ObjectTarget.Lookup(objects => {
-                    reached.SetResult();
+                    reached.Swap(names => names.Add(third));
                     return [objects.FindId(replacement)];
                 }), SelectionChange.Replaced),
-            ]).RunSafeAsync(scope))
+            ]).Scoped(Some(scope)).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.True(attempt.RequireFailure().Is(Errors.Cancelled));
-                Assert.False(reached.Task.IsCompleted);
+                Assert.Equal(second, Assert.Single(reached.Value));
                 Assert.Equal((string)first, Assert.Single(doc.NamedSelections.Names));
             })
             from selected in Calls.Accepted(() => doc.NamedSelections.Select(first) > 0)

@@ -61,7 +61,8 @@ public closed record RigBasis {
             View view => IO.lift(() => Conversions.Required(RhinoViewport.FromId(view.Viewport), subject: view.Viewport))
                 .Bind(static viewport => Calls.Accepted(() => (viewport.GetCameraFrame(out Plane frame), frame)))
                 .Map(frame => frame with { Origin = focus }),
-            Frame frame => IO.lift(() => Conversions.Required(doc.Objects.FindId(frame.Object), subject: frame.Object).Bind(static found => Conversions.Required(Conversions.Present(found.ObjectFrame()))))
+            Frame frame => IO.lift(() => Conversions.Required(doc.Objects.FindId(frame.Object), subject: frame.Object)
+                    .Bind(static found => Conversions.Required(Conversions.Present(found.ObjectFrame()))))
                 .Map(axes => new Plane(focus, axes.XAxis, axes.ZAxis)),
         };
 }
@@ -135,7 +136,7 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
             var followed =>
                 from initial in Located(doc)
                 from held in atomIO(initial)
-                from watched in Touched(doc, followed).PerTurn.Within(_ =>
+                from watched in Touched(doc, followed).PerTurn().Within(_ =>
                     from located in Located(doc)
                     from prior in held.ValueIO
                     from committed in unless(prior == located, Commits.Commit(doc, name, Reconciled(doc, located), redraw)

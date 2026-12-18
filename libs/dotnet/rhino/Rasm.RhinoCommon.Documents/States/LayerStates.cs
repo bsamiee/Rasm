@@ -22,8 +22,7 @@ public sealed record LayerStateMask(RestoreLayerProperties Properties, bool Mode
 
     public static LayerStateMask Default { get; } = new(RestoreLayerProperties.All, ModelProperties: true, ViewportProperties: true);
 
-    public RestoreLayerProperties Effective
-        => Properties & ((ModelProperties ? ~ViewportGroup : RestoreLayerProperties.None) | (ViewportProperties ? ViewportGroup : RestoreLayerProperties.None));
+    public RestoreLayerProperties Effective => Properties & ((ModelProperties ? ~ViewportGroup : RestoreLayerProperties.None) | (ViewportProperties ? ViewportGroup : RestoreLayerProperties.None));
 
     // --- [PANELS]
 

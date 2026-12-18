@@ -1,30 +1,13 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Annotation;
-using Rasm.RhinoCommon.Documents.Host;
-using Rhino.PlugIns;
 using Rhino.Runtime;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-[CollectionDefinition]
-public sealed class FieldEvaluation : ICollectionFixture<FieldEvaluation>, IAsyncLifetime {
-    private const string Engine = "RhinoDLR_Python.rhp";
-
-    public async ValueTask InitializeAsync()
-        => _ = await RhinoHost.RunAsync(when(OperatingSystem.IsMacOS(), Calls.Accepted(static () => {
-            _ = PlugIn.LoadPlugIn(Path.Combine(HostUtils.RhinoAssemblyDirectory, "ManagedPlugIns", Engine, Engine), out Guid id);
-            return id != Guid.Empty;
-        }).OnMainThread).As()).ConfigureAwait(false);
-
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-}
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection<FieldEvaluation>]
+[Collection(typeof(PythonEngine))]
 public sealed class TextFieldsTests {
 
     // --- [EVALUATION_ORDER]
@@ -44,7 +27,7 @@ public sealed class TextFieldsTests {
         return Gen.Shuffle(fields).SampleAsync(async order => {
             Seq<Option<string>> values = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 IO.lift(() => (doc.Strings.SetString(Revision, "Issued"), doc.Strings.SetString(Number, "A2")))
-                    .Bind(stored => FieldFormulas.Parse(doc, toSeq(order).Map(static row => row.Run)))));
+                    .Bind(_ => FieldFormulas.Parse(doc, toSeq(order).Map(static row => row.Run)))));
 
             Assert.Equal(toSeq(order).Map(static row => Some(row.Value)), values);
         });
@@ -58,7 +41,7 @@ public sealed class TextFieldsTests {
         string text = FieldFormulas.Text([expression, " ", FieldFormulas.Field(nameof(TextFields.DocumentText), "client")]);
 
         string formatted = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            IO.lift(() => doc.Strings.SetString("client", "Studio")).Bind(stored => FieldFormulas.Format(doc, text))));
+            IO.lift(() => doc.Strings.SetString("client", "Studio")).Bind(_ => FieldFormulas.Format(doc, text))));
 
         Assert.Equal($"{expression} Studio", formatted);
     }

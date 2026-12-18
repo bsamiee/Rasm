@@ -37,8 +37,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     protected override int Insert(RhinoDoc doc, DimensionStyle row) => doc.DimStyles.Add(row, reference: false);
 
-    protected override Option<Func<RhinoDoc, DimensionStyle, int>> Reference
-        => Some<Func<RhinoDoc, DimensionStyle, int>>(static (doc, row) => doc.DimStyles.Add(row, reference: true));
+    protected override Option<Func<RhinoDoc, DimensionStyle, int>> Reference => Some<Func<RhinoDoc, DimensionStyle, int>>(static (doc, row) => doc.DimStyles.Add(row, reference: true));
 
     protected override bool Write(RhinoDoc doc, DimensionStyle row, int index) => doc.DimStyles.Modify(row, index, quiet: true);
 
@@ -76,8 +75,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
             select order.Map(row => new RowSpec<DimensionStyle>(row.Spec.Name,
                 row.Spec.Source.Map(source => Copied(Table.Find(doc, source))).ToSeq() + row.Spec.Edits)).Strict()).OnMainThread;
 
-    private static Step<DimensionStyle> Copied(IO<DimensionStyle> source)
-        => Step.Write<DimensionStyle>(style => source.Bind(found => IO.lift(() => style.CopyFrom(found))).Bracket());
+    private static Step<DimensionStyle> Copied(IO<DimensionStyle> source) => Step.Write<DimensionStyle>(style => source.Bind(found => IO.lift(() => style.CopyFrom(found))).Bracket());
 
     // --- [EFFECTIVE]
 
@@ -124,7 +122,9 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
                  double gap = Page(metrics.CharacterSpacing);
                  double offset = Page(metrics.ExtensionOffset);
                  (DimensionStyle.ArrowType arrow, double arrowLength) = (
-                     metrics.Convention.Terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, openArrow: DimensionStyle.ArrowType.OpenArrow, oblique: DimensionStyle.ArrowType.Tick, dot: DimensionStyle.ArrowType.Dot),
+                     metrics.Convention.Terminator.Map(
+                         closedArrow: DimensionStyle.ArrowType.SolidTriangle, openArrow: DimensionStyle.ArrowType.OpenArrow,
+                         oblique: DimensionStyle.ArrowType.Tick, dot: DimensionStyle.ArrowType.Dot),
                      Page(metrics.TerminatorLength));
                  (staged.UnitSystem, staged.DimensionScaleValue) = (doc.PageUnitSystem, scale);
                  (staged.TextHeight, staged.TextGap, staged.MaskOffset, staged.BaselineSpacing) =

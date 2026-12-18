@@ -42,14 +42,14 @@ public static class Commits {
             (false, _) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), edit).Map(static value => new Committed<T>(value, new Recording.Unrecorded())),
             (true, true) => redraw.Fold(edit, (body, policy) => Drawn(doc, policy, body)).Map(static value => new Committed<T>(value, new Recording.Joined())),
             (true, false) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), Recorded(doc, name, edit)),
-        }).Bind(committed => when(echo && committed.Recording is Recording.Own, IO.lift(fun(() => RhinoApp.WriteLine(name)))).As().Map(_ => committed)).OnMainThread;
+        }).Bind(committed => when(echo && committed.Recording is Recording.Own, IO.lift(() => RhinoApp.WriteLine(name))).As().Map(_ => committed)).OnMainThread;
 
     private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, string name, IO<T> edit)
         => IO.env.Bind(scope => (
             from serial in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)).ToFin(Fault.Of(RhinoReason.Unavailable, name)))
             from outcome in IO.liftVAsync(() => edit.RunAsync(scope)).Try().Run().As()
             from ended in IO.lift(() => Fault.Unless(doc.EndUndoRecord(serial), RhinoReason.Declined, serial)).OnMainThread
-                .MapFail(failure => outcome.Match<Error>(_ => failure, original => Error.Many(Seq(original, failure))))
+                .MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))))
             from recorded in IO.lift(() => doc.GetUndoRecords() is [var first, ..] && first.SerialNumber == serial).OnMainThread
             from committed in outcome.Match(
                 Succ: value => IO.pure(new Committed<T>(value, recorded ? new Recording.Own(serial) : new Recording.Empty())),

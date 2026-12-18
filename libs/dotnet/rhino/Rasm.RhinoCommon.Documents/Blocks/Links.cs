@@ -95,8 +95,7 @@ public static class Links {
 
     // --- [CLOSURE]
 
-    public static IO<LinkClosure> Closure(LinkedModel root)
-        => GraphSearch.Reach(root, Read, static reading => reading.Links).Map(reached => new LinkClosure(root, reached.Graph, reached.Readings));
+    public static IO<LinkClosure> Closure(LinkedModel root) => GraphSearch.Reach(root, Read, static reading => reading.Links).Map(reached => new LinkClosure(root, reached.Graph, reached.Readings));
 
     private static IO<LinkReading> Read(LinkedModel model)
         => model switch {

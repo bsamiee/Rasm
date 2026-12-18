@@ -94,8 +94,8 @@ public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mo
             0 => Seq<OutputName>(),
             1 => Seq(new OutputName(Scope, Version, [], None, extension)),
             _ => toSeq(Enumerable.Range(SequenceNumber.MinValue.To(), count))
-                .Map(position => new OutputName(Scope, Version, [], Some(SequenceNumber.Create(position)), extension))
-                .Strict(),
+                .Traverse(position => SequenceNumber.From(position).Map(number => new OutputName(Scope, Version, [], Some(number), extension)))
+                .As(),
         };
 
     public IO<Seq<(OutputName Name, FilePath Path)>> Resolve(RhinoDoc doc, Seq<OutputName> names)

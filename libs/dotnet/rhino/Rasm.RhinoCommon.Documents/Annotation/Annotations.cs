@@ -50,7 +50,8 @@ public static class Annotations {
             let points = (Start: page.Xform * span.From, End: page.Xform * span.To, Line: page.Xform * through)
             from valid in IO.lift(Fault.Unless(points.Start.IsValid && points.End.IsValid && points.Line.IsValid && points.Start != points.End, RhinoReason.Invalid, span))
             from dimension in use(Create(doc, parent => LinearDimension.Create(
-                AnnotationType.Rotated, parent, Plane.WorldXY, Vector3d.XAxis, points.Start, points.End, points.Line, Math.Atan2(points.End.Y - points.Start.Y, points.End.X - points.Start.X)), style, overrides))
+                AnnotationType.Rotated, parent, Plane.WorldXY, Vector3d.XAxis, points.Start, points.End, points.Line,
+                Math.Atan2(points.End.Y - points.Start.Y, points.End.X - points.Start.X)), style, overrides))
             from measured in IO.lift(() => { (dimension.DetailMeasured, dimension.DistanceScale) = (detail.Id, page.Scale); })
             from id in Add(doc, dimension, Some(detail.Attributes.ViewportId))
             select id).Bracket().OnMainThread;
@@ -129,7 +130,9 @@ public static class Annotations {
                 RadialDimension radial when radial.GetTextRectangle(out Point3d[] text) && radial.GetDisplayLines(style, scale, out IEnumerable<Line> lines) => Drawing(lines, text, []),
                 OrdinateDimension ordinate when ordinate.GetTextRectangle(out Point3d[] text) && ordinate.GetDisplayLines(style, scale, out IEnumerable<Line> lines) => Drawing(lines, text, []),
                 Centermark mark when mark.GetDisplayLines(style, scale, out IEnumerable<Line> lines) => Drawing(lines, [], []),
-                AngularDimension angular when angular.GetTextRectangle(out Point3d[] text) && angular.GetDisplayLines(style, scale, out Line[] lines, out Arc[] arcs) => Drawing(lines, text, arcs),
+                AngularDimension angular when angular.GetTextRectangle(out Point3d[] text)
+                    && angular.Get3dPoints(out _, out Point3d first, out Point3d second, out Point3d start, out Point3d end, out Point3d through, out _)
+                    => Drawing([new Line(first, start), new Line(second, end)], text, [new Arc(start, through, end)]),
                 LinearDimension or RadialDimension or OrdinateDimension or Centermark or AngularDimension => Fault.Of(RhinoReason.Declined, dimension.AnnotationType),
                 _ => Fault.Of(RhinoReason.Unsupported, dimension.AnnotationType),
             };

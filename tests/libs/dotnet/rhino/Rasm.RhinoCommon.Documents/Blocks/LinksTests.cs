@@ -45,7 +45,6 @@ public sealed class LinksTests
         Assert.True(file.Write(path, new File3dmWriteOptions()));
 
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        Assert.NotNull(doc);
         (int reset, int retained) = await RhinoHost.RunAsync(RhinoHost.Bound(
             from marker in use(static () => new Point(Point3d.Origin))
             let index = doc.InstanceDefinitions.Add("Facade", "", Point3d.Origin, [marker])
@@ -57,10 +56,7 @@ public sealed class LinksTests
             let definition = doc.InstanceDefinitions[index].Id
             let first = doc.Layers.Single(static layer => layer.IsReference && string.Equals(layer.Name, "Steel", StringComparison.Ordinal))
             let other = doc.Layers.Single(static layer => layer.IsReference && string.Equals(layer.Name, "Glass", StringComparison.Ordinal))
-            from changed in IO.lift(() => {
-                first.Color = System.Drawing.Color.Blue;
-                other.Color = System.Drawing.Color.Blue;
-            })
+            from changed in IO.lift(() => (first.Color, other.Color) = (System.Drawing.Color.Blue, System.Drawing.Color.Blue))
             from modified in Calls.Accepted(() => doc.Layers.Modify(first, first.Index, quiet: true))
             from second in Calls.Accepted(() => doc.Layers.Modify(other, other.Index, quiet: true))
             from restored in Links.Reset(doc, definition, layers: Some(Seq(first.Id)))

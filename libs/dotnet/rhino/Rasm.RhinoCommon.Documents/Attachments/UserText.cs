@@ -145,8 +145,7 @@ public static class UserText {
 
     // --- [WRITES]
 
-    public static IO<Unit> Write(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section = default)
-        => Apply(owner, edits, section).Map(unit);
+    public static IO<Unit> Write(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section = default) => Apply(owner, edits, section).Map(unit);
 
     public static Step<T> Staged<T>(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Func<T, TextOwner> owner) where T : class
         => new(target => Apply(owner(target), edits, None).Map(_ => target), edits) {
@@ -154,7 +153,7 @@ public static class UserText {
         };
 
     internal static IO<bool> Apply(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section)
-        => Hosted(owner, IO.lift<IO<bool>>(() => Access(owner, section, (held, write) => Changed(held, edits) switch {
+        => Hosted(owner, IO.lift(() => Access(owner, section, (held, write) => Changed(held, edits) switch {
             { IsEmpty: true } => IO.pure(value: false),
             var changes => write(changes).Map(static _ => true),
         })).Flatten());

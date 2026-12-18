@@ -22,8 +22,7 @@ public sealed record GeoCoordinate {
             .Apply((_, _) => new GeoCoordinate(latitude, longitude))
             .As();
 
-    public static Fin<GeoCoordinate> From(double latitude, double longitude)
-        => Validated(Angle.FromDegrees(Quantities.Exact(latitude)), Angle.FromDegrees(Quantities.Exact(longitude)));
+    public static Fin<GeoCoordinate> From(double latitude, double longitude) => Validated(Angle.FromDegrees(Quantities.Exact(latitude)), Angle.FromDegrees(Quantities.Exact(longitude)));
 }
 
 public sealed record EarthLocation(GeoCoordinate Place, UnitsNet.Length Elevation) {
@@ -45,8 +44,7 @@ public sealed record EarthAnchor(EarthLocation Location, EarthCoordinateSystem D
 
     // --- [DOCUMENT]
 
-    public static IO<Option<EarthAnchor>> Read(RhinoDoc doc)
-        => use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(anchor.Placed.Traverse(Of).As())).Bracket().OnMainThread;
+    public static IO<Option<EarthAnchor>> Read(RhinoDoc doc) => use(() => doc.EarthAnchorPoint).Bind(static anchor => IO.lift(anchor.Placed.Traverse(Of).As())).Bracket().OnMainThread;
 
     public IO<Unit> Write(RhinoDoc doc)
         => (from anchor in use(() => doc.EarthAnchorPoint)

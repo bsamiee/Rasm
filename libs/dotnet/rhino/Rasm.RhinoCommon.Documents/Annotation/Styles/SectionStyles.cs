@@ -29,8 +29,7 @@ public sealed class SectionStyles : Table<SectionStyle> {
 
     protected override int Insert(RhinoDoc doc, SectionStyle row) => doc.SectionStyles.Add(row);
 
-    protected override Option<Func<RhinoDoc, SectionStyle, int>> Reference
-        => Some<Func<RhinoDoc, SectionStyle, int>>(static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row));
+    protected override Option<Func<RhinoDoc, SectionStyle, int>> Reference => Some<Func<RhinoDoc, SectionStyle, int>>(static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row));
 
     protected override bool Write(RhinoDoc doc, SectionStyle row, int index) => doc.SectionStyles.Modify(row, index, quiet: true);
 

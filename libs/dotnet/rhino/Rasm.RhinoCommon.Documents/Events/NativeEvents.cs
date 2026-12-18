@@ -75,13 +75,13 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
             false when !covered => IO.fail<Unit>(Native.Unavailable),
             false => Subscribe(managed, headless, deliver),
             true when watched.IsEmpty => Subscribe(independent, headless, deliver),
-            true => (EventWatches.Register(
+            true => Scopes.Attached(EventWatches.Register(
                 Label, new rhino_watch { kinds = kinds, subject = Conversions.Unset(Subject), headless = (rhino_headless_flags)headless, answers = true },
                 raised => {
                     RaisedEvent copy = EventWatches.Read(raised);
                     return toSeq(readers[copy.Kind]).Choose(read => read(copy).Bind(static found => Optional(found as TCase)))
                         .Iter(deliver).Return(rhino_status.done);
-                }) >> Subscribe(independent, headless, deliver)).BracketFail(),
+                }) >> Subscribe(independent, headless, deliver)),
         }), Document);
     }
 }

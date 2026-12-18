@@ -65,7 +65,7 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
 
     [Fact]
     public async Task DwgOptionsCannotBeSilentlyIgnoredWhenOpeningA3dm() {
-        FilePath path = FilePath.Create(await fixtures.PathAsync("existing.3dm"));
+        FilePath path = FilePath.From(await fixtures.PathAsync("existing.3dm")).ThrowIfFail();
         using File3dm model = new();
         model.Objects.AddPoint(Point3d.Origin);
         Assert.True(model.Write(path, new File3dmWriteOptions()));
@@ -92,7 +92,7 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
             (from ready in IO.lift(() => Assert.NotEmpty(opened.Views))
              from reused in new DocumentSource.Window(path).Use(static held => IO.pure(held.RuntimeSerialNumber))
              from refused in owner.Use(static _ => unitIO).Try().Run().As()
-             select (opened.RuntimeSerialNumber, reused, refused, Assert.IsType<RhinoObject>(opened.Objects.FindId(id), exactMatch: false).Id)).OnMainThread))
+             select (opened.RuntimeSerialNumber, reused, refused, Assert.IsType<PointObject>(opened.Objects.FindId(id)).Id)).OnMainThread))
             .WaitAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(serial, reused);

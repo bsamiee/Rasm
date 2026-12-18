@@ -41,7 +41,7 @@ public static class Session {
     private static Option<Bound> Active => s_state.Value is State.Live { Bound: var bound } ? Some(bound) : None;
 
     private static IO<JoinableTaskContext> Threading
-        => IO.liftVAsync(static async environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
+        => IO.liftVAsync(static async environment => s_threading.IsValueCreated || !HostUtils.RunningInRhino || RhinoApp.IsOnMainThread
             ? s_threading.Value
             : await Application.Instance.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token).ConfigureAwait(false));
 
@@ -72,7 +72,7 @@ public static class Session {
                 return s_state.Value is not State.Idle
                     ? Fault.Of(RhinoReason.Taken, assembly)
                     : Conversions.Required(identity.Name).Map(name => {
-                        Fin<Guid> product = host.Match<Fin<Guid>>(
+                        Fin<Guid> product = host.Match(
                             Left: static skin => Conversions.Identified(skin.GetType().Assembly),
                             Right: static plugIn => plugIn.Id);
                         Bound created = new(host, assembly, new ActivitySource(name, identity.Version?.ToString()), log,
@@ -155,13 +155,12 @@ public static class Session {
     // --- [THREADS]
 
     extension<T>(IO<T> work) {
-        public IO<T> OnMainThread
-            => IO.liftVAsync(environment => s_threading.IsValueCreated && s_threading.Value.IsOnMainThread ? work.RunAsync(environment) : SwitchedAsync(work, environment));
+        public IO<T> OnMainThread => IO.liftVAsync(environment => s_threading.IsValueCreated && s_threading.Value.IsOnMainThread ? work.RunAsync(environment) : SwitchedAsync(work, environment));
 
         public IO<T> Scoped(Option<EnvIO> scope = default) => IO.liftVAsync(environment => work.RunAsync((scope || Active.Map(static bound => bound.Scope)).IfNone(environment)));
 
         internal IO<T> Blocking
-            => IO.lift(environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
+            => IO.lift(environment => s_threading.IsValueCreated || (HostUtils.RunningInRhino && RhinoApp.IsOnMainThread)
                 ? s_threading.Value.Factory.Run(() => work.RunAsync(environment).AsTask())
                 : work.Run(environment));
 

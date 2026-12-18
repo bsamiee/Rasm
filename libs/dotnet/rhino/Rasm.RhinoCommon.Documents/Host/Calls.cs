@@ -15,8 +15,7 @@ public static class Calls {
 
     // --- [RESULTS]
 
-    public static IO<T> Of<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => IO.lift(() => Checked<T>(call(), (member, line)));
+    public static IO<T> Of<T>(Func<T?> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class => IO.lift(() => Checked<T>(call(), (member, line)));
 
     public static IO<(T Value, TOut Out)> Of<T, TOut>(Func<(T? Value, TOut Out)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
         => IO.lift(call).Bind(made => IO.lift(Checked<T>(made.Value, (member, line)).Map(held => (held, made.Out))));
@@ -25,7 +24,7 @@ public static class Calls {
         => IO.lift(() => Optional(call()).Traverse(held => Checked<T>(held, (member, line))).As());
 
     public static IO<Seq<T>> Many<T>(Func<IEnumerable<T?>?> call, int minimum = 1, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => Many<T, Unit>(() => (call(), unit), minimum, member, line).Map(static made => made.Values);
+        => Many(() => (call(), unit), minimum, member, line).Map(static made => made.Values);
 
     public static IO<(Seq<T> Values, TOut Out)> Many<T, TOut>(
         Func<(IEnumerable<T?>? Values, TOut Out)> call, int minimum = 1, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class

@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino.Runtime;
 
@@ -27,13 +26,14 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
     private IO<(T Value, TResult Result)> Staged<TResult>(T live, Seq<Step<T>> steps, int prefix, Func<T, IO<TResult>> edit)
         => IO.env.Bind(IO<(T Value, TResult Result)> (EnvIO scope) => (
             from staged in Copy(live).Scoped(Some(scope))
-            from versions in steps.Map(static (step, index) => (Step: step, Index: index)).Skip(prefix).FoldM(Seq(staged), IO<Seq<T>> (Seq<T> held, (Step<T> Step, int Index) row) => {
+            from versions in steps.Map(static (step, index) => (Step: step, Index: index)).Skip(prefix).FoldM(Seq(staged), (held, row) => {
                 T current = held[^1];
                 return OnTarget([current], IO.lift(() => row.Index > prefix && row.Step.Holds.Exists(holds => holds(current))
                         ? IO.pure(current)
                         : row.Step.Run(current)).Flatten().Scoped(Some(scope)))
                     .Map(next => ReferenceEquals(current, next) ? held : held.Add(next))
-                    | @catch(error => Dropped(live, held) >> IO.fail<Seq<T>>(Indexed(error, row.Step.Subject, row.Index)));
+                    | @catch(error => Dropped(live, held) >> IO.fail<Seq<T>>(
+                        Error.Many(error.FoldM(leaf => Seq(leaf is Fault<RhinoReason> { Index.IsNone: true } fault ? fault with { Index = row.Index } : leaf)).As())));
             })
             let current = versions[^1]
             from result in OnTarget([live, current],
@@ -53,13 +53,6 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
         };
 
     private static IO<Unit> Dropped(T live, Seq<T> versions) => IO.lift(() => Calls.Disposed(versions.Filter(version => !ReferenceEquals(version, live))));
-
-    private static Error Indexed(Error error, object subject, int index)
-        => error switch {
-            _ when error.IsCancellation => error,
-            _ when error.Count is 1 && error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault => fault with { Index = index },
-            _ => Fault.Of(RhinoReason.Declined, subject, index, error),
-        };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -84,8 +77,7 @@ public static class Step {
         => Write<T>(target => IO.lift(() => call(target)).Bind(count => IO.lift(Fault.Unless(accepts(count), RhinoReason.Declined, count))), member, line);
 
     public static Step<T> At<T>(ComponentIndexType kind, Seq<int> indices, Func<T, Seq<int>, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        where T : GeometryBase
-        => Write<T>(target => IO.lift(() => target.Within(kind, indices).Bind(held => Fault.Unless(call(target, held), RhinoReason.Declined, (member, line)))), member, line);
+        where T : GeometryBase => Write<T>(target => IO.lift(() => target.Within(kind, indices).Bind(held => Fault.Unless(call(target, held), RhinoReason.Declined, (member, line)))), member, line);
 
     // --- [TRANSFORMS]
 
@@ -148,16 +140,18 @@ public static class Step {
             (Mesh mesh, ComponentIndexType.MeshNgon) => Below(mesh.Ngons.Count),
             (PolyCurve polycurve, ComponentIndexType.PolycurveSegment) => Below(polycurve.SegmentCount),
             (PointCloud cloud, ComponentIndexType.PointCloudPoint) => Below(cloud.Count),
-            (Extrusion extrusion, ComponentIndexType.ExtrusionBottomProfile or ComponentIndexType.ExtrusionTopProfile or ComponentIndexType.ExtrusionWallSurface) => Below(extrusion.ProfileCount),
+            (Extrusion extrusion, ComponentIndexType.ExtrusionBottomProfile or ComponentIndexType.ExtrusionTopProfile or ComponentIndexType.ExtrusionWallSurface) =>
+                Below(extrusion.ProfileCount),
             (Extrusion extrusion, ComponentIndexType.ExtrusionWallEdge) => Below(2 * extrusion.ProfileCount),
-            (Extrusion extrusion, ComponentIndexType.ExtrusionCapSurface) => Some<Func<int, bool>>(index => (index is 0 && extrusion.IsCappedAtBottom) || (index is 1 && extrusion.IsCappedAtTop)),
+            (Extrusion extrusion, ComponentIndexType.ExtrusionCapSurface) =>
+                Some<Func<int, bool>>(index => (index is 0 && extrusion.IsCappedAtBottom) || (index is 1 && extrusion.IsCappedAtTop)),
             (Extrusion, ComponentIndexType.ExtrusionPath) => Some<Func<int, bool>>(static index => index is >= -1 and <= 1),
             (SubD subd, ComponentIndexType.SubdVertex or ComponentIndexType.SubdEdge or ComponentIndexType.SubdFace) =>
                 Some<Func<int, bool>>(id => id is not 0 && subd.ComponentFromComponentIndex(new ComponentIndex(kind, id)) is not null),
-            (Hatch hatch, ComponentIndexType.HatchLoop) => Below(Seq(hatch.Get2dCurves(outer: true), hatch.Get2dCurves(outer: false)).Sum(static loops => loops.Count(static curve => {
+            (Hatch hatch, ComponentIndexType.HatchLoop) => Below(hatch.Get2dCurves(outer: true).Concat(hatch.Get2dCurves(outer: false)).Count(static curve => {
                 using Curve? held = curve;
                 return held is not null;
-            }))),
+            })),
             _ => None,
         };
 
@@ -182,10 +176,10 @@ public static class EditStage {
                     subd.ClearEvaluationCache();
                 })) >> IO.lift(() => staged.IsValidWithLog(out string log) ? Fin.Succ(staged) : Fault.Of(RhinoReason.Invalid, staged.ObjectType, inner: Error.New(log))));
 
-    public static Func<T, T, bool> Archived<T>(Func<T, T> copy) where T : CommonObject
+    public static Func<T, T, bool> Archived<T>(Func<T, T?> copy) where T : CommonObject
         => (live, staged) => {
-            using T untouched = copy(live);
-            return untouched.ToJSON(options: null) is { } archived && string.Equals(archived, staged.ToJSON(options: null), StringComparison.Ordinal);
+            using T? untouched = copy(live);
+            return untouched?.ToJSON(options: null) is { } archived && string.Equals(archived, staged.ToJSON(options: null), StringComparison.Ordinal);
         };
 
     public static bool Held<T>(T live, Seq<Step<T>> steps) where T : class => steps.ForAll(step => step.Holds.Exists(holds => holds(live)));

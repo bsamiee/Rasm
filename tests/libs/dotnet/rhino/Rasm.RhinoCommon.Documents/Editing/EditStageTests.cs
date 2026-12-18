@@ -37,29 +37,46 @@ public sealed class EditStageTests {
 
     // --- [FAILED_REPLACEMENTS]
 
-    public static TheoryData<Error, RhinoReason> StepFailures
-        => new() {
-            { Fault.Of(RhinoReason.OutOfRange, typeof(LineCurve)), RhinoReason.OutOfRange },
-            { Error.New(nameof(StepFailures)), RhinoReason.Declined },
-        };
-
-    [Theory]
-    [MemberData(nameof(StepFailures), DisableDiscoveryEnumeration = true)]
-    public async Task AFailedReplacementDisposesEveryStagedCurveAndReportsTheOriginalStepIndex(Error inner, RhinoReason reason) {
+    [Fact]
+    public async Task AThrownStepDisposesEveryStagedCurveAndKeepsTheHostException() {
+        InvalidOperationException cause = new();
         using LineCurve live = new(Point3d.Origin, new Point3d(1, 0, 0));
         using LineCurve replacement = new(Point3d.Origin, new Point3d(2, 0, 0));
         Atom<Option<LineCurve>> staged = Atom(Option<LineCurve>.None);
         Error failure = await EditStage.Geometry<LineCurve>().Apply(live, [
             Step.Then<LineCurve>(curve => staged.SwapIO(_ => Some(curve)).Map(_ => replacement)),
-            Step.Then<LineCurve>(_ => IO.fail<LineCurve>(inner)),
+            Step.Of<LineCurve>(_ => throw cause),
         ]).RequireFailureAsync();
 
-        Fault<RhinoReason> fault = failure.Single<Fault<RhinoReason>>();
-        Assert.Equal((Some(reason), Some(1)), (fault.Reason, fault.Index));
-        Assert.True(inner.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> original ? Equals(original.Subject, fault.Subject) : fault.Inner == Some(inner));
+        Assert.Same(cause, failure.ToException());
         Assert.True(Assert.Single(staged.Value.ToSeq()).Disposed);
         Assert.True(replacement.Disposed);
         Assert.False(live.Disposed);
+    }
+
+    [Fact]
+    public async Task AComponentFailureKeepsItsPositionWithinTheStep() {
+        using Mesh mesh = new();
+        mesh.Vertices.Add(Point3d.Origin);
+        Error failure = await EditStage.InPlace<Mesh>().Apply(mesh, [
+            Step.At<Mesh>(ComponentIndexType.MeshVertex, [0, 0, 1], static (_, _) => true),
+        ]).RequireFailureAsync();
+        Fault<RhinoReason> fault = failure.Single<Fault<RhinoReason>>();
+        Assert.Equal((Some(RhinoReason.OutOfRange), Some(2)), (fault.Reason, fault.Index));
+    }
+
+    public static TheoryData<Error> StepFailures
+        => [
+            Error.New(nameof(StepFailures)),
+            Error.Many(Error.New(nameof(Mesh)), Fault.Of(RhinoReason.Unreadable, typeof(Point))),
+        ];
+
+    [Theory]
+    [MemberData(nameof(StepFailures), DisableDiscoveryEnumeration = true)]
+    public async Task AStepPreservesForeignAndCombinedFailures(Error errors) {
+        using Point point = new(Point3d.Origin);
+        Error failure = await EditStage.InPlace<Point>().Apply(point, [Step.Then<Point>(_ => IO.fail<Point>(errors))]).RequireFailureAsync();
+        Assert.Equal(errors, failure);
     }
 
     [Fact]

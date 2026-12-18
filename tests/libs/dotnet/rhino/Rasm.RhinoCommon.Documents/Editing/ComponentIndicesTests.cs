@@ -36,14 +36,17 @@ public sealed class ComponentIndicesTests {
 
     // --- [EXTRUSION_CAPS]
 
-    [Fact]
-    public void OpenExtrusionHasNoCapComponents() {
-        using Curve profile = new Circle(Plane.WorldXY, 2).ToNurbsCurve();
-        using Extrusion? created = Extrusion.Create(profile, 5d, cap: false);
+    [Theory]
+    [InlineData(false, false, new[] { 0, 1, 2, 3 })]
+    [InlineData(true, false, new[] { 0, 2, 3 })]
+    [InlineData(false, true, new[] { 0, 1, 3 })]
+    [InlineData(true, true, new[] { 0, 3 })]
+    public void CapZeroIsTheBottomAndCapOneIsTheTop(bool bottom, bool top, int[] rejected) {
+        using Extrusion? created = Extrusion.CreateCylinderExtrusion(new Cylinder(new Circle(Plane.WorldXY, 2), 5), bottom, top);
         Extrusion extrusion = Assert.IsType<Extrusion>(created);
-        Assert.Equal(
-            new[] { (Some(RhinoReason.OutOfRange), Some(0)), (Some(RhinoReason.OutOfRange), Some(1)) },
-            extrusion.Within(ComponentIndexType.ExtrusionCapSurface, [0, 1]).RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
+        Error failure = extrusion.Within(ComponentIndexType.ExtrusionCapSurface, [-1, 0, 1, 2]).RequireFailure();
+        Assert.Equal(rejected.Select(static index => (Some(RhinoReason.OutOfRange), Some(index))),
+            failure.Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
     }
 
     // --- [SUBDIVISION_IDS]

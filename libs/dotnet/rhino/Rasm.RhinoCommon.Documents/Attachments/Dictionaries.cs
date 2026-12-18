@@ -27,8 +27,7 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
             Envelope<T, ArchivableDictionary>.Newer { Raw: var raw } => Some(raw),
         };
 
-    public Fin<Envelope<T, ArchivableDictionary>> FromDictionary(ArchivableDictionary stored)
-        => Document.Decode(stored, Decode, stored.Version, maximum: Version, minimum: Version);
+    public Fin<Envelope<T, ArchivableDictionary>> FromDictionary(ArchivableDictionary stored) => Document.Decode(stored, Decode, stored.Version, maximum: Version, minimum: Version);
 
     internal Fin<Unit> Writable(ArchivableDictionary target)
         => target.Find<ArchivableDictionary>(Name).Bind(held => held.Filter(stored => stored.Version > Version)
@@ -96,7 +95,7 @@ internal sealed class DictionaryInterpreter(IO<Instant> now, CommonObject owner,
     }
 
     private Fin<ArchivableDictionary> Writable
-        => attachment.Match<Fin<ArchivableDictionary>>(
+        => attachment.Match(
             Some: data => owner.UserData.Find(data.GetType()) switch {
                 AttachedDocuments held => held.Documents,
                 null when !_transferred.Value && owner.UserData.Add(data) => ignore(_transferred.Swap(static _ => true)).Return(data.Documents),
@@ -218,8 +217,7 @@ public static class ArchivableDictionaries {
     }
 
     extension(Option<ArchivableDictionary> parent) {
-        internal Fin<Option<ArchivableDictionary>> Nested(string key)
-            => parent.Match(Some: held => held.Find<ArchivableDictionary>(key), None: static () => Option<ArchivableDictionary>.None);
+        internal Fin<Option<ArchivableDictionary>> Nested(string key) => parent.Match(Some: held => held.Find<ArchivableDictionary>(key), None: static () => Option<ArchivableDictionary>.None);
     }
 
     extension(ArchivableDictionary dictionary) {

@@ -24,7 +24,7 @@ public sealed class CommitsTests {
                 from ended in Calls.Accepted(() => doc.EndUndoRecord(begun))
                 let name = Assert.Single(doc.GetUndoRecords()).Description
                 let ids = new[] { first, middle.Value, last }
-                let present = ids.Select(id => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Id).ToArray()
+                let present = ids.Select(id => Assert.IsType<PointObject>(doc.Objects.FindId(id)).Id).ToArray()
                 from undone in Calls.Accepted(doc.Undo)
                 select (begun, middle.Recording, name, open, present, ids.Where(id => doc.Objects.FindId(id) is not null).ToArray())));
 
@@ -37,19 +37,21 @@ public sealed class CommitsTests {
     [Fact]
     public async Task AFailedJoinedEditLeavesRollbackToTheOuterOwner() {
         Error failure = Error.New(nameof(AFailedJoinedEditLeavesRollbackToTheOuterOwner));
-        (uint record, uint current, Fin<Committed<Unit>> result, int pending, int remaining) =
+        (uint record, uint current, Fin<Committed<Unit>> result, Guid pending, RhinoObject? remaining) =
             await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from record in IO.lift(() => doc.BeginUndoRecord("Survey"))
                 from attempt in Commits.Commit(doc, "Add mark", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
                     .Bind(_ => IO.fail<Unit>(failure))).Try().Run().As()
                 let current = doc.CurrentUndoRecordSerialNumber
-                let pending = doc.Objects.Count
+                let pending = Assert.Single(doc.Objects).Id
                 from ended in Calls.Accepted(() => doc.EndUndoRecord(record))
-                from undone in Calls.Accepted(doc.Undo)
-                select (record, current, attempt, pending, doc.Objects.Count)));
+                from undone in UndoRecords.Undo(doc)
+                select (record, current, attempt, pending, doc.Objects.FindId(pending))));
 
         Assert.Same(failure, result.RequireFailure());
-        Assert.Equal((record, 1, 0), (current, pending, remaining));
+        Assert.Equal(record, current);
+        Assert.NotEqual(Guid.Empty, pending);
+        Assert.Null(remaining);
     }
 
     [Fact]

@@ -53,8 +53,7 @@ public closed record SnapshotEdit {
 }
 
 public sealed record SnapshotState(StateName Name, Option<Seq<Guid>> Clients = default) : NamedState(Snapshots.Table, Name) {
-    protected internal override IO<NamedWrite> Save(RhinoDoc doc)
-        => IO.lift(() => SnapshotName.Validated(Name)).Bind(name => Snapshots.Saved(doc, name, Clients)).Map(static _ => NamedWrite.Undoable);
+    protected internal override IO<NamedWrite> Save(RhinoDoc doc) => IO.lift(() => SnapshotName.Validated(Name)).Bind(name => Snapshots.Saved(doc, name, Clients)).Map(static _ => NamedWrite.Undoable);
 }
 
 public sealed record SnapshotRestore(StateName Name, Option<Seq<Guid>> Clients = default) : NamedRestore(Snapshots.Table, Name) {
@@ -88,8 +87,7 @@ public sealed unsafe class Snapshots : NamedTable {
 
     protected internal override bool ImportBatches => false;
 
-    public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
-        => IO.lift(() => Conversions.Rows(doc.Snapshots.Names).Map(static name => new NamedEntry(Table, name, None)).Strict()).OnMainThread;
+    public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc) => IO.lift(() => Conversions.Rows(doc.Snapshots.Names).Map(static name => new NamedEntry(Table, name, None)).Strict()).OnMainThread;
 
     public override IO<Seq<NamedEntry>> Entries(File3dm file)
         => IO.lift(() => Conversions.Rows(file.AllNamedSnapshots).Map(static snapshot => new NamedEntry(Table, snapshot.Name, Conversions.Present(snapshot.Id))).Strict());
@@ -105,8 +103,7 @@ public sealed unsafe class Snapshots : NamedTable {
                     .Flatten()))
             .Map(static _ => NamedWrite.Undoable);
 
-    protected internal override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name)
-        => IO.lift(() => Filed(file, entry.Name).Map(snapshot => snapshot.Name = name)).Map(unit);
+    protected internal override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name) => IO.lift(() => Filed(file, entry.Name).Map(snapshot => snapshot.Name = name)).Map(unit);
 
     protected internal override IO<NamedWrite> Delete(RhinoDoc doc, NamedEntry entry)
         => IO.lift(() => SnapshotName.Validated(entry.Name)).Bind(name => Deleted(doc, name)).Map(static _ => NamedWrite.Undoable);
@@ -163,7 +160,7 @@ public sealed unsafe class Snapshots : NamedTable {
     public static IO<Unit> Edit(TableSource source, SnapshotName name, SnapshotEdit edit)
         => (source, edit) switch {
             (File3dm file, SnapshotEdit.Texts texts) => ValidateTexts(texts.Values)
-                >> IO.lift(() => NonEmpty(texts).Bind(_ => Filed(file, name)))
+                >> IO.lift(() => Filed(file, name))
                 .Bind(snapshot => UserText.Write(snapshot, texts.Replaces
                     ? UserText.Replacing(UserText.Of(snapshot.GetUserStrings()), Retained(texts.Values))
                     : texts.Values))
@@ -203,17 +200,13 @@ public sealed unsafe class Snapshots : NamedTable {
     private static IO<Unit> ValidateTexts(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> values)
         => IO.lift(() => Calls.Each(values.ToSeq(), static (row, index) => Fault.Unless(
             !string.IsNullOrEmpty(row.Key) && !row.Key.Contains('\0', StringComparison.Ordinal)
-            && row.Value.ForAll(static value => !value.Contains('\0', StringComparison.Ordinal)), RhinoReason.Unqualified, row.Key, index))).Map(unit);
-
-    private static Fin<Unit> NonEmpty(SnapshotEdit.Texts edit)
-        => Fault.Unless(edit.Values.ToSeq().ForAll(static row => row.Value.ForAll(static value => value.Length > 0)), RhinoReason.Unsupported, edit);
+            && row.Value.ForAll(static value => value.Length > 0 && !value.Contains('\0', StringComparison.Ordinal)), RhinoReason.Unqualified, row.Key, index))).Map(unit);
 
     private static HashMap<EqStringOrdinalIgnoreCase, string, string> Retained(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> values)
         => toHashMap<EqStringOrdinalIgnoreCase, string, string>(values.ToSeq().Choose(static row => row.Value.Map(value => (row.Key, value))));
 
     private static IO<Unit> Scripted(RhinoDoc doc, SnapshotName name, SnapshotEdit.Texts edit)
-        => from supported in IO.lift(() => NonEmpty(edit))
-           from open in IO.lift(() => Calls.Scripted(doc))
+        => from open in IO.lift(() => Calls.Scripted(doc))
            from present in IO.lift(() => Present(Conversions.Rows(open.Snapshots.Names), name))
            from changes in edit.Replaces
                ? Stored(open, name).Map(held => UserText.Replacing(held, Retained(edit.Values)).ToSeq()
@@ -244,7 +237,7 @@ public sealed unsafe class Snapshots : NamedTable {
             (int Offset, Seq<rhino_text_pair> Pairs) packed = texts.Fold((Offset: 0, Pairs: Seq<rhino_text_pair>()), (held, row) => {
                 int start = held.Offset + row.Key.Length;
                 (int next, rhino_text value) = row.Value.Match(
-                    Some: text => (start + text.Length, new rhino_text { units = buffer.units + (text.Length is 0 ? held.Offset : start), count = (nuint)text.Length }),
+                    Some: text => (start + text.Length, new rhino_text { units = buffer.units + start, count = (nuint)text.Length }),
                     None: () => (start, default(rhino_text)));
                 return (next, held.Pairs.Add(new rhino_text_pair {
                     key = new rhino_text { units = buffer.units + held.Offset, count = (nuint)row.Key.Length },

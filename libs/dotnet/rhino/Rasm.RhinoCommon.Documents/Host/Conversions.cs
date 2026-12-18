@@ -13,6 +13,12 @@ public interface IDefined<TDefinition> {
     public static abstract TDefinition Definition { get; }
 }
 
+public enum HostSetting {
+    Kept,
+    Enabled,
+    Disabled,
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Conversions {
@@ -87,7 +93,8 @@ public static class Conversions {
     public static Option<NodaTime.LocalDateTime> Present(DateTime? value) => Optional(value).Bind(Present);
 
     public static Fin<int> Whole(NodaTime.Duration span, NodaTime.Duration step)
-        => step > NodaTime.Duration.Zero && Int128.DivRem(span.ToInt128Nanoseconds(), step.ToInt128Nanoseconds()) is var (count, remainder) && remainder == 0 && count >= 0 && count <= int.MaxValue
+        => step > NodaTime.Duration.Zero
+            && Int128.DivRem(span.ToInt128Nanoseconds(), step.ToInt128Nanoseconds()) is var (count, remainder) && remainder == 0 && count >= 0 && count <= int.MaxValue
             ? (int)count
             : Fault.Of(RhinoReason.OutOfRange, (span, step));
 
@@ -119,6 +126,17 @@ public static class Conversions {
 
     public static Fin<T> Known<T>(T value) where T : struct, Enum => Enum.IsDefined(value) ? value : Fault.Of(RhinoReason.Unsupported, value);
 
+    // --- [SETTINGS]
+
+    extension(HostSetting setting) {
+        public Fin<T> Apply<T>(T kept, Func<bool, T> set)
+            => Known(setting).Map(known => known switch {
+                HostSetting.Kept => kept,
+                HostSetting.Enabled => set(true),
+                HostSetting.Disabled => set(false),
+            });
+    }
+
     public static Fin<Guid> Identified(ICustomAttributeProvider owner)
         => owner.GetCustomAttributes(typeof(GuidAttribute), inherit: false) switch {
             [GuidAttribute declared] => parseGuid(declared.Value).ToFin(Fault.Of(RhinoReason.Invalid, owner)),
@@ -127,10 +145,12 @@ public static class Conversions {
 
     // --- [VALUES]
 
-    public static Fin<T> Required<T>(T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
+    public static Fin<T> Required<T>(
+        T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
         => Required(Optional(value), index, subject, member, line);
 
-    public static Fin<T> Required<T>(T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : struct
+    public static Fin<T> Required<T>(
+        T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : struct
         => Required(Optional(value), index, subject, member, line);
 
     public static Fin<T> Required<T>(Option<T> value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
@@ -139,6 +159,5 @@ public static class Conversions {
     public static Fin<Unit> Unreported(string? report, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => string.IsNullOrEmpty(report) ? unit : Fault.Of(RhinoReason.Declined, (member, line), inner: Error.New(report));
 
-    public static bool Same<T>(T held, T wanted)
-        => (held, wanted) switch { (Color left, Color right) => left.ToArgb() == right.ToArgb(), _ => EqualityComparer<T>.Default.Equals(held, wanted) };
+    public static bool Same<T>(T held, T wanted) => (held, wanted) switch { (Color left, Color right) => left.ToArgb() == right.ToArgb(), _ => EqualityComparer<T>.Default.Equals(held, wanted) };
 }

@@ -21,8 +21,8 @@ public sealed class WorksessionsTests(Fixtures fixtures) {
         Assert.True(original.Write(path));
 
         Error refusal = Error.New(nameof(ARefusedEditCannotPublishAPartlyClearedWorksession));
-        Error failure = await Worksessions.Edit(path, session => IO.lift(() => session.ClearModels())
-            .Bind(_ => IO.fail<Unit>(refusal))).RequireFailureAsync();
+        Error failure = await Worksessions.Edit(path, session => IO.lift(session.ClearModels)
+            >> IO.lift(() => Assert.Equal(0, session.ModelCount)) >> IO.fail<Unit>(refusal)).RequireFailureAsync();
 
         Assert.Same(refusal, failure);
         using WorksessionFile reopened = Assert.IsType<WorksessionFile>(WorksessionFile.Read(path));

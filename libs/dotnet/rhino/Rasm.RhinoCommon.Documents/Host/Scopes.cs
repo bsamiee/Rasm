@@ -78,6 +78,8 @@ public static class Scopes {
              select new Owned<T>(value, scope, parent.Resources)).BracketFail(),
             static held => IO.lift(held.Scope.Dispose)));
 
+    internal static IO<T> Attached<T>(IO<T> body) => IO.env.Bind(parent => body.Bind(value => IO.lift(scope => parent.Resources.Acquire(scope).Return(value))).BracketFail());
+
     public static IO<ForkIO<T>> Forked<T>(IO<T> body)
         => IO.env.Bind(parent => Owned(Acquired(Transfer(
                 () => EnvIO.New(token: parent.Token),
@@ -112,7 +114,8 @@ public static class Scopes {
         => Transfer(IO.lift(() => Conversions.Required(make(), member: member, line: line)), to);
 
     public static IO<TOut> Transfer<T, TOut>(IO<T> make, Func<T, IO<TOut>> to) where T : class, IDisposable
-        => make.Bind(held => to(held).BracketFail() | @catch(error => IO.lift(() => Calls.Disposed(Seq(held))) >> IO.fail<TOut>(error)));
+        => IO.env.Bind(parent => use(make.Scoped(Some(parent)), static held => IO.lift(() => Calls.Disposed(Seq(held))))
+            .Bind(held => Attached(to(held)).Scoped(Some(parent))).BracketFail());
 
     public static IO<Seq<T>> Transfer<T>(Seq<IO<T>> values) where T : IDisposable => Transferred(values, static value => Seq(value));
 
@@ -132,8 +135,7 @@ public static class Scopes {
 
     public static IO<Unit> Clear<T>(Ref<Option<Owned<T>>> slot) => slot.Exchange(static _ => None).Bind(Release).Uninterrupted;
 
-    public static IO<Unit> Clear<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key)
-        => slots.Exchange(held => held.Remove(key)).Map(held => held.Find(key)).Bind(Release).Uninterrupted;
+    public static IO<Unit> Clear<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key) => slots.Exchange(held => held.Remove(key)).Map(held => held.Find(key)).Bind(Release).Uninterrupted;
 
     private static IO<T> Replaced<T>(IO<T> body, Func<Owned<T>, IO<Option<Owned<T>>>> exchange)
         => IO.env.Bind(environment =>

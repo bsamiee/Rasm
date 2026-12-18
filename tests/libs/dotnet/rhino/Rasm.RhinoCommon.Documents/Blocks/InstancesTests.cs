@@ -2,7 +2,6 @@ using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents.Tests.Annotation;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -13,8 +12,9 @@ namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-[Collection<FieldEvaluation>]
+[Collection(typeof(PythonEngine))]
 public sealed class InstancesTests(Fixtures fixtures) {
+
     // --- [PLACEMENT]
 
     [Fact]

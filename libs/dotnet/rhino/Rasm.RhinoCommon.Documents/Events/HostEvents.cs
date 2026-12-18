@@ -28,14 +28,15 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
     static HostEvent<TArgs> Monoid<HostEvent<TArgs>>.Empty => HostEvent.Empty<TArgs>();
 
     public HostEvent<TArgs> Combine(HostEvent<TArgs> other)
-        => new(string.Join(" | ", Seq(Label, other.Label).Filter(static label => label.Length > 0)), deliver => Subscribe(deliver).Bind(_ => other.Subscribe(deliver)));
+        => new(string.Join(" | ", Seq(Label, other.Label).Filter(static label => label.Length > 0)),
+            deliver => Scopes.Attached(Subscribe(deliver).Bind(_ => other.Subscribe(deliver))));
 
     public static HostEvent<TArgs> operator +(HostEvent<TArgs> left, HostEvent<TArgs> right) => left.Combine(right);
 
     // --- [REACTIONS]
 
     public IO<Unit> Within(Func<TArgs, IO<Unit>> react, Delivery delivery = Delivery.Raised)
-        => Scopes.Acquired(atomIO(value: true), static live => live.SwapIO(static _ => false).Map(unit))
+        => Scopes.Attached(Scopes.Acquired(atomIO(value: true), static live => live.SwapIO(static _ => false).Map(unit))
             .Bind(live => Subscribe(args => {
                 IO<Unit> reaction = live.ValueIO.Bind(active => active ? react(args) : unitIO);
                 IO<Unit> run = IO.lift(() => ignore(Session.Run(reaction, Label)));
@@ -44,13 +45,13 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
                     Delivery.Raised or Delivery.Posted => MainLoop.Post(run),
                     Delivery.Started => MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(reaction, Label)))),
                 }).Run());
-            }));
+            })));
 
     // --- [FILTERS]
 
     public HostEvent<TOut> Choose<TOut>(Func<TArgs, Option<TOut>> pick) => new(Label, deliver => Subscribe(args => pick(args).Iter(deliver)));
 
-    public HostEvent<Unit> Signal => Choose(static _ => Some(unit));
+    public HostEvent<Unit> Signal() => Choose(static _ => Some(unit));
 
     public HostEvent<TArgs> Distinct<TKey, TMark>(Func<TArgs, TKey> key, Func<TArgs, TMark> mark) where TKey : notnull
         => new(Label, deliver => atomIO((Marks: HashMap<TKey, TMark>(), Fresh: false)).Bind(seen => Choose(args => {
@@ -61,18 +62,19 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
                 : (held.Marks.AddOrUpdate(id, next), true)).Fresh, args);
         }).Subscribe(deliver)));
 
-    public HostEvent<Seq<TArgs>> PerTurn
-        => new(Label, deliver => MainLoop.Gathered(Seq<TArgs>(), static (Seq<TArgs> rows, TArgs args) => rows.Add(args), rows => IO.lift(() => deliver(rows)))
-            .Bind(post => Subscribe(args => post(args).Run())));
+    public HostEvent<Seq<TArgs>> PerTurn()
+        => new(Label, deliver => Scopes.Attached(
+            MainLoop.Gathered(Seq<TArgs>(), static (Seq<TArgs> rows, TArgs args) => rows.Add(args), rows => IO.lift(() => deliver(rows)))
+                .Bind(post => Subscribe(args => post(args).Run()))));
 
     // --- [PROJECTIONS]
 
     public DocumentEvent<TArgs> Documented(Func<TArgs, Option<uint>> document) => new(Label, Subscribe, document);
 
     public Source<TArgs> Feed
-        => new(SourceT.liftIO<IO, Channel<TArgs>>(
+        => new(SourceT.liftIO<IO, Channel<TArgs>>(Scopes.Attached(
                 Scopes.Acquired(IO.lift(static () => Channel.CreateUnbounded<TArgs>()), static channel => IO.lift(() => ignore(channel.Writer.TryComplete())))
-                    .Bind(channel => Subscribe(args => ignore(channel.Writer.TryWrite(args))).Map(_ => channel)))
+                    .Bind(channel => Subscribe(args => ignore(channel.Writer.TryWrite(args))).Map(_ => channel))))
             .Bind(static channel => SourceT.lift<IO, TArgs>(channel)));
 }
 
@@ -83,11 +85,13 @@ public record DocumentEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> S
         return Choose(args => Conversions.Present(Document(args) == Some(serial), args)).Documented(_ => Some(serial));
     }
 
-    public HostEvent<uint> Marks => Choose(Document);
+    public HostEvent<uint> Marks() => Choose(Document);
 }
 
 public sealed record WatchedEvent<TArgs>(string Label, Func<HeadlessSources, Action<TArgs>, IO<Unit>> Watch, Func<TArgs, Option<uint>> Document)
     : DocumentEvent<TArgs>(Label, react => Watch(HeadlessSources.Application, react), Document) {
+    public Func<HeadlessSources, Action<TArgs>, IO<Unit>> Watch { get; } = Watch;
+
     public DocumentEvent<TArgs> WithHeadless(HeadlessSources sources = HeadlessSources.All) => new(Label, deliver => Watch(sources, deliver), Document);
 }
 

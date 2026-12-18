@@ -1,3 +1,4 @@
+using System.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -10,26 +11,29 @@ namespace Rasm.RhinoCommon.Documents.Tests.States;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class LayerStatesTests {
-    [Fact]
-    public async Task SavingTemporaryLayerEditsRestoresTheLiveLayerAndAColorOnlyRestoreLeavesItsLockAlone() {
+    [Theory]
+    [InlineData(RestoreLayerProperties.Color, KnownColor.Blue, false)]
+    [InlineData(RestoreLayerProperties.Locked, KnownColor.Red, true)]
+    public async Task SavingTemporaryLayerEditsRestoresTheLayerAndOnlyTheRequestedPropertyCanBeRecalled(
+        RestoreLayerProperties property, KnownColor expected, bool expectedLock) {
         StateName name = StateName.Validated("Coordination").ThrowIfFail();
-        LayerStateMask color = new(RestoreLayerProperties.Color, ModelProperties: true, ViewportProperties: false);
+        LayerStateMask mask = new(property, ModelProperties: true, ViewportProperties: false);
         (int prior, bool priorLock, int restored, bool locked) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from layer in use(static () => new Layer { Name = "Survey", Color = System.Drawing.Color.Red })
-            let index = doc.Layers.Add(layer)
+            from layer in use(static () => new Layer { Name = "Survey", Color = Color.Red })
+            from index in IO.lift(() => doc.Layers.Add(layer))
             let address = new ComponentRef<Layer>.ById(doc.Layers[index].Id)
             let state = new LayerState(name) {
                 Edits = [(address, [
-                    Step.Set<Layer, System.Drawing.Color>(static row => row.Color, static (row, value) => row.Color = value, System.Drawing.Color.Blue),
+                    Step.Set<Layer, Color>(static row => row.Color, static (row, value) => row.Color = value, Color.Blue),
                     Step.Set<Layer, bool>(static row => row.IsLocked, static (row, value) => row.IsLocked = value, value: true),
                 ])],
             }
             from saved in NamedStates.Apply(doc, [state])
             let before = (doc.Layers[index].Color, doc.Layers[index].IsLocked)
-            from applied in NamedStates.Apply(doc, [new LayerStateRestore(name, color)])
+            from applied in NamedStates.Apply(doc, [new LayerStateRestore(name, mask)])
             select (before.Color.ToArgb(), before.IsLocked, doc.Layers[index].Color.ToArgb(), doc.Layers[index].IsLocked)));
 
-        Assert.Equal((System.Drawing.Color.Red.ToArgb(), false), (prior, priorLock));
-        Assert.Equal((System.Drawing.Color.Blue.ToArgb(), false), (restored, locked));
+        Assert.Equal((Color.Red.ToArgb(), false), (prior, priorLock));
+        Assert.Equal((Color.FromKnownColor(expected).ToArgb(), expectedLock), (restored, locked));
     }
 }

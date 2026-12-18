@@ -75,7 +75,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         StoreCodec<int> codec = DictionaryCodec.Info<int>();
         Fin<Envelope<Stored<int>, Stored<EncodedBytes>>> result = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
-            from state in IO.lift(() => StateName.Validated(name))
+            from state in IO.lift(StateName.Validated(name))
             from snapshot in NamedStates.Apply(doc, [new SnapshotState(state, Some(Seq(client.Client)))])
             from changed in Commits.Commit(doc, nameof(SnapshotEdit.ClientData),
                 Snapshots.Edit(doc, name, new SnapshotEdit.ClientData(client.Client, chunk)), new Redraw.Silent())
@@ -98,7 +98,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         int[] revisions = [7, 11, 13];
         ReadOnlyMemory<byte> chunk = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
-            from state in IO.lift(() => StateName.Validated(name))
+            from state in IO.lift(StateName.Validated(name))
             from snapshot in NamedStates.Apply(doc, [new SnapshotState(state, Some(Seq(client.Client)))])
             from write in Commits.Commit(doc, "Revise", new SnapshotAddress(doc, name).Use(IO.pure(saved), store =>
                 store.Run(Document.Put(client.Client.ToString(), name, revisions, codec, schemaVersion: 258))), new Redraw.Silent())
@@ -118,16 +118,31 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     [InlineData(true)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
-    public async Task EmptyTextStaysApartFromDeletionAndOnlyAReplacementDropsOmittedKeys(bool replaces) {
+    public async Task OnlyAReplacementDropsOmittedKeysBesideAnExplicitDeletion(bool replaces) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         SnapshotName name = SnapshotName.Validated("S").ThrowIfFail();
-        SnapshotEdit.Texts edit = new(toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("")), ("B", Option<string>.None)]), replaces);
+        SnapshotEdit.Texts edit = new(toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("revised")), ("B", Option<string>.None)]), replaces);
         (Committed<Unit> _, HashMap<EqStringOrdinalIgnoreCase, string, string> texts) = await RhinoHost.RunAsync(TextsAfter(doc, name,
             Commits.Commit(doc, nameof(SnapshotEdit.Texts), Snapshots.Edit(doc, name, edit), new Redraw.Silent())));
 
-        Assert.Equal(Some(""), texts.Find("A"));
+        Assert.Equal(Some("revised"), texts.Find("A"));
         Assert.Equal(Option<string>.None, texts.Find("B"));
         Assert.Equal(replaces ? Option<string>.None : Some("omitted"), texts.Find("C"));
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
+    public async Task AnEmptyTextIsRefusedBeforeAnyKeyOfTheEditIsWritten() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        SnapshotName name = SnapshotName.Validated("S").ThrowIfFail();
+        SnapshotEdit.Texts edit = new(toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("revised")), ("B", Some(""))]));
+        (Fin<Unit> result, HashMap<EqStringOrdinalIgnoreCase, string, string> texts) = await RhinoHost.RunAsync(TextsAfter(doc, name,
+            Snapshots.Edit(doc, name, edit).Try().Run().As()));
+
+        Expect.FailedReason(result, RhinoReason.Unqualified);
+        Assert.Equal(Some("original"), texts.Find("A"));
+        Assert.Equal(Some("removed"), texts.Find("B"));
     }
 
     [Fact]
@@ -136,7 +151,22 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
     public async Task ALateInvalidKeyLeavesEveryEarlierTextOfTheBatchUnwritten() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         SnapshotName name = SnapshotName.Validated("S").ThrowIfFail();
-        (rhino_status status, HashMap<EqStringOrdinalIgnoreCase, string, string> texts) = await RhinoHost.RunAsync(TextsAfter(doc, name, IO.lift(() => Rejected(doc, name))));
+        IO<rhino_status> change = IO.lift(() => {
+            unsafe {
+                return Native.Sent(name, title => Native.Sent("A", key => {
+                    ReadOnlySpan<rhino_text_pair> rows = [new() { key = key, value = key }, default];
+                    fixed (rhino_text_pair* pairs = rows) {
+                        rhino_snapshot_change edit = new() {
+                            name = title,
+                            kind = rhino_snapshot_change_kind.texts,
+                            data = new rhino_snapshot_change_data { texts = new rhino_snapshot_texts { pairs = pairs, count = (nuint)rows.Length } },
+                        };
+                        return DocumentNative.rhino_snapshot_change_apply(doc.RuntimeSerialNumber, &edit);
+                    }
+                }));
+            }
+        });
+        (rhino_status status, HashMap<EqStringOrdinalIgnoreCase, string, string> texts) = await RhinoHost.RunAsync(TextsAfter(doc, name, change));
 
         Assert.Equal(rhino_status.invalid, status);
         Assert.Equal(Some("original"), texts.Find("A"));
@@ -146,24 +176,12 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
 
     private static IO<(T Result, HashMap<EqStringOrdinalIgnoreCase, string, string> Texts)> TextsAfter<T>(RhinoDoc doc, SnapshotName name, IO<T> change)
         => RhinoHost.Native(
-            from state in IO.lift(() => StateName.Validated(name))
+            from state in IO.lift(StateName.Validated(name))
             from saved in NamedStates.Apply(doc, [new SnapshotState(state)])
             from seeded in Commits.Commit(doc, nameof(SnapshotEdit.Texts), Snapshots.Edit(doc, name, new SnapshotEdit.Texts(
                 toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>([("A", Some("original")), ("B", Some("removed")), ("C", Some("omitted"))]))), new Redraw.Silent())
             from result in change
             from facts in Snapshots.Read(doc)
             select (result, Assert.Single(facts, row => row.Name == name).Text));
-
-    private static unsafe rhino_status Rejected(RhinoDoc doc, SnapshotName name)
-        => Native.Sent(name, title => Native.Sent("A", key => Native.Pinned<rhino_text_pair, rhino_status>(
-            new rhino_text_pair[] { new() { key = key, value = key with { count = 0 } }, default },
-            pairs => {
-                rhino_snapshot_change change = new() {
-                    name = title,
-                    kind = rhino_snapshot_change_kind.texts,
-                    data = new rhino_snapshot_change_data { texts = new rhino_snapshot_texts { pairs = pairs, count = 2 } },
-                };
-                return DocumentNative.rhino_snapshot_change_apply(doc.RuntimeSerialNumber, &change);
-            })));
 #endif
 }

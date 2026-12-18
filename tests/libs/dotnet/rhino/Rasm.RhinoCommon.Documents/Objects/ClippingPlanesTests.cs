@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 using Xunit;
 
@@ -15,8 +16,8 @@ public sealed class ClippingPlanesTests(Fixtures fixtures) {
     public async Task DetachingAHiddenPlaneFromOneViewportLeavesItsOtherViewportAndDepthIntact() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync((
-            from first in IO.lift(() => doc.Views.ActiveView.MainViewport.Id)
-            from extra in RhinoHost.View(doc, nameof(ClippingPlanesTests), Rhino.Display.DefinedViewportProjection.Top, new(320, 240))
+            from first in IO.lift(() => Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false).MainViewport.Id)
+            from extra in RhinoHost.View(doc, nameof(ClippingPlanesTests), DefinedViewportProjection.Top, new(320, 240))
             let second = extra.MainViewport.Id
             from id in ClippingPlanes.Add(doc, Plane.WorldXY, [ClippingPlanes.Viewports([first, second]), ClippingPlanes.SetDepth(Some(3d))])
             from hidden in Calls.Accepted(() => doc.Objects.Hide(id, ignoreLayerMode: true))

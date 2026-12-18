@@ -20,7 +20,7 @@ public sealed class HiddenLineObjectsTests {
             from attributes in use(doc.CreateDefaultAttributes)
             from ids in HiddenLineObjects.Draw(doc, [(first, tangent), (second, duplicate), (second, cut)],
                 LineGroup.Group050, Transform.Translation(5, 7, 11), attributes)
-            select ids.Map(id => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes.PlotWeight).ToArray()));
+            select ids.Map(id => Assert.IsType<CurveObject>(doc.Objects.FindId(id)).Attributes.PlotWeight).ToArray()));
 
         Assert.Equal([0.25d, 1d], weights);
     }

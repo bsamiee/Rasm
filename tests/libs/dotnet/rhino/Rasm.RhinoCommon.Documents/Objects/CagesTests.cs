@@ -30,7 +30,7 @@ public sealed class CagesTests(Fixtures fixtures) {
     // --- [ROLLBACK]
 
     [Fact]
-    public async Task RefusingTheSecondCaptiveRollsBackTheFirstAndLeavesTheEarlierUndoIntact() {
+    public async Task ARefusedCaptureRemovesTheControlAndLeavesBothTargetsAndTheirUndoIntact() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from solid in use(static () => Brep.CreateFromBox(new BoundingBox(-1, -1, -1, 1, 1, 1)))
@@ -43,7 +43,9 @@ public sealed class CagesTests(Fixtures fixtures) {
             from attempt in Commits.Commit(doc, "Capture both",
                 Cages.Set(doc, control, new CagePlace.Control()).Bind(id => Cages.Edit(doc, id, objects, CaptiveChange.Capture)), new Redraw.Silent()).Try().Run().As()
             from unchanged in IO.lift(() => {
-                Expect.FailedReason(attempt, RhinoReason.Declined);
+                (CaptiveChange change, Guid _, Seq<Guid> targets) =
+                    Assert.IsType<(CaptiveChange, Guid, Seq<Guid>)>(Expect.FailedReason(attempt, RhinoReason.Declined).Subject);
+                Assert.Equal((CaptiveChange.Capture, objects), (change, targets));
                 Assert.Equal(toHashSet(objects), toHashSet(doc.Objects.GetObjectList(ObjectType.AnyObject).Select(static item => item.Id)));
             })
             from record in IO.lift(() => Assert.Equal(Assert.IsType<Recording.Own>(prior.Recording).SerialNumber, Assert.Single(doc.GetUndoRecords()).SerialNumber))

@@ -226,11 +226,11 @@ public static unsafe class DocumentEvents {
             (Conversions.Rows(args.Objects) + Conversions.Rows(args.GripOwners)).Choose(static item => Conversions.Serial(item.Document)).Head);
 
     public static DocumentEvent<TransformedObjects> ObjectsTransformed { get; } = new(nameof(ObjectsTransformed),
-        static deliver => IO.lift(static () => new ConcurrentDictionary<uint, TransformedObjects>())
-            .Bind(pending => (ObjectsTransforming.Subscribe(args => pending[args.TransformEventId] = TransformedObjects.Of(args))
+        static deliver => Scopes.Attached(IO.lift(static () => new ConcurrentDictionary<uint, TransformedObjects>())
+            .Bind(pending => ObjectsTransforming.Subscribe(args => pending[args.TransformEventId] = TransformedObjects.Of(args))
                 >> HostEvent.Of<RhinoAfterTransformObjectsEventArgs>(static h => RhinoDoc.AfterTransformObjects += h, static h => RhinoDoc.AfterTransformObjects -= h)
                     .Choose(after => pending.TryRemove(after.TransformEventId, out TransformedObjects? moved) ? Some(moved) : Option<TransformedObjects>.None)
-                    .Subscribe(deliver)).BracketFail()),
+                    .Subscribe(deliver))),
         static moved => moved.Document);
 
     public static DocumentEvent<RhinoModifyObjectAttributesEventArgs> AttributesChanged { get; } =
@@ -324,7 +324,7 @@ public static unsafe class DocumentEvents {
     public static IO<DocumentMark> Since(RhinoDoc doc)
         => (from opened in Stamp(doc)
             from marks in atomIO((Baseline: opened, Current: opened, Changes: DocumentChanges.Empty))
-            from watched in Scopes.Owned(Touches(doc).PerTurn.Within(batch =>
+            from watched in Scopes.Owned(Touches(doc).PerTurn().Within(batch =>
                 from present in marks.ValueIO
                 let rescan = batch.Exists(static ids => ids.IsEmpty)
                 let touched = batch.Flatten().Distinct().Strict()
@@ -360,9 +360,9 @@ public static unsafe class DocumentEvents {
             + DecalsChanged.WithHeadless().In(doc).Choose(static args => Some(Touched(args.Owner, args.Owner.Id)))
             + ObjectMappingChanged.WithHeadless().In(doc).Choose(static args => Some(args.Owner.Map(static owner => Touched(owner, owner.Id)).IfNone([])))
             + RenderMeshesChanged.WithHeadless().In(doc).Choose(static args => Some(args.Owner.Map(static owner => Touched(owner, owner.Id)).IfNone([])));
-        HostEvent<Unit> global = LayersChanged.In(doc).Signal + MaterialsChanged.In(doc).Signal + BlocksChanged.In(doc).Signal
-            + LightsChanged.In(doc).Signal + ContentsChanged.In(doc).Signal + PropertiesChanged.In(doc).Signal + MappingChanged.In(doc).Signal
-            + UndoRedone.In(doc).Signal + WorksessionChanged.In(doc).Signal
+        HostEvent<Unit> global = LayersChanged.In(doc).Signal() + MaterialsChanged.In(doc).Signal() + BlocksChanged.In(doc).Signal()
+            + LightsChanged.In(doc).Signal() + ContentsChanged.In(doc).Signal() + PropertiesChanged.In(doc).Signal() + MappingChanged.In(doc).Signal()
+            + UndoRedone.In(doc).Signal() + WorksessionChanged.In(doc).Signal()
             + RenderProperty(doc, static h => Sun.Changed += h, static h => Sun.Changed -= h)
             + RenderProperty(doc, static h => Skylight.Changed += h, static h => Skylight.Changed -= h)
             + RenderProperty(doc, static h => GroundPlane.Changed += h, static h => GroundPlane.Changed -= h)
@@ -480,25 +480,27 @@ public static unsafe class DocumentEvents {
     // --- [FOLLOWING]
 
     public static IO<Unit> Each(Func<RhinoDoc, IO<Unit>> follow, HeadlessSources headless = HeadlessSources.Application)
-        => (from scope in IO.env
+        => Scopes.Attached(
+            from scope in IO.env
             from follows in IO.lift(static () => Ref(HashMap<uint, Owned<Unit>>()))
             let followed = fun((uint serial) => Scopes.Replace(follows, serial,
                 IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(serial), subject: serial)).Bind(follow)).Scoped(scope))
             from post in MainLoop.Mailbox<uint, IO<Unit>>(static changes => Calls.Each(toSeq(changes.Values)).Map(unit))
-            from arrived in (Created.WithHeadless(headless).Marks
+            from arrived in (Created.WithHeadless(headless).Marks()
                     + Opened.WithHeadless(headless).Choose(static args => !args.Merge && !args.Reference ? DocumentSerial(args) : None))
                 .Within(serial => post(serial, followed(serial)))
-            from closed in Closing.WithHeadless(headless).Marks.Within(serial => post(serial, Scopes.Clear(follows, serial).Scoped(scope)))
+            from closed in Closing.WithHeadless(headless).Marks().Within(serial => post(serial, Scopes.Clear(follows, serial).Scoped(scope)))
             from present in IO.lift(() => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: headless.HasFlag(HeadlessSources.Documents))))
             from started in Calls.Each(present.Map(doc => followed(doc.RuntimeSerialNumber)))
-            select unit).BracketFail().OnMainThread;
+            select unit).OnMainThread;
 
     // --- [SOURCES]
 
     private static WatchedEvent<TArgs> Watched<TArgs>(string label, Func<EventWatcher, HostEvent<TArgs>> watch, Func<TArgs, Option<uint>> document)
         => new(label, (sources, deliver) => when(
                 IO.lift(() => !RhinoApp.IsRunningHeadless || sources.HasFlag(HeadlessSources.Application)),
-                use(() => new EventWatcher(includeHeadlessDocuments: sources.HasFlag(HeadlessSources.Documents))).Bind(watcher => watch(watcher).Subscribe(deliver))).As(),
+                Scopes.Attached(use(() => new EventWatcher(includeHeadlessDocuments: sources.HasFlag(HeadlessSources.Documents)))
+                    .Bind(watcher => watch(watcher).Subscribe(deliver)))).As(),
             document);
 
     private static Option<uint> DocumentSerial(DocumentEventArgs args) => Conversions.Present(args.DocumentSerialNumber);

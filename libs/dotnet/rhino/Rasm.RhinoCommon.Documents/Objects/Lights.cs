@@ -31,8 +31,7 @@ public sealed partial class ColorFilter {
     public Unicolour Light => Lights.Peaked(new Unicolour(ColourSpace.RgbLinear, Red, Green, Blue));
 
     [MethodShape]
-    public static Fin<ColorFilter> Validated(double red, double green, double blue)
-        => TryCreate(red, green, blue, out ColorFilter? filter, out Fault<RhinoReason>? fault) ? filter : fault;
+    public static Fin<ColorFilter> Validated(double red, double green, double blue) => TryCreate(red, green, blue, out ColorFilter? filter, out Fault<RhinoReason>? fault) ? filter : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref double red, ref double green, ref double blue)
         => validationError = double.Min(red, double.Min(green, blue)) >= 0d && double.Max(red, double.Max(green, blue)) is > 0d and < double.PositiveInfinity

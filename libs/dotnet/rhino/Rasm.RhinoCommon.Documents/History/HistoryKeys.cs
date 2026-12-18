@@ -26,8 +26,7 @@ public sealed class HistoryKey<T> where T : notnull {
     private readonly Func<int, RhinoDoc, HistoryRecord, T, IO<Unit>> _write;
     private readonly Func<int, ReplayHistoryData, IO<T>> _read;
 
-    internal HistoryKey(int slots, Func<int, RhinoDoc, HistoryRecord, T, IO<Unit>> write, Func<int, ReplayHistoryData, IO<T>> read)
-        => (_slots, _write, _read) = (slots, write, read);
+    internal HistoryKey(int slots, Func<int, RhinoDoc, HistoryRecord, T, IO<Unit>> write, Func<int, ReplayHistoryData, IO<T>> read) => (_slots, _write, _read) = (slots, write, read);
 
     // --- [RECORDS]
 
@@ -189,7 +188,7 @@ public static unsafe class HistoryKey {
 
     private static HistoryKey<Seq<T>> ArrayKey<TRow, T>(
         rhino_history_value_kind kind, Func<HistoryRecord, Func<int, IEnumerable<T>, bool>> write, Func<TRow, T> read) where TRow : unmanaged
-        => Many<TRow, T>(kind, (slot, _, record, values) => IO.lift(() => Fault.Unless(write(record)(slot, values), RhinoReason.Declined, kind, slot)), read);
+        => Many(kind, (slot, _, record, values) => IO.lift(() => Fault.Unless(write(record)(slot, values), RhinoReason.Declined, kind, slot)), read);
 
     private static HistoryKey<Seq<T>> Many<TRow, T>(
         rhino_history_value_kind kind, Func<int, RhinoDoc, HistoryRecord, Seq<T>, IO<Unit>> write, Func<TRow, T> read) where TRow : unmanaged

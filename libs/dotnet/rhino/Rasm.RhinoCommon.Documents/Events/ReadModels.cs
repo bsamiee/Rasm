@@ -19,9 +19,9 @@ public sealed record ReadModel<TState>(HostEvent<uint> Marks, Func<RhinoDoc, IO<
             from shown in live.Show(IO.lift(() => Read(doc)).Flatten().OnMainThread, triggers)
             select live).OnMainThread;
 
-    public HostEvent<Transition<TState>> Changed(RhinoDoc doc) => new(Marks.Label, deliver => In(doc).Bind(live => live.Changed.Subscribe(deliver)));
+    public HostEvent<Transition<TState>> Changed(RhinoDoc doc) => new(Marks.Label, deliver => Scopes.Attached(In(doc).Bind(live => live.Changed.Subscribe(deliver))));
 
-    public StateReading<TState> State(RhinoDoc doc) => new(In(doc).Map(static live => live.Value).Bracket(), Changed(doc).Signal.Feed);
+    public StateReading<TState> State(RhinoDoc doc) => new(In(doc).Map(static live => live.Value).Bracket(), Changed(doc).Signal().Feed);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -44,18 +44,17 @@ public sealed class LiveModel<TState> where TState : notnull {
     // --- [VISIBILITY]
 
     internal IO<Unit> Show(IO<TState> read, HostEvent<Unit> marks)
-        => (from shown in Scopes.Acquired(
+        => Scopes.Attached(Scopes.Acquired(
                 IO.lift(() => _watch.Value.Scope).Bind(scope => scope.Map(IO.pure).IfNone(() =>
                     Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), fresh =>
                         marks.Choose(_ => Some(_reading.Swap(static held => held with { Mark = held.Mark + 1, Stale = true, Change = None }).Mark))
-                            .PerTurn.Within(_ => Refresh(read)).Scoped(Some(fresh)).Map(_ => fresh))))
+                            .PerTurn().Within(_ => Refresh(read)).Scoped(Some(fresh)).Map(_ => fresh))))
                     .Bind(scope => _watch.SwapIO(held => (held.Readers + 1, Some(scope)))).OnMainThread,
                 reader => _watch.SwapIO(static held => held.Readers is 1 ? (0, None) : (held.Readers - 1, held.Scope))
                     .Bind(held => when(held.Readers is 0,
                         _reading.SwapIO(static reading => reading with { Mark = reading.Mark + 1, Stale = true, Change = None }).Map(unit)
                             >> IO.lift(() => reader.Scope.Iter(static scope => scope.Dispose()))).As()).OnMainThread)
-            from refreshed in Refresh(read).RepeatUntil(_ => _reading.Value.Current.IsSome)
-            select unit).BracketFail();
+            .Bind(_ => Refresh(read).RepeatUntil(_ => _reading.Value.Current.IsSome)));
 
     private IO<Unit> Refresh(IO<TState> read)
         => _reading.ValueIO.Bind(held => when(held.Stale, read.Bind(next => _reading.SwapIO(current =>

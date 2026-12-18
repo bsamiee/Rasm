@@ -16,14 +16,14 @@ public sealed class GroupsTests {
                 let shared = doc.Objects.AddPoint(new Point3d(1, 0, 0))
                 let added = doc.Objects.AddPoint(new Point3d(2, 0, 0))
                 let frame = doc.Groups.Add("Frame", [first, shared])
-                let other = doc.Groups.Add("Survey", [shared])
+                let survey = doc.Groups.Add("Survey", [shared])
                 from locked in Calls.Accepted(() => doc.Objects.Lock(shared, ignoreLayerMode: true))
                 let spec = new GroupSpec("Frame", new ObjectTarget.Ids([added, first]))
                 from changes in Groups.Reconcile(doc, [spec])
                 from observed in IO.lift(() => {
                     Assert.Equal(toHashSet(Seq(first, added)), toHashSet(doc.Groups.GroupMembers(frame).Select(static obj => obj.Id)));
-                    Assert.Equal(shared, Assert.Single(doc.Groups.GroupMembers(other)).Id);
-                    Assert.True(Assert.IsType<RhinoObject>(doc.Objects.FindId(shared), exactMatch: false).IsLocked);
+                    Assert.Equal(shared, Assert.Single(doc.Groups.GroupMembers(survey)).Id);
+                    Assert.True(Assert.IsType<PointObject>(doc.Objects.FindId(shared)).IsLocked);
                 })
                 select unit));
 }

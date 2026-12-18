@@ -91,13 +91,13 @@ public sealed class LayersTests {
                 from merged in Commits.Commit(doc, "Merge", Layers.Merge(doc, new ComponentRef<Layer>.ById(original),
                     new ComponentRef<Layer>.ById(destination)), new Redraw.Silent())
                 from moved in IO.lift(() => {
-                    ObjectAttributes held = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes;
+                    ObjectAttributes held = Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes;
                     Assert.Equal((destination, destination, mode), (doc.Layers[held.LayerIndex].Id, Assert.IsType<Layer>(doc.Layers.FindId(nested)).ParentLayerId, held.Mode));
                     Assert.Null(doc.Layers.FindName(source.Name));
                 })
                 from undone in Calls.Accepted(doc.Undo)
                 from restored in IO.lift(() => {
-                    ObjectAttributes held = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes;
+                    ObjectAttributes held = Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes;
                     Assert.Equal((original, original, mode), (doc.Layers[held.LayerIndex].Id, Assert.IsType<Layer>(doc.Layers.FindId(nested)).ParentLayerId, held.Mode));
                 })
                 select unit));
@@ -128,7 +128,7 @@ public sealed class LayersTests {
                 from observed in IO.lift(() => {
                     Expect.FailedReason(result, reason);
                     Assert.Equal((index, original, destination),
-                        (Assert.IsType<RhinoObject>(doc.Objects.FindId(point), exactMatch: false).Attributes.LayerIndex,
+                        (Assert.IsType<PointObject>(doc.Objects.FindId(point)).Attributes.LayerIndex,
                             Assert.IsType<Layer>(doc.Layers.FindId(nested)).ParentLayerId, Assert.IsType<Layer>(doc.Layers.FindId(sibling)).ParentLayerId));
                 })
                 select unit));

@@ -5,6 +5,11 @@
         <Description>Rasm.RhinoCommon.Documents annotations, blocks, edits, events, files, objects, and tables inside the installed Rhino</Description>
     </PropertyGroup>
 
+    <PropertyGroup Label="Rhino Host">
+        <IncludeRhinoHostTests>true</IncludeRhinoHostTests>
+        <IncludeRhinoPythonEngine>true</IncludeRhinoPythonEngine>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Time">

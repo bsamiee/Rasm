@@ -22,7 +22,7 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         Point3d mark = new(2, 3, 5);
         Guid id = original.Objects.AddPoint(mark);
         original.Strings.SetString("Notes", "North", "Field verified");
-        original.Strings.SetString("Views", "Old", """{"at":0,"content":1}""");
+        original.Strings.SetString("Views", "Old", JsonSerializer.Serialize(new { at = 0, content = 1 }));
         Assert.True(original.Write(path, new File3dmWriteOptions()));
         Instant revised = Instant.FromUtc(2025, 2, 3, 4, 5) + NodaTime.Duration.FromTicks(17);
         StoreCodec<int[]> codec = DictionaryCodec.Info<int[]>();
@@ -46,27 +46,29 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
 
     // --- [READS]
 
-    [Fact]
-    public async Task PagingFiltersAndSortsBeforeDecodingOnlyTheRequestedRows() {
+    [Theory]
+    [InlineData("plan-0", "plan-X", "plan-a")]
+    [InlineData("other", "plan-0", "plan-X")]
+    public async Task PagingFiltersAndSortsBeforeDecodingOnlyTheRequestedRows(string after, string first, string second) {
         FilePath path = FilePath.From(await fixtures.PathAsync("shelf.3dm")).ThrowIfFail();
         using File3dm original = new();
         original.Strings.SetString("Looks", "plan-z", "damaged");
-        original.Strings.SetString("Looks", "plan-a", """{"at":0,"content":3}""");
-        original.Strings.SetString("Looks", "plan-X", """{"at":0,"content":2}""");
-        original.Strings.SetString("Looks", "plan-0", "damaged");
-        original.Strings.SetString("Looks", "plank", "damaged");
+        original.Strings.SetString("Looks", "plan-a", JsonSerializer.Serialize(new { at = 0, content = 3 }));
+        original.Strings.SetString("Looks", "plan-X", JsonSerializer.Serialize(new { at = 0, content = 2 }));
+        original.Strings.SetString("Looks", "plan-0", JsonSerializer.Serialize(new { at = 0, content = 1 }));
+        original.Strings.SetString("Looks", "plan", "damaged");
         Assert.True(original.Write(path, new File3dmWriteOptions()));
 
         Seq<Stored<Unit>> page = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue),
-            static store => store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: "plan-0", Limit: 2)))));
-        Assert.Equal(["plan-X", "plan-a"], [.. page.Map(static row => row.Key)]);
+            store => store.Run(Document.List("Looks", new Page(Prefix: "plan-", After: after, Limit: 2)))));
+        Assert.Equal([first, second], [.. page.Map(static row => row.Key)]);
     }
 
     [Fact]
     public async Task ReadingAFutureSchemaLeavesItsPayloadOpaqueAndTheArchiveUntouched() {
         FilePath path = FilePath.From(await fixtures.PathAsync("future.3dm")).ThrowIfFail();
         using File3dm original = new();
-        original.Strings.SetString("Looks", "Plan", """{"at":0,"schema":6,"content":{"new":[2,3]}}""");
+        original.Strings.SetString("Looks", "Plan", JsonSerializer.Serialize(new { at = 0, schema = 6, content = new { @new = Seq(2, 3) } }));
         Assert.True(original.Write(path, new File3dmWriteOptions()));
         byte[] before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
         StoreCodec<int> old = DictionaryCodec.Info<int>();

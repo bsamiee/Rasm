@@ -66,7 +66,7 @@ public sealed record FileTypeRow(Option<Guid> PlugIn, string Description, Seq<Fi
                     .Strict()))
             .Strict();
 
-    internal static Seq<FileExtension> Named(params Seq<string> extensions) => extensions.Map(FileExtension.Create).Strict();
+    internal static Seq<FileExtension> Named(params Seq<string> extensions) => extensions.Choose(static extension => FileExtension.From(extension).ToOption()).Strict();
 
     internal static bool Accepts(Seq<FileExtension> extensions, FilePath path)
         => path.Extension.Exists(extension => extensions.Exists(accepted => string.Equals(accepted.To(), extension.To(), StringComparison.OrdinalIgnoreCase)));
@@ -115,7 +115,7 @@ public static class Exchange {
             from read in (intent, scaleGeometry, reading) switch {
                 (ReadMode.Import, true, Func<RhinoDoc, FilePath, Fin<Unit>> direct) => IO.lift(() => direct(doc, path)),
                 (ReadMode.Import, true, ArchivableDictionary options) => Calls.Accepted(() => doc.Import(path, options)),
-                (_, _, ArchivableDictionary or Prompted) when Conversions.Serial(RhinoDoc.ActiveDoc) == Some(doc.RuntimeSerialNumber)
+                (_, _, ArchivableDictionary or Prompted) when RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber
                     => use(() => new FileReadOptions {
                         ImportMode = intent is ReadMode.Import,
                         InsertMode = intent is ReadMode.Insert,
@@ -196,8 +196,6 @@ public static class Exchange {
             (WriteTarget.Template, _, ModelFormat template) => DocumentSave.Observed(doc, path, IO.lift(() => doc.SaveAsTemplate(path, template.Version.IfNone(0)))),
             (WriteTarget.Template, _, null) => DocumentSave.Observed(doc, path, IO.lift(() => doc.SaveAsTemplate(path))),
             (_, _, Func<RhinoDoc, FilePath, Fin<Unit>> direct) => IO.lift(() => direct(doc, path)).Map(_ => new FileWritten(path, None)),
-            (_, false, ModelFormat { Flags.Stated: not rhino_write_flags.none } model)
-                => IO.fail<FileWritten>(Fault.Of(RhinoReason.Unavailable, model)),
             (_, var native, ModelFormat or Func<ArchivableDictionary> or Prompted or null) => (
                 from options in use(() => new FileWriteOptions {
                     SuppressDialogBoxes = writing is not Prompted,
@@ -205,13 +203,14 @@ public static class Exchange {
                     UpdateDocumentPath = target is WriteTarget.SaveAs or WriteTarget.Save,
                     WriteSelectedObjectsOnly = scope.IsSome,
                 })
-                from configured in writing switch {
-                    Func<ArchivableDictionary> dictionary => Calls.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(dictionary())),
-                    ModelFormat format => IO.lift(() => format.Apply(options)),
-                    Prompted or null or Func<RhinoDoc, FilePath, Fin<Unit>> => IO.pure(unit),
+                from flags in writing switch {
+                    ModelFormat format => IO.lift(() => format.Apply(options, native)),
+                    Func<ArchivableDictionary> dictionary => Calls.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(dictionary()))
+                        .Map(static _ => default((rhino_write_flags Stated, rhino_write_flags Values))),
+                    Prompted or null or Func<RhinoDoc, FilePath, Fin<Unit>> => IO.pure(default((rhino_write_flags Stated, rhino_write_flags Values))),
                 }
                 from written in native
-                    ? DocumentSave.Written(doc, path, options, writing is ModelFormat held ? held.Flags : default)
+                    ? DocumentSave.Written(doc, path, options, flags)
                     : DocumentSave.Observed(doc, path, IO.lift(() => doc.WriteFile(path, options)), scope)
                 select written).Bracket(),
         };

@@ -51,7 +51,7 @@ public sealed class AttributesTests {
                 Step.Set<ObjectAttributes, string>(static row => row.Name, static (row, name) => row.Name = name, "changed"),
                 Step.Of<ObjectAttributes>(static _ => false),
             ]).Try().Run().As()
-            select (id, result, Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes.Name)));
+            select (id, result, Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Name)));
 
         Fault<RhinoReason> fault = refused.RequireFailure().Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.Declined), Some(1)), (fault.Reason, fault.Index));
@@ -63,19 +63,24 @@ public sealed class AttributesTests {
 
     [Fact]
     public async Task HiddenDetailOverridesReplaceJustTheOldSet() {
-        Guid removed = Guid.NewGuid();
         Guid retained = Guid.NewGuid();
         Guid added = Guid.NewGuid();
-        Seq<Guid> actual = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        Guid visible = Guid.NewGuid();
+        (Seq<Guid> actual, Guid mode) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from attributes in use(static () => new ObjectAttributes())
+            from shaded in use(Calls.Of(() => DisplayModeDescription.GetDisplayMode(DisplayModeDescription.ShadedId)))
             from setup in IO.lift(() => {
-                attributes.AddHideInDetailOverride(removed);
+                attributes.SetDisplayModeOverride(shaded, visible);
+                attributes.AddHideInDetailOverride(Guid.Empty);
+                attributes.AddHideInDetailOverride(Guid.NewGuid());
                 attributes.AddHideInDetailOverride(retained);
                 return doc.Objects.AddPoint(Point3d.Origin, attributes);
             })
             from modified in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([setup]), _ => [AttributeSteps.HiddenInDetails([retained, added, retained])])
-            select toSeq(Assert.IsType<PointObject>(doc.Objects.FindId(setup)).Attributes.GetHideInDetailOverrides()).Strict()));
+            let updated = Assert.IsType<PointObject>(doc.Objects.FindId(setup)).Attributes
+            select (toSeq(updated.GetHideInDetailOverrides()).Strict(), updated.GetDisplayModeOverride(visible))));
 
+        Assert.Equal(DisplayModeDescription.ShadedId, mode);
         Assert.Distinct(actual);
         Assert.Equal(toHashSet(Seq(retained, added)), toHashSet(actual));
     }
@@ -83,14 +88,28 @@ public sealed class AttributesTests {
     [Fact]
     public async Task ViewportKeepsAModeItOnceInheritedAfterTheDefaultChanges() {
         Guid viewport = Guid.NewGuid();
-        (Guid scoped, Guid fallback) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        Step<ObjectAttributes> scoped = AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId), Some(viewport));
+        Step<ObjectAttributes> clear = AttributeSteps.DisplayMode(None, Some(viewport));
+        (bool inherited, bool held, Guid pinned, bool cleared, Guid fallback) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-            from inherited in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId))])
-            from stated in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId), Some(viewport))])
-            from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.WireframeId))])
-            let attributes = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes
-            select (attributes.GetDisplayModeOverride(viewport), attributes.GetDisplayModeOverride(Guid.Empty))));
-        Assert.Equal((DisplayModeDescription.ShadedId, DisplayModeDescription.WireframeId), (scoped, fallback));
+            let target = new ObjectTarget.Ids([id])
+            let read = IO.lift(() => Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes)
+            let pinnedMode = read.Map(row => EditStage.Held(row, [scoped]))
+            from initial in ObjectEdits.Attributes(doc, target, static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId))])
+            from inherited in pinnedMode
+            from stated in ObjectEdits.Attributes(doc, target, _ => [scoped])
+            from held in pinnedMode
+            from changed in ObjectEdits.Attributes(doc, target, static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.WireframeId))])
+            from pinned in read.Map(row => row.GetDisplayModeOverride(viewport))
+            from removed in ObjectEdits.Attributes(doc, target, _ => [clear])
+            from after in read
+            select (inherited, held, pinned, EditStage.Held(after, [clear]), after.GetDisplayModeOverride(viewport))));
+
+        Assert.False(inherited);
+        Assert.True(held);
+        Assert.Equal(DisplayModeDescription.ShadedId, pinned);
+        Assert.True(cleared);
+        Assert.Equal(DisplayModeDescription.WireframeId, fallback);
     }
 
     // --- [DECALS]
@@ -117,13 +136,13 @@ public sealed class AttributesTests {
                 attributes.Decals.Add(wide);
                 return doc.Objects.AddPoint(Point3d.Origin, attributes);
             })
-            from decals in Scopes.Acquired(IO.lift(() => toSeq(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes.Decals).Strict()))
+            from decals in Scopes.Acquired(IO.lift(() => toSeq(Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Decals).Strict()))
             let removed = Assert.Single(decals, static decal => {
                 decal.HorzSweep(out double left, out double right);
                 return right - left > Math.PI / 2;
             })
             from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.Decals(new DecalEdit.Remove(unchecked((uint)removed.CRC)))])
-            from survivor in use(() => Assert.Single(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Attributes.Decals))
+            from survivor in use(() => Assert.Single(Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Decals))
             from angles in IO.lift(() => {
                 survivor.HorzSweep(out double left, out double right);
                 survivor.VertSweep(out double bottom, out double top);

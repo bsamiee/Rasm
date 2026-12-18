@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Events;
@@ -37,7 +38,7 @@ public sealed class ReadModelsTests {
             from other in marks.SwapIO(_ => doc.RuntimeSerialNumber + 1)
             from ignored in MainLoop.Turn
             let prior = second.Value.Value
-            from burst in Seq(doc.RuntimeSerialNumber, other, doc.RuntimeSerialNumber).Traverse(id => marks.SwapIO(_ => id)).As().OnMainThread
+            from burst in Seq(doc.RuntimeSerialNumber, other, doc.RuntimeSerialNumber).MapM(id => marks.SwapIO(_ => id)).OnMainThread
             from coalesced in MainLoop.Turn
             let changed = second.Value.Value
             from closed in second.Release
@@ -50,36 +51,35 @@ public sealed class ReadModelsTests {
         Assert.Equal((0, 1, 1, 2, 3), (foreign, refreshed, hidden, reopened, total));
     }
 
-    [Fact(Timeout = 30000)]
+    [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ASlowReadOnReopeningCannotOverwriteANewerChange() {
-        TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public async Task AReopeningReadCannotOverwriteTheRefreshDeliveredBeforeItReturns() {
         Atom<uint> marks = Atom(0u);
+        Atom<int> reads = Atom(0);
         ReadModel<int> model = new(HostEvent.Of(marks), doc =>
-            from count in IO.lift(() => doc.Objects.Count)
-            from waited in when(count is 1, IO.liftVAsync(async scope => {
-                entered.TrySetResult();
-                await release.Task.WaitAsync(scope.Token).ConfigureAwait(false);
-                return unit;
-            })).As()
-            select count);
+            from ordinal in reads.SwapIO(static value => value + 1)
+            from nested in when(ordinal is 2, marks.SwapIO(_ => doc.RuntimeSerialNumber).Map(unit) >> MainLoop.Turn).As()
+            select ordinal);
 
         int visible = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from initial in model.In(doc).Bracket()
-            from first in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-            from pending in Session.Detached(model.In(doc).Map(static live => live.Value).Bracket())
-            from started in IO.liftVAsync(async scope => {
-                await entered.Task.WaitAsync(scope.Token).ConfigureAwait(false);
-                return unit;
-            })
-            from next in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 3, 5))).OnMainThread
-            from posted in marks.SwapIO(_ => doc.RuntimeSerialNumber).OnMainThread
-            from delivered in MainLoop.Turn
-            from finished in IO.lift(release.SetResult)
-            from value in IO.liftVAsync(scope => new ValueTask<Fin<int>>(RhinoProcess.WaitForAsync(pending, nameof(pending), TimeSpan.FromSeconds(10), scope.Token)))
-            select value.ThrowIfFail()))).WaitAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(2, visible);
+            from reopened in model.In(doc)
+            select reopened.Value)));
+        Assert.Equal((3, 3), (reads.Value, visible));
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task ACaughtInitialReadFailureLeavesNoWatcherInTheOpenScope() {
+        Atom<int> listeners = Atom(0);
+        HostEvent<uint> marks = HostEvent.Of<uint>(_ => listeners.Swap(static n => n + 1), _ => listeners.Swap(static n => n - 1));
+        Error failure = Error.New(nameof(ACaughtInitialReadFailureLeavesNoWatcherInTheOpenScope));
+        ReadModel<int> model = new(marks, _ => IO.fail<int>(failure));
+        (Fin<LiveModel<int>> result, int remaining) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+            from attempted in model.In(doc).Try().Run().As()
+            select (attempted, listeners.Value))));
+        Assert.Same(failure, result.RequireFailure());
+        Assert.Equal(0, remaining);
     }
 
     [Fact]

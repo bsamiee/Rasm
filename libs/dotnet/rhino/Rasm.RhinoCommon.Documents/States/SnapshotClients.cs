@@ -24,8 +24,7 @@ public sealed record SnapshotRecord<TSubject, TState>(uint TypeCode, DictionaryC
 
     public Option<Func<TSubject, TState, TState>> Transformed { get; init; }
 
-    internal IO<Unit> Save(TSubject subject, BinaryArchiveWriter archive)
-        => IO.lift(() => Read(subject)).Flatten().Bind(state => AttachedData.Write(archive, TypeCode, Codec, state));
+    internal IO<Unit> Save(TSubject subject, BinaryArchiveWriter archive) => IO.lift(() => Read(subject)).Flatten().Bind(state => AttachedData.Write(archive, TypeCode, Codec, state));
 
     internal IO<Unit> Restore(TSubject subject, BinaryArchiveReader archive) => Placed(subject, Decoded(archive));
 
@@ -108,8 +107,7 @@ file sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefinition<T
 
     public override bool SupportsObjects() => definition.Objects.IsSome;
 
-    public override bool SupportsObject(RhinoObject doc_object)
-        => Session.Run(IO.lift(() => definition.Objects.Exists(objects => objects.Supports(doc_object)))).IfFail(alternative: false);
+    public override bool SupportsObject(RhinoObject doc_object) => Session.Run(IO.lift(() => definition.Objects.Exists(objects => objects.Supports(doc_object)))).IfFail(alternative: false);
 
     public override bool SaveObject(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveWriter archive)
         => Succeeded(definition.Objects, new SnapshotObject(doc, doc_object, transform), (objects, subject) => objects.Record.Save(subject, archive));
@@ -131,8 +129,7 @@ file sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefinition<T
 
     // --- [ANIMATION]
 
-    public override bool SupportsAnimation()
-        => definition.Document.Exists(static state => state.Tween.IsSome) || definition.Objects.Exists(static objects => objects.Record.Tween.IsSome);
+    public override bool SupportsAnimation() => definition.Document.Exists(static state => state.Tween.IsSome) || definition.Objects.Exists(static objects => objects.Record.Tween.IsSome);
 
     public override void AnimationStart(RhinoDoc doc, int iFrames) => ignore(AnimationStop(doc));
 

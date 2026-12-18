@@ -79,8 +79,8 @@ public class ArchiveGraphBenchmarks : IDisposable {
             && toHashSet(graph.Dangling.Where(static link => link.Kind == RelationKind.UsesMaterial).Select(static link => link.Source)) == _missing);
         int[] coverage = [.. RelationKind.Items.Select(kind => graph.Coverage.Find(kind).IfNone(0))];
         Guid[] dangling = [.. graph.Dangling.Select(static link => link.Source).Order()];
-        ulong coverageDigest = DigestValidator.HashSpan<int>(coverage);
-        ulong danglingDigest = DigestValidator.HashSpan<Guid>(dangling);
-        return DigestValidator.RequireNonZeroDigest(nameof(Of), DigestValidator.HashSpan<ulong>([coverageDigest, danglingDigest]));
+        ulong coverageDigest = DigestValidator.HashSpan(coverage);
+        ulong danglingDigest = DigestValidator.HashSpan(dangling);
+        return DigestValidator.RequireNonZeroDigest(nameof(Of), DigestValidator.HashSpan([coverageDigest, danglingDigest]));
     }
 }

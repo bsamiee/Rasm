@@ -37,8 +37,7 @@ public static class Fonts {
             }), StringComparer.OrdinalIgnoreCase))
             select new MissingFontReading(None, Candidates(missing + unknown))).As().OnMainThread;
 
-    private static Seq<string> Candidates(Seq<string> names)
-        => toSeq(names.Filter(static name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase)).Strict();
+    private static Seq<string> Candidates(Seq<string> names) => toSeq(names.Filter(static name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase)).Strict();
 
     // --- [MESHES]
 

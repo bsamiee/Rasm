@@ -36,36 +36,36 @@ public sealed record ModelFormat {
 
     public bool Bitmaps { get; init; }
 
-    public Option<bool> Textures { get; init; }
+    public HostSetting Textures { get; init; }
 
     public bool PlugInData { get; init; }
 
     public bool History { get; init; }
 
-    public Option<bool> TemporaryFile { get; init; }
+    public HostSetting TemporaryFile { get; init; }
 
-    public Option<bool> Autosave { get; init; }
+    public HostSetting Autosave { get; init; }
 
     public Option<Transform> Placement { get; init; }
 
     public Option<Backups> Backups { get; init; }
 
-    internal (rhino_write_flags Stated, rhino_write_flags Values) Flags
-        => Seq((Setting: Textures, Flag: rhino_write_flags.textures), (Setting: TemporaryFile, Flag: rhino_write_flags.temporary_file),
-                (Setting: Autosave, Flag: rhino_write_flags.autosave))
-            .Fold((Stated: rhino_write_flags.none, Values: rhino_write_flags.none), static (held, row) => row.Setting.Fold(held, (stated, on) => (
-                Stated: stated.Stated | row.Flag,
-                Values: on ? stated.Values | row.Flag : stated.Values)));
-
-    internal Fin<Unit> Apply(FileWriteOptions options) {
+    internal Fin<(rhino_write_flags Stated, rhino_write_flags Values)> Apply(FileWriteOptions options, bool native) {
         (options.UseCompression, options.WriteGeometryOnly, options.IncludeRenderMeshes, options.IncludePreviewImage,
             options.IncludeBitmapTable, options.WriteUserData, options.IncludeHistory, options.CreateBackupFiles) =
             (Compressed, GeometryOnly, RenderMeshes, PreviewImage, Bitmaps, PlugInData, History, Backups.IsSome);
         _ = Version.Iter(version => options.FileVersion = version);
         _ = Placement.Iter(placement => options.Xform = placement);
         _ = Backups.Iter(backups => options.CreateOtherBackupFiles = backups.OtherFormats);
-        return Backups.Bind(static backups => backups.Folder).Traverse(folder =>
-            Fault.Unless(Directory.Exists(folder), RhinoReason.Missing, folder).Map(_ => ignore(options.BackupFileFolder = folder))).As().Map(static _ => unit);
+        return from flags in Seq((Setting: Textures, Flag: rhino_write_flags.textures), (Setting: TemporaryFile, Flag: rhino_write_flags.temporary_file),
+                       (Setting: Autosave, Flag: rhino_write_flags.autosave))
+                   .FoldM((Stated: rhino_write_flags.none, Values: rhino_write_flags.none), static (held, row) => row.Setting.Apply(held, enabled => (
+                       Stated: held.Stated | row.Flag,
+                       Values: enabled ? held.Values | row.Flag : held.Values))).As()
+               from carried in Fault.Unless(native || flags.Stated is rhino_write_flags.none, RhinoReason.Unavailable, this)
+               from backed in Backups.Bind(static backups => backups.Folder).Traverse(folder =>
+                   Fault.Unless(Directory.Exists(folder), RhinoReason.Missing, folder).Map(_ => ignore(options.BackupFileFolder = folder))).As()
+               select flags;
     }
 
     private static ModelFormat Read() {
@@ -102,7 +102,8 @@ public readonly union WriteFormat(
             PlugInFormat plugIn => ([plugIn.Extension], new Func<ArchivableDictionary>(() => plugIn.Options)),
             FileObjWriteOptions options => (FileTypeRow.Named(".obj"), new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, path) => Answered(FileObj.Write(path, doc, options), path))),
             FilePlyWriteOptions options => (FileTypeRow.Named(".ply"), new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, path) => Answered(FilePly.Write(path, doc, options), path))),
-            FileSlcWriteOptions options => (FileTypeRow.Named(".slc"), new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, path) => Fault.Unless(FileSlc.Write(path, doc, options), RhinoReason.Declined, path))),
+            FileSlcWriteOptions options => (FileTypeRow.Named(".slc"),
+                new Func<RhinoDoc, FilePath, Fin<Unit>>((doc, path) => Fault.Unless(FileSlc.Write(path, doc, options), RhinoReason.Declined, path))),
             File3dsWriteOptions options => Typed(options.ToDictionary, ".3ds"),
             File3mfWriteOptions options => Typed(options.ToDictionary, ".3mf"),
             FileAiWriteOptions options => Typed(options.ToDictionary, ".ai"),
@@ -132,8 +133,7 @@ public readonly union WriteFormat(
             FileXamlWriteOptions options => Typed(options.ToDictionary, ".xaml"),
         };
 
-    private static (Seq<FileExtension> Extensions, Writing Writing) Typed(Func<ArchivableDictionary> options, params Seq<string> extensions)
-        => (FileTypeRow.Named(extensions), options);
+    private static (Seq<FileExtension> Extensions, Writing Writing) Typed(Func<ArchivableDictionary> options, params Seq<string> extensions) => (FileTypeRow.Named(extensions), options);
 
     private static Fin<Unit> Answered(WriteFileResult result, FilePath path)
         => Conversions.Known(result).Bind(known => known switch {

@@ -15,7 +15,7 @@ public static class MainLoop {
     private static readonly Ref<Seq<IO<Unit>>> s_posted = Ref(Seq<IO<Unit>>());
 
     public static HostEvent<Unit> Idle { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static deliver => (_, args) => deliver(args)).Signal;
+        HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.Idle += h, static h => RhinoApp.Idle -= h, static deliver => (_, args) => deliver(args)).Signal();
 
     public static IO<Unit> Turn
         => IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
@@ -36,7 +36,8 @@ public static class MainLoop {
 
     public static IO<Func<TKey, TValue, IO<Unit>>> Mailbox<TKey, TValue>(
         Func<HashMap<TKey, TValue>, IO<Unit>> drain, [CallerArgumentExpression(nameof(drain))] string label = "") where TKey : notnull
-        => Gathered(HashMap<TKey, TValue>(), static (HashMap<TKey, TValue> rows, (TKey Key, TValue Value) row) => rows.AddOrUpdate(row.Key, row.Value), rows => IO.lift(() => ignore(Session.StartAsync(drain(rows), label))))
+        => Gathered(HashMap<TKey, TValue>(), static (HashMap<TKey, TValue> rows, (TKey Key, TValue Value) row) => rows.AddOrUpdate(row.Key, row.Value),
+                rows => IO.lift(() => ignore(Session.StartAsync(drain(rows), label))))
             .Map(static post => fun((TKey key, TValue value) => post((key, value))));
 
     internal static IO<Func<TValue, IO<Unit>>> Gathered<TBatch, TValue>(TBatch empty, Func<TBatch, TValue, TBatch> add, Func<TBatch, IO<Unit>> drain)

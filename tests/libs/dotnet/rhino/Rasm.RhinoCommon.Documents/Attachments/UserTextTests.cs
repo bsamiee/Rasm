@@ -55,13 +55,12 @@ public sealed class UserTextTests(Fixtures fixtures) {
             from attributes in use(static () => new ObjectAttributes())
             from seeded in Calls.Accepted(() => attributes.SetUserString("Hardware.Count", "17"))
             from id in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin, attributes))
-            from written in new AttachmentAddress.UserText(doc.Objects.FindId(id)).Use(s_now,
+            from written in new AttachmentAddress.UserText(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false)).Use(s_now,
                 static store => store.Run(KeyValue.Set("Doors", "Count", 23, DictionaryCodec.Info<int>())))
             from saved in RhinoHost.Write(doc, path)
             select id));
 
         using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
-        Assert.NotNull(reopened);
         ObjectAttributes attributes = Assert.IsType<File3dmObject>(reopened.Objects.FindId(target)).Attributes;
         Assert.Equal(("17", "23"), (attributes.GetUserString("Hardware.Count"), attributes.GetUserString("Doors.Count")));
     }
@@ -72,10 +71,8 @@ public sealed class UserTextTests(Fixtures fixtures) {
         KeyName section = KeyName.Validated("Survey").ThrowIfFail();
         await using Store store = await RhinoHost.RunAsync(new AttachmentAddress.UserText(file, section).Open(s_now));
         _ = await RhinoHost.RunAsync(store.Run(KeyValue.Set("Doors", "West.Count", 17, DictionaryCodec.Info<int>())));
-        Fin<bool> outcome = await RhinoHost.RunSafeAsync(store.Run(KeyValue.Remove("Doors.West", "Count")));
-        Assert.Equal("17", file.Strings.GetValue(section, "Doors.West.Count"));
-        Assert.True(outcome.Match(Succ: static removed => !removed,
-            Fail: static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> { Reason: var reason } && reason == Some(RhinoReason.Unqualified)));
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(store.Run(KeyValue.Remove("Doors.West", "Count")), RhinoReason.Unqualified);
+        Assert.Equal(("Doors.West", "17"), (fault.Subject, file.Strings.GetValue(section, "Doors.West.Count")));
     }
 
     [Fact]

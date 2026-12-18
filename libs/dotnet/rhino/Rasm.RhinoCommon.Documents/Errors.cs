@@ -63,15 +63,16 @@ public static class RhinoResults {
 
     extension(Error error) {
         public bool Only(params Seq<RhinoReason> reasons)
-            => error.Count > 0 && error.AsIterable().ForAll(leaf => leaf is Fault<RhinoReason> { Reason: var reason } && reason.Exists(held => reasons.Exists(wanted => wanted == held)));
+            => error.Count > 0 && error.FoldM(leaf => guard<Seq>(leaf is not Fault<RhinoReason> { Reason: var reason } ||
+                reason.ForAll(held => reasons.ForAll(wanted => wanted != held)))).As().IsEmpty;
 
         public bool EndsCommand
-            => error.AsIterable().Exists(static leaf => leaf is Fault<RhinoReason> fault &&
-                fault.Reason.IsSome && s_endings.Exists(ending => ending.Reason == fault.Reason));
+            => !error.FoldM(static leaf => guard<Seq>(leaf is Fault<RhinoReason> fault &&
+                fault.Reason.IsSome && s_endings.Exists(ending => ending.Reason == fault.Reason))).As().IsEmpty;
     }
 
     private static Fin<Result> Ending(Error error) {
-        HashSet<RhinoReason> reasons = toHashSet(error.AsIterable().Choose(static leaf => leaf is Fault<RhinoReason> { Reason: var reason } ? reason : None));
+        HashSet<RhinoReason> reasons = toHashSet(error.FoldM(static leaf => leaf is Fault<RhinoReason> { Reason: var reason } ? reason.ToSeq() : []).As());
         return s_endings.Find(ending => ending.Reason.Match(Some: reasons.Contains, None: () => error.Is(Errors.Cancelled)))
             .Map(static ending => ending.Status).ToFin(error);
     }

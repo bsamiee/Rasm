@@ -34,8 +34,7 @@ public sealed record NamedWrite(IO<Unit> Revert, IO<Unit> Release) {
 
     public static NamedWrite Undoable { get; } = new(IO.pure(unit));
 
-    public static NamedWrite All(Seq<NamedWrite> writes)
-        => new(Calls.Each(writes.Rev().Map(static write => write.Revert)).Map(unit), Calls.Each(writes.Map(static write => write.Release)).Map(unit));
+    public static NamedWrite All(Seq<NamedWrite> writes) => new(Calls.Each(writes.Rev().Map(static write => write.Revert)).Map(unit), Calls.Each(writes.Map(static write => write.Release)).Map(unit));
 
     internal IO<Unit> Undone => Calls.Each(Seq(Revert, Release)).Map(unit);
 
@@ -162,7 +161,7 @@ public abstract class NamedTable(IEqualityComparer<string> comparer) {
 
     public IEqualityComparer<string> Comparer => comparer;
 
-    public virtual HostEvent<uint> Marks => DocumentEvents.PropertiesChanged.Marks;
+    public virtual HostEvent<uint> Marks => DocumentEvents.PropertiesChanged.Marks();
 
     public abstract IO<Seq<NamedEntry>> Entries(RhinoDoc doc);
 
@@ -247,8 +246,7 @@ public abstract class NamedTable(IEqualityComparer<string> comparer) {
             from written in NamedWrite.Sequence(chosen, row => write(row, scaling))
             select written);
 
-    protected static IO<NamedWrite> Whole(Option<Seq<StateName>> names, IO<NamedWrite> import)
-        => IO.lift(() => Fault.Unless(names.IsNone, RhinoReason.Unsupported, names)).Bind(_ => import);
+    protected static IO<NamedWrite> Whole(Option<Seq<StateName>> names, IO<NamedWrite> import) => IO.lift(() => Fault.Unless(names.IsNone, RhinoReason.Unsupported, names)).Bind(_ => import);
 
     protected static Fin<double> Dilation(Transform xform)
         => Fault.Unless(
@@ -276,7 +274,7 @@ public static class NamedStates {
     public static ReadModel<Seq<NamedEntry>> Catalog(Seq<NamedTable> tables)
         => new(
             tables.Map(static table => table.Marks).Distinct().Fold(
-                DocumentEvents.Opened.Marks + DocumentEvents.UndoRedone.Marks + HostEvent.Of(s_applied).Choose(static applied => Some(applied.Document)),
+                DocumentEvents.Opened.Marks() + DocumentEvents.UndoRedone.Marks() + HostEvent.Of(s_applied).Choose(static applied => Some(applied.Document)),
                 static (marks, table) => marks + table),
             doc => Read(doc, tables));
 

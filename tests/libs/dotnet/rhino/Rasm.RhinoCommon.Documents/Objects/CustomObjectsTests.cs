@@ -23,6 +23,7 @@ public sealed class StationPoint : DefinedPointObject<StationPoint, int>, IDefin
         static (_, distance) => IO.lift<GeometryBase>(() => new Point(new Point3d(distance, 0, 0))),
         static (distance, motion) => checked((int)(motion * new Point3d(distance, 0, 0)).X)) {
         Shell = static geometry => geometry is Point point ? new StationPoint(point) : Fault.Of(RhinoReason.Mismatched, geometry),
+        Description = ("station", "stations"),
     };
 }
 
@@ -35,30 +36,35 @@ public sealed class CustomObjectsTests {
     [Fact]
     public async Task SelectionPrioritizesTheTouchedStationAndSkipsUnrelatedGeometryWithoutAttachingData() {
         CustomObjectDefinition<int> definition = StationPoint.Definition;
-        (Seq<int> distances, int before, int after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (Seq<int> forward, Seq<int> reverse, int before, int after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from first in definition.Add(doc, 17)
             from touched in definition.Add(doc, 23)
             let other = doc.Objects.AddPoint(Point3d.Origin)
-            let ordinary = Assert.IsType<RhinoObject>(doc.Objects.FindId(other), exactMatch: false).Geometry
+            let ordinary = Assert.IsType<PointObject>(doc.Objects.FindId(other)).Geometry
             let count = ordinary.UserData.Count
             from selected in Calls.Accepted(() => doc.Objects.Select([first, other, touched]) is 3)
-            from read in definition.Selected(doc, touched).Read
-            select (read, count, ordinary.UserData.Count)));
+            from forward in definition.Selected(doc, first).Read
+            from reverse in definition.Selected(doc, touched).Read
+            select (forward, reverse, count, ordinary.UserData.Count)));
 
-        Assert.Equal([23, 17], [.. distances]);
+        Assert.Equal((Seq(17, 23), Seq(23, 17)), (forward, reverse));
         Assert.Equal(before, after);
     }
 
     [Fact]
     public async Task EditingAStationRebuildsItsGeometryUnderTheSameIdAndUndoRestoresTheOldLocation() {
         CustomObjectDefinition<int> definition = StationPoint.Definition;
-        (Point3d moved, Point3d restored) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (Point3d moved, Point3d restored, (string Singular, string Plural) names) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in definition.Add(doc, 17)
-            from edited in Commits.Commit(doc, nameof(StationPoint), definition.Edit(doc, doc.Objects.FindId(id), static value => value + 6), new Redraw.Silent())
-            let location = Assert.IsType<Point>(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry).Location
+            from edited in Commits.Commit(doc, nameof(StationPoint),
+                definition.Edit(doc, Assert.IsType<StationPoint>(doc.Objects.FindId(id)), static value => value + 6), new Redraw.Silent())
+            let station = Assert.IsType<StationPoint>(doc.Objects.FindId(id))
+            let location = Assert.IsType<Point>(station.Geometry).Location
+            let names = (station.ShortDescription(plural: false), station.ShortDescription(plural: true))
             from undone in Calls.Accepted(doc.Undo)
-            select (location, Assert.IsType<Point>(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry).Location)));
+            select (location, Assert.IsType<Point>(Assert.IsType<StationPoint>(doc.Objects.FindId(id)).Geometry).Location, names)));
 
+        Assert.Equal(("station", "stations"), names);
         Assert.Equal((new Point3d(23, 0, 0), new Point3d(17, 0, 0)), (moved, restored));
     }
 

@@ -26,7 +26,7 @@ public sealed record CustomObjectDefinition<T>(
 
     public Option<Func<T, SpaceMorph, Fin<T>>> Morphed { get; init; }
 
-    public Option<(string Singular, string Plural)> Description { get; init; }
+    public required (string Singular, string Plural) Description { get; init; }
 
     public Option<Func<T, DrawEventArgs, IO<Unit>>> Drawn { get; init; }
 
@@ -53,15 +53,14 @@ public sealed record CustomObjectDefinition<T>(
                 None: () => owners)).OnMainThread;
         return new(
             selected.Map(owners => owners.Map(row => shown(row.Owner.Id, row.State)).Strict()),
-            (DocumentEvents.SelectionChanged.In(doc).Signal + DocumentEvents.ObjectReplaced.In(doc).Signal).PerTurn.Signal.Feed,
+            (DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()).PerTurn().Signal().Feed,
             commit => Commits.Commit(doc, commit.Name,
                     selected.Bind(owners => owners.MapM(row => Changed(doc, row.Owner, row.State, state => commit.Change(shown(row.Owner.Id, state)).Map(kept)))),
                     new Redraw.AllViews(Deferred: true))
                 .Map(unit));
     }
 
-    private Option<ArchivableDictionary> Stored(RhinoObject owner)
-        => Conversions.Present(owner.Geometry.AttachedDictionary.TryGetDictionary(Codec.Name, out ArchivableDictionary held), held);
+    private Option<ArchivableDictionary> Stored(RhinoObject owner) => Conversions.Present(owner.Geometry.AttachedDictionary.TryGetDictionary(Codec.Name, out ArchivableDictionary held), held);
 
     private Fin<T> Decoded(ArchivableDictionary stored) => Codec.FromDictionary(stored).Bind(record => record.Present.ToFin(Codec.Refusal(stored)));
 
@@ -96,7 +95,7 @@ public sealed record CustomObjectDefinition<T>(
         => (from tolerances in Tolerances.Read(doc, Space.Model)
             let conditions = fidelity.Fold(new Conditions(tolerances), static (current, held) => current with { Fidelity = held })
             from geometry in Scopes.Acquired(Build(conditions, state))
-            from shell in IO.lift(() => Write(geometry, state).Bind(_ => Shell(geometry)))
+            from shell in Scopes.Transfer(IO.lift(() => Shell(geometry)), owner => IO.lift(() => Write(owner.Geometry, state)).Map(_ => owner))
             select shell).Bracket();
 
     // --- [CALLBACKS]
@@ -107,7 +106,7 @@ public sealed record CustomObjectDefinition<T>(
                 Right: morph => Morphed.Map(move => State(owner).Bind(state => move(state, morph))))
             .Iter(moved => ignore(moved.Bind(state => Write(owner.Geometry, state)).IfFail(static error => Session.Failed(error))));
 
-    internal string Named(bool plural, Func<string> fallback) => Description.Match(Some: names => plural ? names.Plural : names.Singular, None: fallback);
+    internal string Named(bool plural) => plural ? Description.Plural : Description.Singular;
 
     internal Unit Draw(RhinoObject owner, DrawEventArgs args, Action drawn)
         => ignore(Session.Run(IO.lift(drawn).Bind(_ => Drawn.Traverse(draw => IO.lift(() => State(owner)).Bind(state => draw(state, args))).As())));
@@ -147,7 +146,7 @@ public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Moved(this, morph);
 
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
 
     protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
 
@@ -166,7 +165,7 @@ public abstract class DefinedMeshObject<TSelf, T> : CustomMeshObject
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Moved(this, morph);
 
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
 
     protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
 
@@ -185,7 +184,7 @@ public abstract class DefinedBrepObject<TSelf, T> : CustomBrepObject
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Moved(this, morph);
 
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
 
     protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
 
@@ -204,7 +203,7 @@ public abstract class DefinedPointObject<TSelf, T> : CustomPointObject
 
     protected sealed override void OnSpaceMorph(SpaceMorph morph) => TSelf.Definition.Moved(this, morph);
 
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural, () => base.ShortDescription(plural));
+    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
 
     protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
 

@@ -52,26 +52,26 @@ public sealed class PlansTests {
             Assert.Equal(names.Order(StringComparer.Ordinal), Assert.IsType<Seq<string>>(fault.Subject).Order(StringComparer.Ordinal));
         });
 
+    public static TheoryData<string, Transform, RhinoReason, object> InvalidPlacements
+        => new() {
+            { "Unknown", Transform.Identity, RhinoReason.Missing, "Unknown" },
+            { "Datum", Transform.Unset, RhinoReason.Invalid, Transform.Unset },
+        };
+
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnInvalidNestedPlacementPreventsIndependentDefinitionWrites(bool missingChild) {
+    [MemberData(nameof(InvalidPlacements), DisableDiscoveryEnumeration = true)]
+    public async Task AnInvalidNestedPlacementPreventsIndependentDefinitionWrites(string child, Transform xform, RhinoReason reason, object subject) {
         using Point mark = new(Point3d.Origin);
         PlannedDefinition.Embedded independent = new(new DefinitionMetadata("Datum"), Point3d.Origin, [new PlannedMember.Shape(mark)]);
-        PlannedMember.Instance invalid = missingChild
-            ? new("Unknown", Transform.Identity)
-            : new(independent.Metadata.Name, Transform.Unset);
-        PlannedDefinition.Embedded broken = new(new DefinitionMetadata("Facade"), Point3d.Origin, [new PlannedMember.Shape(mark), invalid]);
+        PlannedDefinition.Embedded broken = new(new DefinitionMetadata("Facade"), Point3d.Origin, [
+            new PlannedMember.Shape(mark), new PlannedMember.Shape(mark), new PlannedMember.Instance(child, xform),
+        ]);
         (Fin<RowChanges> result, int count) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from attempt in Plans.Reconcile(doc, [independent, broken]).Try().Run().As()
             select (attempt, doc.InstanceDefinitions.Count)));
 
-        Fault<RhinoReason> fault = Expect.FailedReason(result, missingChild ? RhinoReason.Missing : RhinoReason.Invalid);
-        Assert.Equal(Some(1), fault.Index);
-        if (missingChild)
-            Assert.Equal(invalid.Definition, Assert.IsType<string>(fault.Subject));
-        else
-            Assert.Equal(invalid.Xform, Assert.IsType<Transform>(fault.Subject));
+        Fault<RhinoReason> fault = Expect.FailedReason(result, reason);
+        Assert.Equal((Some(2), subject), (fault.Index, fault.Subject));
         Assert.Equal(0, count);
     }
 
@@ -89,7 +89,7 @@ public sealed class PlansTests {
             from written in Plans.Reconcile(doc, [parent, child]).Try().Run().As()
             select (written, doc.InstanceDefinitions.Where(static row => !row.IsDeleted).Select(static row => row.Name).ToArray())));
 
-        _ = Expect.FailedReason(outcome, RhinoReason.Missing);
+        Assert.Equal(1u, Assert.IsType<uint>(Expect.FailedReason(outcome, RhinoReason.Missing).Subject));
         Assert.Empty(names);
     }
 

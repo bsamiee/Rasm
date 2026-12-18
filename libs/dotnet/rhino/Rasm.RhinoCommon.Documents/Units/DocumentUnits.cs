@@ -27,8 +27,7 @@ public sealed partial class Resolution {
     public int Precision(LengthDisplay display, LengthUnit spaceUnit)
         => Precision(display is LengthDisplay.InchesFractional or LengthDisplay.FeetAndInches ? DistanceDisplayMode.Fractional : DistanceDisplayMode.Decimal, spaceUnit);
 
-    public int Precision(DistanceDisplayMode display, LengthUnit spaceUnit)
-        => Enumerable.Range(0, FinestPrecision).TakeWhile(digits => Of(display, digits, spaceUnit).Length > Length).Count();
+    public int Precision(DistanceDisplayMode display, LengthUnit spaceUnit) => Enumerable.Range(0, FinestPrecision).TakeWhile(digits => Of(display, digits, spaceUnit).Length > Length).Count();
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref UnitsNet.Length length)
         => validationError = QuantityValue.IsFinite(length.Value) && length.Value > QuantityValue.Zero ? null : Fault.Of(RhinoReason.OutOfRange, length);

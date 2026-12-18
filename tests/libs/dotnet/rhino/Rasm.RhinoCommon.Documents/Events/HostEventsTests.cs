@@ -2,6 +2,7 @@ using CsCheck;
 using Rhino.Runtime;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Xunit;
 using System.Collections.Generic;
 
@@ -13,17 +14,59 @@ public sealed class HostEventsTests {
 
     // --- [SUBSCRIPTIONS]
 
-    [Fact(Timeout = 30000)]
-    public async Task ARefusedFeedReleasesEarlierSubscriptionsAndPreservesTheOriginalFault() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARefusedSubscriptionReleasesEarlierListenersBeforeRecovery(bool feed) {
         Atom<int> listeners = Atom(0);
-        HostEvent<int> first = HostEvent.Of<int>(_ => listeners.Swap(static n => n + 1), _ => listeners.Swap(static n => n - 1));
+        HostEvent<int> first = HostEvent.Of<int>(handler => handler(sender: null, listeners.Swap(static n => n + 1)), _ => listeners.Swap(static n => n - 1));
         Error refusal = Fault.Of(RhinoReason.Taken, first.Label);
         HostEvent<int> second = new(nameof(refusal), _ =>
             IO.lift(() => Assert.Equal(1, listeners.Value)) >> IO.fail<Unit>(refusal));
-        IO<Unit> read = (first + second).Feed.ReduceIO(unit, static (_, _) => IO.pure(Reduced.Done(unit))).Bracket();
+        HostEvent<int> both = first + second;
+        IO<Unit> listen = feed ? both.Feed.ReduceIO(unit, static (_, _) => IO.pure(Reduced.Done(unit))) : both.Subscribe(static _ => { });
+        (Fin<Unit> result, int remaining) = await RhinoHost.RunAsync(
+            from read in listen.Try().Run().As()
+            select (read, listeners.Value));
+        Assert.Same(refusal, result.RequireFailure());
+        Assert.Equal(0, remaining);
+    }
 
-        Assert.Same(refusal, await read.RequireFailureAsync().WaitAsync(TestContext.Current.CancellationToken));
-        Assert.Equal(0, listeners.Value);
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task ReleasingADocumentFollowerRestoresTheSettingOfAnAlreadyOpenDocument() {
+        (double before, double during, double after) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+            from prior in IO.lift(() => doc.ModelAbsoluteTolerance)
+            from held in Scopes.Owned(DocumentEvents.Each(open => open.RuntimeSerialNumber == doc.RuntimeSerialNumber
+                ? Scopes.Changed(() => open.ModelAbsoluteTolerance, next => open.ModelAbsoluteTolerance = next, prior * 2)
+                : unitIO, HeadlessSources.All))
+            let watching = doc.ModelAbsoluteTolerance
+            from released in held.Release
+            select (prior, watching, doc.ModelAbsoluteTolerance))));
+        Assert.Equal((before * 2, before), (during, after));
+    }
+
+    [Fact]
+    public async Task ATransferLeavesTheValueWithItsRecipientAndTheSubscriptionWithTheCaller() {
+        Atom<int> input = Atom(0);
+        Atom<Seq<int>> received = Atom(Seq<int>());
+        await using MemoryStream stream = await RhinoHost.RunAsync(
+            from value in Scopes.Transfer(static () => new MemoryStream(), held =>
+                HostEvent.Of(input).Subscribe(item => received.Swap(rows => rows.Add(item))).Map(_ => held))
+            from sent in input.SwapIO(static _ => 1)
+            select value);
+        input.Swap(static _ => 2);
+        Assert.True(stream.CanWrite);
+        Assert.Equal(1, Assert.Single(received.Value));
+    }
+
+    [Fact]
+    public async Task ATransferDisposesTheValueWhenConstructingTheContinuationThrows() {
+        await using MemoryStream stream = new();
+        InvalidOperationException cause = new();
+        Error failure = await Scopes.Transfer<MemoryStream, Unit>(() => stream, _ => throw cause).RequireFailureAsync();
+        Assert.Same(cause, failure.ToException());
+        Assert.False(stream.CanWrite);
     }
 
     [Fact]
@@ -35,7 +78,8 @@ public sealed class HostEventsTests {
             await RhinoHost.RunAsync(HostEvent.Of(input)
                 .Distinct(static row => row.Key, static row => row.Mark)
                 .Subscribe(row => delivered.Swap(prior => prior.Add(row.Index)))
-                .Bind(_ => toSeq(events).Traverse(row => input.SwapIO(_ => row)).As()).Bracket());
+                .Bind(_ => toSeq(events).MapM(row => input.SwapIO(_ => row))).Bracket());
+            input.Swap(static _ => (-1, -1, -1));
             IEnumerable<(int Key, int Mark, int Index)> runs = events.GroupBy(static row => row.Key).SelectMany(static group =>
                 group.Take(1).Concat(group.Zip(group.Skip(1)).Where(static pair => pair.First.Mark != pair.Second.Mark).Select(static pair => pair.Second)));
             Assert.Equal(runs.Select(static row => row.Index).Order(), delivered.Value.AsEnumerable());
@@ -56,6 +100,25 @@ public sealed class HostEventsTests {
         Assert.Equal(1, Assert.Single(received.Value));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task AnEventQueuedDuringARefusedSubscriptionCannotEscapeIntoTheNextTurn(bool batched) {
+        Atom<bool> delivered = Atom(value: false);
+        Error refusal = Error.New(nameof(AnEventQueuedDuringARefusedSubscriptionCannotEscapeIntoTheNextTurn));
+        HostEvent<Unit> source = new(nameof(refusal), send => IO.lift(() => send(unit)) >> IO.fail<Unit>(refusal));
+        IO<Unit> listen = batched
+            ? source.PerTurn().Subscribe(_ => delivered.Swap(static _ => true))
+            : source.Within(_ => delivered.SwapIO(static _ => true).Map(unit), Delivery.Posted);
+        Fin<Unit> result = await RhinoHost.RunAsync(RhinoHost.Bound(
+            from attempted in listen.Try().Run().As()
+            from drained in MainLoop.Turn
+            select attempted));
+        Assert.Same(refusal, result.RequireFailure());
+        Assert.False(delivered.Value);
+    }
+
     // --- [NAMED_CALLBACKS]
 
     [Fact]
@@ -73,6 +136,7 @@ public sealed class HostEventsTests {
         bool live = await RhinoHost.RunAsync(RhinoHost.Bound(
             from cleanup in Scopes.Released(() => HostUtils.RemoveNamedCallback(name.Name))
             from first in Scopes.Owned(name.Register(static _ => unitIO))
+            from handled in name.Call(static _ => { }, NamedCallback.Handled)
             from removed in IO.lift(() => HostUtils.RemoveNamedCallback(name.Name))
             from replaced in IO.lift(() => HostUtils.RegisterNamedCallback(name.Name, static (_, args) => args.Set("successor", value: true)))
             from released in first.Release
