@@ -57,11 +57,10 @@ public closed record RuiFileEvent {
 
 public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {
     public IO<Seq<OpenContainer>> Containers
-        => Host.Map(file => {
-            bool own = RuiFile.Identity.ToOption() == Some(Id);
-            return OpenToolbars.Groups(file).Map(group => new OpenContainer(
-                group.Id, group.Name, own ? Some(ToolbarContainer.DockBarOf(group.Id)) : None) { File = Some(Id) }).Strict();
-        }).OnMainThread;
+        => Host.Map(file => OpenToolbars.Groups(file).Map(group => new OpenContainer(
+                group.Id, group.Name, Session.Product.ToOption().Filter(product => product == Id)
+                    .Map(_ => ToolbarContainer.DockBarOf(group.Id)).Filter(Panels.DockBarIdInUse)) { File = Some(Id) })
+            .Strict()).OnMainThread;
 
     public IO<Seq<(Guid Id, string Name)>> Toolbars
         => Host.Map(static file => Conversions.Rows(toSeq(Range(0, file.ToolbarCount)).Map(file.GetToolbar))
@@ -155,10 +154,6 @@ public static class OpenToolbars {
     public static Preference<bool> RecentSidebar { get; } =
         Hosted(static () => ToolbarFileCollection.MruSidebarIsVisible, static shown => ToolbarFileCollection.MruSidebarIsVisible = shown);
 
-    public static Preference<System.Drawing.Size> ButtonSize { get; } = Hosted(static () => Toolbar.BitmapSize, static size => Toolbar.BitmapSize = size);
-
-    public static Preference<System.Drawing.Size> TabSize { get; } = Hosted(static () => Toolbar.TabSize, static size => Toolbar.TabSize = size);
-
     public static Preference<MiddleMouseAction> MiddleMouse { get; } = Preference.Of(
         IO.lift(static () => Conversions.Known(GeneralSettings.MiddleMouseMode).Map(static MiddleMouseAction (mode) => mode switch {
             MiddleMouseMode.PopupMenu => new MiddleMouseAction.Menu(),
@@ -178,7 +173,7 @@ public static class OpenToolbars {
         => IO.lift(() => file switch {
             ToolbarLocator.Path { File: var path } => Conversions.Required(RhinoApp.ToolbarFiles.FindByPath(path.To()) ?? RhinoApp.ToolbarFiles.Open(path.To()), subject: path),
             ToolbarLocator.Name { Text: var text, IgnoringCase: var ignoring } => Conversions.Required(RhinoApp.ToolbarFiles.FindByName(text, ignoring), subject: text),
-            ToolbarLocator.Own => RuiFile.Identity.Bind(Owned),
+            ToolbarLocator.Own => Session.Product.Bind(Owned),
         }).Bind(static found => IO.lift(OpenToolbarFile.Of(found))).OnMainThread;
 
     private static Fin<ToolbarFile> Owned(Guid id)
