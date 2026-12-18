@@ -4,16 +4,16 @@ import { Result, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LocaleJson = Schema.toCodecJson(Locale);
+const Tag = Schema.toCodecJson(Locale);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it('decodes a BCP 47 tag to its canonical locale and encodes it back', () => {
-    const decoded = Schema.decodeSync(LocaleJson)('ar-eg-u-nu-arab');
-    assert.instanceOf(decoded, Intl.Locale);
-    assert.strictEqual(Schema.encodeSync(LocaleJson)(decoded), 'ar-EG-u-nu-arab');
+it('decodes a BCP 47 tag whose canonical form it encodes', () => {
+    const locale = Schema.decodeSync(Tag)('ar-eg-u-nu-arab');
+    assert.strictEqual(locale.numberingSystem, 'arab');
+    assert.strictEqual(Schema.encodeSync(Tag)(locale), 'ar-EG-u-nu-arab');
 });
 
-it('rejects an invalid BCP 47 tag', () => {
-    assert.isTrue(Result.isFailure(Schema.decodeResult(LocaleJson)('en_US')));
+it('refuses the underscore of a POSIX locale name', () => {
+    assert.isTrue(Result.isFailure(Schema.decodeResult(Tag)('en_US')));
 });

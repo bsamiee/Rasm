@@ -1,66 +1,93 @@
 import { assert, it } from '@effect/vitest';
 import { ReasonError } from '@rasm/errors/reason';
-import { ByteSize, Duration, Match, Option, Predicate } from 'effect';
+import { ByteSize, Cause, Duration, Effect, ErrorReporter, Match, Option, Queue, Schema } from 'effect';
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+class UploadError extends ReasonError.tagged<UploadError>()('UploadError', { Cancelled: {}, SizeExceeded: { byteLimit: Schema.Int, partCount: Schema.Int }, Rejected: { detail: Schema.Unknown, hint: Schema.Unknown }, Refused: { subject: Schema.String, reason: Schema.String } }) {
+    static override describe(value: unknown) {
+        return Match.value(value).pipe(
+            Match.when('password', () => ''),
+            Match.when(Match.instanceOf(URL), ({ host }) => host),
+            Match.orElse(() => undefined),
+        );
+    }
+
+    override get [ErrorReporter.severity]() {
+        return this.reason._tag === 'Cancelled' ? ('Info' as const) : ('Warn' as const);
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const reported = Effect.fnUntraced(function* (error: UploadError) {
+    const reports = yield* Queue.unbounded<{ readonly severity: string; readonly attributes: Readonly<Record<string, unknown>> }>();
+    const reporter = ErrorReporter.make(({ severity, attributes }) => {
+        Queue.offerUnsafe(reports, { severity, attributes });
+    });
+    yield* error.pipe(Cause.fail, ErrorReporter.report, Effect.provide(ErrorReporter.layer([reporter])));
+    return yield* Queue.clear(reports);
+});
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it.each([
-    { name: 'formats a zero-field reason as bare summary', reason: { _tag: 'NotFound' }, subject: 'asset', expected: 'asset: not found' },
-    { name: 'formats multiple rendered fields as noCase key-value pairs', reason: { _tag: 'RangeMismatch', minValue: 1, maxValue: 10 }, subject: 'slider', expected: 'slider: range mismatch (min value 1, max value 10)' },
-    { name: 'suppresses nullish, empty string, None, and empty arrays into bare summary', reason: { _tag: 'EmptyState', a: undefined, b: null, c: '', d: Option.none(), e: [], f: ['', Option.none(), null] }, subject: 'form', expected: 'form: empty state' },
-    { name: 'collapses to single-field parenthesized form when other fields suppress', reason: { _tag: 'PartialInfo', ignored: Option.none(), empty: '', kept: 'alpha' }, subject: 'record', expected: 'record: partial info (alpha)' },
-    { name: 'preserves zero, false, negative bigint, and non-negative ByteSize bigint', reason: { _tag: 'Boundary', count: 0, active: false, delta: -9n, bytes: 9n }, subject: 'item', expected: 'item: boundary (count 0, active false, delta -9, bytes 9 B)' },
-    {
-        name: 'formats Duration, ByteSize, Option.some, and nested arrays',
-        reason: { _tag: 'TimedOut', after: Duration.seconds(5), payload: Option.some(ByteSize.fromStringUnsafe('2 KiB')), tags: ['primary', '', Option.some('fallback'), Option.none()] },
-        subject: 'upload',
-        expected: 'upload: timed out (after 5s, payload 2 KiB, tags primary, fallback)',
-    },
-    { name: 'formats structured values without flattening their fields into the reason', reason: { _tag: 'Complex', detail: { x: 1 } }, subject: 'item', expected: 'item: complex ({"x":1})' },
-])('$name', ({ reason, subject, expected }) => {
-    assert.strictEqual(ReasonError.format(reason, subject), expected);
+    { reason: { _tag: 'Cancelled' as const }, message: 'photo: cancelled' },
+    { reason: { _tag: 'SizeExceeded' as const, byteLimit: 1, partCount: 10 }, message: 'photo: size exceeded (byte limit 1, part count 10)' },
+])('words the reason and each of its fields as $message', ({ reason, message }) => {
+    assert.strictEqual(UploadError.of(reason, 'photo').message, message);
 });
 
-it('applies custom formatValue overrides, empty-string suppression, and fallback recursively', () => {
-    const reason = { _tag: 'Checked', hidden: 'secret', id: Option.some(7), items: [1, 'secret', 'ok'] };
-    const formatted = ReasonError.format(reason, 'job', (value) =>
-        Match.value(value).pipe(
-            Match.when('secret', () => ''),
-            Match.when(Predicate.isNumber, (number) => `#${number}`),
-            Match.orElse(() => undefined),
-        ),
-    );
-    assert.strictEqual(formatted, 'job: checked (id #7, items #1, ok)');
+it.each([{ detail: undefined }, { detail: null }, { detail: '' }, { detail: Option.none() }, { detail: [] }, { detail: ['', Option.none(), null] }])('leaves $detail out of the message and the one remaining field unnamed', ({ detail }) => {
+    assert.strictEqual(UploadError.of({ _tag: 'Rejected', detail, hint: 'retry' }, 'photo').message, 'photo: rejected (retry)');
 });
 
-it('keeps a supplied cause, null included, and omits an absent one', () => {
-    const underlying = new Error('disk full');
-    const missing = ReasonError.from({ _tag: 'NotFound' }, 'doc');
-    assert.strictEqual(missing().message, 'doc: not found');
-    assert.strictEqual(missing(underlying).cause, underlying);
-    assert.isNull(missing(null).cause);
-    assert.notProperty(missing(), 'cause');
+it.each([
+    { detail: 0, hint: false, message: 'photo: rejected (detail 0, hint false)' },
+    { detail: Duration.seconds(5), hint: Option.some(ByteSize.fromStringUnsafe('2 KiB')), message: 'photo: rejected (detail 5s, hint 2 KiB)' },
+    { detail: ['first', '', Option.some('second'), Option.none()], hint: undefined, message: 'photo: rejected (first, second)' },
+    { detail: { status: 1 }, hint: undefined, message: 'photo: rejected ({"status":1})' },
+])('renders field values as $message', ({ detail, hint, message }) => {
+    assert.strictEqual(UploadError.of({ _tag: 'Rejected', detail, hint }, 'photo').message, message);
 });
 
-it('derives OTel primitive attributes with all-or-nothing array rule and outer subject/reason precedence', () => {
-    const reason = {
-        _tag: 'RateLimited',
-        subject: 'inner-subject',
-        reason: 'inner-reason',
-        empty: '',
-        zero: 0,
-        flag: false,
-        wait: Duration.millis(250),
-        size: ByteSize.fromStringUnsafe('1 KiB'),
-        present: Option.some('yes'),
-        absent: Option.none(),
-        negativeBigInt: -12n,
-        ignoredObject: { nested: 1 },
-        validArray: ['a', 2, true, Duration.seconds(3), Option.some('b')],
-        emptyArray: [],
-        mixedArray: ['a', Option.none()],
-        objectArray: ['a', { x: 1 }],
-    };
-
-    assert.deepStrictEqual(ReasonError.attributes({ subject: 'outer-subject', reason }), { subject: 'outer-subject', reason: 'RateLimited', empty: '', zero: 0, flag: false, wait: '250ms', size: '1 KiB', present: 'yes', validArray: ['a', 2, true, '3s', 'b'], emptyArray: [] });
+it('describes values nested in options and arrays by the rule of the error class, an empty description hiding the value', () => {
+    const { message } = UploadError.of({ _tag: 'Rejected', detail: Option.some(new URL('https://example.com/a')), hint: ['password', new URL('https://example.org/b'), 'retry'] }, 'photo');
+    assert.strictEqual(message, 'photo: rejected (detail example.com, hint example.org, retry)');
 });
+
+it.each([new Error('disk full'), null])('keeps the supplied cause %s', (cause) => {
+    assert.strictEqual(UploadError.from({ _tag: 'Cancelled' }, 'photo')(cause).cause, cause);
+});
+
+it('has no cause property when none was supplied', () => {
+    assert.notProperty(UploadError.from({ _tag: 'Cancelled' }, 'photo')(), 'cause');
+});
+
+it.effect.each([
+    { detail: 0, hint: '', attributes: { detail: 0, hint: '' } },
+    { detail: Duration.millis(250), hint: Option.some(ByteSize.fromStringUnsafe('1 KiB')), attributes: { detail: '250ms', hint: '1 KiB' } },
+    { detail: Option.none(), hint: { status: 1 }, attributes: {} },
+    { detail: [Option.some('first'), 'second'], hint: ['first', Option.none()], attributes: { detail: ['first', 'second'] } },
+])(
+    'reports fields that are primitives, or arrays of nothing else, as $attributes',
+    Effect.fnUntraced(function* ({ detail, hint, attributes }) {
+        const reports = yield* reported(UploadError.of({ _tag: 'Rejected', detail, hint }, 'photo'));
+        assert.deepStrictEqual(reports, [{ severity: 'Warn', attributes: { ...attributes, subject: 'photo', reason: 'Rejected' } }]);
+    }),
+);
+
+it.effect(
+    'reports the subject and reason of the error over fields of the same name',
+    Effect.fnUntraced(function* () {
+        const reports = yield* reported(UploadError.of({ _tag: 'Refused', subject: 'field subject', reason: 'field reason' }, 'photo'));
+        assert.deepStrictEqual(reports, [{ severity: 'Warn', attributes: { subject: 'photo', reason: 'Refused' } }]);
+    }),
+);
+
+it.effect(
+    'keeps errors of Info severity from reporters',
+    Effect.fnUntraced(function* () {
+        assert.deepStrictEqual(yield* reported(UploadError.of({ _tag: 'Cancelled' }, 'photo')), []);
+    }),
+);

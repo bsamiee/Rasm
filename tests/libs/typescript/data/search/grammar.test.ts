@@ -1,6 +1,6 @@
 import { assert, it } from '@effect/vitest';
 import { Grammar } from '@rasm/search/grammar';
-import { Array, Schema } from 'effect';
+import { Arbitrary, Array, Order, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -12,7 +12,7 @@ const grammar = new Grammar({
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it('parses scopes, field aliases, shared-key flags, negations, phrases, and exact UTF-16 spans', () => {
+it('sorts tokens into scopes, filters, negations, phrases, and terms, each with its UTF-16 span', () => {
     const input = String.raw`🚀 /A site:github.com -g:"Work \"Ops\""g:"Adjacent group" is:silent -is:pinned tag:v2 "exact phrase" -"bad idea" -draft --keep search`;
     const parsed = grammar.parse(input);
     assert.deepStrictEqual(parsed.scopes, ['active']);
@@ -48,7 +48,7 @@ it('parses scopes, field aliases, shared-key flags, negations, phrases, and exac
     );
 });
 
-it('deduplicates scopes, drops empty quotes from sourceSpans, and falls through on unknown keys or disallowed flag values', () => {
+it('names a repeated scope once, drops empty quotes, and reads unknown keys and flag values as terms', () => {
     const input = '/p :active /p is:unknown state:open https://example.com/p host: - "" -"" "unclosed phrase';
     const parsed = grammar.parse(input);
     assert.deepStrictEqual(parsed.scopes, ['pinned', 'active']);
@@ -56,7 +56,6 @@ it('deduplicates scopes, drops empty quotes from sourceSpans, and falls through 
     assert.deepStrictEqual(parsed.phrases, ['unclosed phrase']);
     assert.deepStrictEqual(parsed.terms, ['is:unknown', 'https://example.com/p', 'host:', '-']);
     assert.deepStrictEqual(parsed.negated, []);
-    assert.strictEqual(parsed.sourceSpans.filter(({ _tag }) => _tag === 'Scope').length, 3);
     assert.deepStrictEqual(
         parsed.sourceSpans.map(({ span: [start, end] }) => input.slice(start, end)),
         ['/p', ':active', '/p', 'is:unknown', 'state:open', 'https://example.com/p', 'host:', '-', '"unclosed phrase'],
@@ -64,22 +63,25 @@ it('deduplicates scopes, drops empty quotes from sourceSpans, and falls through 
     assert.deepStrictEqual(grammar.parse('"" -""').sourceSpans, []);
 });
 
+it('reads prefixes and keys as terms when the grammar declares none', () => {
+    const { scopes, filters, terms, negated } = Grammar.empty.parse('/p host:x -site:y');
+    assert.deepStrictEqual({ scopes, filters, terms, negated }, { scopes: [], filters: [], terms: ['/p', 'host:x'], negated: ['site:y'] });
+});
+
 it.prop(
-    'produces strictly ordered, non-overlapping, in-bounds UTF-16 sourceSpans for any input',
-    { input: Schema.String },
-    ({ input }) => {
-        const parsed = grammar.parse(input);
-        parsed.sourceSpans.forEach(({ span: [start, end] }) => {
-            assert.isTrue(start >= 0 && start < end && end <= input.length);
-            const slice = input.slice(start, end);
-            assert.strictEqual(slice.trim(), slice);
-        });
-        Array.window(parsed.sourceSpans, 2).forEach(([left, right]) => {
-            assert.isTrue(left.span[1] <= right.span[0]);
-        });
-        const emptyParsed = Grammar.empty.parse(input);
-        assert.deepStrictEqual(emptyParsed.scopes, []);
-        assert.deepStrictEqual(emptyParsed.filters, []);
+    'spans every token in order and leaves only blanks, empty quotes, and their dashes between spans',
+    {
+        input: Arbitrary.schema(Schema.Union([Schema.Literals(['"', '\\', ':', '-', ' ', '\n', '/p', 'is:', 'is:muted', 'host:', 'word', '🚀']), Schema.String])).pipe(
+            Arbitrary.array,
+            Arbitrary.map((parts) => parts.join('')),
+        ),
     },
-    { arbitrary: { seed: 2026 } },
+    ({ input }) => {
+        const spans = grammar.parse(input).sourceSpans.map(({ span }) => span);
+        const edges = [0, ...spans.flat(), input.length];
+        const between = Array.chunksOf(edges, 2).map(([from, to]) => input.slice(from, to));
+        assert.deepStrictEqual(edges, Array.sort(edges, Order.Number));
+        assert.match(between.join(''), /^[\s"\-]*$/v);
+        assert.isTrue(spans.every(([start, end]) => /^\S/v.test(input.slice(start, end))));
+    },
 );

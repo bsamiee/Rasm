@@ -1,36 +1,44 @@
-import type { Buffer } from 'node:buffer';
 import { once } from 'node:events';
 import { mkdtempDisposableSync } from 'node:fs';
-import { Server } from 'node:net';
+import { Server, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readySignal } from '@rasm/vite/ready-signal';
-import { createLogger, createServer } from 'vite';
-import { describe, expect, it, vi } from 'vitest';
+import { Effect, Option, Schema, Stream } from 'effect';
+import { createServer } from 'vite';
+import { expect, it, vi } from 'vitest';
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
-describe(readySignal, () => {
-    it('emits an Nx ready signal with the bound server URL when NX_READY_SIGNAL_SOCKET and NX_READY_SIGNAL_TASK are set', async () => {
-        await using stack = new AsyncDisposableStack();
-        const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-ready-'))).path;
-        const socketPath = join(folder, 'ready.sock');
-        const ipc = stack.use(new Server());
-        const message = Promise.withResolvers<Buffer>();
-        ipc.once('connection', (socket) => {
-            stack.use(socket).once('data', message.resolve);
-        });
-        ipc.listen(socketPath);
-        await once(ipc, 'listening');
-        vi.stubEnv('NX_READY_SIGNAL_SOCKET', socketPath);
-        vi.stubEnv('NX_READY_SIGNAL_TASK', 'demo:serve');
-        const server = await createServer({ configFile: false, root: folder, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [readySignal()], server: { host: '127.0.0.1', port: 0 } });
-        stack.defer(() => server.close());
-        await server.listen();
-        const payload = String(await message.promise);
+const decodeSignal = Schema.decodeResult(Schema.fromJsonString(Schema.Struct({ message: Schema.Struct({ type: Schema.String, taskId: Schema.String, url: Schema.String }) })));
 
-        expect(payload).toContain('"type":"nx-ready-signal:ready"');
-        expect(payload).toContain('"taskId":"demo:serve"');
-        expect(payload).toContain(`"url":"${server.resolvedUrls?.local[0]}"`);
-    });
+// --- [TESTS] ---------------------------------------------------------------------------
+
+it('tells Nx the task is ready at the address the development server listens on', async () => {
+    await using stack = new AsyncDisposableStack();
+    const folder = stack.use(mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-ready-'))).path;
+    const path = join(folder, 'ready.sock');
+    const nx = stack.use(new Server());
+    const { promise, resolve } = Promise.withResolvers<Socket>();
+    nx.once('connection', resolve);
+    nx.listen(path);
+    await once(nx, 'listening');
+    vi.stubEnv('NX_READY_SIGNAL_SOCKET', path);
+    vi.stubEnv('NX_READY_SIGNAL_TASK', 'page:serve');
+    const server = await createServer({ configFile: false, root: folder, logLevel: 'silent', plugins: [readySignal()], server: { host: '127.0.0.1', port: 0 } });
+    stack.defer(() => server.close());
+    await server.listen();
+    const socket = stack.use(await promise);
+    const signal = await Stream.fromAsyncIterable(socket.iterator({ destroyOnReturn: false }), (error) => error).pipe(
+        Stream.decodeText,
+        Stream.scan(
+            () => '',
+            (received, text: string) => received + text,
+        ),
+        Stream.filterMap((received) => decodeSignal(received.slice(received.indexOf(':') + 1))),
+        Stream.runHead,
+        Effect.runPromise,
+    );
+
+    expect(Option.getOrThrow(signal).message).toStrictEqual({ type: 'nx-ready-signal:ready', taskId: 'page:serve', url: server.resolvedUrls?.local[0] });
 });

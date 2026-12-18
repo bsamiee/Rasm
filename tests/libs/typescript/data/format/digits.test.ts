@@ -1,58 +1,47 @@
 import { assert, it } from '@effect/vitest';
+import { assertNone } from '@effect/vitest/utils';
 import { Digits } from '@rasm/format/digits';
-import { Effect, Option, Result, Schema } from 'effect';
+import { Effect, Option, Result, Schema, Struct } from 'effect';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const ZEROS = { latn: 0x30, arab: 0x6_60, arabext: 0x6_f0, deva: 0x9_66, beng: 0x9_e6, thai: 0xe_50, mathmono: 0x1_d7_f6 } as const;
+const System = Schema.Literals(Struct.keys(ZEROS));
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-it('transliterates every digit of a system in both directions', () => {
-    const arab = Option.getOrThrow(Digits.of('arab'));
-    assert.strictEqual(arab.format('0123456789'), '٠١٢٣٤٥٦٧٨٩');
-    assert.strictEqual(Digits.fold('٠١٢٣٤٥٦٧٨٩'), '0123456789');
+it.prop('rewrites the digits of any decimal system as the code points of another', { from: System, to: System, values: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))) }, ({ from, to, values }) => {
+    const numeral = (system: typeof System.Type) => String.fromCodePoint(...values.map((value) => ZEROS[system] + value));
+    assert.strictEqual(Option.getOrThrow(Digits.of(to)).format(numeral(from)), numeral(to));
+    assert.strictEqual(Digits.fold(numeral(from)), values.join(''));
 });
 
-it('returns None for a numbering system whose digits are not decimal digits', () => {
-    assert.isTrue(Option.isNone(Digits.of('hanidec')));
-});
-
-it('folds mixed decimal systems but preserves punctuation, letters and non-decimal numerals', () => {
+it('folds digits of several systems in one text and keeps signs, letters, and Roman numerals', () => {
     assert.strictEqual(Digits.fold('-۴۲.۵% (١٢/३४) IV'), '-42.5% (12/34) IV');
 });
 
-it('transliterates directly between non-Latin decimal numbering systems', () => {
-    const deva = Option.getOrThrow(Digits.of('deva'));
-    assert.strictEqual(deva.format('صفحه ۴۲ و ٠٧'), 'صفحه ४२ و ०७');
+it.each(['hanidec', 'roman'])('refuses the numbering system %s, whose digits are not decimal digits', (system) => {
+    assertNone(Digits.of(system));
+    assert.isTrue(Result.isFailure(Schema.decodeResult(Digits.System)(system)));
 });
 
-it.prop(
-    'decimal system format and fold form a bijection over ASCII digit strings',
-    { system: Schema.Literals(['latn', 'arab', 'arabext', 'deva', 'beng', 'thai']), values: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))).check(Schema.isBetweenLength(1, 12)) },
-    ({ system, values }) => {
-        const digits = values.join('');
-        const script = Option.getOrThrow(Digits.of(system));
-        const formatted = script.format(digits);
-        assert.strictEqual(Digits.fold(formatted), digits);
-        assert.strictEqual(script.format(formatted), formatted);
-    },
-    { arbitrary: { seed: 42 } },
-);
-
 it.effect(
-    'decodes and encodes Digits.System for decimal systems and rejects algorithmic ones',
+    'decodes a numbering system name to its digits and encodes them as the name',
     Effect.fnUntraced(function* () {
-        const arab = Option.getOrThrow(Digits.of('arab'));
-        assert.deepStrictEqual(yield* Schema.decodeEffect(Digits.System)('arab'), arab);
-        assert.strictEqual(yield* Schema.encodeEffect(Digits.System)(arab), 'arab');
-        assert.isTrue(Result.isFailure(Schema.decodeResult(Digits.System)('roman')));
+        const digits = yield* Schema.decodeEffect(Digits.System)('thai');
+        assert.strictEqual(digits.format('1984'), '๑๙๘๔');
+        assert.strictEqual(yield* Schema.encodeEffect(Digits.System)(digits), 'thai');
     }),
 );
 
 it.each([
-    { input: '  -۴۲  ', value: -42 },
-    { input: '+١٠٥', value: 105 },
-])('decodes Digits.Numeral $input as integer $value', ({ input, value }) => {
-    assert.strictEqual(Schema.decodeSync(Digits.Numeral)(input), value);
+    { text: '  -۴۲  ', value: -42 },
+    { text: '+١٠٥', value: 105 },
+    { text: '٩٠٠٧١٩٩٢٥٤٧٤٠٩٩١', value: Number.MAX_SAFE_INTEGER },
+])('reads the numeral $text as $value', ({ text, value }) => {
+    assert.strictEqual(Schema.decodeSync(Digits.Numeral)(text), value);
 });
 
-it.each(['   ', '1.5', '12a'])('rejects invalid Digits.Numeral %j', (bad) => {
-    assert.isTrue(Result.isFailure(Schema.decodeResult(Digits.Numeral)(bad)));
+it.each(['   ', '+', '1.5', '12a', '٩٠٠٧١٩٩٢٥٤٧٤٠٩٩٢'])('refuses %j, which is no safe integer numeral', (text) => {
+    assert.isTrue(Result.isFailure(Schema.decodeResult(Digits.Numeral)(text)));
 });

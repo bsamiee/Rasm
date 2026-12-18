@@ -1,8 +1,19 @@
 import { assert, it } from '@effect/vitest';
-import { assertDefined } from '@effect/vitest/utils';
 import { Grammar } from '@rasm/search/grammar';
 import { Query } from '@rasm/search/query';
-import { Array, Option, Schema } from 'effect';
+import { Array, Option, Order, Schema } from 'effect';
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+const Word = Schema.Literals(['kilo', 'fjord', 'brick', 'waltz', 'nymph']);
+const Words = Schema.Array(Word);
+const tabs = Query.default.fields(
+    [
+        { id: 'launch', title: 'cafe\u{301} 🚀 launch', host: 'github.com', tags: ['ﬁle', 'misc', '۴۲'], pinned: true },
+        { id: 'review', title: 'cafe\u{301} review', host: 'gitlab.com', tags: ['docs'], pinned: false },
+    ],
+    { fields: { title: { value: ({ title }) => title, weight: 3 }, host: { value: ({ host }) => host, weight: 2 }, tags: { value: ({ tags }) => tags, weight: 1 } }, grammar: new Grammar({ scopes: { pinned: { prefixes: ['/p'] } }, fields: { host: { aliases: ['site'] } } }), matchesScope: ({ pinned }) => pinned },
+);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -10,20 +21,19 @@ it.each([
     { options: {}, left: 'Café!', right: 'cafe', equal: true },
     { options: { sensitivity: 'variant' as const }, left: 'café', right: 'cafe', equal: false },
     { options: { locales: 'tr' }, left: 'I', right: 'ı', equal: true },
-])('compares $left and $right under $options as $equal', ({ options, left, right, equal }) => {
-    const query = new Query(options);
-    assert.strictEqual(query.equivalence(left, right), equal);
+])('holds $left equal to $right under $options: $equal', ({ options, left, right, equal }) => {
+    assert.strictEqual(new Query(options).equivalence(left, right), equal);
 });
 
 it.each([
-    { phrase: 'quick brown', text: 'The quick, brown fox', expected: true },
-    { phrase: 'quick fox', text: 'The quick brown fox', expected: false },
-    { phrase: 'brown quick', text: 'The quick brown fox', expected: false },
-    { phrase: 'row', text: 'brown', expected: false },
-    { phrase: '   !!!  ', text: 'anything', expected: false },
-    { phrase: 'café au lait', text: 'CAFE AU LAIT', expected: true },
-])('containsWords($phrase) on $text is $expected', ({ phrase, text, expected }) => {
-    assert.strictEqual(Query.default.containsWords(phrase)(text), expected);
+    { phrase: 'quick brown', text: 'The quick, brown fox', found: true },
+    { phrase: 'quick fox', text: 'The quick brown fox', found: false },
+    { phrase: 'brown quick', text: 'The quick brown fox', found: false },
+    { phrase: 'row', text: 'brown', found: false },
+    { phrase: '   !!!  ', text: 'anything', found: false },
+    { phrase: 'café au lait', text: 'CAFE AU LAIT', found: true },
+])('finds the whole words of $phrase side by side in $text: $found', ({ phrase, text, found }) => {
+    assert.strictEqual(Query.default.containsWords(phrase)(text), found);
 });
 
 it.each([
@@ -32,7 +42,7 @@ it.each([
     { query: '--كتاب ٤٢', ids: ['arabic'] },
     { query: '[USD]+(100)?', ids: ['regex'] },
     { query: 'beta alpha', ids: ['multi'] },
-])('ranks $query by Unicode-folded aliases without duplicating owners', ({ query, ids }) => {
+])('ranks $ids for $query, each item once however many of its names match', ({ query, ids }) => {
     const items = [
         { id: 'ligature', names: ['ﬁle manager', 'file tools'] },
         { id: 'arabic', names: ['كِتَابٌ صفحه ۴۲'] },
@@ -48,7 +58,7 @@ it.each([
     );
 });
 
-it('ranks in-order hits first past the permutation limit without losing unordered candidates', () => {
+it('ranks words in the order asked first and finds other orders of more words than it permutes', () => {
     const ordered = 'alpha beta gamma delta';
     const reversed = 'gamma delta beta alpha';
     const candidates = [reversed, 'alpha beta gamma', ordered];
@@ -76,21 +86,19 @@ it.each([
             [6, 10],
         ],
     },
-] as const)('highlights $query in $name as merged half-open UTF-16 grapheme ranges', ({ query, name, ranges }) => {
+] as const)('highlights $query in $name at UTF-16 ranges of whole graphemes', ({ query, name, ranges }) => {
     assert.deepStrictEqual(Query.default.index(['unrelated', name], Array.of).matches(query), [{ item: name, name: Option.some(name), ranges: [...ranges] }]);
 });
 
-it('short-circuits index.matches on empty and blank queries in input order', () => {
+it.each(['', '   '])('returns every candidate in its given order for the blank query %j', (query) => {
     const first = { id: 'first', names: ['Zeta'] };
     const second = { id: 'second', names: [] };
     const third = { id: 'third', names: ['Alpha'] };
-    const indexed = Query.default.index([first, second, third], ({ names }) => names);
-    assert.deepStrictEqual(indexed.matches(''), [
+    assert.deepStrictEqual(Query.default.index([first, second, third], ({ names }) => names).matches(query), [
         { item: first, name: Option.some('Zeta'), ranges: [] },
         { item: second, name: Option.none(), ranges: [] },
         { item: third, name: Option.some('Alpha'), ranges: [] },
     ]);
-    assert.deepStrictEqual(indexed.matches('   '), indexed.matches(''));
 });
 
 it.each([
@@ -121,171 +129,127 @@ it.each([
             { text: 'bcdef', matched: true },
         ],
     },
-])('partitions $text with Query.segments($ranges) without empty or adjacent same-state runs', ({ text, ranges, expected }) => {
+])('splits $text at the ranges $ranges, clamped to the text and merged where they touch', ({ text, ranges, expected }) => {
     assert.deepStrictEqual(Query.segments(text, ranges), expected);
 });
 
-it.prop(
-    'reconstructs any text through Query.segments and marks every covered code unit',
-    { text: Schema.String, ranges: Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])) },
-    ({ text, ranges }) => {
-        const period = text.length + 2;
-        const spans = ranges.map(([start, end]) => [start % period, end % period] as const);
-        const segments = Query.segments(text, spans);
-        assert.strictEqual(segments.map((segment) => segment.text).join(''), text);
-        assert.deepStrictEqual(
-            segments.flatMap((segment) => Array.replicate(segment.matched, segment.text.length)),
-            text.length === 0 ? [] : Array.makeBy(text.length, (at) => spans.some(([start, end]) => start <= at && at < end)),
-        );
-        segments.forEach((segment) => {
-            assert.isTrue(segment.text.length > 0);
-        });
-        Array.window(segments, 2).forEach(([left, right]) => {
-            assert.notStrictEqual(left.matched, right.matched);
-        });
-    },
-    { arbitrary: { seed: 91 } },
-);
-
-it('ranks multi-field items by field weight, cross-field coverage, contiguous bonus, phrases, and negation', () => {
-    const items = [
-        { id: 'detail-hit', title: 'Config', host: 'example.com', path: '/auth', group: 'Misc' },
-        { id: 'title-hit', title: 'Auth Service', host: 'example.com', path: '/home', group: 'Core' },
-        { id: 'cross-field', title: 'Open issues', host: 'github.com', path: '/org/repo', group: 'Work' },
-        { id: 'contiguous', title: 'GitHub Issues', host: 'docs.example.com', path: '/guide', group: 'Docs' },
-        { id: 'gapped', title: 'GitHub Open Tracking Issues', host: 'example.com', path: '/all', group: 'Work' },
-        { id: 'draft', title: 'GitHub Issues Draft', host: 'github.com', path: '/draft', group: 'Work' },
-    ];
-    const indexed = Query.default.fields(items, { fields: { title: { value: (item) => item.title, weight: 3 }, host: { value: (item) => item.host, weight: 2 }, group: { value: (item) => item.group, weight: 1.5 }, path: { value: (item) => item.path, weight: 1 } } });
-
+it.prop('marks exactly the code units some range covers, in alternating segments', { text: Schema.String, ranges: Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])) }, ({ text, ranges }) => {
+    const spans = ranges.map(([start, end]) => [start % (text.length + 2), end % (text.length + 2)] as const);
+    const segments = Query.segments(text, spans);
+    assert.strictEqual(segments.map((segment) => segment.text).join(''), text);
     assert.deepStrictEqual(
-        indexed.rank('auth').map(({ id }) => id),
-        ['title-hit', 'detail-hit'],
+        segments.flatMap((segment) => segment.text.split('').map(() => segment.matched)),
+        text.split('').map((_, at) => spans.some(([start, end]) => start <= at && at < end)),
     );
     assert.deepStrictEqual(
-        indexed.rank('github issues -draft').map(({ id }) => id),
-        ['contiguous', 'gapped', 'cross-field'],
-    );
-    const cross = Option.getOrThrow(Array.findFirst(indexed.matches('github issues -draft'), ({ item }) => item.id === 'cross-field'));
-    assert.deepStrictEqual(cross.spans, { title: [[5, 11]], host: [[0, 6]], group: [], path: [] });
-    assert.deepStrictEqual(
-        indexed.rank('"github issues" -draft').map(({ id }) => id),
-        ['contiguous'],
+        segments.map(({ matched }) => matched),
+        Array.dedupeAdjacent(segments.map(({ matched }) => matched)),
     );
 });
 
-it('preserves deterministic prior and input-order MRU tiebreaking over alphabetical order', () => {
-    const items = [
-        { id: 'mru-z', title: 'Zebra Docs', host: 'github.com', recency: 300 },
-        { id: 'mru-a', title: 'Alpha Docs', host: 'github.com', recency: 100 },
-        { id: 'mru-m', title: 'Middle Docs', host: 'github.com', recency: 200 },
+it.each([
+    { query: 'auth', ids: ['title', 'path'], rule: 'a heavier field first' },
+    { query: 'github issues', ids: ['adjacent', 'apart', 'across'], rule: 'terms in one field, closest first, before terms across fields' },
+    { query: 'github issues -tracking', ids: ['adjacent', 'across'], rule: 'nothing holding a negated term' },
+    { query: '"github issues"', ids: ['adjacent'], rule: 'a phrase only where its words are adjacent' },
+])('ranks $query over weighted fields as $ids, $rule', ({ query, ids }) => {
+    const pages = [
+        { id: 'path', title: 'Config', host: 'example.com', path: '/auth' },
+        { id: 'title', title: 'Auth Service', host: 'example.com', path: '/home' },
+        { id: 'across', title: 'Open issues', host: 'github.com', path: '/org/repo' },
+        { id: 'apart', title: 'GitHub Open Tracking Issues', host: 'example.com', path: '/all' },
+        { id: 'adjacent', title: 'GitHub Issues', host: 'docs.example.com', path: '/guide' },
     ];
-    const byInput = Query.default.fields(items, { fields: { title: { value: (item) => item.title, weight: 3 }, host: { value: (item) => item.host, weight: 2 } } });
+    const index = Query.default.fields(pages, { fields: { title: { value: ({ title }) => title, weight: 3 }, host: { value: ({ host }) => host, weight: 2 }, path: { value: ({ path }) => path, weight: 1 } } });
     assert.deepStrictEqual(
-        byInput.rank('').map(({ id }) => id),
-        ['mru-z', 'mru-a', 'mru-m'],
-    );
-    assert.deepStrictEqual(
-        byInput.rank('docs').map(({ id }) => id),
-        ['mru-z', 'mru-a', 'mru-m'],
-    );
-
-    const byPrior = Query.default.fields(items, { fields: { title: { value: (item) => item.title, weight: 3 }, host: { value: (item) => item.host, weight: 2 } }, prior: (item) => item.recency });
-    assert.deepStrictEqual(
-        byPrior.rank('').map(({ id }) => id),
-        ['mru-z', 'mru-m', 'mru-a'],
-    );
-    assert.deepStrictEqual(
-        byPrior.rank('docs').map(({ id }) => id),
-        ['mru-z', 'mru-m', 'mru-a'],
+        index.rank(query).map(({ id }) => id),
+        ids,
     );
 });
 
-it('evaluates parameterized Grammar scopes, negated/empty-folding filters, custom matchesFilter, and element-indexed array spans', () => {
-    const grammar = new Grammar({ scopes: { pinned: { prefixes: ['/p'] }, audible: { prefixes: ['/a'] } }, fields: { host: { aliases: ['site'] } }, flags: { muted: { key: 'is', values: ['muted', 'silent'] } } });
-    const items = [
-        { id: 'one', title: 'cafe\u0301 🚀 launch', host: 'github.com', tags: ['ﬁle', 'misc', '۴۲'], pinned: true, audible: false, muted: true },
-        { id: 'two', title: 'cafe\u0301 launch', host: 'gitlab.com', tags: ['docs'], pinned: false, audible: true, muted: false },
+it.each([
+    { order: 'the given order', prior: undefined, query: '', ids: ['zebra', 'alpha', 'middle'] },
+    { order: 'the given order', prior: undefined, query: 'docs', ids: ['zebra', 'alpha', 'middle'] },
+    { order: 'the larger prior', prior: ({ visits }: { readonly visits: number }) => visits, query: '', ids: ['middle', 'zebra', 'alpha'] },
+    { order: 'the larger prior', prior: ({ visits }: { readonly visits: number }) => visits, query: 'docs', ids: ['middle', 'zebra', 'alpha'] },
+])('breaks ties between equal scores for $query by $order', ({ prior, query, ids }) => {
+    const pages = [
+        { id: 'zebra', title: 'Zebra Docs', visits: 200 },
+        { id: 'alpha', title: 'Alpha Docs', visits: 100 },
+        { id: 'middle', title: 'Middle Docs', visits: 300 },
     ];
-    const indexed = Query.default.fields(items, { fields: { title: { value: (item) => item.title, weight: 3 }, host: { value: (item) => item.host, weight: 2 }, tags: { value: (item) => item.tags, weight: 1 } }, grammar, matchesScope: (item, scope) => ({ pinned: item.pinned, audible: item.audible })[scope] });
-
     assert.deepStrictEqual(
-        indexed.rank('/p').map(({ id }) => id),
-        ['one'],
-    );
-    assert.deepStrictEqual(
-        indexed.rank('/a').map(({ id }) => id),
-        ['two'],
-    );
-    assert.deepStrictEqual(
-        indexed.rank('-site:github').map(({ id }) => id),
-        ['two'],
-    );
-    assert.deepStrictEqual(indexed.rank('site:\u0301'), []);
-    assert.deepStrictEqual(
-        indexed.rank('-site:\u0301').map(({ id }) => id),
-        ['one', 'two'],
-    );
-    const hits = indexed.matches('/p site:github "cafe" file 42');
-    assert.strictEqual(hits.length, 1);
-    const [firstHit] = hits;
-    assertDefined(firstHit);
-    assert.deepStrictEqual(firstHit.spans, { title: [[0, 5]], host: [[0, 6]], tags: [[[0, 3]], [], [[0, 2]]] });
-    assert.deepStrictEqual(indexed.matches('')[0]?.spans.tags, [[], [], []]);
-
-    const customFiltered = Query.default.fields(items, {
-        fields: { title: { value: (item) => item.title, weight: 3 }, host: { value: (item) => item.host, weight: 2 }, tags: { value: (item) => item.tags, weight: 1 } },
-        grammar,
-        matchesFilter: (item, filter) => ({ muted: item.muted !== filter.negated, host: item.host.toLowerCase().includes(filter.value.toLowerCase()) !== filter.negated })[filter.key],
-    });
-    const flagMatches = customFiltered.matches('is:silent site:github');
-    assert.deepStrictEqual(
-        flagMatches.map(({ item }) => item.id),
-        ['one'],
-    );
-    assert.deepStrictEqual(flagMatches[0]?.spans.host, [[0, 6]]);
-    assert.deepStrictEqual(
-        customFiltered.rank('-is:muted').map(({ id }) => id),
-        ['two'],
+        Query.default
+            .fields(pages, { fields: { title: { value: ({ title }) => title, weight: 1 } }, prior })
+            .rank(query)
+            .map(({ id }) => id),
+        ids,
     );
 });
 
-it.prop(
-    'maintains monotonic scores, rank parity, and valid segment-reconstructing spans for scalar and array fields',
-    { items: Schema.Array(Schema.Struct({ label: Schema.String, detail: Schema.String, tags: Schema.Array(Schema.String) })), query: Schema.String },
-    ({ items, query }) => {
-        const indexed = Query.default.fields(items, { fields: { label: { value: (item) => item.label, weight: 3 }, detail: { value: (item) => item.detail, weight: 1.5 }, tags: { value: (item) => item.tags, weight: 1 } } });
-        const matches = indexed.matches(query);
-        assert.deepStrictEqual(
-            indexed.rank(query),
-            matches.map(({ item }) => item),
-        );
-        Array.window(matches, 2).forEach(([left, right]) => {
-            assert.isTrue(left.score >= right.score);
-        });
-        matches.forEach(({ item, spans }) => {
-            assert.strictEqual(
-                Query.segments(item.label, spans.label)
-                    .map((segment) => segment.text)
-                    .join(''),
-                item.label,
-            );
-            assert.strictEqual(
-                Query.segments(item.detail, spans.detail)
-                    .map((segment) => segment.text)
-                    .join(''),
-                item.detail,
-            );
-            assert.strictEqual(spans.tags.length, item.tags.length);
-            Array.zip(item.tags, spans.tags).forEach(([tag, tagSpans]) => {
-                assert.strictEqual(
-                    Query.segments(tag, tagSpans)
-                        .map((segment) => segment.text)
-                        .join(''),
-                    tag,
-                );
-            });
-        });
-    },
-    { arbitrary: { seed: 137 } },
-);
+it.each([
+    { query: '/p', ids: ['launch'] },
+    { query: '-site:github', ids: ['review'] },
+    { query: 'site:git', ids: ['launch', 'review'] },
+    { query: 'site:\u{301}', ids: [] },
+    { query: '-site:\u{301}', ids: ['launch', 'review'] },
+])('filters tabs by the scopes and field filters of $query', ({ query, ids }) => {
+    assert.deepStrictEqual(
+        tabs.rank(query).map(({ id }) => id),
+        ids,
+    );
+});
+
+it('highlights terms, phrases, and filter values in UTF-16 spans of each field and each element of a list', () => {
+    assert.deepStrictEqual(
+        tabs.matches('/p site:github "cafe" file 42').map(({ spans }) => spans),
+        [{ title: [[0, 5]], host: [[0, 6]], tags: [[[0, 3]], [], [[0, 2]]] }],
+    );
+});
+
+it('keeps an empty span list for each element of a list no term matched', () => {
+    assert.deepStrictEqual(
+        tabs.matches('').map(({ spans }) => spans.tags),
+        [[[], [], []], [[]]],
+    );
+});
+
+it.each([
+    { query: 'is:silent', ids: ['launch'] },
+    { query: '-is:muted', ids: ['review'] },
+])('leaves the filter of $query to the matcher of the caller', ({ query, ids }) => {
+    const grammar = new Grammar({ flags: { muted: { key: 'is', values: ['muted', 'silent'] } } });
+    const index = Query.default.fields(
+        [
+            { id: 'launch', muted: true },
+            { id: 'review', muted: false },
+        ],
+        { fields: { id: { value: ({ id }) => id, weight: 1 } }, grammar, matchesFilter: ({ muted }, { negated }) => muted !== negated },
+    );
+    assert.deepStrictEqual(
+        index.rank(query).map(({ id }) => id),
+        ids,
+    );
+});
+
+it.prop('finds every item holding the word, best score first, with the word inside its spans', { items: Schema.Array(Schema.Struct({ label: Words, tags: Schema.Array(Words) })), word: Word }, ({ items, word }) => {
+    const index = Query.default.fields(items, { fields: { label: { value: ({ label }) => label.join(' '), weight: 3 }, tags: { value: ({ tags }) => tags.map((tag) => tag.join(' ')), weight: 1 } } });
+    const matches = index.matches(word);
+    const scores = matches.map(({ score }) => score);
+    const missed = matches.flatMap(({ item, spans }) =>
+        [[item.label, spans.label] as const, ...Array.zip(item.tags, spans.tags)].filter(([words, found]) => {
+            const highlighted = found.map(([start, end]) => words.join(' ').slice(start, end));
+            return words.includes(word) !== highlighted.length > 0 || !highlighted.every((text) => text === word);
+        }),
+    );
+    assert.sameMembers(
+        matches.map(({ item }) => item),
+        items.filter(({ label, tags }) => [label, ...tags].some((words) => words.includes(word))),
+    );
+    assert.deepStrictEqual(
+        index.rank(word),
+        matches.map(({ item }) => item),
+    );
+    assert.deepStrictEqual(scores, Array.sort(scores, Order.flip(Order.Number)));
+    assert.deepStrictEqual(missed, []);
+});

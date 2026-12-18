@@ -1,135 +1,125 @@
 import { mkdtempDisposableSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { checks } from '@rasm/vite/checks';
-import { Formatter, Record } from 'effect';
-import { build, createLogger, type Plugin, type Rolldown } from 'vite';
-import { describe, expect, it } from 'vitest';
+import { Record } from 'effect';
+import { build, createLogger, type Plugin, type Rolldown, resolveConfig } from 'vite';
+import { assert, expect, it, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LOCAL_ENTRY = join(import.meta.dirname, '__checks-entry__.js');
-const LOCAL_PEER = join(import.meta.dirname, '__checks-peer__.js');
-const VENDOR_ENTRY = join(import.meta.dirname, 'node_modules', '__vendor__', 'entry.js');
-const VENDOR_PEER = join(import.meta.dirname, 'node_modules', '__vendor__', 'peer.js');
+const OFFENCES = [
+    { code: 'EVAL', library: (folder: string) => ({ [`${folder}/index.js`]: "console.log(eval('1'));" }) },
+    { code: 'MODULE_LEVEL_DIRECTIVE', library: (folder: string) => ({ [`${folder}/index.js`]: "'use client'; console.log(1);" }) },
+    { code: 'CIRCULAR_DEPENDENCY', library: (folder: string) => ({ [`${folder}/index.js`]: "import { peer } from './peer.js'; export const head = 1; console.log(peer);", [`${folder}/peer.js`]: "import { head } from './index.js'; export const peer = head + 1;" }) },
+];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const built = ({
-    modules,
-    options = { output: { format: 'es' } },
-    plugins = [],
-    sourcemap = false,
-}: {
-    readonly modules: Record.ReadonlyRecord<string, string>;
-    readonly options?: Rolldown.InputOptions & { readonly output: Rolldown.OutputOptions };
-    readonly plugins?: readonly Plugin[];
-    readonly sourcemap?: boolean | 'hidden';
-}) => {
-    const logged = { warn: new Array<string | undefined>(), info: new Array<string | undefined>(), debug: new Array<string | undefined>() };
-    const sources: Plugin = { name: 'sources', enforce: 'pre', resolveId: (id) => (Record.has(modules, id) ? id : undefined), load: (id) => modules[id] };
-    const seen: Plugin = {
-        name: 'seen',
-        onLog(level, log) {
-            logged[level].push(log.code);
+const test = it.extend('workspace', async ({}, { onCleanup }) => {
+    const folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-checks-'));
+    onCleanup(() => folder.remove());
+    const path = await realpath(folder.path);
+    const root = join(path, 'packages', 'page');
+    const add = (files: Record.ReadonlyRecord<string, string>) =>
+        Promise.all(
+            Record.toEntries(files).map(async ([name, text]) => {
+                await mkdir(dirname(join(root, name)), { recursive: true });
+                await writeFile(join(root, name), text);
+            }),
+        );
+    await add({ '../../pnpm-workspace.yaml': 'packages: [packages/*]', 'package.json': '{"name":"@scope/page","type":"module","imports":{"#/*":"./*.js","#/*.css":"./*.css"}}' });
+    return {
+        path,
+        root,
+        bundle: async (files: Record.ReadonlyRecord<string, string>, { plugins = [checks()], sourcemap = false, output = {} }: { readonly plugins?: readonly Plugin[]; readonly sourcemap?: boolean | 'hidden'; readonly output?: Rolldown.OutputOptions } = {}) => {
+            await add(files);
+            const warned = new Set<string | undefined>();
+            const recorder: Plugin = {
+                name: 'recorder',
+                onLog: (_, { code }) => {
+                    warned.add(code);
+                },
+            };
+            const built = await build({ configFile: false, root, customLogger: createLogger('silent'), plugins: [...plugins, recorder], build: { write: false, sourcemap, rolldownOptions: { input: join(root, 'entry.js'), output } } });
+            assert('output' in built);
+            return { chunk: built.output[0], warned };
         },
     };
-    const result = build({ configFile: false, root: import.meta.dirname, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [sources, ...plugins, seen], build: { write: false, sourcemap, rolldownOptions: { input: Record.keys(modules).slice(0, 1), ...options } } });
-    return { result, logged: logged.warn };
-};
+});
 
-const cycle = (entry: string, peer: string, head = '1') => ({ [entry]: `import { peer } from ${Formatter.formatJson(peer)}; export const head = ${head}; console.log(peer);`, [peer]: `import { head } from ${Formatter.formatJson(entry)}; export const peer = head + 1;` });
+const virtual = (resolved: Rolldown.ResolveIdResult, modules: Record.ReadonlyRecord<string, string> = {}): Plugin => ({ name: 'virtual', enforce: 'pre', resolveId: { filter: { id: /^#virtual$/v }, handler: () => resolved }, load: (id) => modules[id] });
 
-const firstChunk = (output: Awaited<ReturnType<typeof build>>) => ('output' in output ? output.output[0] : undefined);
+// --- [TESTS] ---------------------------------------------------------------------------
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+test('fails a build on a warning that the same build without the plugin survives', async ({ workspace: { bundle } }) => {
+    const files = { 'entry.js': "import * as library from './library.js'; console.log(library.absent);", 'library.js': 'export const present = 1;' };
+    const { warned } = await bundle(files, { plugins: [] });
 
-describe('rolldown warnings refused by checks', () => {
-    it('fails the build on warnings that a plain build survives', async () => {
-        const spec = { modules: { entry: "import * as ns from 'a';\nconsole.log(ns.c);\n", a: 'export const b = 1;\n' } } as const;
-        const plain = built(spec);
+    expect(warned).toContain('IMPORT_IS_UNDEFINED');
+    await expect(bundle(files)).rejects.toMatchObject({ errors: [{ code: 'IMPORT_IS_UNDEFINED' }] });
+});
 
-        await plain.result;
+test.for(OFFENCES)('refuses $code in modules of the project', async ({ code, library }, { workspace: { bundle } }) => {
+    await expect(bundle({ ...library('library'), 'entry.js': "import './library/index.js';" })).rejects.toMatchObject({ errors: [{ code }] });
+});
 
-        expect(plain.logged).toContain('IMPORT_IS_UNDEFINED');
-        await expect(built({ ...spec, plugins: [checks()] }).result).rejects.toMatchObject({ errors: [{ code: 'IMPORT_IS_UNDEFINED' }] });
-    });
+test.for(OFFENCES)('drops $code raised wholly inside node_modules', async ({ code, library }, { workspace: { bundle } }) => {
+    const { warned } = await bundle({ ...library('node_modules/library'), 'entry.js': "import './node_modules/library/index.js';" });
 
-    it.for([
-        { partition: 'local eval', modules: { [LOCAL_ENTRY]: "console.log(eval('1'));\n" }, code: 'EVAL' },
-        { partition: 'local cycle', modules: cycle(LOCAL_ENTRY, LOCAL_PEER), code: 'CIRCULAR_DEPENDENCY' },
-        { partition: 'mixed cycle', modules: cycle(VENDOR_ENTRY, LOCAL_PEER), code: 'CIRCULAR_DEPENDENCY' },
-    ])('refuses $partition with $code', async ({ modules, code }) => {
-        await expect(built({ modules, plugins: [checks()] }).result).rejects.toMatchObject({ errors: [{ code }] });
-    });
+    expect(warned).not.toContain(code);
+});
 
-    it('silences direct eval and cyclic dependencies wholly inside node_modules', async () => {
-        const vendor = built({ modules: cycle(VENDOR_ENTRY, VENDOR_PEER, "eval('1')"), plugins: [checks()] });
+test('refuses a cycle between a module of the project and one in node_modules', async ({ workspace: { bundle } }) => {
+    const files = { 'entry.js': "import { peer } from './node_modules/library/index.js'; export const head = 1; console.log(peer);", 'node_modules/library/index.js': "import { head } from '../../entry.js'; export const peer = head + 1;" };
 
-        await expect(vendor.result).resolves.toMatchObject({ output: [{ type: 'chunk' }] });
-        expect(vendor.logged).not.toContain('EVAL');
-        expect(vendor.logged).not.toContain('CIRCULAR_DEPENDENCY');
-    });
+    await expect(bundle(files)).rejects.toMatchObject({ errors: [{ code: 'CIRCULAR_DEPENDENCY' }] });
+});
 
-    it.for([
-        { location: 'local', peer: LOCAL_PEER, expected: { status: 'rejected', reason: { errors: [{ code: 'MODULE_LEVEL_DIRECTIVE' }] } } },
-        { location: 'vendor', peer: VENDOR_PEER, expected: { status: 'fulfilled', value: { output: [{ type: 'chunk' }] } } },
-    ])('checks module-level directives by the location of the offending $location module', async ({ expected, peer }) => {
-        const spec = { modules: { [LOCAL_ENTRY]: `import { mark } from ${Formatter.formatJson(peer)}; console.log(mark);`, [peer]: "'use client'; export const mark = 'verified';" } } as const;
-        const plain = built(spec);
-        await plain.result;
+test('refuses hidden source maps', async ({ workspace: { bundle } }) => {
+    await expect(bundle({ 'entry.js': 'console.log(1);' }, { sourcemap: 'hidden' })).rejects.toThrow('sourcemap hidden');
+});
 
-        expect(plain.logged).toContain('MODULE_LEVEL_DIRECTIVE');
+test('names sources of a source map from the workspace root and leaves their text out', async ({ workspace: { bundle } }) => {
+    const { chunk } = await bundle({ 'entry.js': 'console.log(1);' }, { sourcemap: true });
 
-        const checked = built({ ...spec, plugins: [checks()] });
+    expect(chunk.map?.sources).toStrictEqual(['packages/page/entry.js']);
+    expect(chunk.map?.sourcesContent).toBeUndefined();
+});
 
-        await expect(Promise.allSettled([checked.result])).resolves.toMatchObject([expected]);
-        expect(checked.logged).not.toContain('MODULE_LEVEL_DIRECTIVE');
-    });
+test('keeps source map options the build sets itself', async ({ workspace: { bundle } }) => {
+    const text = 'console.log(1);';
+    const { chunk } = await bundle({ 'entry.js': text }, { sourcemap: true, output: { sourcemapExcludeSources: false, sourcemapPathTransform: () => 'moved/entry.js' } });
 
-    it('refuses hidden sourcemaps and strips embedded sources when sourcemaps are enabled', async () => {
-        const plugin = checks();
-        const emitted = await built({ modules: { [LOCAL_ENTRY]: 'console.log(1);\n' }, plugins: [plugin], sourcemap: true }).result;
+    expect(chunk.map).toMatchObject({ sources: ['moved/entry.js'], sourcesContent: [text] });
+});
 
-        await expect(built({ modules: { [LOCAL_ENTRY]: 'export const value = 1;\n' }, plugins: [plugin], sourcemap: 'hidden' }).result).rejects.toThrow(/unsupported sourcemap hidden/v);
-        expect(firstChunk(emitted)?.map?.sourcesContent).toBeUndefined();
-        expect(firstChunk(emitted)?.map?.sources).toStrictEqual(['tests/libs/typescript/developer/vite/__checks-entry__.js']);
-    });
+test('resolves a subpath import with a query by its most specific pattern', async ({ workspace: { bundle } }) => {
+    const { chunk } = await bundle({ 'entry.js': "import css from '#/style.css?inline'; console.log(css);", 'style.css': '.mark { color: red; }' });
 
-    it('preserves explicit sourcemap source inclusion and caller-supplied paths', async () => {
-        const source = 'console.log(73);\n';
-        const emitted = await built({ modules: { [LOCAL_ENTRY]: source }, options: { output: { format: 'es', sourcemapExcludeSources: false, sourcemapPathTransform: () => 'fixture/source.js' } }, plugins: [checks()], sourcemap: true }).result;
+    expect(chunk.code).toContain('.mark');
+});
 
-        expect(firstChunk(emitted)?.map).toMatchObject({ sources: ['fixture/source.js'], sourcesContent: [source] });
-    });
+test('appends the query of an import to the query its resolver returned', async ({ workspace: { bundle } }) => {
+    const { chunk } = await bundle({ 'entry.js': "import value from '#virtual?a=1'; console.log(value);" }, { plugins: [checks(), virtual('\0virtual?mode=inline', { '\0virtual?mode=inline&a=1': "export default 'both queries';" })] });
 
-    it('resolves package subpath imports with query strings ahead of wildcard #/* patterns', async () => {
-        using folder = mkdtempDisposableSync(join(tmpdir(), 'rasm-vite-checks-'));
-        await Promise.all([
-            writeFile(join(folder.path, 'package.json'), Formatter.formatJson({ type: 'module', imports: { '#/*': './*.ts', '#/*.css': './*.css' } })),
-            writeFile(join(folder.path, 'style.css'), '.mark { color: red; }\n'),
-            writeFile(join(folder.path, 'entry.ts'), "import css from '#/style.css?inline';\nconsole.log(css);\n"),
-        ]);
-        const output = await build({ configFile: false, root: folder.path, customLogger: createLogger('silent'), logLevel: 'silent', plugins: [checks()], build: { write: false, rolldownOptions: { input: join(folder.path, 'entry.ts') } } });
+    expect(chunk.code).toContain('both queries');
+});
 
-        expect(firstChunk(output)?.code).toContain('.mark');
-    });
+test('leaves the query off an import its resolver made external', async ({ workspace: { bundle } }) => {
+    const { chunk } = await bundle({ 'entry.js': "import value from '#virtual?a=1'; console.log(value);" }, { plugins: [checks(), virtual({ id: 'library', external: true })] });
 
-    it('appends the requested query after a resolver-supplied query rather than replacing it', async () => {
-        const queried = '\0fixture?mode=inline&a=1';
-        const resolved: Record.ReadonlyRecord<string, string> = { '#subpath': '\0fixture?mode=inline' };
-        const resolver: Plugin = { name: 'fixture-resolver', enforce: 'pre', resolveId: (id) => resolved[id] };
-        const output = await built({ modules: { entry: "import value from '#subpath?a=1'; console.log(value);", [queried]: "export default 'query-preserved';" }, plugins: [checks(), resolver] }).result;
+    expect(chunk.imports).toStrictEqual(['library']);
+});
 
-        expect(firstChunk(output)?.code).toContain('query-preserved');
-    });
+test.for([
+    { source: 'the folder CACHE_DIR names', folder: '/shared', options: {}, expected: '/shared/vite/@scope/page' },
+    { source: 'the workspace when CACHE_DIR is unset', folder: undefined, options: {}, expected: '.cache/vite/@scope/page' },
+    { source: 'the folder the build sets itself', folder: '/shared', options: { cacheDir: 'own' }, expected: 'packages/page/own' },
+])('caches a package in $source', async ({ folder, options, expected }, { workspace: { path, root } }) => {
+    vi.stubEnv('CACHE_DIR', folder);
+    const { cacheDir } = await resolveConfig({ configFile: false, root, plugins: [checks()], ...options }, 'build');
 
-    it('leaves the resolved external module id unchanged', async () => {
-        const resolved: Record.ReadonlyRecord<string, Rolldown.ResolveIdResult> = { '#subpath': { id: 'fixture-external', external: true } };
-        const resolver: Plugin = { name: 'fixture-resolver', enforce: 'pre', resolveId: (id) => resolved[id] };
-        const output = await built({ modules: { entry: "import value from '#subpath?a=1'; console.log(value);" }, plugins: [checks(), resolver] }).result;
-
-        expect(firstChunk(output)?.imports).toStrictEqual(['fixture-external']);
-    });
+    expect(cacheDir).toBe(resolve(path, expected));
 });

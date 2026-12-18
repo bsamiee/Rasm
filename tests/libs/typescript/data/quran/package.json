@@ -1,7 +1,7 @@
 {
     "name": "@rasm/test-quran",
     "private": true,
-    "description": "@rasm/quran suites for corpus decoding, divisions, text marks, tajweed edition integrity, and domain errors",
+    "description": "@rasm/quran suites over mushaf and CSV decoding, divisions, printed pages, verse marks, and tajweed spans",
     "type": "module",
     "devDependencies": {
         "@effect/vitest": "catalog:",
