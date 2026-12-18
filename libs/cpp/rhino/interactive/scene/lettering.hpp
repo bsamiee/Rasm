@@ -46,6 +46,7 @@ struct Word {
     std::uint32_t format{};
     bool refused{};
     bool accent{};
+    bool tabular{};
     double size{};
 };
 
@@ -99,6 +100,7 @@ struct Text_key {
     Lettering lettering;
     std::uint64_t values;
     std::array<double, 2> sizes;
+    std::uint32_t font;
 
     auto operator==(const Text_key&) const -> bool = default;
 };
@@ -151,6 +153,11 @@ inline constexpr auto claim_of = [](const Candidate& held) static noexcept { ret
 constexpr auto candidate_key_of(const Candidate& held) noexcept -> Candidate_key { return {.claim = held.claim, .part = held.part, .primitive = held.primitive, .run = held.run}; }
 
 constexpr auto key_of(rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
+
+constexpr auto font_of(const rhino_style& style, rhino_style_state state) noexcept -> std::uint32_t {
+    const std::uint32_t font = style.states[state].font;
+    return font == 0U ? style.font : font - 1U;
+}
 
 auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString&;
 

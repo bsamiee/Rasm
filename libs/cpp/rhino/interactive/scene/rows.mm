@@ -130,6 +130,7 @@ auto check(const Rows& rows, const rhino_state_style& surface) -> std::expected<
         check(rows, surface.stroke),
         check(rows, surface.ink),
         check(rows, surface.halo),
+        values::require(surface.font <= rows.fonts.size(), values::Rhino_error::out_of_range),
         transition_of(surface.transition),
         values::each(surface.corners, length),
         length(surface.halo_width),

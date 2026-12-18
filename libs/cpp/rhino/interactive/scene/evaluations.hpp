@@ -86,6 +86,7 @@ struct Majors_key {
     Lettering lettering;
     std::array<double, 2> sizes;
     std::uint32_t primitive;
+    std::uint32_t font;
 
     auto operator==(const Majors_key&) const -> bool = default;
 };

@@ -427,6 +427,7 @@ auto readout_words_of(const Reader& reader, rhino_range readout, std::uint32_t f
             .format = run.format,
             .refused = evaluate(reader, run.refused) > 0.0,
             .accent = evaluate(reader, run.accent) > 0.0,
+            .tabular = run.kind != rhino_readout_kind_text,
             .size = evaluate(reader, run.size)
         };
     }) | std::ranges::to<std::vector>();

@@ -119,7 +119,8 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
         const ON_wString cased = uppercase ? word.text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : word.text;
         const std::wstring_view terminated{cased.Array(), cased.IsEmpty() ? 0U : cased.UnsignedLength() + 1U};
         const auto add = [&, &font = rows.fonts[word.font]](Setting held, const auto& chunk) {
-            const auto& [face, tabular] = font;
+            const auto& face = font.face;
+            const std::optional<int> tabular = word.tabular ? font.tabular : std::nullopt;
             const auto end = std::ranges::find_if(chunk, ends_line);
             const std::wstring_view written{chunk.begin(), end};
             ON_wString shown = written.size() == cased.UnsignedLength() ? cased : ON_wString{written.data(), static_cast<int>(written.size())};

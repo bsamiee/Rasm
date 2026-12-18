@@ -100,10 +100,10 @@ auto alignment_of(const std::array<double, 2>& across, const std::array<double, 
 
 auto lettered(const Reader& reader, std::optional<Text>& held, rhino_range readout, std::uint32_t style, double size, const View& view, bool railed = false) -> const std::optional<Run>& {
     const double dpi = reader.evaluation().dpi;
-    const Text_key key{.lettering = lettering_of(reader), .values = readout_digest_of(reader, readout), .sizes = {size, dpi}};
-    return current(held, key, [&](const Text_key&) {
-        const rhino_style& row = style_of(reader, style);
-        const std::vector<Word> words = readout_words_of(reader, readout, row.font, view.document);
+    const rhino_style& row = style_of(reader, style);
+    const Text_key key{.lettering = lettering_of(reader), .values = readout_digest_of(reader, readout), .sizes = {size, dpi}, .font = font_of(row, reader.placement().state)};
+    return current(held, key, [&](const Text_key& authored) {
+        const std::vector<Word> words = readout_words_of(reader, readout, authored.font, view.document);
         return std::ranges::all_of(words, &ON_wString::IsEmpty, &Word::text) ? std::nullopt : std::optional{measure(words, reader.rows(), row, size, dpi, railed)};
     }).run;
 }

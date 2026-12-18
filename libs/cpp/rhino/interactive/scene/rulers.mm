@@ -77,6 +77,7 @@ struct Ruler_context {
     double size;
     double length;
     double dpi;
+    std::uint32_t font;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -230,7 +231,7 @@ auto lettered(const Ruler_context& context, const rhino_graduation& graduation, 
     std::optional<std::function<ON_wString(const Major&)>> prepared;
     const auto written = [&](const Major& major) {
         const auto& write = prepared ? *prepared : prepared.emplace(tick_writer_of(rows, graduation, context.view.get().document));
-        return measure(std::array{Word{.text = write(major), .font = context.lettering.get().font}}, rows, context.lettering, context.size, context.dpi);
+        return measure(std::array{Word{.text = write(major), .font = context.font, .tabular = true}}, rows, context.lettering, context.size, context.dpi);
     };
     std::ranges::for_each(majors, [&](Major& major) {
         const auto found = std::ranges::lower_bound(held, major.value, {}, &Major::value);
@@ -411,7 +412,8 @@ auto rule_labels(const Ruler_context& context, const Rank& rank, std::span<const
     });
 }
 
-auto rule(const Reader& reader, const rhino_ruler& ruler, const CRhinoDisplayPipeline& pipeline, const View& view, double size, std::span<std::vector<Major>> graduations, Marks& marks) -> void {
+auto rule(const Reader& reader, const rhino_ruler& ruler, const CRhinoDisplayPipeline& pipeline, const View& view, const Majors_key& key, std::span<std::vector<Major>> graduations, Marks& marks)
+    -> void {
     const auto [low, high] = std::ranges::minmax({evaluate(reader, ruler.drawn_from), evaluate(reader, ruler.drawn_to)});
     const ON_Interval drawn{low, high};
     const auto sighted = track_of(reader, ruler.rail).and_then([&](const Track& track) {
@@ -424,9 +426,10 @@ auto rule(const Reader& reader, const rhino_ruler& ruler, const CRhinoDisplayPip
                 .lettering = style_of(reader, ruler.label_style),
                 .drawn = drawn,
                 .visible = drawn.ParameterAt(sight.range),
-                .size = size,
+                .size = key.sizes.front(),
                 .length = sight.length,
-                .dpi = reader.evaluation().dpi
+                .dpi = key.sizes.back(),
+                .font = key.font
             };
         });
     });
@@ -514,19 +517,20 @@ auto ruler_curve_of(const Reader& reader, const rhino_ruler& ruler, const Track&
 
 auto marks_of(const Reader& reader, std::uint32_t primitive, const View& view, const CRhinoDisplayPipeline& pipeline) -> const Marks& {
     const auto ruler = as<rhino_ruler>(reader.rows().primitives[primitive]);
-    const double size = evaluate(reader, std::span{style_of(reader, ruler->label_style).states}[reader.placement().state].font_size);
+    const rhino_style& style = style_of(reader, ruler->label_style);
+    const double size = evaluate(reader, std::span{style.states}[reader.placement().state].font_size);
     const View placed = view_in(view, pipeline.ModelTransform());
     Primitive_cache& built = reader.cache(primitive);
     const Marks_key key{
         .ruler = built.key,
-        .majors = {.lettering = lettering_of(reader), .sizes = {size, reader.evaluation().dpi}, .primitive = primitive},
+        .majors = {.lettering = lettering_of(reader), .sizes = {size, reader.evaluation().dpi}, .primitive = primitive, .font = font_of(style, reader.placement().state)},
         .pointer = ruler->reach > 0.0 ? reader.list().interaction.pointer : std::nullopt,
         .device = placed.device,
         .port = view.port
     };
     const auto remarked = [&] -> const Marks& {
         Lettered_majors& majors = current(built.marks.majors, key.majors, [&ruler](const Majors_key&) { return std::vector<std::vector<Major>>(ruler->graduations.count); });
-        rule(reader, *ruler, pipeline, placed, size, majors.graduations, built.marks);
+        rule(reader, *ruler, pipeline, placed, key.majors, majors.graduations, built.marks);
         built.marks.key = key;
         return built.marks;
     };
