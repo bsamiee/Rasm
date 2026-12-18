@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 
 import bpy
+import gpu
 import numpy
 import pytest
 
@@ -31,6 +32,8 @@ def test_gpu_compositor_matches_cpu_compositor(
     sampler.device("CPU")
     reference = sampler(entries, plate)
     cpu_device = sampler.runtime.render.compositor_device
+    gpu.init()
+    assert gpu.capabilities.compute_shader_support_get(), gpu.platform.renderer_get()
     sampler.device("GPU")
     hardware = sampler(entries, plate)
     assert (cpu_device, sampler.runtime.render.compositor_device) == ("CPU", "GPU")
