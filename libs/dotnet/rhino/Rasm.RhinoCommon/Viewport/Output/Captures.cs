@@ -39,7 +39,7 @@ public closed record CaptureDestination {
 [SupportedOSPlatform("macos")]
 public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, Guid Mode) {
     public unsafe IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read)
-        => Viewports.With<T>(doc, Target, row => use(() => Camera.In(Viewports.Units(doc, row.Viewport)).Projection())
+        => Viewports.With<T>(doc, Target, row => use(IO.lift(() => Camera.In(Viewports.Units(doc, row.Viewport)).Projection()))
             .Bind(projection => IO.lift(() => Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows =>
                 HostNative.rhino_viewport_capture(doc.RuntimeSerialNumber, row.Viewport.Id,
                     (void*)Interop.NativeNonConstPointer(projection), Mode, *rows), projection)
