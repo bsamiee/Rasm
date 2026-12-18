@@ -66,7 +66,7 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
             await response.Reader.CompleteAsync();
             await context.Response.Body.WriteAsync(frame, context.RequestAborted);
             _ = await (Frame.WriteChunks(Encoding.UTF8.GetBytes(sent), context.Response.BodyWriter)
-                >> when(closed, new Frame.Closed([]).Written(context.Response.BodyWriter)).As()).RunAsync(context.RequestAborted);
+                >> when(closed, new Frame.Closed([]).Written(context.Response.BodyWriter).Map(unit)).As()).RunAsync(context.RequestAborted);
             _ = await serving;
             await response.Writer.CompleteAsync();
         }, RemoteCatalog.Empty);
