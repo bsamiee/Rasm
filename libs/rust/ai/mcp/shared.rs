@@ -7,8 +7,6 @@ use core::pin::pin;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::error::Report;
-#[cfg(feature = "http")]
-use std::io;
 use std::sync::nonpoison::Mutex;
 use std::sync::{Arc, OnceLock, Weak};
 
@@ -86,8 +84,14 @@ where S: HubService
         S: ServerHandler,
         M: SessionManager,
     {
+        let hosts = Vec::from_iter(iter::chain(config.allowed_hosts.iter().cloned(), [bound.ip().to_string()]).unique());
+        let authorities = hosts.iter().map(|host| match host.parse::<IpAddr>() {
+            Ok(ip) => SocketAddr::new(ip, bound.port()).to_string(),
+            Err(AddrParseError { .. }) => format!("{host}:{}", bound.port()),
+        });
+        let origins = Vec::from_iter(authorities.cartesian_product(["http", "https"]).map(|(authority, scheme)| format!("{scheme}://{authority}")));
         let hub = self.clone();
-        streamable_http(bound, move || Ok(hub.connection()), sessions, config)
+        StreamableHttpService::new(move || Ok(hub.connection()), sessions, config.with_allowed_hosts(hosts).with_allowed_origins(origins))
     }
 
     #[cfg(feature = "stdio")]
@@ -372,21 +376,6 @@ where S: ServerHandler + HubService
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-#[cfg(feature = "http")]
-pub fn streamable_http<S, M>(bound: SocketAddr, connect: impl Fn() -> Result<S, io::Error> + Send + Sync + 'static, sessions: Arc<M>, config: StreamableHttpServerConfig) -> StreamableHttpService<S, M>
-where
-    S: ServerHandler,
-    M: SessionManager,
-{
-    let hosts = Vec::from_iter(iter::chain(config.allowed_hosts.iter().cloned(), [bound.ip().to_string()]).unique());
-    let authorities = hosts.iter().map(|host| match host.parse::<IpAddr>() {
-        Ok(ip) => SocketAddr::new(ip, bound.port()).to_string(),
-        Err(AddrParseError { .. }) => format!("{host}:{}", bound.port()),
-    });
-    let origins = Vec::from_iter(authorities.cartesian_product(["http", "https"]).map(|(authority, scheme)| format!("{scheme}://{authority}")));
-    StreamableHttpService::new(connect, sessions, config.with_allowed_hosts(hosts).with_allowed_origins(origins))
-}
 
 pub fn resync<U>(filter: &SubscriptionFilter, uris: U) -> impl Iterator<Item = ServerNotification> + use<U>
 where U: IntoIterator<Item = String> {

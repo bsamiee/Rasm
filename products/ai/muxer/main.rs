@@ -21,7 +21,6 @@ use futures::{FutureExt as _, Stream, StreamExt as _, stream};
 use http::uri::Authority;
 use jiff::Timestamp;
 use jiff::fmt::friendly::{SpanParser, SpanPrinter};
-use moka::Entry;
 use moka::future::Cache;
 use nonempty_collections::NEVec;
 use opentelemetry::global;
@@ -30,8 +29,6 @@ use rasm_cli::{CommandError, CommandOperation, Invocation};
 use rasm_http::HttpError;
 use rasm_telemetry::metrics;
 use rasm_telemetry::process::Program;
-use rmcp::transport::StreamableHttpService;
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use serde::Serialize;
 use tokio::runtime::Builder;
 use tokio::sync::Notify;
@@ -41,8 +38,7 @@ use tokio_util::task::TaskTracker;
 use tracing::Instrument as _;
 use tracing_subscriber::layer::Identity;
 
-use self::command::{Binary, Command, DIRECTORY, Placement, Route};
-use self::proxy::session::Session;
+use self::command::{Binary, Command, DIRECTORY};
 use self::proxy::{Proxy, Status};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -57,12 +53,11 @@ const IDLE_CEILING: Duration = Duration::from_hours(2);
 #[derive(Debug, Parser)]
 #[command(version, about, long_about = None)]
 #[command(after_help = format!("A request path names the program and its arguments, one percent-encoded segment each, and its query names each variable the server receives.\n\
-Requests naming the same program, arguments, variables, and directory share one server process, which runs in the absolute directory the {DIRECTORY} header names, else the home folder.\n\
-A {DIRECTORY} header of {roots} defers the directory to the session: the first request after initialize asks the client for its roots, and the session joins the server of the first root naming a directory.\n\
-A directory at the filesystem root starts no server, so a header or root naming it is refused.\n\
+Requests with the same program, arguments, variables and working directory share one server process.\n\
+For servers that load a checkout, send its absolute path in {DIRECTORY} on every request, starting with initialization. Omit it to run in the home folder.\n\
 A server starts on the first request it gets, in the variables a login of the user's account yields under the declared ones.\n\
 The daemon replaces a server once its program resolves to another file and no call is in flight, and exits for the service manager to restart it once its own executable changes.\n\
-GET / prints the daemon state as JSON.", roots = <&'static str>::from(Placement::Roots)))]
+GET / prints the daemon state as JSON."))]
 struct Cli {
     #[arg(long, value_name = "HOST[:PORT]", default_value_t = Authority::from_static("127.0.0.1"), help = format!("Address the daemon listens on, port {PORT} unless stated"))]
     listen: Authority,
@@ -135,23 +130,10 @@ struct Daemon {
     build: Binary,
     started: Timestamp,
     proxies: Cache<Command, Arc<Proxy>>,
-    sessions: StreamableHttpService<Session, LocalSessionManager>,
     memory: Option<Box<dyn Fn() -> BTreeMap<u32, u64> + Send + Sync>>,
     requested: Notify,
     stopping: CancellationToken,
     tasks: TaskTracker,
-}
-
-impl Daemon {
-    async fn proxy(&self, command: &Command) -> Entry<Command, Arc<Proxy>> {
-        let created = async {
-            let span = tracing::info_span!(parent: None, "server", program = %command.endpoint.program.display(), directory = %command.directory.display());
-            let proxy = Proxy::new(command.clone(), self.timeouts, self.bound, self.stopping.child_token()).await;
-            drop(self.tasks.spawn(proxy.clone().run().instrument(span)));
-            proxy
-        };
-        self.proxies.entry_by_ref(command).or_insert_with(created).await
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -168,15 +150,13 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
         let proxies = proxies.clone();
         move || Vec::from_iter(proxies.iter().filter_map(|(_, proxy)| proxy.status().launch.pid).chain([process::id()]))
     };
-    let bound = listeners.first().0;
-    let service = Arc::new_cyclic(|daemon| Daemon {
-        bound,
+    let service = Arc::new(Daemon {
+        bound: listeners.first().0,
         home,
         timeouts,
         build,
         started: Timestamp::now(),
         proxies,
-        sessions: Session::http(daemon.clone(), bound),
         memory: match metrics::process(&*global::meter_provider(), pids) {
             Ok(read) => Some(Box::new(read)),
             Err(error) => {
@@ -200,23 +180,24 @@ async fn run(invocation: Invocation<Cli>, signals: impl Stream) -> Result<(), Mu
         let own = process::id();
         ready(Json(Snapshot { pid: own, started: daemon.started, memory: memory(Some(own)), servers: servers.collect() }).into_response())
     };
-    let forward = async |State(daemon): State<Arc<Daemon>>, route: Route, request: Request| {
+    let forward = async |State(daemon): State<Arc<Daemon>>, command: Command, request: Request| {
+        let created = async {
+            let span = tracing::info_span!(parent: None, "server", program = %command.program.display(), directory = %command.directory.display());
+            let proxy = Proxy::new(command.clone(), daemon.timeouts, daemon.bound, daemon.stopping.child_token()).await;
+            drop(daemon.tasks.spawn(proxy.clone().run().instrument(span)));
+            proxy
+        };
+        let entry = daemon.proxies.entry_by_ref(&command).or_insert_with(created).await;
+        let proxy = entry.value();
         daemon.requested.notify_one();
-        match route {
-            Route::Roots => daemon.sessions.handle(request).await.map(Body::new),
-            Route::Command(command) => {
-                let entry = daemon.proxy(&command).await;
-                let proxy = entry.value();
-                let response = proxy.http.handle(request).await.map(Body::new);
-                let refused = entry.is_fresh() && response.status().is_client_error() && proxy.status().starts == 0;
-                OptionFuture::from(refused.then_some(async {
-                    daemon.proxies.invalidate(&command).await;
-                    proxy.stopping.cancel();
-                }))
-                .await;
-                response
-            }
-        }
+        let response = proxy.http.handle(request).await.map(Body::new);
+        let refused = entry.is_fresh() && response.status().is_client_error() && proxy.status().starts == 0;
+        OptionFuture::from(refused.then_some(async {
+            daemon.proxies.invalidate(&command).await;
+            proxy.stopping.cancel();
+        }))
+        .await;
+        response
     };
     let router = Router::new().route("/", get(snapshot)).fallback(forward).with_state(service.clone());
     let round = async |()| {

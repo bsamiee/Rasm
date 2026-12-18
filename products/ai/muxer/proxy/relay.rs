@@ -311,13 +311,13 @@ impl ServerHandler for Relay {
     }
 
     async fn initialize(&self, request: InitializeRequestParams, context: RequestContext<RoleServer>) -> Result<InitializeResult, ErrorData> {
-        self.reach(|held| held.uplink.is_some().then_some(())).await?;
+        self.reach(|held| held.serving().map(|_| ())).await?;
         context.peer.set_peer_info(request.clone());
         self.negotiate_initialize(&request)
     }
 
     async fn discover(&self, _: RequestContext<RoleServer>) -> Result<DiscoverResult, ErrorData> {
-        self.reach(|held| held.uplink.is_some().then_some(())).await?;
+        self.reach(|held| held.serving().map(|_| ())).await?;
         Ok(DiscoverResult::from_server_info(self.supported_protocol_versions().into_owned(), self.get_info()))
     }
 

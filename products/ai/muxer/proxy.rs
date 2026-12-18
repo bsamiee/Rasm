@@ -45,15 +45,6 @@ enum RouteRefusal {
     InputRequired,
 }
 
-#[derive(Debug, Serialize, derive_more::Display, derive_more::Error)]
-#[display(rename_all = "kebab-case")]
-#[serde(rename_all = "kebab-case")]
-enum RootRefusal {
-    Unaddressed,
-    Unoffered,
-    Unusable,
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Serialize)]
@@ -222,8 +213,6 @@ enum ProxyError {
     Lost,
     #[error("{method} unrouted: {reason}")]
     Unrouted { method: String, reason: RouteRefusal },
-    #[error("session roots unresolved: {reason}")]
-    Unrooted { reason: RootRefusal },
     #[error("{outage}: {}", cause.iter().format(", "))]
     #[serde(untagged)]
     Unavailable {
@@ -245,14 +234,13 @@ impl Remedy for ProxyError {
     fn next(&self) -> Option<Next> {
         match self {
             Self::Unavailable { .. } | Self::Lost | Self::Unrouted { reason: RouteRefusal::CallerAmbiguous, .. } => Some(Next::Retry),
-            Self::Unrouted { reason: RouteRefusal::Idle | RouteRefusal::InputRequired, .. } | Self::Unrooted { .. } => None,
+            Self::Unrouted { reason: RouteRefusal::Idle | RouteRefusal::InputRequired, .. } => None,
         }
     }
 
     fn code(&self) -> ErrorCode {
         match self {
             Self::Unrouted { .. } => ErrorCode::METHOD_NOT_FOUND,
-            Self::Unrooted { .. } => ErrorCode::INVALID_REQUEST,
             Self::Unavailable { .. } | Self::Lost => ErrorCode::INTERNAL_ERROR,
         }
     }
@@ -307,14 +295,14 @@ impl Proxy {
         let Launch { binary, search, .. } = relay.launch.get_cloned();
         let located = OptionFuture::from(binary.map(async |launched| relay.command.locate(search).await.map(|found| found != launched))).await.transpose();
         let replaced =
-            located.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), program = %relay.command.endpoint.program.display(), "server program unread")).is_ok_and(|moved| {
+            located.inspect_err(|error| tracing::debug!({ EXCEPTION_MESSAGE } = %Report::new(error), program = %relay.command.program.display(), "server program unread")).is_ok_and(|moved| {
                 moved == Some(true)
                     && relay.state.send_if_modified(|held| match &mut held.server {
                         Server::Up { linger } => linger.take().is_some(),
                         Server::Idle { .. } | Server::Starting | Server::Down { .. } | Server::Stopped => false,
                     })
             });
-        replaced.then(|| tracing::info!(program = %relay.command.endpoint.program.display(), "server program resolves to another file, server replaced"));
+        replaced.then(|| tracing::info!(program = %relay.command.program.display(), "server program resolves to another file, server replaced"));
     }
 
     pub(crate) async fn run(self: Arc<Self>) {
@@ -411,5 +399,4 @@ where
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 mod relay;
-pub(crate) mod session;
 mod upstream;
