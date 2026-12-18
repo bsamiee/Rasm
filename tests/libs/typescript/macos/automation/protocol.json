@@ -202,7 +202,11 @@
                     "scrolled": { "horizontal": 0.0, "vertical": 0.5, "rows": 25, "showing": [{ "index": 0, "label": "Row 0" }] },
                     "resolved": { "ref": 2, "effect": "pressed" },
                     "evidence": { "ref": 2, "change": "value" },
-                    "openedContainer": 10
+                    "openedContainer": 10,
+                    "disturbed": [
+                        { "invariant": "windowOrder", "repaired": true },
+                        { "invariant": "keyWindow", "repaired": false }
+                    ]
                 },
                 { "$error": { "_tag": "AutomationError", "reason": "noChangeSeen", "values": [], "message": "step 2 no change seen" } }
             ],

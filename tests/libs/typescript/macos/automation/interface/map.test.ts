@@ -616,6 +616,7 @@ it('starts a write at the route that last passed read-back in this build, keeps 
                 { route: 'focused', failure: AutomationError.of({ _tag: 'Reported', code: 'readBack' }, 'value') },
             ],
             popUps: [],
+            disturbed: [],
         }),
     });
     const failed = passed.prove({ at, from: 'window', outcome: Result.fail(AutomationError.of({ _tag: 'Reported', code: 'readBack' }, 'every route from window failed read-back')) });
@@ -629,7 +630,7 @@ it('starts a write at the route that last passed read-back in this build, keeps 
 it('learns no route from a step whose Accessibility call went unanswered, whose instance exited, or whose state was unchanged', () => {
     const read = observedMap(newDocument);
     const at = { container: DIALOG, control: UNITS };
-    const unproven = (['unanswered', 'exit', 'unchanged'] as const).map((proof) => read.prove({ at, from: 'accessibility', outcome: Result.succeed({ proof, tried: [], popUps: [] }) }));
+    const unproven = (['unanswered', 'exit', 'unchanged'] as const).map((proof) => read.prove({ at, from: 'accessibility', outcome: Result.succeed({ proof, tried: [], popUps: [], disturbed: [] }) }));
     assert.deepStrictEqual(unproven, [read, read, read]);
 });
 
