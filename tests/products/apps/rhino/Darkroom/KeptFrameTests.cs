@@ -84,7 +84,8 @@ public sealed class KeptFrameTests(Studio studio) {
             from repaired in use(KeptFrames.Patch(entry.Id, 0, prior, tile, region, 32, Some(stamp), feather: Feather))
             select (added, printed, depth, shrunk, shrunkDepth)).OnMainThread);
 
-        var reopened = await RhinoHost.RunAsync(toSeq(KeptSize.Items).MapM(size => (
+        Seq<(KeptSize Size, Memory2D<float> Earlier, Memory2D<float> Later, Memory2D<float> EarlierDepth, Memory2D<float> LaterDepth,
+            Option<DocumentStamp> Old, Option<DocumentStamp> New, Option<DocumentStamp> Stamp)> reopened = await RhinoHost.RunAsync(toSeq(KeptSize.Items).MapM(size => (
             from old in KeptFrames.Find(doc, entry.Id, 0, size, KeptSlot.Previous)
             from previous in use(IO.lift(old.ToFin(Error.New($"No previous {size}"))))
             from earlier in previous.Read(RenderWindow.StandardChannels.RGBA)
@@ -106,9 +107,7 @@ public sealed class KeptFrameTests(Studio studio) {
             Assert.Equal(beforeDepth.ToArray(), row.EarlierDepth.ToArray());
         });
         Assert.NotEqual(thumbnail.ToArray(), Assert.Single(reopened, static row => row.Size == KeptSize.Picture).Later.ToArray());
-        var restored = Assert.Single(reopened, static row => row.Size == KeptSize.Print);
-        Memory2D<float> print = restored.Later;
-        Memory2D<float> currentDepth = restored.LaterDepth;
+        (_, _, Memory2D<float> print, _, Memory2D<float> currentDepth, _, _, _) = Assert.Single(reopened, static row => row.Size == KeptSize.Print);
         int middle = region.Height / 2;
         float[] ramp = [.. Enumerable.Range(0, Feather + 1).Select(x => {
             int lane = (region.X + x) * 4;

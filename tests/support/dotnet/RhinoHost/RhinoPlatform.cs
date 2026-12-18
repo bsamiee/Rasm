@@ -186,10 +186,8 @@ internal static partial class RhinoProcess {
             .Bind(static applied => IO.lift(applied));
 
     private static IO<PlugIn> Grasshopper
-        => from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
-           from loaded in Calls.Accepted(() => PlugIn.LoadPlugIn(id))
-           from plugIn in IO.lift(() => Conversions.Required(PlugIn.Find(id)))
-           select plugIn;
+        => IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))
+            .Bind(static id => Calls.Accepted(() => PlugIn.LoadPlugIn(id)) >> IO.lift(() => Conversions.Required(PlugIn.Find(id))));
 
     private static partial Task<int> RunAsync(string[] args, string launchDirectory);
 
@@ -226,7 +224,7 @@ internal static partial class RhinoProcess {
     private static Fin<Option<IDisposable>> Reserved()
         => Try.lift(static () => Optional(RhinoPlatform.Reserve(HostKind))).Run();
 
-    private static bool Hosted(Task run)
+    private static bool Hosted(Task<int> run)
         => (Try.lift(() => Pumped(run)).Run(), Try.lift(static () => RhinoFaults.Current.Check(s_booted.Ready ? "during shutdown" : "during startup")).Run())
             .Apply(static (_, _) => unit).As()
             .Match(

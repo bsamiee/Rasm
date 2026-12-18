@@ -123,7 +123,7 @@ public class ShownWidgetBenchmarks {
                                        view.Redraw();
                                    })
                                    select unit).OnMainThread
-                from observed in Session.Waited(cancellation => drawn.Task.WaitAsync(TimeSpan.FromSeconds(2d), cancellation))
+                from observed in Session.Waited(cancellation => drawn.Task.WaitAsync(TimeSpan.FromSeconds(2d), TimeProvider.System, cancellation))
                 select observed).Bracket();
     }
 

@@ -164,7 +164,7 @@ public sealed record KuwaharaFinish {
         => Fault.Unless(
                 hold is >= 0f and <= 1f && band.Low >= 0f && band.High >= band.Low && float.IsFinite(band.High)
                     && relief is >= 0f and < float.PositiveInfinity && pitch is >= 0f and < float.PositiveInfinity
-                    && (relief is 0f || pitch > 0f && weave.IsValid(pitch)),
+                    && (relief is 0f || (pitch > 0f && weave.IsValid(pitch))),
                 ImagingReason.Range, (hold, band, relief, pitch, weave))
             .Map(_ => new KuwaharaFinish(hold, band, relief, pitch, weave));
 }

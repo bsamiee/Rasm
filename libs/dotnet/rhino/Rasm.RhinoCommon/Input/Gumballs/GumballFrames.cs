@@ -47,7 +47,7 @@ public static class GumballFrames {
         => (objects.Plane.IsNone && objects.Ids.Count is 1
                 ? Optional(objects.Document.Objects.FindId(objects.Ids[0])).Bind(static held => held.AlignedGumballFrame)
                 : None)
-            .Match<Fin<GumballFrame>>(Some: static aligned => aligned, None: () => ReadNative(objects));
+            .Match(Some: static aligned => aligned, None: () => ReadNative(objects));
 
     private static unsafe Fin<GumballFrame> ReadNative(GumballSource.Objects objects)
         => Native.Available

@@ -164,11 +164,9 @@ public sealed class PixelsWarpingProceduralTests {
         Camera camera = new(Matrix4x4.Identity, new Projection.Rectilinear(extent, ViewWindow.Centered(1f, extent).ThrowIfFail()), None);
         UnitsNet.Length lensFocus = UnitsNet.Length.FromMeters(2d);
         Option<UnitsNet.Length> distance = focus is double millimeters ? Some(UnitsNet.Length.FromMillimeters(millimeters)) : None;
-        Fin<Option<PixelPass>> adjusted =
-            from optics in LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), lensFocus, aperture)
-            from moved in Bokeh.Depth(new PixelPass.Frame(), new PixelPass.Frame(), Iris.Create(6, 0d, 1d, 0d, 1d), 0d, camera, new VaryingNumber(8f),
-                distance, Some(optics))
-            select moved;
+        Fin<Option<PixelPass>> adjusted = LensFocus.Validated(UnitsNet.Length.FromMillimeters(50d), lensFocus, aperture)
+            .Bind(optics => Bokeh.Depth(new PixelPass.Frame(), new PixelPass.Frame(), Iris.Create(6, 0d, 1d, 0d, 1d), 0d, camera, new VaryingNumber(8f),
+                distance, Some(optics)));
 
         double? focused = adjusted.Match<double?>(
             Succ: picture => {
@@ -180,7 +178,7 @@ public sealed class PixelsWarpingProceduralTests {
                 return null;
             });
 
-        Assert.Equal(accepted ? (double)distance.IfNone(lensFocus).Meters : (double?)null, focused);
+        Assert.Equal(accepted ? (double)distance.IfNone(lensFocus).Meters : null, focused);
     }
 
     [Fact]

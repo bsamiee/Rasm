@@ -185,7 +185,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<WidgetPaint> Halo { get; init; }
     public Option<WidgetPaint> Preview { get; init; }
     public Option<(float Position, float Thickness, float End)> Taper { get; init; }
-    public Option<SkiaSharp.SKBlendMode> Blend { get; init; }
+    public Option<SKBlendMode> Blend { get; init; }
     public Option<WidgetShadow> Shadow { get; init; }
     public Option<Scalar> Opacity { get; init; }
     public Option<double> OccludedOpacity { get; init; }
