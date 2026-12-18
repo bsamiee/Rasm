@@ -68,8 +68,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 
     private ViewStyle(Unit _) { }
 
-    public required bool Clips { get; init; }
-    public required bool Reverse { get; init; }
+    public required Option<bool> Clips { get; init; }
+    public required Option<bool> Reverse { get; init; }
     public required Option<Seq<Material>> Fills { get; init; }
     public required Option<Seq<Stroke>> Strokes { get; init; }
     public required Option<ColorValue> Text { get; init; }
@@ -93,8 +93,8 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
 
     public ViewStyle Combine(ViewStyle rhs)
         => new(unit) {
-            Clips = Clips || rhs.Clips,
-            Reverse = Reverse || rhs.Reverse,
+            Clips = rhs.Clips | Clips,
+            Reverse = rhs.Reverse | Reverse,
             Fills = rhs.Fills | Fills,
             Strokes = rhs.Strokes | Strokes,
             Text = rhs.Text | Text,

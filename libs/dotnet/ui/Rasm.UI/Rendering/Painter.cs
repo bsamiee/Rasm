@@ -304,8 +304,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                                select pass.Cache.FadeMask((local.Location, (SKPoint)scroller.Axis.With(local.Location, scroller.Axis.Of(local.Location) + length),
                                    float.Min(scroller.Fades.Start, length / 2f) / length, float.Min(scroller.Fades.End, length / 2f) / length));
         fade.Iter(_ => canvas.SaveLayer(local, paint: null));
-        toSeq(layout.PaintOrder.GroupAdjacent(child => (layout.View.Style.Role.IsSome && layout.Style.Cascaded.Clips)
-            || layout.View.Clips(child.View))).Iter(run => Grouped(canvas, pass, layout, inner, context, local, run));
+        toSeq(layout.PaintOrder.GroupAdjacent(child => layout.Clips(child.View))).Iter(run => Grouped(canvas, pass, layout, inner, context, local, run));
         return fade.Iter(mask => canvas.DrawRect(local, mask));
     }
 
@@ -411,9 +410,9 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 internal static class Fills {
     extension(LayoutNode parent) {
         internal Seq<LayoutNode> PaintOrder
-            => (parent.View.Style.Role.IsSome && parent.Style.Cascaded.Reverse)
-                || (parent.View is View.List list && list.Rows.Is(StyleRole.Sheet))
-                || (parent.Children.Count > 1 && parent.Children.ForAll(static child => child.View.Style.Role.Exists(static role => role.Is(StyleRole.Sheet))))
+            => parent.Style.Cascaded.Reverse.Filter(_ => parent.View.Style.Role.IsSome).IfNone(() =>
+                (parent.View is View.List list && list.Rows.Is(StyleRole.Sheet))
+                || (parent.Children.Count > 1 && parent.Children.ForAll(static child => child.View.Style.Role.Exists(static role => role.Is(StyleRole.Sheet)))))
                 ? parent.Children.Rev() : parent.Children;
     }
 

@@ -44,8 +44,7 @@ internal sealed record RoleStyle {
         Phase = Phase.Of(States);
         Shown = Phase.Of(States.Except(fading));
         Seq<StyleState> ranked = toSeq(StyleState.Items).Filter(Shown.Has).Strict();
-        Seq<ViewStyle> applied = ranked.Choose(row.States.Find).Strict();
-        ViewStyle combined = Monoid.combine(row.Cons(applied + applied.Bind(outer => ranked.Choose(outer.States.Find))));
+        ViewStyle combined = Monoid.combine(toSeq(SuperEnumerable.TraverseBreadthFirst(row, style => ranked.Choose(style.States.Find).AsEnumerable())));
         Cascaded = States.Contains(StyleState.LessTransparency)
             ? combined with { Backdrop = combined.Backdrop.Map(static Backdrop (_) => new Backdrop.Solid()) }
             : combined;
@@ -204,7 +203,6 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
                 };
 
     private RoleStyle Resolved(StyleRole role, HashSet<StyleState> states, Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type)
-        => _resolved.TryGetValue((role, states, tint, motion, type), out RoleStyle? held)
-            ? held
-            : _resolved[(role, states, tint, motion, type)] = new RoleStyle(Theme, Colors, Sheet, role, states, Enclosing, tint, motion, type);
+        => _resolved.GetOrAdd((role, states, tint, motion, type),
+            static (key, scope) => new RoleStyle(scope.Theme, scope.Colors, scope.Sheet, key.Role, key.States, scope.Enclosing, key.Tint, key.Motion, key.Type), this);
 }
