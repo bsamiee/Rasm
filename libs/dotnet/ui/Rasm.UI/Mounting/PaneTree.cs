@@ -104,7 +104,7 @@ internal sealed record PaneTree {
                            from list in At(path.Init)
                            from node in list.Layout.View.Case<View.List>()
                            from reserved in Layouts.Reserved(list.Layout, node, key)
-                           select NodePlace.Absolute(reserved, list.Frame.Location))).Map(target => path.Inits.Rev().Tail.Choose(ScrollerAt).Fold(
+                           select NodePlace.Absolute(reserved, list.Frame.Location))).Map(target => ScrollAncestors(path).Fold(
                 (Offsets, Target: target, Moved: Seq<Seq<Key>>()),
                 (held, scroller) => At(scroller.Owner).Map(owner => scroller.Revealing(NodePlace.Absolute(owner.Layout.ContentBox, owner.Frame.Location), held.Target))
                     .Filter(static moved => moved.CompareTo(0f) is not 0).Match(
@@ -114,15 +114,18 @@ internal sealed record PaneTree {
             .Filter(static revealed => !revealed.Moved.IsEmpty)
             .Match(Some: revealed => Offset(revealed.Offsets, revealed.Moved), None: () => Reconciliation.Unchanged(this));
 
-    internal Reconciliation Revealed(Option<PaneTree> prior)
+    internal (Reconciliation Change, HashSet<Seq<Key>> Scrolls) Revealed(Option<PaneTree> prior)
         => Watching.Choose(layout => prior.Bind(held => held.Index.Find(layout.Path)) switch {
             var was when was.Exists(held => ReferenceEquals(held, layout)) => None,
             var was => layout.Lead.Filter(lead => was.Bind(static held => held.Lead) != Some(lead)),
         })
-            .Fold(Reconciliation.Unchanged(this), static (held, lead) => {
-                Reconciliation shown = held.Tree.Reveal(lead);
-                return shown with { Damage = held.Damage.Combine(shown.Damage) };
+            .Fold((Change: Reconciliation.Unchanged(this), Scrolls: HashSet<Seq<Key>>()), static (held, lead) => {
+                Reconciliation shown = held.Change.Tree.Reveal(lead);
+                return (shown with { Damage = held.Change.Damage.Combine(shown.Damage) },
+                    held.Scrolls.Union(held.Change.Tree.ScrollAncestors(lead).Map(static scroller => scroller.Stored)));
             });
+
+    private Seq<Scroller> ScrollAncestors(Seq<Key> path) => path.Inits.Rev().Tail.Choose(ScrollerAt);
 
     internal Reconciliation Fragment(Seq<Key> plot, Option<View> overlay) {
         Option<LayoutNode> was = Fragments.Find(plot);

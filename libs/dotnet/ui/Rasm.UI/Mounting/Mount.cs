@@ -113,7 +113,7 @@ public sealed partial record Mount {
     private (Mount Next, Dispatch Dispatch) Completed(Mount routed, NodaTime.Duration now) {
         Mount opened = routed.Opening(this, now);
         Mount revealed = opened.Laid.Trees.Values.ToSeq().Filter(tree => !Laid.Trees.Find(tree.Pane).Exists(was => ReferenceEquals(was, tree)))
-            .Fold(opened, (held, tree) => held.Arranging(held.Laid.Applied(tree.Revealed(Laid.Trees.Find(tree.Pane)))));
+            .Fold(opened, (held, tree) => held.Revealing(tree, Laid.Trees.Find(tree.Pane)));
         Mount listed = revealed.Arranging(revealed.Laid.Listing(Laid, revealed.Live));
         Mount layered = (listed.Routed(listed.Pointers.Pruned(listed.Laid.Map)) with { Keys = listed.Keys.Pruned(listed.Laid.Map, Laid.Map) }).Layering(this);
         (Keyboard keys, Seq<IO<Unit>> effects) = layered.Keys.Committed;
@@ -129,6 +129,13 @@ public sealed partial record Mount {
         Mount overlaid = Laid.Trees == ready.Laid.Trees && Pointers.Nearest == pointers.Nearest && Pointers.Capture.IsNone && pointers.Capture.IsNone
             ? ready : ready.Arranging(ready.Laid.Overlaid(pointers.Overlays(ready.Laid.Map)));
         return overlaid.WithEffects(pointers.Watching(overlaid.Laid, Laid, Pointers)).Tweening(this, now).Emitted(this, now);
+    }
+
+    private Mount Revealing(PaneTree tree, Option<PaneTree> prior) {
+        (Reconciliation change, HashSet<Seq<Key>> scrolls) = tree.Revealed(prior);
+        return Arranging(Laid.Applied(change)) with {
+            Pointers = scrolls.IsEmpty ? Pointers : Pointers.Stopped(path => tree.ScrollerAt(path).Exists(scroller => scrolls.Contains(scroller.Stored))),
+        };
     }
 
     private Mount Opening(Mount prior, NodaTime.Duration now) {

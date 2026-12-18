@@ -97,10 +97,11 @@ internal closed record Latch {
         Option<Mount> Scrollers() => gesture.Scrolling.Bind(scroll => Scrolled(scroll, map.Scrollers(pane, scroll.At)));
 
         Option<Mount> Scrolled(Gesture.Scroll scroll, Seq<Scroller> scrollers) {
-            Seq<(Scroller Scroller, float Distance)> candidates = from scroller in scrollers
-                                                                  let move = scroller.Movement(scroll)
-                                                                  where move.Eligible
-                                                                  select (scroller, move.Distance);
+            Seq<(Scroller Scroller, float Distance)> candidates = toSeq(from scroller in scrollers.AsEnumerable()
+                let move = scroller.Movement(scroll)
+                where move.Eligible
+                orderby scroll.Precise && scroller.Axis != scroll.Along
+                select (scroller, move.Distance));
             return candidates.Choose(candidate =>
                 from tree in map.Tree(candidate.Scroller.Owner)
                 let moved = ready.Changed(tree.Adjust(candidate.Scroller.Owner, value => value - candidate.Distance))

@@ -94,6 +94,13 @@ internal sealed record Pointers {
             select this with { Coasts = Coasts.AddOrUpdate(flung.Owner, (scroller.Value, distance, now, curve)), Flung = None })
             .IfNone(() => this with { Flung = None });
 
+    internal Pointers Stopped(Func<Seq<Key>, bool> scroll)
+        => this with {
+            Coasts = Coasts.Filter((owner, _) => !scroll(owner)),
+            Flung = Flung.Filter(flung => !scroll(flung.Owner)),
+            Latch = Latch.Filter(latch => latch is not Latch.Scroll || !scroll(latch.Owner)),
+        };
+
     internal Pointers Dismissed => this with { Help = None, Refusal = None };
 
     internal Option<(Seq<Key> Node, Error Reason)> Rejected(HitMap map)
