@@ -229,21 +229,14 @@ internal static class ArchParts {
         if (count.Domain is not Domain<int>.Measured { Scale: var scale } || !(scale.Low.At < scale.High.At))
             return [];
 
-        (Seq<Point3d> centerline, Seq<(int Index, Interval Reach, double From, double To, bool Reverse, Line Bed)> stations) = ArchGuides.JointGuides(arch, section, scale);
-        using NurbsCurve? curve = NurbsCurve.Create(periodic: false, 1, centerline);
-        return Optional(curve).Filter(static path => path.Knots.CreateUniformKnots(1d))
-            .Map(path => stations.Choose(row => Optional(path.Trim(path.Domain.ParameterAt(row.Reach.T0), path.Domain.ParameterAt(row.Reach.T1)))
-                    .Filter(rail => !row.Reverse || rail.Reverse())
-                    .Map(rail => (row.Index, BedGrip(count, new Rail(rail, row.From, row.To) {
-                        Scaling = new ScaleCurve.Power(-1d), ByLength = false,
-                    }, row.Bed, 7, section.Ring.Crown * arch.Length)
-                        .Gripped(grip => grip with {
-                            HoverInstance = new Key.Ordinal((uint)row.Index),
-                            Shown = Some(grip.Shown.IfNone(1d) * Fits(grip, arch, section.Length / section.Ring.Count, 10d)),
-                            Readout = Some(new Readout(new ReadoutRun.Field(count, Scale.Count.Notation), new ReadoutRun.Text(" stones   "),
-                                new ReadoutRun.Field(joint, Scale.Length.Notation) { Accelerator = Some('J') }, new ReadoutRun.Text(" joint"))),
-                        })))).Strict())
-            .IfNone([]);
+        return ArchGuides.JointGuides(arch, section, scale)
+            .Map(row => (row.Index, BedGrip(count, row.Rail, row.Bed, 7, section.Ring.Crown * arch.Length)
+                .Gripped(grip => grip with {
+                    HoverInstance = new Key.Ordinal((uint)row.Index),
+                    Shown = Some(grip.Shown.IfNone(1d) * Fits(grip, arch, section.Length / section.Ring.Count, 10d)),
+                    Readout = Some(new Readout(new ReadoutRun.Field(count, Scale.Count.Notation), new ReadoutRun.Text(" stones   "),
+                        new ReadoutRun.Field(joint, Scale.Length.Notation) { Accelerator = Some('J') }, new ReadoutRun.Text(" joint"))),
+                }))).Strict();
     }
 
     // --- [STONES]

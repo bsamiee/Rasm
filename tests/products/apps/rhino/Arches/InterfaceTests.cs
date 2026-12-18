@@ -134,10 +134,23 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void AKeyCannotRoundTheLastAvailableStoneUpPastTheJointLimit() {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.Flat), Springings.Span) { Ring = new ArchRing(1d, 2d) { Count = 7, Joint = 0.5, Keystone = true } }, [], 1d);
+    public void AKeyKeepsCountDragRailsAlignedAndEnforcesJointLimits() {
+        ArchState state = new(new Arch(ArchShape.First(ArchType.Flat), Springings.Span) {
+            Ring = new ArchRing(1d, 2d) { Count = 5, Joint = 0.5, Keystone = true, KeyWidth = 2d },
+        }, [], 1d);
         Expect.FailedReason(ArchGuides.Count.Written(state, 8), ArchReason.StonesThin);
         Expect.FailedReason(ArchGuides.Count.Written(state, 1), ArchReason.KeystoneAlone);
+        RingSection section = state.Arch.Section.ToFin().ThrowIfFail();
+        Scale scale = Assert.IsType<Domain<int>.Measured>(ArchGuides.Count.Domain(state)).Scale;
+        Seq<(int Index, Rail Rail, Line Bed)> guides = ArchGuides.JointGuides(state.Arch, section, scale);
+        Assert.Equal(2, guides.Count);
+        Assert.All(guides, guide => {
+            using Curve path = guide.Rail.Shape.Swap().ToOption().ToFin().ThrowIfFail();
+            double from = guide.Rail.From.Value(ScalarScope.Still);
+            double to = guide.Rail.To.Value(ScalarScope.Still);
+            double at = (section.Ring.Count - from) / (to - from);
+            RhinoHost.PointsClose(guide.Bed.PointAt(0.5), path.PointAt(path.Domain.ParameterAt(at)), 1e-8);
+        });
     }
 
     [Fact]

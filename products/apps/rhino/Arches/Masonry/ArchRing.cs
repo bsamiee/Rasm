@@ -41,6 +41,8 @@ internal sealed record ArchRing(double Crown, double Depth) {
     [Display(Name = "Keystone")]
     public double KeyWidth { get; init; } = 1.25;
 
+    internal double BeddingAdjustment => Keystone ? KeyWidth - 1d : 0d;
+
     public double Projection { get; init; } = 0.25;
 
     [JsonIgnore]
@@ -93,7 +95,7 @@ internal sealed class RingSection {
     public RingSection(ArchShape shape, ArchRing ring) {
         (Shape, Profile, Aim) = (shape, shape.Profile, shape.Type.Focus.Map(focus => focus(ring.Slope)));
         (int side, int middle) = int.DivRem(ring.Count, 2);
-        double half = side + middle * (ring.Keystone ? ring.KeyWidth : 1d) / 2d;
+        double half = (ring.Count + ring.BeddingAdjustment) / 2d;
         Seq<double> left = toSeq(Range(0, side + 1)).Map(stone => stone / half).Strict();
         double gap = ring.Joint / Length;
         Beds = (left + (middle is 0 ? left.Init : left).Rev().Map(static along => 2d - along)).Strict();

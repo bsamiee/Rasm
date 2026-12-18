@@ -4,6 +4,7 @@ using Arches.Profiles;
 using MathNet.Numerics;
 using MathNet.Numerics.RootFinding;
 using Rasm.Geometry;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -323,20 +324,23 @@ internal static class ArchGuides {
         return (new Plane(front, arch.Inward, away), front + arch.Inward * depth + away * (depth * double.Tan(angle)));
     }
 
-    public static (Seq<Point3d> Centerline, Seq<(int Index, Interval Reach, double From, double To, bool Reverse, Line Bed)> Stations) JointGuides(
-        Arch arch, RingSection section, Scale scale) {
-        Seq<Point3d> centerline = section.Sections.Map(bed => arch.At(bed.Middle)).Strict();
-        Seq<(int Index, Interval Reach, double From, double To, bool Reverse, Line Bed)> stations = section.Beds.Map(static (along, joint) => (Along: along, Joint: joint))
+    public static Seq<(int Index, Rail Rail, Line Bed)> JointGuides(Arch arch, RingSection section, Scale scale) {
+        using NurbsCurve? centerline = NurbsCurve.Create(periodic: false, 1, section.Sections.Map(bed => arch.At(bed.Middle)));
+        double adjustment = section.Ring.BeddingAdjustment;
+        double from = scale.High.At;
+        return Optional(centerline).Filter(static curve => curve.Knots.CreateUniformKnots(1d)).Map(path => section.Beds.Map(static (along, joint) => (Along: along, Joint: joint))
             .Filter(row => row.Joint > 0 && row.Joint < section.Ring.Count
                 && !(section.Ring.Keystone && section.Middle.Exists(stone => row.Joint == stone || row.Joint == stone + 1)))
-            .Map(row => {
+            .Choose(row => {
                 int stones = int.Min(row.Joint, section.Ring.Count - row.Joint);
                 bool left = row.Along <= 1d;
-                (double near, double far) = (2d * stones / scale.High, double.Min(2d, 2d * stones / scale.Low));
-                Interval reach = left ? new(near / 2d, far / 2d) : new(1d - far / 2d, 1d - near / 2d);
-                return (row.Joint, reach, 2d * stones / near, 2d * stones / far, !left, new Line(arch.At(section.Inner(row.Along)), arch.At(section.Outer(row.Along))));
-            }).Strict();
-        return (centerline, stations);
+                double to = double.Max(scale.Low.At, stones - adjustment);
+                (double near, double far) = (stones / (from + adjustment), stones / (to + adjustment));
+                Interval reach = left ? new(near, far) : new(1d - far, 1d - near);
+                return Optional(path.Trim(path.Domain.ParameterAt(reach.T0), path.Domain.ParameterAt(reach.T1)))
+                    .Filter(rail => rail is NurbsCurve segment && (left || segment.Reverse()) && segment.Reparameterize((from + adjustment) / (to + adjustment)))
+                    .Map(rail => (row.Joint, new Rail(rail, from, to) { ByLength = false }, new Line(arch.At(section.Inner(row.Along)), arch.At(section.Outer(row.Along)))));
+            }).Strict()).IfNone([]);
     }
 
     public static (Plane Plane, double Scale) StoneGuide(Arch arch, RingSection section, int stone) {
