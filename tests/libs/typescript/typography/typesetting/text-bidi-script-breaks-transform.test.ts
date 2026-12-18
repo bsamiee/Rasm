@@ -57,8 +57,20 @@ describe('@rasm/typography BidiInfo, Direction, and Span', () => {
 
     it.prop(
         'preserves exact UTF-16 length and permutation bijectivity in BidiInfo.visual',
-        { text: Schema.String.check(Schema.isPattern(/^[ 0-9a-z\u{0627}-\u{064A}]{1,24}$/v)) },
-        ({ text }) => {
+        {
+            codes: Schema.Array(
+                Schema.Union(
+                    [
+                        { minimum: 0x20, maximum: 0x20 },
+                        { minimum: 0x30, maximum: 0x39 },
+                        { minimum: 0x61, maximum: 0x7a },
+                        { minimum: 0x627, maximum: 0x64a },
+                    ].map((range) => Schema.Int.check(Schema.isBetween(range))),
+                ),
+            ).check(Schema.isBetweenLength(1, 24)),
+        },
+        ({ codes }) => {
+            const text = String.fromCodePoint(...codes);
             const info = BidiInfo.of(text, Option.none());
             const visual = info.visual(Span.of(text));
             assert.strictEqual(info.levels.length, text.length);

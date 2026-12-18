@@ -36,8 +36,9 @@ const acquireSubset = <A extends { readonly destroy: () => void }>(create: () =>
 describe('@rasm/harfbuzz tag encoding', () => {
     it.prop(
         'round-trips every printable ASCII tag of up to 4 characters with trailing space padding',
-        { raw: Schema.String.check(Schema.isPattern(/^[\u{20}-\u{7E}]{0,4}$/v)) },
-        ({ raw }) => {
+        { codes: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0x20, maximum: 0x7e }))).check(Schema.isMaxLength(4)) },
+        ({ codes }) => {
+            const raw = String.fromCodePoint(...codes);
             const padded = raw.padEnd(4, ' ');
             const tag = tagFromString(raw);
             assert.strictEqual(tagToString(tag), padded);

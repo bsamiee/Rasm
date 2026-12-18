@@ -2,10 +2,6 @@ import { assert, it } from '@effect/vitest';
 import { Digits } from '@rasm/format/digits';
 import { Effect, Option, Result, Schema } from 'effect';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const DigitString = Schema.String.check(Schema.isPattern(/^\d{1,12}$/v));
-
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('transliterates every digit of a system in both directions', () => {
@@ -29,8 +25,9 @@ it('transliterates directly between non-Latin decimal numbering systems', () => 
 
 it.prop(
     'decimal system format and fold form a bijection over ASCII digit strings',
-    { system: Schema.Literals(['latn', 'arab', 'arabext', 'deva', 'beng', 'thai']), digits: DigitString },
-    ({ system, digits }) => {
+    { system: Schema.Literals(['latn', 'arab', 'arabext', 'deva', 'beng', 'thai']), values: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 9 }))).check(Schema.isBetweenLength(1, 12)) },
+    ({ system, values }) => {
+        const digits = values.join('');
         const script = Option.getOrThrow(Digits.of(system));
         const formatted = script.format(digits);
         assert.strictEqual(Digits.fold(formatted), digits);

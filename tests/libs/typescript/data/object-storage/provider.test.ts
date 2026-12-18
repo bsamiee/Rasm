@@ -23,7 +23,7 @@ const INVALID_EXPIRY_CASES = [
     { label: 'infinite duration', expiresIn: Duration.infinity },
 ] as const;
 
-const SEGMENT = Schema.String.check(Schema.isPattern(/^[0-9a-z]{1,5}$/v));
+const SEGMENT = Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 35 }))).check(Schema.isBetweenLength(1, 5));
 const KEY_SCHEMA = Schema.NonEmptyArray(SEGMENT).pipe(Schema.check(Schema.isMaxLength(4)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -108,7 +108,7 @@ it.effect.prop(
     'groupEntries sorts ascending, deduplicates delimiter prefixes, and partitions every matching key',
     { paths: Schema.Array(KEY_SCHEMA).check(Schema.isMaxLength(20)), prefixIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })) },
     Effect.fnUntraced(function* ({ paths, prefixIndex }) {
-        const keys = new Map(paths.map((segments) => [segments.join('/'), Array.headNonEmpty(segments)]));
+        const keys = new Map(paths.map(Array.map((segment) => segment.map((digit) => digit.toString(36)).join(''))).map((segments) => [segments.join('/'), Array.headNonEmpty(segments)] as const));
         const prefix =
             keys
                 .values()

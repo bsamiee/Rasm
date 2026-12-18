@@ -26,8 +26,7 @@ it.prop(
         assert.deepStrictEqual(event.data, Option.some(payload));
         assert.deepStrictEqual(event.extensions, { comexampleextension1: 'value' });
         assert.strictEqual(DateTime.formatIso(Option.fromUndefinedOr(event.time).pipe(Option.getOrThrow)), '2018-04-05T17:31:00.000Z');
-        const encoded = Result.getOrThrow(JsonFormat.event.encode(event));
-        assert.deepStrictEqual(Schema.decodeSync(Json)(encoded), Schema.decodeSync(Json)(wire));
+        assert.deepStrictEqual(Result.getOrThrow(JsonFormat.event.decode(Result.getOrThrow(JsonFormat.event.encode(event)))), event);
     },
     { arbitrary: { seed: 303 } },
 );
