@@ -78,7 +78,7 @@ struct WindowServerSession: Sendable {
                 try await confirmActivation(policy: settings.policy, clock: clock) { _ in await Self.isFrontmost(pid) }
             case .hideApplication(let pid), .performSystemCommand(_, let pid, .hide): try request(pid) { app in app.isHidden || app.hide() }
             case .quitApplication(let pid), .performSystemCommand(_, let pid, .quit): try request(pid) { app in app.terminate() }
-            case .warpCursor(let point): try CursorController(connection: connection).warp(to: point)
+            case .warpCursor(let point): try WindowServerError.check(CGWarpMouseCursorPosition(point))
             case .setWindowAlpha(let windowID, let alpha): try connection.performTransaction([.alpha(windowID.rawValue, alpha)])
             case .performSystemCommand(let windowID, let pid, .fullscreen): try await perform(.enterFullScreen, on: windowID, pid: pid)
             case .performSystemCommand(let windowID, let pid, .minimize): try await perform(.minimize, on: windowID, pid: pid)

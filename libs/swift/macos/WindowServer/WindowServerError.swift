@@ -107,7 +107,7 @@ extension WindowServerError {
         self.init(reason)
     }
 
-    static func check(_ code: CGError) throws(Self) {
+    package static func check(_ code: CGError) throws(Self) {
         switch code {
         case .success: ()
         case let failure: throw Self(failure)

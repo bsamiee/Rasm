@@ -67,25 +67,16 @@ package struct DesktopCursor: Hashable, Sendable {
 package struct CursorController: Sendable {
     // --- [READS]
 
-    package let cursorLocation: @Sendable () -> CGPoint?
     let current: @Sendable (CGRect?) async -> DesktopCursor?
-    let warp: @Sendable (CGPoint) throws(WindowServerError) -> Void
 
     package func currentCursor(windows: [WindowRecord] = []) async -> DesktopCursor? {
         await current(windows.first { window in window.level == DesktopCursor.draggingWindowLevel && window.alpha > 0 && !window.bounds.isEmpty }?.bounds)
     }
-
-    // --- [WRITES]
-
-    package func warp(to location: CGPoint) throws(WindowServerError) { try warp(location) }
 }
 
 extension CursorController {
     package init(connection: ServerConnection) {
-        self.init(
-            cursorLocation: { connection.withQueryConnection(readCursorLocation) },
-            current: { draggingFrame in await SystemCursors.shared.current(connection: connection, draggingFrame: draggingFrame) },
-            warp: { location throws(WindowServerError) in try WindowServerError.check(SLSWarpCursorPosition?(connection.sharedConnectionID, location) ?? .notImplemented) })
+        self.init(current: { draggingFrame in await SystemCursors.shared.current(connection: connection, draggingFrame: draggingFrame) })
     }
 }
 

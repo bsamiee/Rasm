@@ -103,7 +103,6 @@ SPI_WEAK_FUNCTION(CGError, CGSSetSymbolicHotKeyEnabled, uint32_t hot_key, bool e
 
 SPI_WEAK_FUNCTION(int32_t, SLSCurrentCursorSeed, void);
 SPI_WEAK_FUNCTION(CGError, SLSGetCurrentCursorLocation, int32_t connection, CGPoint* location);
-SPI_WEAK_FUNCTION(CGError, SLSWarpCursorPosition, int32_t connection, CGPoint location);
 SPI_WEAK_FUNCTION(CGError, SLSGetCursorScale, int32_t connection, float* scale);
 SPI_WEAK_FUNCTION(const char* _Nullable, SLSCursorNameForSystemCursor, int32_t cursor);
 SPI_WEAK_FUNCTION(CGError, SLSGetGlobalCursorDataSize, int32_t connection, int32_t* length);

@@ -42,7 +42,7 @@ private let surfaces: [(surface: ActionStep.PressSurface, starts: Bool)] = [
 struct PointerTests {
     @Test(arguments: dragCases) func statesADragOnlyWhileShowingVisibleWindowAtDraggingLevel(record: WindowRecord, draggingFrame: CGRect?) async {
         let location = CGPoint(x: 120, y: 210)
-        let controller = CursorController(cursorLocation: { location }, current: { frame in DesktopCursor(location: location, draggingFrame: frame) }, warp: { _ in })
+        let controller = CursorController { frame in DesktopCursor(location: location, draggingFrame: frame) }
         let desktopCursor = await controller.currentCursor(windows: [record])
         let tree = InterfaceTree(sequence: 0, containers: [], located: [:], pointer: .init(cursor: desktopCursor?.shape, draggingFrame: desktopCursor?.draggingFrame))
         expectNoDifference(tree.pointer?.draggingFrame, draggingFrame)
