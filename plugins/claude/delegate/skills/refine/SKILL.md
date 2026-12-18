@@ -32,6 +32,7 @@ Workflow `delegate:refine-round` tests guidance on live code: per file a writer 
 - Rounds over disjoint guidance and disjoint files run at once, each as its own workflow
 - Guidance shared by concurrent rounds stays out of all of them, and their `outside` edits reach it
 - Focuses over one guidance set run in sequence, each reading what the last one committed
+- Interrupted rounds resume from `/workflows` with `p`, their agents continuing where they stopped, and are never relaunched
 - Checkouts ahead of the installed plugin run the workflow by `scriptPath` from the plugin's `workflows/` folder
 
 ## [05]-[RESULTS]
