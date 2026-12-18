@@ -116,9 +116,9 @@ internal static class EffectRows {
                 Behavior = Behavior.None with { Help = new View.Text(DarkroomWords.Write(LocalText.Culture, "Picture.Graph")) },
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill with { Limits = s_graph }),
             })).ToSeq(),
-            Tone(light, s_stops, (-4d, 4d), 0.01d),
-            Tone(LightPoint.Kelvin.In(form.State), new Notation.Physical(TemperatureUnit.Kelvin), (2500d, 10500d), 1d),
-            Tone(s_contrast.In(form.State), Scale.Percent.Notation, (0.7d, 1.5d), Scale.Percent.Step),
+            Tone(LightPoint.Light, s_stops, (-4d, 4d), 0.01d),
+            Tone(LightPoint.Kelvin, new Notation.Physical(TemperatureUnit.Kelvin), (2500d, 10500d), 1d),
+            Tone(s_contrast, Scale.Percent.Notation, (0.7d, 1.5d), Scale.Percent.Step),
         ];
         string add = DarkroomWords.Write(LocalText.Culture, listed.IsEmpty ? "Picture.First" : "Picture.AddEffect");
         Command<DarkroomState> plus = DarkroomInterface.Find with { Name = add, Icon = DarkroomPanes.IconFor("Add") };
@@ -140,12 +140,14 @@ internal static class EffectRows {
                 .. effect.Kind.Strength.Map<View>(main => {
                     string test = DarkroomWords.Write(LocalText.Culture, "Picture.Test");
                     EffectScale scale = effect.Kind.Scale;
-                    UnitPoint spot = room.Picture.SpotFor(effect.Id, room.View.Spot).IfNone(room.View.Spot);
+                    UnitPoint spot = Spot(room, effect);
                     Fin<EffectChain> stack = EffectChain.Validated(room.Stack.Effects.TakeWhile(held => held.Id != effect.Id).Add(effect));
                     return new View.Flex(PhysicalAxis.Horizontal,
                         new LivePicture(new ItemPicture.Live((room.Picture.SourceId, room.Picture.Revision, stack, scale, spot), size =>
                             RenderPicture.Patch(PictureCache.Of(room.Document), room, stack, scale, spot, size))) {
+                            Key = new Key.Named(nameof(Detail)).Under(DarkroomInterface.KeyOf(effect.Id)),
                             BoxSizing = new BoxSizing(DarkroomInterface.Fixed(PatchSize.Width), DarkroomInterface.Fixed(PatchSize.Height)),
+                            Style = new(None) { Opacity = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f) },
                         },
                         new View.Flex(PhysicalAxis.Vertical, new View.Text(test),
                             new View.Text(detail) { Role = TypeRole.Note }) { Gap = Gap.Inner }) {
@@ -227,19 +229,22 @@ internal static class EffectRows {
         View History(string label, Option<Icon> icon, Func<RhinoDoc, IO<Unit>> run)
             => Form.Button(Row.Run<DarkroomState>(label, state => run(state.Document)) with { Icon = icon, Name = None, Help = label }, form.State);
 
-        View Tone<T>(Bound<T> bound, Notation notation, (double Low, double High) range, double step) where T : notnull, INumber<T> {
-            Scale scale = bound.Domain is Domain<T>.Measured measured ? measured.Scale : Scale.Free;
-            Scale shown = scale with {
-                Notation = notation,
-                Curve = new ScaleCurve.Linear(),
-                Usual = range,
-                Step = step,
-                Whole = notation == Scale.Percent.Notation ? Some(1d) : scale.Whole,
-                Landmarks = toSeq(Range(1, 7)).Map(index => range.Low + index * (range.High - range.Low) / 8d)
-                    .Map(at => new Landmark(at, form.State.Format.Write(notation, at))).Strict(),
-            };
-            return Track(bound with { Domain = new Domain<T>.Measured(shown) }, Slider.Tone, [new View.Text(bound.Name)], bound.Default.Map(double.CreateChecked));
-        }
+        View Tone<T>(Property<DarkroomState, T> property, Notation notation, (double Low, double High) range, double step) where T : notnull, INumber<T>
+            => Form.Button(Samples(property) with {
+                Control = new FieldForm<T>.Drawn(bound => {
+                    Scale scale = bound.Domain is Domain<T>.Measured measured ? measured.Scale : Scale.Free;
+                    Scale shown = scale with {
+                        Notation = notation,
+                        Curve = new ScaleCurve.Linear(),
+                        Usual = range,
+                        Step = step,
+                        Whole = notation == Scale.Percent.Notation ? Some(1d) : scale.Whole,
+                        Landmarks = toSeq(Range(1, 7)).Map(index => range.Low + index * (range.High - range.Low) / 8d)
+                            .Map(at => new Landmark(at, form.State.Format.Write(notation, at))).Strict(),
+                    };
+                    return Track(bound with { Domain = new Domain<T>.Measured(shown) }, Slider.Tone, [new View.Text(bound.Name)], bound.Default.Map(double.CreateChecked));
+                }),
+            }, form.State);
     }
 
     private static readonly Limits s_graph = new(Some<Metric>(new Metric.Points(54f)), Some<Metric>(new Metric.Points(85f)));
@@ -415,16 +420,26 @@ internal static class EffectRows {
                 static state => state.Tooled(state.View.Held<PictureTool.Changes>().IsSome ? None : Some<PictureTool>(new PictureTool.Changes())))).ToSeq(),
             RenderAction(room, culture) with { Emphasis = Emphasis.Primary },
         ];
-
-        static Field<DarkroomState, T> Samples<T>(Property<DarkroomState, T> property) where T : notnull
-            => new(property) {
-                Steps = Some<(int, Func<DarkroomState, Option<ItemPicture>>)>((9, stepped => Patch(stepped, stepped.Stack, EffectScale.Broad, stepped.View.Spot))),
-            };
     }
 
+    private static Field<DarkroomState, T> Samples<T>(Property<DarkroomState, T> property) where T : notnull
+        => new(property) {
+            Steps = Some<(int, Func<DarkroomState, Option<ItemPicture>>)>((9, static stepped => Patch(stepped, stepped.Stack, EffectScale.Broad, stepped.View.Spot))),
+        };
+
     private static Option<ItemPicture> Patch(DarkroomState room, EffectChain stack, EffectScale scale, UnitPoint spot)
-        => room.Picture.Frame.Map(frame => (ItemPicture)new ItemPicture.Live((frame, room.Picture.Revision, stack, scale, spot),
+        => room.Picture.Frame.Map<ItemPicture>(frame => new ItemPicture.Live((frame, room.Picture.Revision, stack, scale, spot),
             size => RenderPicture.Patch(PictureCache.Of(room.Document), room, stack, scale, spot, size)));
+
+    internal static UnitPoint Spot(DarkroomState room, Effect effect)
+        => effect.Kind.Scale == EffectScale.Fine ? room.View.Spot : room.Picture.SpotFor(effect.Id, room.View.Spot).IfNone(room.View.Spot);
+
+    private static Option<(int Count, Func<Effect, Option<ItemPicture>> Picture)> Samples(DarkroomState room, Effect effect, Key setting)
+        => Some<(int, Func<Effect, Option<ItemPicture>>)>((9, stepped =>
+            (PicturePart.Offers(effect, setting) ? PicturePart.Flattened(stepped, setting) : stepped)
+                .Bind(flat => room.Stack.Applied(new EffectEdit.Replace(flat with { Where = Coverage.Whole, On = true })))
+                .ToOption().Bind(stack => Patch(room, stack, effect.Kind.Scale, Spot(room, effect)))))
+            .Filter(_ => effect.On && room.Picture.Frame.IsSome);
 
     // --- [FILMS]
 
@@ -530,7 +545,9 @@ internal static class EffectRows {
                             Style = new(None) { Opacity = ink },
                         }),
                     }),
-                    Value = strength.Filter(_ => range.IsNone).Map(main => main.Open(new Parameter(main, effect, label, actions))),
+                    Value = strength.Filter(_ => range.IsNone).Map(main => main.Open(new Parameter(main, effect, label, actions)) with {
+                        Steps = Samples(room, effect, main.Key),
+                    }),
                     Presentation = Some<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>>(parts => {
                         View bar = parts.Value.IfNone(() => new View.Flex(PhysicalAxis.Horizontal, [
                             .. label, new View.Layers().Stretched(PhysicalAxis.Horizontal), .. actions,
@@ -792,12 +809,6 @@ internal static class EffectRows {
                     bool hue = (effect is Effect<SelectiveColor> or Effect<HueIsolation> && setting == s_range) || (effect is Effect<HueCurveGrade> && setting == s_curves);
                     bool vary = PicturePart.Offers(effect, setting);
                     bool Active(Effect held) => PicturePart.Range(held, setting, RhinoQuantities.Of(room.Document)).IsSome;
-                    EffectScale scale = effect.Kind.Scale;
-                    UnitPoint spot = scale == EffectScale.Fine ? room.View.Spot : room.Picture.SpotFor(effect.Id, room.View.Spot).IfNone(room.View.Spot);
-                    Option<ItemPicture> Sample(Effect stepped)
-                        => (vary ? PicturePart.Flattened(stepped, setting) : stepped)
-                            .Bind(flat => room.Stack.Applied(new EffectEdit.Replace(flat with { Where = Coverage.Whole, On = true })))
-                            .ToOption().Bind(stack => Patch(room, stack, scale, spot));
                     Field<Effect> control = field switch {
                         Field<Effect, Option<float>> threshold when effect is Effect<Bloom> && setting == s_threshold.Key => threshold with {
                             Control = new FieldForm<Option<float>>.Drawn(bound => new View.Flex(PhysicalAxis.Horizontal, [
@@ -820,8 +831,7 @@ internal static class EffectRows {
                         _ => field.Property.Open(new Parameter(field.Property, effect, Field: field)),
                     };
                     return control with {
-                        Steps = Some<(int, Func<Effect, Option<ItemPicture>>)>((9, Sample))
-                            .Filter(_ => effect.On && room.Picture.Frame.IsSome),
+                        Steps = Samples(room, effect, setting),
                         Action = hue
                             ? Some<(Command<Effect>, Func<Effect, bool>)>((Tool(room, DarkroomWords.Write(LocalText.Culture,
                                 "Picture.PickHue"), new PictureTool.HuePick(effect.Id, setting)),
