@@ -109,7 +109,7 @@ internal sealed record DarkroomState(
     public Option<QueuedRender> Chosen => View.Entry.Bind(id => Queue.Entries.Find(entry => entry.Id == id));
 
     public QueuedRender Now
-        => View.Region.Fold(Chosen.IfNone(() => QueuedRender.Of(new RenderView.Active()) with { Size = View.Size.IfNone(static () => new RenderSize.Viewport()) }),
+        => View.Region.Fold(Chosen.IfNone(() => QueuedRender.Of(new RenderView.Active()) with { Size = View.Size.IfNone(Queue.DocumentSize) }),
             static (entry, area) => entry with { Region = new RenderRegion.Share(area) });
 
     public Option<SunWindow> Sun {

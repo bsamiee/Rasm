@@ -66,6 +66,11 @@ public closed record RenderSize {
         public Option<(double Density, UnitSystem Unit)> Print { get; init; }
     }
 
+    public static RenderSize Of(RenderSettings settings)
+        => settings.UseViewportSize
+            ? new Viewport()
+            : new Fixed(settings.ImageSize) { Print = Some((settings.ImageDpi, settings.ImageUnitSystem)) };
+
     public Step<RenderSettings> Chosen
         => Step.Write<RenderSettings>(settings => IO.lift(() => this switch {
             Viewport => ignore(settings.UseViewportSize = true),

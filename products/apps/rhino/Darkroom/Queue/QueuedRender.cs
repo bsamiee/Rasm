@@ -116,6 +116,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     [JsonIgnore] public Seq<RenderView> Offered { get; init; }
     [JsonIgnore] public Seq<RenderSize> Sizes { get; init; }
+    [JsonIgnore] public RenderSize DocumentSize { get; init; } = new RenderSize.Viewport();
     public QueueTarget Target { get; init; } = new QueueTarget.Here();
     public int Priority { get; init; }
     public Option<LocalTime> Starts { get; init; }
@@ -140,11 +141,13 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     public static IO<RenderQueue> Read(RhinoDoc doc)
         => from held in RenderSettingsSource.Dictionary(doc).Load(s_codec)
+           from size in RenderSettingsSource.Read(doc, static settings => IO.lift(() => RenderSize.Of(settings))).OnMainThread
            from named in s_named.MapM(row => NamedStates.Read(doc, [row.Table]).Map(entries => entries.Map(entry => row.View(entry.Name))))
            from queue in IO.lift(() => held.IfNone(Empty) with {
                Offered = [new RenderView.Active(), .. Conversions.Rows(doc.Views.GetViewList(ViewTypeFilter.Model))
                    .Map(static RenderView (view) => new RenderView.Specific(view.ActiveViewport.Name)).Strict(), .. named.Flatten()],
                Sizes = RenderSize.Offered(doc.CustomRenderSizes),
+               DocumentSize = size,
            }).OnMainThread
            select queue;
 
