@@ -38,7 +38,13 @@ internal sealed partial class LookPlace {
 }
 
 internal closed record Look(Guid Id, string Name, LookPlace Place) {
-    internal sealed record Stack(Guid Id, string Name, LookPlace Place, EffectChain Effects) : Look(Id, Name, Place);
+    internal sealed record Stack(Guid Id, string Name, LookPlace Place, EffectChain Effects) : Look(Id, Name, Place) {
+        internal bool Matches(EffectChain stack)
+            => Effects.Effects.Select(static effect => effect.Id).SequenceEqual(stack.Effects.Select(static effect => effect.Id))
+                && On(stack).ToOption().Exists(applied => JsonElement.DeepEquals(
+                    JsonSerializer.SerializeToElement(applied, EffectCatalog.Standard.Info), JsonSerializer.SerializeToElement(stack, EffectCatalog.Standard.Info)));
+    }
+
     internal sealed record Single(Guid Id, string Name, LookPlace Place, Effect Effect) : Look(Id, Name, Place);
 
     public Seq<string> ReferencedFiles() => Entries.Bind(Files).Distinct();
@@ -90,10 +96,7 @@ internal sealed record LookLibrary {
 
     public Option<Look> Find(Guid id) => Looks.Find(look => look.Id == id);
 
-    public Option<Look.Stack> Matching(EffectChain stack)
-        => Stacks.Find(look => look.Effects.Unread == stack.Unread
-            && look.Effects.Effects.Select(static effect => effect.Id).SequenceEqual(stack.Effects.Select(static effect => effect.Id))
-            && look.On(stack).ToOption().Exists(applied => applied.Effects == stack.Effects));
+    public Option<Look.Stack> Matching(EffectChain stack) => Stacks.Find(look => look.Matches(stack));
 
     public EffectChain Resolve(Option<Guid> viewLook, EffectChain docStack) => viewLook.Bind(Find).Bind(look => look.On(docStack).ToOption()).IfNone(docStack);
 
@@ -238,7 +241,7 @@ internal sealed record LookLibrary {
             let documentedChange = documented != documents
             from prepared in IO.lift(documents.Traverse(StoredLook.From).As())
             from active in kept.Traverse(look => DarkroomSnapshot.Read(doc)
-                .Map(snapshot => look.Effects == snapshot.Stack && snapshot.ActiveLook != Some(look.Id) ? Some(look.Id) : None)).As()
+                .Map(snapshot => snapshot.ActiveLook != Some(look.Id) && look.Matches(snapshot.Stack) ? Some(look.Id) : None)).As()
             let activate = active.Bind(static id => id)
             let tracked = documentedChange || activate.IsSome
             from published in rows.MapM(row => Publish(row.Tier, row.Files, next.Looks.Filter(look => changed.Contains(look.Id) && look.Place == row.Place)))

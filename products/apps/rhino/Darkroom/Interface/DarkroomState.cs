@@ -108,7 +108,7 @@ internal sealed record DarkroomState(
 
     public Option<Effect> LastOpen => View.Open.Rev().Choose(Stack.Find).Head;
     public Option<Looks.Look.Stack> BaseLook => ActiveLook.Bind(id => Looks.Stacks.Find(look => look.Id == id)) || Looks.Matching(Stack);
-    public bool LookChanged => BaseLook.Exists(look => !look.On(Stack).ToOption().Exists(held => held.Effects == Stack.Effects && held.Unread == Stack.Unread));
+    public bool LookChanged => BaseLook.Exists(look => !look.Matches(Stack));
 
     public string OwnerName(Guid id) => DarkroomWords.OwnerName(Document, id).IfNone(() => id.ToString("D", CultureInfo.InvariantCulture));
 
