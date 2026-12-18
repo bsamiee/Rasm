@@ -16,6 +16,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
+using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -241,24 +242,24 @@ internal static class RenderPicture {
                        row.View is RhinoPageView { ActiveDetailId: var detail } && detail != Guid.Empty
                            && row.Viewport.ViewportType is ViewportType.DetailViewport ? detail : row.Viewport.Id))).OnMainThread
                from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
-               from appearance in DisplayModes.Keys(definition.Map(static style => style.Base).IfNone(mode))
+               from appearance in definition.Match(DisplayModes.Keys, () => DisplayModes.Keys(mode))
                let key = new ViewportStyleKey(viewport, framed, mode, definition, scene, appearance)
+               let capture = new ViewportCapture(viewport, framed, mode)
                from texture in PictureCache.Of(room.Document).GetOrCapture(key, () =>
                    from picture in definition.Match(
-                       Some: style => DisplayModes.Temporary(style, held => Capture(viewport, framed, held)),
-                       None: () => Capture(viewport, framed, mode))
+                       Some: style => capture.Read(room.Document, style, appearance, Copied),
+                       None: () => capture.Read(room.Document, Copied))
                    from device in IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(RhinoReason.Missing, nameof(MTLDevice.SystemDefault))))
                    from encoder in PassEncoder.For(device)
                    from uploaded in IO.lift(() => encoder.Textures.Leased(picture))
                    select uploaded)
                select texture;
 
-        IO<PixelFrame> Capture(ViewportTarget viewport, CameraView framed, Guid id)
-            => new ViewportCapture(viewport, framed, id).Read(room.Document, static pixels => {
-                PixelExtent extent = PixelExtent.Validated(pixels.Size.Width, pixels.Size.Height).ThrowIfFail();
-                return PixelFrame.From(pixels.Bytes, pixels.BottomUp ? -pixels.Stride : pixels.Stride, extent,
-                    PixelLayout.Bgra32, new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb)));
-            });
+        static PixelFrame Copied(PixelView pixels) {
+            PixelExtent extent = PixelExtent.Validated(pixels.Size.Width, pixels.Size.Height).ThrowIfFail();
+            return PixelFrame.From(pixels.Bytes, pixels.BottomUp ? -pixels.Stride : pixels.Stride, extent,
+                PixelLayout.Bgra32, new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb)));
+        }
     }
 
     public static IO<(Rasm.UI.Media.ImageSource Image, MeasuredValue.Reach Reach)> Film(PictureCache cache,

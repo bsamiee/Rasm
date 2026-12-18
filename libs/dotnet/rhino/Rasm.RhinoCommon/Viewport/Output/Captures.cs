@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Runtime.Versioning;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -38,11 +39,18 @@ public closed record CaptureDestination {
 
 [SupportedOSPlatform("macos")]
 public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, Guid Mode) {
-    public unsafe IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read)
+    public IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read) => Read(doc, read, null);
+
+    public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, ModeTable basis, Func<PixelView, T> read)
+        => ModeStore.Preview(Mode, definition, basis, draft => Read(doc, read, draft));
+
+    private unsafe IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read, DisplayModeDescription? draft)
         => Viewports.With<T>(doc, Target, row => use(IO.lift(() => Camera.In(Viewports.Units(doc, row.Viewport)).Projection()))
-            .Bind(projection => IO.lift(() => Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows =>
-                HostNative.rhino_viewport_capture(doc.RuntimeSerialNumber, row.Viewport.Id,
-                    (void*)Interop.NativeNonConstPointer(projection), Mode, *rows), projection)
+            .Bind(projection => IO.lift(() => Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows => {
+                void* camera = (void*)Interop.NativeNonConstPointer(projection);
+                return draft is null ? HostNative.rhino_viewport_capture(doc.RuntimeSerialNumber, row.Viewport.Id, camera, Mode, *rows)
+                    : HostNative.rhino_viewport_capture_draft(doc.RuntimeSerialNumber, row.Viewport.Id, camera, Mode, (void*)ModeStore.Pointer(draft), *rows);
+            }, projection, draft)
                 .Bind(captured => captured.Head.ToFin(Fault.Of(RhinoReason.Missing, this))).Bind(static image => image)))).OnMainThread;
 }
 

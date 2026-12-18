@@ -242,6 +242,8 @@ public static class DisplayModes {
 
     public static IO<ModeTable> Keys(Guid mode) => ModeStore.Keys(mode);
 
+    public static IO<ModeTable> Keys(DisplayModeDefinition definition) => ModeStore.Basis(definition.Base, definition.Basis);
+
     // --- [RECORDS]
 
     private static SettingsNode Records(Guid owner) => new(new SettingsRoot.PlugInNode(owner), [nameof(DisplayModes)]);

@@ -382,6 +382,37 @@ auto mode_of(rhino_uuid mode) -> std::expected<std::reference_wrapper<DisplayAtt
     return values::require_main_thread().and_then([mode] { return values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(mode)), values::Rhino_error::missing); });
 }
 
+auto mode_rows(const DisplayAttrsMgrListDesc& description, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {
+    return values::present(description.m_pAttrs, values::Rhino_error::missing).and_then([&](const CDisplayPipelineAttributes& attributes) {
+        const auto* const section = CRhinoDisplayAttrsMgr::ProfileSection();
+        Mode_profile profile{section, attributes.Id()};
+        return values::require(description.SaveProfile(section, profile), values::Rhino_error::declined).transform([&] { profile.read(receiver); });
+    });
+}
+
+auto write_mode_rows(DisplayAttrsMgrListDesc& live, rhino_uuid mode, const rhino_mode_row* _Nullable rows, std::size_t count, bool detached)
+    -> std::expected<void, values::Rhino_error> {
+    DisplayAttrsMgrListDesc held{live};
+    return values::present(held.m_pAttrs, values::Rhino_error::missing).and_then([&](const CDisplayPipelineAttributes& attrs) {
+        const auto* const section = CRhinoDisplayAttrsMgr::ProfileSection();
+        Mode_profile profile{section, attrs.Id()};
+        return values::require(!detached || live.SaveProfile(section, profile), values::Rhino_error::declined)
+            .and_then([&] { return values::elements_of(rows, count); })
+            .and_then([&profile](std::span<const rhino_mode_row> taken) { return profile.write(taken); })
+            .and_then([&] {
+                held.LoadProfile(section, profile, live);
+                held.m_bProfilePersistent = live.m_bProfilePersistent;
+                return values::require(held.m_pAttrs != nullptr && ON_UuidCompare(held.m_pAttrs->Id(), std::bit_cast<ON_UUID>(mode)) == 0, values::Rhino_error::mismatched).and_then([&] {
+                    if (detached) {
+                        live = held;
+                        return std::expected<void, values::Rhino_error>{};
+                    }
+                    return values::require(held == live || CRhinoDisplayAttrsMgr::UpdateAttributes(held), values::Rhino_error::declined);
+                });
+            });
+    });
+}
+
 }
 
 // --- [REGISTRATIONS]
@@ -513,14 +544,11 @@ extern "C" rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool facto
     return values::boundary(
         [mode, factory](const rhino_rows& receiver) {
             return mode_of(mode).and_then([&](const DisplayAttrsMgrListDesc& live) {
+                if (!factory) {
+                    return mode_rows(live, receiver);
+                }
                 DisplayAttrsMgrListDesc held{live};
-                return values::require(!factory || held.GetBuiltInDefaults(held), values::Rhino_error::missing)
-                    .and_then([&] { return values::present(held.m_pAttrs, values::Rhino_error::missing); })
-                    .and_then([&](const CDisplayPipelineAttributes& attrs) {
-                        const auto* const section = CRhinoDisplayAttrsMgr::ProfileSection();
-                        Mode_profile profile{section, attrs.Id()};
-                        return values::require(held.SaveProfile(section, profile), values::Rhino_error::declined).transform([&] { profile.read(receiver); });
-                    });
+                return values::require(held.GetBuiltInDefaults(held), values::Rhino_error::missing).and_then([&] { return mode_rows(held, receiver); });
             });
         },
         values::receiver_of(rows));
@@ -528,20 +556,21 @@ extern "C" rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool facto
 
 extern "C" rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
     return values::boundary([=] {
-        return mode_of(mode).and_then([&](const DisplayAttrsMgrListDesc& live) {
-            DisplayAttrsMgrListDesc held{live};
-            return values::present(held.m_pAttrs, values::Rhino_error::missing).and_then([&](const CDisplayPipelineAttributes& attrs) {
-                const auto* const section = CRhinoDisplayAttrsMgr::ProfileSection();
-                Mode_profile profile{section, attrs.Id()};
-                return values::elements_of(rows, count).and_then([&profile](std::span<const rhino_mode_row> taken) { return profile.write(taken); }).and_then([&] {
-                    held.LoadProfile(section, profile, live);
-                    held.m_bProfilePersistent = live.m_bProfilePersistent;
-                    return values::require(held.m_pAttrs != nullptr && ON_UuidCompare(held.m_pAttrs->Id(), std::bit_cast<ON_UUID>(mode)) == 0, values::Rhino_error::mismatched).and_then([&] {
-                        return values::require(held == live || CRhinoDisplayAttrsMgr::UpdateAttributes(held), values::Rhino_error::declined);
-                    });
-                });
-            });
-        });
+        return mode_of(mode).and_then([&](DisplayAttrsMgrListDesc& live) { return write_mode_rows(live, mode, rows, count, false); });
+    });
+}
+
+extern "C" rhino_status rhino_display_mode_draft_rows_read(const void* draft, rhino_rows rows) noexcept {
+    return values::boundary(
+        [](const DisplayAttrsMgrListDesc& held, const rhino_rows& receiver) {
+            return values::require_main_thread().and_then([&] { return mode_rows(held, receiver); });
+        },
+        values::borrowed(static_cast<const DisplayAttrsMgrListDesc*>(draft)), values::receiver_of(rows));
+}
+
+extern "C" rhino_status rhino_display_mode_draft_rows_write(void* draft, rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
+    return values::boundary(values::borrowed(static_cast<DisplayAttrsMgrListDesc*>(draft)), [=](DisplayAttrsMgrListDesc& held) {
+        return values::require_main_thread().and_then([&] { return write_mode_rows(held, mode, rows, count, true); });
     });
 }
 

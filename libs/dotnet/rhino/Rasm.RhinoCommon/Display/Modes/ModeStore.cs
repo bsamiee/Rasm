@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
@@ -49,15 +50,20 @@ internal static class ModeStore {
     // --- [STAGING]
 
     internal static IO<ModeTable> Edited(Guid id, ModeTable before, Seq<Step<DisplayModeDescription>> steps)
-        => (from copy in Scopes.Acquired(Scratch(id), Delete)
-            from original in Native.Available
-                ? IO.lift(static () => new ModeValue.Flag(Value: false).Formatted(None))
-                    .Bind(hidden => WriteRows(copy, new ModeTable(before.Rows.AddOrUpdate(ModeKey.AddToMenu, hidden)))) >> Keys(copy)
-                : Staged(copy, [], hidden: true)
-            from edited in Staged(copy, steps, before.Rows.Find(ModeKey.Name), hidden: true)
-            let merged = before.With(edited.Since(original))
-            select new ModeTable(merged.Rows.AddOrUpdateRange(edited.Rows.Find(ModeKey.Name).Map(static name => (ModeKey.Name, name)).ToSeq())))
-            .Bracket().OnMainThread;
+        => Native.Available
+            ? DisplayModes.With(id, draft =>
+                from seeded in WriteRows(id, before, draft)
+                from original in NativeKeys(id, draft: draft)
+                from edited in Scopes.Retained(draft, EditStage.InPlace<DisplayModeDescription>().Apply(draft, steps))
+                from actual in NativeKeys(id, draft: edited)
+                select Merged(before, original, actual))
+            : (from copy in Scopes.Acquired(Scratch(id), Delete)
+               from original in Staged(copy, [], hidden: true)
+               from edited in Staged(copy, steps, before.Rows.Find(ModeKey.Name), hidden: true)
+               select Merged(before, original, edited)).Bracket().OnMainThread;
+
+    private static ModeTable Merged(ModeTable before, ModeTable original, ModeTable edited)
+        => new(before.With(edited.Since(original)).Rows.AddOrUpdateRange(edited.Rows.Find(ModeKey.Name).Map(static name => (ModeKey.Name, name)).ToSeq()));
 
     private static IO<ModeTable> Staged(Guid id, Seq<Step<DisplayModeDescription>> steps, Option<string> name = default, bool hidden = false)
         => DisplayModes.With(id, staged =>
@@ -69,8 +75,8 @@ internal static class ModeStore {
             .Bind(_ => Keys(id));
 
     private static IO<Guid> Scratch(Guid id)
-        => IO.lift(Guid.NewGuid).Bind(copy => Native.Available ? IO.lift(() => Copied(id, copy, persistent: false))
-            : IO.lift(() => Conversions.Present(DisplayModeDescription.CopyDisplayMode(id, copy.ToString("D"))).ToFin(Fault.Of(RhinoReason.Declined, id))));
+        => IO.lift(Guid.NewGuid).Bind(copy => IO.lift(() => Conversions.Present(DisplayModeDescription.CopyDisplayMode(id, copy.ToString("D")))
+            .ToFin(Fault.Of(RhinoReason.Declined, id))));
 
     private static Fin<Guid> Copied(Guid source, Guid id, bool persistent)
         => Native.Value<Unit>(id, _ => HostNative.rhino_display_mode_copy(source, id, persistent)).Map(_ => id);
@@ -100,6 +106,16 @@ internal static class ModeStore {
                 select written)
                .Catch(error => (WriteRows(id, before) >> Reset(id, pipeline)).MapFail(failed => Error.Many(Seq(error, failed)))
                    >> IO.fail<ModeTable>(error)).As().Uninterrupted);
+
+    internal static IO<T> Preview<T>(Guid id, DisplayModeDefinition mode, ModeTable basis, Func<DisplayModeDescription, IO<T>> body)
+        => DisplayModes.With(mode.Base, draft =>
+            from patch in IO.lift(() => ModePatch.Of((mode with { InMenu = false }).Requested))
+            from seeded in WriteRows(mode.Base, basis, draft)
+            from edited in Scopes.Retained(draft, EditStage.InPlace<DisplayModeDescription>().Apply(draft, mode.Steps))
+            from canonical in WriteRows(mode.Base, patch.Table, edited) >> NativeKeys(mode.Base, draft: edited)
+            from verified in IO.lift(patch.Verify(id, canonical))
+            from result in body(edited)
+            select result);
 
     internal static IO<Guid> Temporary(DisplayModeDefinition mode, ModePatch patch)
         => Native.Available
@@ -199,17 +215,19 @@ internal static class ModeStore {
 
     // --- [ROWS]
 
-    private static unsafe IO<ModeTable> NativeKeys(Guid mode, bool factory = false)
+    private static unsafe IO<ModeTable> NativeKeys(Guid mode, bool factory = false, DisplayModeDescription? draft = null)
         => IO.lift(() => Native.Rows<rhino_mode_row, (ModeKey Key, string Value)>(
                 mode,
                 static row => (new ModeKey(Conversions.Present(Native.Text(row.section)), Native.Text(row.key)), Native.Text(row.value)),
-                rows => HostNative.rhino_display_mode_rows_read(mode, factory, *rows))
+                rows => draft is null ? HostNative.rhino_display_mode_rows_read(mode, factory, *rows)
+                    : HostNative.rhino_display_mode_draft_rows_read((void*)Pointer(draft), *rows), draft)
             .Map(static rows => new ModeTable(toHashMap(rows))))
             .OnMainThread;
 
-    private static IO<Unit> WriteRows(Guid mode, ModeTable table) => IO.lift(() => Written(mode, table.Ordered)).OnMainThread;
+    private static IO<Unit> WriteRows(Guid mode, ModeTable table, DisplayModeDescription? draft = null)
+        => IO.lift(() => Written(mode, table.Ordered, draft)).OnMainThread;
 
-    private static unsafe Fin<Unit> Written(Guid mode, ModeRow[] rows) {
+    private static unsafe Fin<Unit> Written(Guid mode, ModeRow[] rows, DisplayModeDescription? draft) {
         string characters = string.Concat(rows.Select(static row => row.Section + row.Name + row.Value));
         fixed (char* start = characters) {
             nint units = (nint)start;
@@ -218,10 +236,16 @@ internal static class ModeStore {
                 (row, offset) => row.Encoded((ushort*)units + offset))];
             fixed (rhino_mode_row* pinned = values) {
                 nint written = (nint)pinned;
-                return Native.Value<Unit>(mode, _ => HostNative.rhino_display_mode_rows_write(mode, (rhino_mode_row*)written, (nuint)values.Length));
+                return Native.Value<Unit>(mode, _ => draft is null ? HostNative.rhino_display_mode_rows_write(mode, (rhino_mode_row*)written, (nuint)values.Length)
+                    : HostNative.rhino_display_mode_draft_rows_write((void*)Pointer(draft), mode, (rhino_mode_row*)written, (nuint)values.Length), draft);
             }
         }
     }
+
+    internal static nint Pointer(DisplayModeDescription? draft) => draft is null ? 0 : NonConstPointer(draft);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = nameof(NonConstPointer))]
+    private static extern nint NonConstPointer(DisplayModeDescription draft);
 
     private static unsafe IO<Guid> Pipeline(Guid mode) => IO.lift(() => Native.Value<Guid>(mode, pipeline => HostNative.rhino_display_mode_pipeline_read(mode, pipeline))).OnMainThread;
 
