@@ -640,8 +640,8 @@ public final class Renderer: Sendable {
         let background = scene.backgroundColor
         let descriptor = MTL4RenderPassDescriptor.color(
             target, load: .clear, clear: MTLClearColorMake(Double(background.x * background.w), Double(background.y * background.w), Double(background.z * background.w), Double(background.w)))
-        let attachments = try RenderAttachments(descriptor, device: device)
-        let render = Pass.Render(descriptor: descriptor, label: label)
+        let render = Pass.Render(descriptor: descriptor, label: label, rasterization: .init())
+        let attachments = try render.attachments(on: device)
         async let resolve = Result { () async throws(RenderingError) in
             try await library.renderPipeline(
                 vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount)
