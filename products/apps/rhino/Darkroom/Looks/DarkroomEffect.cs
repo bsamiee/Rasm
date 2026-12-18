@@ -94,7 +94,10 @@ internal static class EffectStack {
 internal sealed class DarkroomEffect : StackEffect<DarkroomEffect>, IDefined<StackDefinition> {
     public static StackDefinition Definition { get; } = new(EffectCatalog.Standard) {
         Sections = [EffectRows.Section],
-        Run = static (document, stack) => DarkroomSettings.Stored.Read.Map(settings => new StackRun(document, stack) { Samples = settings.Samples }),
+        Run = static (document, stack) => DarkroomSettings.Stored.Read.Map(settings => new StackRun(document, stack) {
+            Samples = settings.Samples,
+            SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
+        }),
     };
 
     // --- [LOADS]

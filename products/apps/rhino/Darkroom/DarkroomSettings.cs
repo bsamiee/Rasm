@@ -21,6 +21,7 @@ internal sealed record DarkroomSettings : IDomains<DarkroomSettings> {
 
     public QueueSettings Queue { get; init; } = new();
     [Range(1, int.MaxValue)] public int Samples { get; init; } = 32;
+    [DisplayName("Denoise completed renders")] public bool DenoiseCompleted { get; init; } = true;
     [DisplayName("Studio looks folder")] public Option<FolderPath> Looks { get; init; }
 
     // --- [STORAGE]

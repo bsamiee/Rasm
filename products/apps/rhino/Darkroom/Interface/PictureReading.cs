@@ -133,7 +133,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from state in session.Traverse(static found => found.State.Map(status => (found.Id, State: status))).As()
             let stopped = state.Filter(static item => item.State.Valuable
                 && (item.State.Canceled || item.State.Status is RenderStatus.Canceled or RenderStatus.Aborted or RenderStatus.Failed))
-            let final = stopped.IsSome || state.Exists(static item => item.State.Status is RenderStatus.Completed)
+            let completed = state.Exists(static item => item.State.Status is RenderStatus.Completed)
+            let final = stopped.IsSome || completed
             let inProgress = state.Exists(static item => item.State.Status is RenderStatus.Rendering or RenderStatus.Paused)
                 || stopped.Exists(item => shown.DismissedStop != Some(item.Id) && held.Exists(opened => opened.Id == item.Id))
             from selected in shown.Entry.Filter(_ => !inProgress).Match(
@@ -148,7 +149,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                             from stamp in mark.Stamp
                             from run in DarkroomEffect.Definition.Run(Some(doc), stack)
                             from camera in found.Camera
-                            from opened in GradedFrame.Open(run, found, camera, Some(stamp))
+                            from opened in GradedFrame.Open(run with { Rendering = !final, SourceDenoise = completed ? run.SourceDenoise : None },
+                                found, camera, Some(stamp))
                             select Some(opened), IO.pure(Option<GradedFrame>.None), Some(found), final).Map(static value => Some(value)),
                         None: () => IO.pure(held.Filter(static prior => prior.Written.IsNone))))
             from revision in revisions.ValueIO

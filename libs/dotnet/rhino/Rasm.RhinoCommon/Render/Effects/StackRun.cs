@@ -50,16 +50,18 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public Option<int> Samples { get; init; }
     public bool Rendering { get; init; }
+    public Option<Denoise> SourceDenoise { get; init; }
 
     // --- [CONTEXT]
 
     public IO<EffectContext> Context(PixelExtent extent) => Scene(extent, extent, Stack.Needs.Guides, None, Stack.Needs, None);
 
     internal IO<EffectGraph> Graph(
-        PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null, Option<Rectangle> window = default) {
+        PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null,
+        Option<Rectangle> window = default, Option<PixelPass> input = default) {
         EffectNeeds needs = additional is null ? Stack.Needs : Stack.Needs + additional;
         return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window)
-            .Bind(context => Stack.Graph(Windowed(new PixelPass.Frame(), source, size, Sampling.Lanczos, window), context, Files));
+            .Bind(context => Stack.Graph(Windowed(input.IfNone(static () => new PixelPass.Frame()), source, size, Sampling.Lanczos, window), context, Files));
     }
 
     private IO<EffectContext> Scene(
