@@ -50,5 +50,6 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('official confo
             const checks = yield* Effect.forEach(files, (file) => Effect.flatMap(fs.readFileString(path.join(results, file)), Schema.decodeEffect(Checks)));
             assert.deepStrictEqual({ code, ran: checks.flat().length > 0 }, { code: 0, ran: true }, output);
         }, Effect.scoped),
+        RUN.pipe(Duration.sum('30 seconds'), Duration.toMillis),
     );
 });

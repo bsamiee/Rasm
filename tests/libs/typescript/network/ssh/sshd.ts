@@ -98,7 +98,7 @@ class Sshd extends Context.Service<Sshd>()('@rasm/test-ssh/sshd', {
         };
     }),
 }) {
-    static readonly describe = it.layer(Layer.effect(Sshd, Sshd.make).pipe(Layer.provideMerge(layer)), { excludeTestServices: true, concurrent: true });
+    static readonly describe = it.layer(Layer.effect(Sshd, Sshd.make).pipe(Layer.provideMerge(layer)), { excludeTestServices: true, concurrent: true, timeout: '5 minutes' });
 }
 
 // --- [EXPORTS] -------------------------------------------------------------------------

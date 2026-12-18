@@ -29,10 +29,5 @@
         "effect": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:workers"
-    },
-    "nx": {
-        "metadata": {
-            "vitestLong": true
-        }
     }
 }

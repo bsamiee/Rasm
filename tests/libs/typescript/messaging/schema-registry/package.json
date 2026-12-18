@@ -16,10 +16,5 @@
         "avsc": "catalog:",
         "effect": "catalog:",
         "vitest": "catalog:"
-    },
-    "nx": {
-        "metadata": {
-            "vitestIsolate": true
-        }
     }
 }

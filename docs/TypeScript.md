@@ -118,21 +118,15 @@ Each program owns a file set, runtime globals and emit policy. Vite and Vitest s
 
 ## [04]-[TESTING]
 
-`@rasm/testing/vitest` owns suite discovery and shared options. `@rasm/nx-vitest` infers Nx targets.
-- Root `vitest.config.ts` discovers portable suites through `@rasm/testing/vitest` under `tests/{libs,products,tools,e2e}/`
-- `tests/benchmarks/typescript/vitest.config.ts` finds benchmark packages through `@rasm/bench/vitest`, keeping names, roots, and Nx targets
-- Suites with a local `vitest.config.ts` run separately from root discovery. Keep theme, Cloudflare and container setup local
-- Nx loads Vitest beside each config, and a direct Workers run uses `pnpm --dir <suite> exec vitest run .workers.test.ts` to select the suite's runner
-- `vitestConfig` takes a `packages` glob, or `browser` options, a `workers` plugin, and named `parts`, and prebundles Effect UI testing modules for Chromium
-- Browser and Worker projects select `**/*.browser.test.ts` and `**/*.workers.test.ts` respectively
-- Both configs select packages with a `vitest` development dependency and skip peers, fixtures, and packages with a local Vitest config
-- Suites share unisolated `threads`, isolate them with an `nx` or `@nx/*` dependency, and use `forks` under `vitestIsolate` or `global-setup.ts`
-- `nx.metadata.vitestLong`, a `global-setup.ts`, or an Nx package dependency selects long timeouts
-- Forks outside benchmarks derive their process timeout from project `testTimeout` and `hookTimeout` while the inspector is off
-- Shared defaults disallow `.only`, refuse snapshot writes, and restore mocks, stubs, and randomness
-- Each suite writes attachments under `.artifacts/vitest/<package>/attachments`
-- `--reporter=json` writes `output.json` under `.artifacts/vitest/<config owner>/`, and the shared benchmark run writes `bench.json` there
-- Omitted inline `include` lets Vitest skip `*.test-d.ts` (type-checked by `tsc --noEmit`) while Knip still recognizes `*.test-d.ts` entries
+`@rasm/testing/vitest` declares projects, and `@rasm/nx-vitest` infers targets from Vitest's resolved config.
+- Root `vitest.config.ts` discovers packages with `*.test.ts` under `tests/{libs,products,tools,e2e}/`, and Vitest selects tests within each package
+- `tests/benchmarks/typescript/vitest.config.ts` discovers packages with `*.bench.ts`
+- Package manifests supply project names, and local Vitest or Vite configs own their suites
+- Shared Node projects load existing `global-setup.ts` and `setup.ts`, and Vitest's isolated forks provide process isolation
+- Browser and Worker projects select `*.browser.test.ts` and `*.workers.test.ts`. Nx loads Vitest beside each config
+- Shared settings restrict snapshot writes and restore mocks, stubs, and randomness. Integration suites own exceptions to the default timeout
+- Direct Vitest runs write attachments and JSON reports under `.artifacts/vitest/<config owner>/`. Nx assigns attachments per project
+- `tsc --noEmit` checks `*.test-d.ts` files
 - Hybrid Vitest and Playwright projects emit `test--vitest` and `test--playwright` behind an aggregate `test` target
 - `playwrightConfig` of `@rasm/testing/playwright/config` retries no test and fails a run where a retried test passes
 - `@rasm/nx-vitest` infers `bench` where `*.bench.ts` files match and runs benchmarks serially without task caching

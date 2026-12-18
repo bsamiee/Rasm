@@ -17,10 +17,5 @@
         "testcontainers": "catalog:",
         "vite": "catalog:",
         "vitest": "catalog:"
-    },
-    "nx": {
-        "metadata": {
-            "vitestLong": true
-        }
     }
 }
