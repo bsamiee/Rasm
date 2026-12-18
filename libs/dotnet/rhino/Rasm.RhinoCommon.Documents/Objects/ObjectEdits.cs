@@ -167,17 +167,23 @@ public static class ObjectEdits {
     // --- [SECTIONS]
 
     public static IO<Seq<GeometryPair>> Sections(RhinoDoc doc, ObjectTarget target, Plane plane, string name, Option<double> thickness = default)
-        => (from tolerances in Tolerances.Read(doc)
+        => IO.env.Bind(IO<Seq<GeometryPair>> (EnvIO scope) => (
+            from tolerances in Tolerances.Read(doc)
             from found in target.In(doc)
-            from pieces in found.MapM(source =>
-                from made in Calls.Of(() => thickness.Match(
-                    Some: width => (source.CreateSlices(plane, name, width, tolerances.Absolute, out ObjectAttributes[] rows), rows),
-                    None: () => (source.CreateSections(plane, name, tolerances.Absolute, out ObjectAttributes[] rows), rows)))
-                from geometry in Scopes.Acquired(IO.pure(toSeq(made.Value)))
-                from attributes in Scopes.Acquired(IO.pure(toSeq(made.Out)))
-                from paired in IO.lift(() => Fault.Unless(geometry.Count == attributes.Count, RhinoReason.Mismatched, (source.Id, geometry.Count, attributes.Count)))
-                select geometry.Zip(attributes, static (shape, style) => new GeometryPair(shape, Some(style))).Strict())
-            select pieces.Flatten().Strict()).OnMainThread;
+            from active in when(thickness.IsNone && RhinoApp.IsRunningHeadless,
+                Scopes.Changed(static () => RhinoDoc.ActiveDoc, static current => RhinoDoc.ActiveDoc = current, doc)).As()
+            from ready in IO.lift(() => Fault.Unless(thickness.IsSome || RhinoDoc.ActiveDoc is not null, RhinoReason.Missing, nameof(RhinoDoc.ActiveDoc)))
+            from pieces in found.MapM(source => Section(source, plane, name, thickness, tolerances.Absolute)).Scoped(Some(scope))
+            select pieces.Flatten().Strict()).Bracket()).OnMainThread;
+
+    private static IO<Seq<GeometryPair>> Section(RhinoObject source, Plane plane, string name, Option<double> thickness, double tolerance)
+        => from made in Calls.Of(() => thickness.Match(
+               Some: width => (source.CreateSlices(plane, name, width, tolerance, out ObjectAttributes[] rows), rows),
+               None: () => (source.CreateSections(plane, name, tolerance, out ObjectAttributes[] rows), rows)))
+           from geometry in Scopes.Acquired(IO.pure(toSeq(made.Value)))
+           from attributes in Scopes.Acquired(IO.pure(toSeq(made.Out)))
+           from paired in IO.lift(() => Fault.Unless(geometry.Count == attributes.Count, RhinoReason.Mismatched, (source.Id, geometry.Count, attributes.Count)))
+           select geometry.Zip(attributes, static (shape, style) => new GeometryPair(shape, Some(style))).Strict();
 
     // --- [INTERFERENCES]
 
