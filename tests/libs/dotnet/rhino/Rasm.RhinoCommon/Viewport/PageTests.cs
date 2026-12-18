@@ -32,18 +32,28 @@ public sealed class PageTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task AnActiveDetailNeverReplacesTheSheetOrAppearsTwiceInAPageSet() {
+    public async Task AnActiveEllipticalDetailKeepsItsBoundaryAndAppearsOnceBesideTheSheet() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync((
             from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d, 210d, setActive: true)), static held => held.Close())
             from top in IO.lift(() => page.AddDetailView("Top", new Point2d(15, 15), new Point2d(120, 180), DefinedViewportProjection.Top))
-            from side in IO.lift(() => page.AddDetailView("Side", new Point2d(140, 15), new Point2d(260, 180), DefinedViewportProjection.Right))
+            let center = new Point3d(200d, 95d, 0d)
+            let horizontal = 60d
+            let vertical = 75d
+            from outline in use(() => Assert.IsType<NurbsCurve>(new Ellipse(new Plane(center, Vector3d.XAxis, Vector3d.YAxis), horizontal, vertical).ToNurbsCurve()))
+            from detail in Details.Add(page, "Side", outline, DefinedViewportProjection.Right)
+            let side = Assert.IsType<DetailViewObject>(doc.Objects.FindId(detail))
             let sheet = page.MainViewport.Id
             let first = top.Viewport.Id
             let second = side.Viewport.Id
             from activated in IO.lift(() => {
                 Assert.True(page.SetActiveDetail(side.Id));
                 Assert.Equal(second, page.ActiveViewport.Id);
+                using NurbsCurve stored = Assert.IsType<NurbsCurve>(side.DetailGeometry.Boundary);
+                Assert.True(stored.TryGetEllipse(out _, RhinoMath.SqrtEpsilon));
+                BoundingBox bounds = stored.GetBoundingBox(accurate: true);
+                RhinoHost.PointsClose(center - new Vector3d(horizontal, vertical, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
+                RhinoHost.PointsClose(center + new Vector3d(horizontal, vertical, 0d), bounds.Max, RhinoMath.SqrtEpsilon);
             })
             from all in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.Page, Details: true))
             from pages in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.Page, Details: false))

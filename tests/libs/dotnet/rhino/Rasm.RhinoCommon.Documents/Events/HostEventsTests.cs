@@ -1,4 +1,5 @@
 using CsCheck;
+using Rhino;
 using Rhino.Runtime;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -32,18 +33,24 @@ public sealed class HostEventsTests {
         Assert.Equal(0, remaining);
     }
 
-    [Fact]
-    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task ReleasingADocumentFollowerRestoresTheSettingOfAnAlreadyOpenDocument() {
-        (double before, double during, double after) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+    [Theory]
+    [InlineData(HeadlessSources.None)]
+    [InlineData(HeadlessSources.Documents)]
+    [InlineData(HeadlessSources.Application)]
+    [InlineData(HeadlessSources.All)]
+    public async Task FollowingAnAlreadyOpenHeadlessDocumentHonorsBothFiltersAndRestoresItsSetting(HeadlessSources sources) {
+        (bool headless, double before, double during, double after) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from prior in IO.lift(() => doc.ModelAbsoluteTolerance)
             from held in Scopes.Owned(DocumentEvents.Each(open => open.RuntimeSerialNumber == doc.RuntimeSerialNumber
                 ? Scopes.Changed(() => open.ModelAbsoluteTolerance, next => open.ModelAbsoluteTolerance = next, prior * 2)
-                : unitIO, HeadlessSources.All))
+                : unitIO, sources))
             let watching = doc.ModelAbsoluteTolerance
             from released in held.Release
-            select (prior, watching, doc.ModelAbsoluteTolerance))));
-        Assert.Equal((before * 2, before), (during, after));
+            select (RhinoApp.IsRunningHeadless, prior, watching, doc.ModelAbsoluteTolerance))));
+
+        bool followed = sources.HasFlag(HeadlessSources.Documents) && (!headless || sources.HasFlag(HeadlessSources.Application));
+        Assert.Equal(followed ? before * 2 : before, during);
+        Assert.Equal(before, after);
     }
 
     [Fact]
