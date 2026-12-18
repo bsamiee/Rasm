@@ -1,14 +1,18 @@
 using System.Drawing;
+using System.Runtime.Versioning;
 using Rasm.Data.Files;
+using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.FileIO;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Viewport.Output;
 
@@ -30,6 +34,21 @@ public closed record CaptureDestination {
     public sealed record Files(FileOutput Output) : CaptureDestination;
 
     public sealed record Streams(Func<int, IO<Stream>> Open) : CaptureDestination;
+}
+
+[SupportedOSPlatform("macos")]
+public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, Guid Mode) {
+    public unsafe IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read)
+        => Viewports.With(doc, Target, row =>
+            from projection in use(IO.lift(() => Camera.In(Viewports.Units(doc, row.Viewport)).Projection()))
+            from result in IO.lift(() =>
+                from captured in Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows =>
+                    HostNative.rhino_viewport_capture(doc.RuntimeSerialNumber, row.Viewport.Id,
+                        (void*)Interop.NativeNonConstPointer(projection), Mode, *rows), projection)
+                from first in captured.Head.ToFin(Fault.Of(RhinoReason.Missing, this))
+                from image in first
+                select image)
+            select result).OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

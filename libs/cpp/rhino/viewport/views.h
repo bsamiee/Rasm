@@ -34,6 +34,10 @@ typedef struct rhino_world_axes_icon {
 
 [[gnu::nothrow]] rhino_status rhino_perspective_match(uint32_t view, const rhino_point* world, const rhino_screen_point* screen, size_t count, void* viewport);
 
+// --- [CAPTURES]
+
+[[gnu::nothrow]] rhino_status rhino_viewport_capture(uint32_t document, rhino_uuid viewport, const void* projection, rhino_uuid mode, rhino_rows pixels);
+
 // --- [TILES]
 
 [[gnu::nothrow]] rhino_status rhino_print_tile_draw(const void* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);

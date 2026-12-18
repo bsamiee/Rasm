@@ -16,12 +16,16 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
+using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Panes;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Viewport.Output;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Values;
@@ -39,6 +43,9 @@ internal sealed record PictureKey(Guid SourceId, long SourceRevision, PictureKin
     public int Moment { get; init; }
 }
 
+internal sealed record ViewportStyleKey(ViewportTarget Viewport, CameraView Camera, Guid Mode, Option<DisplayModeDefinition> Definition,
+    DocumentStamp Scene, ModeTable Appearance);
+
 // --- [CACHE] ---------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
@@ -50,6 +57,9 @@ internal sealed class PictureCache : IDisposable {
 
     private readonly IScopedAsyncCache<(Guid Entry, int Moment, DateTime Written), GradedFrame> _kept =
         new ConcurrentLruBuilder<(Guid, int, DateTime), GradedFrame>().WithCapacity(24).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
+
+    private readonly IScopedAsyncCache<ViewportStyleKey, TextureLease> _styles =
+        new ConcurrentLruBuilder<ViewportStyleKey, TextureLease>().WithCapacity(64).AsScopedCache().WithAtomicGetOrAdd().AsAsyncCache().Build();
 
     private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
     private readonly Atom<(Seq<Guid> Entries, Option<NodaTime.Instant> Updated, long Revision, HashMap<Guid, CameraView> Cameras)> _prints =
@@ -69,6 +79,13 @@ internal sealed class PictureCache : IDisposable {
     public IO<TextureLease> GetOrRender(PictureKey key, Func<IO<TextureLease>> render)
         => Used(key, () => render().Map(static texture => new Rendered(texture, None)),
             static picture => IO.lift(() => picture.Texture.Retain().ToFin(Errors.Cancelled)));
+
+    internal IO<TextureLease> GetOrCapture(ViewportStyleKey key, Func<IO<TextureLease>> capture)
+        => use(Lease(_styles, key, () => capture().Map(texture => {
+                Trim(_styles, texture);
+                return texture;
+            })))
+            .Bind(static held => IO.lift(() => held.Value.Retain().ToFin(Errors.Cancelled))).Bracket();
 
     internal IO<T> Film<T>(PictureKey key, Func<IO<(TextureLease Texture, MeasuredValue.Reach Reach)>> render, Func<TextureLease, MeasuredValue.Reach, IO<T>> read)
         => Used(key, () => render().Map(static made => new Rendered(made.Texture, Some(made.Reach))),
@@ -117,6 +134,7 @@ internal sealed class PictureCache : IDisposable {
         ignore(Reading.Writer.TryComplete());
         _pictures.Clear();
         _kept.Clear();
+        _styles.Clear();
         ignore(_changes.Complete().RunSafe());
     }
 
@@ -124,18 +142,18 @@ internal sealed class PictureCache : IDisposable {
         => (from held in use(Lease(_pictures, key, create))
             let picture = held.Value
             from first in IO.lift(picture.First)
-            from trimmed in when(first, IO.lift(() => Trim(picture.Texture))).As()
+            from trimmed in when(first, IO.lift(() => Trim(_pictures, picture.Texture))).As()
             from posted in when(first && picture.Reach.IsSome, _changes.Post(unit)).As()
             from result in read(picture)
             select result).Bracket();
 
-    private void Trim(TextureLease texture) {
+    private static void Trim<TKey, T>(IScopedAsyncCache<TKey, T> cache, TextureLease texture) where TKey : notnull where T : class, IDisposable {
         IMTLDevice device = texture.Texture.Device;
         nuint allocated = device.CurrentAllocatedSize;
         ulong budget = device.RecommendedMaxWorkingSetSize;
-        int count = _pictures.Count;
+        int count = cache.Count;
         if (count > 0 && allocated > budget && budget is > 0 && texture.Texture.AllocatedSize is > 0 and var bytes
-            && _pictures.Policy.Eviction is { HasValue: true, Value: { } eviction })
+            && cache.Policy.Eviction is { HasValue: true, Value: { } eviction })
             eviction.Trim(int.Min(count, int.CreateSaturating((allocated - budget - 1) / bytes + 1)));
     }
 
@@ -201,6 +219,52 @@ internal static class RenderPicture {
 
     private static IO<CameraFrame> Displayed(GradedFrame frame, EffectChain stack, PixelExtent extent)
         => frame.Run(stack, extent, format: MTLPixelFormat.RGBA32Float, output: Some(ColorEncoding.Srgb)).Map(static ran => new CameraFrame(ran.Picture));
+
+    internal static IO<CameraFrame> Styled(DarkroomState room, CameraView camera, ViewportTarget target, Guid mode,
+        Option<DisplayModeDefinition> definition, Size size)
+        => StyledTexture(room, camera, target, mode, definition, size)
+            .Map(static texture => new CameraFrame(texture) { ColorSpace = Some(s_srgb) });
+
+    internal static IO<Rasm.UI.Media.ImageSource> StyleThumbnail(DarkroomState room, CameraView camera, ViewportTarget target, Guid mode,
+        Option<DisplayModeDefinition> definition, SKSizeI size)
+        => Backed(StyledTexture(room, camera, target, mode, definition, new Size(size.Width, size.Height)));
+
+    private static IO<TextureLease> StyledTexture(DarkroomState room, CameraView camera, ViewportTarget target, Guid mode,
+        Option<DisplayModeDefinition> definition, Size size) {
+        return from extent in IO.lift(
+                   from source in PixelExtent.Validated(camera.Pixels.Width, camera.Pixels.Height)
+                   from bound in PixelExtent.Validated(size.Width, size.Height)
+                   select source.Fitted(bound))
+               let framed = camera with { Pixels = new Size(extent.Width, extent.Height) }
+               from viewport in target is ViewportTarget.Id
+                   ? IO.pure(target)
+                   : Viewports.With(room.Document, target, static row => IO.lift<ViewportTarget>(() => new ViewportTarget.Id(
+                       row.View is RhinoPageView { ActiveDetailId: var detail } && detail != Guid.Empty
+                           && row.Viewport.ViewportType is ViewportType.DetailViewport ? detail : row.Viewport.Id))).OnMainThread
+               from scene in room.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(room.Document))
+               from appearance in DisplayModes.Keys(definition.Map(static style => style.Base).IfNone(mode))
+               let key = new ViewportStyleKey(viewport, framed, mode, definition, scene, appearance)
+               from texture in PictureCache.Of(room.Document).GetOrCapture(key, () =>
+                   from picture in definition.Match(
+                       Some: style => DisplayModes.Temporary(style, held => Capture(viewport, framed, held)),
+                       None: () => Capture(viewport, framed, mode))
+                   from device in IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(RhinoReason.Missing, nameof(MTLDevice.SystemDefault))))
+                   from encoder in PassEncoder.For(device)
+                   from uploaded in IO.lift(() => encoder.Textures.Leased(picture))
+                   select uploaded)
+               select texture;
+
+        unsafe IO<PixelFrame> Capture(ViewportTarget viewport, CameraView framed, Guid id)
+            => new ViewportCapture(viewport, framed, id).Read(room.Document, static pixels => {
+                PixelExtent extent = PixelExtent.Validated(pixels.Size.Width, pixels.Size.Height).ThrowIfFail();
+                fixed (byte* start = pixels.Bytes) {
+                    int stride = pixels.BottomUp ? -pixels.Stride : pixels.Stride;
+                    nint first = (nint)(start + (pixels.BottomUp ? (extent.Height - 1) * (long)pixels.Stride : 0L));
+                    return PixelFrame.From(first, stride, System.Drawing.Point.Empty, extent, extent,
+                        PixelLayout.Bgra32, new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb)));
+                }
+            });
+    }
 
     public static IO<(Rasm.UI.Media.ImageSource Image, MeasuredValue.Reach Reach)> Film(PictureCache cache,
         DarkroomState room, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
