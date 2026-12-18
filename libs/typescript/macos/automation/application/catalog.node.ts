@@ -32,6 +32,14 @@ const snapshot = (listed: readonly (typeof Application.Type)[], kept: readonly (
     return { listed, kept, entries, byBundle: Record.fromIterableBy(entries, hrefOf) };
 };
 const backgroundOnly = ({ activationPolicy }: Installation) => activationPolicy === 'prohibited';
+const claimant = (installations: readonly Pick<Installation, 'claim'>[]) => {
+    const claims = Array.filterMap(installations, ({ claim }) => Result.fromOption(claim, Function.constVoid)).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
+    return (identifier: Installation['identifier']) =>
+        Option.map(
+            Array.findFirst(claims, ([prefix]) => identifier.startsWith(prefix)),
+            Tuple.get(1),
+        );
+};
 const stemOf = ({ url }: Pick<Installation, 'url'>) => parse(fileURLToPath(url)).name;
 const matchesForm = (row: Installation, query: string) => Array.containsWith(Query.default.equivalence)([row.name, stemOf(row), row.identifier, row.url.href], query);
 const matchesAny = (row: typeof Application.Type, query: string) => matchesForm(row, query) || Array.containsWith(Query.default.equivalence)([row.product, ...Option.toArray(row.bundleName)], query);
@@ -72,14 +80,8 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
         lister(found.filter(Predicate.not(backgroundOnly))).pipe(
             Effect.provideContext(services),
             Effect.map((rows) => {
-                const byPrefix = Array.filterMap([...base, ...found], ({ claim }) => Result.fromOption(claim, Function.constVoid)).flatMap((entry) => entry.prefixes.map((prefix) => [prefix, entry] as const));
-                return rows.map((row) => ({
-                    ...row,
-                    drivenBy: Option.map(
-                        Array.findFirst(byPrefix, ([prefix]) => row.identifier.startsWith(prefix)),
-                        Tuple.get(1),
-                    ),
-                }));
+                const claimedBy = claimant([...base, ...found]);
+                return rows.map((row) => ({ ...row, drivenBy: claimedBy(row.identifier) }));
             }),
         );
     const list = offer([]);
@@ -157,6 +159,7 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
 class ApplicationCatalog extends Context.Service<ApplicationCatalog>()('@rasm/macos-automation/application/catalog.node/ApplicationCatalog', { make }) {
     static readonly Location = Location;
     static readonly Application = Application;
+    static readonly claimant = claimant;
     static readonly lookup = lookup;
 }
 

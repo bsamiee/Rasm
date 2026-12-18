@@ -3,11 +3,12 @@ import type { Installation } from '@rasm/macos-automation/application/installati
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
+import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Cause, Context, Duration, Effect, Equivalence, HashSet, Number, Option, Predicate, Record, Result, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Equivalence, Function, HashSet, Number, Option, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
@@ -21,6 +22,7 @@ type Listed = Tool.Success<typeof Tools.applications>;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const NAMES = new Intl.ListFormat('en');
+const isWindow = Schema.is(Element.cases.container.fields.kind.pick(['window', 'dialog', 'panel', 'sheet', 'prompt']));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -33,6 +35,8 @@ const aimed = ({ held }: Target, rows: readonly Instance[]) =>
         Option.filter(({ instance }) => Record.has(Instance.running(rows), instance)),
         Option.match({ onNone: () => ({}), onSome: ({ instance }) => ({ target: instance }) }),
     );
+
+const presenting = Instance.State.matchOrElse({ running: ({ windows }) => windows.some(({ onScreen, presented, minimized, prompting, kind, title }) => onScreen && presented && !minimized && (prompting || (kind === undefined ? Boolean(title?.trim()) : isWindow(kind)))) }, Function.constFalse);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -144,7 +148,7 @@ const Applications = {
                     }),
                     onUndefined: Effect.fnUntraced(function* () {
                         const [catalog, server, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Server.Handle]);
-                        const [bundles, instances, target, listings] = yield* Effect.all([catalog.byBundle, SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document }))]);
+                        const [bundles, instances, target, listings, registered] = yield* Effect.all([catalog.byBundle, SubscriptionRef.get(server.running), handle.get(Target), Effect.forEach(documents, (document) => server.installationsOpening({ document })), SubscriptionRef.get(server.installed)]);
                         const entries = Record.values(bundles);
                         const runs = target.matching(instances);
                         const openers = Array.zip(listings, documents).flatMap(([{ installations }, document]) => installations.map(({ url }) => ({ bundle: url.href, document })));
@@ -155,12 +159,32 @@ const Applications = {
                                     SearchError.of({ subject: `application opening ${NAMES.format(named.map(Struct.get('href')))}`, candidates: entries.map(Struct.get('name')) }),
                                 ),
                         });
-                        const shown = scope.map(({ row, opens }) => ({ row, opens, matched: runs(row).matched })).filter(({ opens, matched }) => Array.isReadonlyArrayNonEmpty(opens) || Array.isReadonlyArrayNonEmpty(matched));
+                        const registeredBundles = new Set(registered.installations.map(({ url }) => url.href));
+                        const shown = scope
+                            .map(({ row, opens }) => {
+                                const { matched } = runs(row);
+                                const transient = row.activationPolicy === 'accessory' && !registeredBundles.has(row.url.href);
+                                return { row, opens, matched: transient ? matched.filter(({ state }) => presenting(state)) : matched };
+                            })
+                            .filter(({ opens, matched }) => Array.isReadonlyArrayNonEmpty(opens) || Array.isReadonlyArrayNonEmpty(matched));
                         const listed = new Set(shown.map(({ row }) => row.url.href));
+                        const shownInstances = new Set(shown.flatMap(({ matched }) => matched.map(Struct.get('instance'))));
                         const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
+                        const claimedBy = ApplicationCatalog.claimant(registered.installations);
+                        const visible = Array.isReadonlyArrayEmpty(documents)
+                            ? Record.values(
+                                  Array.groupBy(
+                                      instances.filter(({ instance, url, state }) => !shownInstances.has(instance) && !Record.has(bundles, url.href) && presenting(state)),
+                                      ({ url }) => url.href,
+                                  ),
+                              ).map((instances) => {
+                                  const [first] = instances;
+                                  return { name: first.name ?? first.identifier, url: first.url, instances, drivenBy: claimedBy(first.identifier), opens: [] };
+                              })
+                            : [];
                         return {
                             ...aimed(target, instances),
-                            applications: shown.map(({ row, opens, matched }) => ({ name: row.name, url: row.url, instances: matched, drivenBy: row.drivenBy, opens })),
+                            applications: [...shown.map(({ row, opens, matched }) => ({ name: row.name, url: row.url, instances: matched, drivenBy: row.drivenBy, opens })), ...visible],
                             ...(Array.isReadonlyArrayEmpty(documents) && {
                                 installed: installed
                                     ? top

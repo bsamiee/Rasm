@@ -224,13 +224,37 @@ it.effect('returns from close once the process that answered its quit leaves the
     ),
 );
 
-it.effect('counts installed applications without those inside another, and names the ones not running on request', () =>
+it.effect('counts top-level installations and lists unregistered helpers only while they present a window', () =>
     Effect.gen(function* () {
-        const { run } = yield* open({ catalog: { byBundle: Effect.succeed({ [installation.url.href]: installation, [nested.url.href]: nested, [gallery.url.href]: gallery }) } });
+        const bundles = yield* SubscriptionRef.make({ [installation.url.href]: installation, [nested.url.href]: nested, [gallery.url.href]: gallery });
+        const { run, running } = yield* open({ catalog: { byBundle: SubscriptionRef.get(bundles) } });
+        const reportWindow = Struct.assign(Struct.omit(SyntheticApplication.window, ['kind', 'container']), { title: 'Error reporting' });
+        const reporter = Instance.make(
+            Struct.assign(Struct.omit(instance, ['language']), {
+                instance: Instance.fields.instance.make('654@987'),
+                identifier: 'test.reporter',
+                name: 'Reporter',
+                url: new URL('Contents/Helpers/Reporter.app/', installation.url),
+                state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [reportWindow] }),
+            }),
+        );
+        const idle = Instance.make(Struct.assign(reporter, { instance: Instance.fields.instance.make('987@654'), state: Instance.State.cases.running.make({ active: false, status: { _tag: 'responding' }, windows: [Struct.assign(reportWindow, { presented: false }), { ...reportWindow, number: reportWindow.number + 1, kind: 'menu' }] }) }));
+        yield* SubscriptionRef.set(running, [instance, reporter, idle]);
         const counted = yield* run(Applications.run({}));
+        const found = ApplicationCatalog.Application.make({ ...plain, url: reporter.url, identifier: reporter.identifier, name: reporter.identifier, product: reporter.identifier, activationPolicy: 'accessory' });
+        yield* SubscriptionRef.update(bundles, (rows) => ({ ...rows, [found.url.href]: found }));
+        yield* SubscriptionRef.set(running, [instance, idle]);
         const named = yield* run(Applications.run({ installed: true }));
-        assert('installed' in counted.value && 'installed' in named.value);
+        assert('installed' in counted.value && 'installed' in named.value && counted.value.applications && named.value.applications);
         assert.deepStrictEqual([counted.value.installed, named.value.installed], [2, ['Gallery']]);
+        assert.deepStrictEqual(
+            counted.value.applications.map(({ name, instances }) => [name, instances.map(Struct.get('instance'))]),
+            [
+                [installation.name, [instance.instance]],
+                [reporter.name, [reporter.instance]],
+            ],
+        );
+        assert.deepStrictEqual(named.value.applications.map(Struct.get('name')), [installation.name]);
     }),
 );
 
